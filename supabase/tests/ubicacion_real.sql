@@ -559,5 +559,111 @@ begin
   e := pg_temp.nueva(); perform pg_temp.releva(e, 'reception', '8 hours', '1 min'); perform pg_temp.late(e, '7 hours', gen_random_uuid()); perform pg_temp.releva(e, 'delivery', '1 hour', '0');
   r := pg_temp.t(r, 'C554 con latidos de otro teléfono, manda ese', pg_temp.dice(e, pg_temp.lee('5 hours', 0)) = 'descartada');
 
+  -- C501: apagar el módulo con lecturas ya guardadas, y lo que no se dibuja del camino de una ronda
+  e := pg_temp.nueva(); adm := pg_temp.mk('company_admin', e.co, 'Admin'); perform pg_temp.releva(e, 'reception', '5 hours'); perform pg_temp.late(e, '4 hours');
+  q := pg_temp.ronda(e, '10 min', '-20 min', e.p);
+  perform pg_temp.dice(e, pg_temp.lee('8 min', 20), pg_temp.lee('6 min', 30, 0, 10, '{"mocked": true}'), pg_temp.lee('5 min', 40), pg_temp.lee('1 min', 60));
+  r := pg_temp.t(r, 'C538 el camino no dibuja la falsa', jsonb_array_length(pg_temp.camino(adm, q) -> 0 -> 'puntos') = 3);
+  update public.patrol_rounds set status = 'done', done_at = now() - interval '3 min', closed_at = now() where id = q;
+  r := pg_temp.t(r, 'C538 ni lo que caminó después de leer el último punto', jsonb_array_length(pg_temp.camino(adm, q) -> 0 -> 'puntos') = 2);
+  update public.company_modules set enabled = false where company_id = e.co and module = 'ubicacion';
+  r := pg_temp.t(r, 'C501 módulo apagado con lecturas guardadas: ni la ficha ni el camino las muestran', pg_temp.lugar(e, adm) = '{"estado": "apagado"}' and pg_temp.camino(adm, q) = '[]');
+
+  -- C503: rondas que ya no están abiertas
+  for x in select * from (values ('cancelled', interval '-20 min', 'cancelada'), ('pending', interval '1 min', 'vencida, antes de que el reloj la cierre')) y(estado, cierra, que) loop
+    e := pg_temp.nueva(); h := pg_temp.releva(e, 'reception', '3 hours'); perform pg_temp.late(e, '170 min'); q := pg_temp.ronda(e, '10 min', x.cierra, e.p);
+    update public.patrol_rounds set status = x.estado, closed_at = case when x.estado = 'cancelled' then now() end where id = q;
+    r := pg_temp.t(r, 'C503 ronda ' || x.que || ': no se sigue', pg_temp.orden(e) ->> 'modo' = 'latido');
+  end loop;
+  e := pg_temp.nueva(); h := pg_temp.releva(e, 'reception', '3 hours'); q := pg_temp.ronda(e, '10 min', '-20 min', e.p);
+  v := (private.track_round(h, now()) = q)::text;
+  update public.patrol_rounds set status = 'cancelled' where id = q;
+  r := pg_temp.t(r, 'C541 una ronda cancelada no se queda con ninguna lectura', v = 'true' and private.track_round(h, now()) is null);
+
+  -- C519: qué latidos dicen qué teléfono lleva el turno
+  e := pg_temp.nueva(); perform pg_temp.releva(e, 'reception', '5 hours'); perform pg_temp.late(e, '6 hours', gen_random_uuid());
+  r := pg_temp.t(r, 'C519 un latido de antes de recibir no decide el teléfono', pg_temp.dice(e, pg_temp.lee('1 min', 0)) = 'todavia_no');
+  h := gen_random_uuid(); insert into public.sites (id, company_id, name, lat, lng, radius_m) values (h, e.co, 'Otro sitio', 14.7, -90.6, 100);
+  f := e; f.s := h; perform pg_temp.late(f, '4 hours');
+  r := pg_temp.t(r, 'C519 ni uno de otro sitio', pg_temp.dice(e, pg_temp.lee('1 min', 0)) = 'todavia_no');
+  perform pg_temp.late(e, '4 hours');
+  r := pg_temp.t(r, 'C519 y con el del turno, entra', pg_temp.dice(e, pg_temp.lee('1 min', 0)) = 'guardada');
+  update private.panic_tickets set phone_key = null where guard_id = e.g;
+  v := pg_temp.dice(e, pg_temp.lee('30 seconds', 0));
+  e := pg_temp.nueva(); perform pg_temp.releva(e, 'reception', '8 hours', '1 min'); perform pg_temp.releva(e, 'delivery', '1 hour', '0');
+  update private.panic_tickets set phone_key = null where guard_id = e.g;
+  r := pg_temp.t(r, 'C519 una llave que no dice de qué teléfono es: descarta, también en un turno entero sin latidos', v = 'descartada' and pg_temp.dice(e, pg_temp.lee('5 hours', 0)) = 'descartada');
+
+  -- C516 y C520: lo que no cabe, y la empresa inactiva
+  e := pg_temp.nueva(); perform pg_temp.releva(e, 'reception', '5 hours'); perform pg_temp.late(e, '4 hours');
+  v := pg_temp.dice(e, pg_temp.lee('2 min', 0, 0, 10, jsonb_build_object('carrier', repeat('x', 60))));
+  r := pg_temp.t(r, 'C516 una compañía de nombre larguísimo se recorta, no se pierde la lectura', v = 'guardada'
+    and (select length(g.carrier) from private.guard_track g where g.guard_id = e.g) = 40);
+  begin perform pg_temp.manda(e, (select jsonb_agg(pg_temp.lee('1 min', 0)) from private.track_limits() l, generate_series(1, l.batch_max + 1))); v := 'entró';
+  exception when invalid_parameter_value then v := sqlerrm; end;
+  r := pg_temp.t(r, 'C516 más lecturas que el tope de un envío: se rechaza entero', v = 'Demasiadas lecturas en un envío.' and pg_temp.hay(e) = 1);
+  update public.companies set active = false where id = e.co;
+  begin v := pg_temp.dice(e, pg_temp.lee('1 min', 0)); exception when insufficient_privilege then v := sqlerrm; end;
+  r := pg_temp.t(r, 'C520 empresa inactiva: no autorizado', v = 'no autorizado' and pg_temp.hay(e) = 1);
+
+  -- C525: lo apagado no da nombre
+  e := pg_temp.nueva(); h := pg_temp.releva(e, 'reception', '5 hours'); perform pg_temp.late(e, '4 hours'); perform pg_temp.dice(e, pg_temp.lee('2 min', 60), pg_temp.lee('1 min', 0));
+  insert into public.patrol_points (company_id, site_id, name, code, lat, lng) values (e.co, e.s, 'Bodega', 'DAG1:' || gen_random_uuid(), 14.6 - 100 / 111194.93, -90.5);
+  insert into public.site_marks (company_id, site_id, kind, name, lat, lng, heading, range_m) values (e.co, e.s, 'entrada', 'Portón sur', 14.6 - 40 / 111194.93, -90.5, 0, null);
+  select t.toward into v from private.track_heading(h) t; update public.site_marks set active = false where site_id = e.s;
+  select t.toward into w from private.track_heading(h) t; update public.patrol_points set active = false where site_id = e.s;
+  select t.toward into c from private.track_heading(h) t;
+  r := pg_temp.t(r, 'C525 una entrada o un punto que ya quitaron no da nombre  [' || concat_ws(', ', v, w, c) || ']', v = 'hacia Portón sur' and w = 'hacia Bodega' and c = 'hacia el sur');
+
+  -- C526: qué lecturas cuentan en la zona, y cuántas veces se pregunta por cada recibo
+  e := pg_temp.nueva(); perform pg_temp.zona(e, 0, 40, 4, 0, 0);
+  update private.guard_track set is_mocked = true, accuracy_m = 80 where id in (select g.id from private.guard_track g where g.company_id = e.co limit 20);
+  select z.gps into v from private.zone_quality(e.s, 14.6, -90.5, 'Tigo') z;
+  r := pg_temp.t(r, 'C526 las falsas no cuentan contra la zona', v = 'casi_nunca');
+  update private.guard_track set is_mocked = false, happened_at = happened_at - interval '40 days' where company_id = e.co;
+  update public.post_handovers set happened_at = happened_at - interval '60 days' where company_id = e.co;
+  select z.gps into v from private.zone_quality(e.s, 14.6, -90.5, 'Tigo') z;
+  r := pg_temp.t(r, 'C526 las de más de 30 días tampoco', v = 'sin_datos');
+  e := pg_temp.nueva(); for i in 1..3 loop perform pg_temp.zona(e, 0, 2000, 4, 0, 0); end loop;
+  -- La de verdad sigue contestando; la de encima cuenta. Declarada igual (stable), para que Postgres la trate igual.
+  create sequence private.zz_preguntas;
+  alter function private.track_turn(uuid, timestamptz, uuid) rename to zz_track_turn;
+  create function private.track_turn(p_guard uuid, p_at timestamptz, p_reception uuid default null)
+    returns table(reception_id uuid, guard_id uuid, company_id uuid, site_id uuid, post_id uuid, since timestamptz, until timestamptz, shift_end timestamptz)
+    language plpgsql stable security definer set search_path to '' rows 1 as $f$
+    begin perform nextval('private.zz_preguntas'); return query select * from private.zz_track_turn(p_guard, p_at, p_reception); end $f$;
+  select z.gps into v from private.zone_quality(e.s, 14.6, -90.5, 'Tigo') z;
+  select case when s.is_called then s.last_value else 0 end into n from private.zz_preguntas s;
+  drop function private.track_turn(uuid, timestamptz, uuid);
+  alter function private.zz_track_turn(uuid, timestamptz, uuid) rename to track_turn;
+  r := pg_temp.t(r, 'C526 seis mil lecturas de 3 recibos: se pregunta una vez por recibo  [' || n || ']', v = 'casi_nunca' and n = 3);
+
+  -- C534: qué va al resumen del mes
+  e := pg_temp.nueva(); h := pg_temp.releva(e, 'reception', '100 days');
+  insert into private.guard_track (id, guard_id, company_id, site_id, reception_id, happened_at, lat, lng, accuracy_m, is_mocked, net)
+  select gen_random_uuid(), e.g, e.co, e.s, h, now() - interval '95 days' + make_interval(secs => ii * 30), case when ii <> 2 then 14.6 end, case when ii <> 2 then -90.5 end,
+         case when ii <> 2 then 10 end, ii = 3, 'con' from generate_series(1, 3) ii;
+  perform private.track_cleanup_tick();
+  r := pg_temp.t(r, 'C534 al resumen van la buena y la que no dio ubicación, no la falsa; las tres se borran', pg_temp.hay(e) = 0
+    and (select sum(m.reads) || '/' || sum(m.bad_gps) from private.site_track_month m where m.site_id = e.s) = '2/1');
+
+  -- C548: con el puesto de su sitio recibido, cubre en otro sin recibirlo allá
+  e := pg_temp.nueva(); adm := pg_temp.mk('company_admin', e.co, 'Admin'); perform pg_temp.releva(e, 'reception', '5 hours'); perform pg_temp.late(e, '4 hours'); perform pg_temp.dice(e, pg_temp.lee('1 min', 0));
+  f := e; f.s := gen_random_uuid(); f.p := gen_random_uuid();
+  insert into public.sites (id, company_id, name, lat, lng, radius_m) values (f.s, e.co, 'Sitio B', 14.7, -90.6, 100);
+  insert into public.site_posts (id, company_id, site_id, name) values (f.p, e.co, f.s, 'Garita B');
+  j := pg_temp.lugar(f, adm);
+  r := pg_temp.t(r, 'C548 pedido desde la ficha de un sitio donde no está: no dice dónde está', j = '{"estado": "fuera_de_turno"}');
+  f.g := (pg_temp.guarda(e, 'Titular B', f.s)).g; h := pg_temp.turno(f, '1 hour', '-6 hours'); f.g := e.g;
+  insert into public.shift_events (company_id, site_id, shift_id, event, via, covered_by, happened_at) values (e.co, f.s, h, 'covered', 'manual', e.g, now() - interval '20 min');
+  r := pg_temp.t(r, 'C548 tiene el puesto del sitio A y cubre en B sin recibir: B lo dice, y A lo sigue mostrando',
+    pg_temp.lugar(f, adm) = '{"estado": "cubre"}' and pg_temp.lugar(e, adm) ->> 'estado' = 'ok');
+
+  -- C553: un turno cancelado no pone hora de salida
+  e := pg_temp.nueva(); h := pg_temp.turno(e, '13 hours', '1 hour'); perform pg_temp.releva(e, 'reception', '13 hours'); perform pg_temp.late(e, '12 hours');
+  v := pg_temp.dice(e, pg_temp.lee('10 min', 400)); update public.shifts set cancelled = true where id = h;
+  w := pg_temp.dice(e, pg_temp.lee('9 min', 400));
+  r := pg_temp.t(r, 'C553 un turno cancelado no cuenta como su horario  [' || v || ', ' || w || ']', v = 'descartada' and w = 'guardada');
+
   raise exception E'\nINFORME:%', r;
 end $$;

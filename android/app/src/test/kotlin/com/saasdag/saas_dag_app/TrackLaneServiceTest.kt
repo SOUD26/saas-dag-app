@@ -6,6 +6,7 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteOpenHelper
 import android.location.Location
 import android.location.LocationManager
 import android.net.ConnectivityManager
@@ -28,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.net.InetAddress
@@ -55,6 +57,8 @@ class TrackLaneServiceTest {
     /** Qué contesta la base al recorrido. null = recibe y no contesta nunca. */
     @Volatile private var track: ((JSONObject) -> String?)? = null
     @Volatile private var gps = true
+    /** La ubicación la pone una app de ubicación falsa. */
+    @Volatile private var falsa = false
     /** Alguien pidió el GPS. */
     @Volatile private var asked = false
     @Volatile private var alive = true
@@ -108,6 +112,7 @@ class TrackLaneServiceTest {
 
     private fun here() = Location(LocationManager.GPS_PROVIDER).apply {
         latitude = 14.6; longitude = -90.5; accuracy = 8f; time = System.currentTimeMillis(); elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+        isMock = falsa
     }
 
     private fun reply(x: Socket) {
@@ -334,5 +339,68 @@ class TrackLaneServiceTest {
         TrackStore.refused(app, "guarda-a")
         TrackJob.schedule(app)
         assertEquals(0, TrackStore.count(app))
+    }
+
+    // C506, lado del teléfono: con esa marca la base no la usa para nada y la ficha dice "manda una ubicación falsa"
+    @Test
+    fun c506UnaUbicacionFalsaSaleMarcadaComoFalsa() {
+        TrackLane.configure(app, "guarda-a", "llave-a")
+        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":86400""")) }
+        start()
+        until("salió una verdadera") { pass(20); Thread.sleep(40); reads().isNotEmpty() }
+        assertFalse(reads().any { it.getBoolean("mocked") })
+        falsa = true
+        until("salió la falsa") { pass(20); Thread.sleep(40); reads().any { it.getBoolean("mocked") } }
+        assertEquals("con su lugar", 14.6, reads().first { it.getBoolean("mocked") }.getDouble("lat"), 1e-9)
+        val n = reads().size
+        falsa = false
+        until("y otra vez las verdaderas") { pass(20); Thread.sleep(40); reads().drop(n).any { !it.getBoolean("mocked") } }
+    }
+
+    // C515, lado del teléfono: el contador vuelve a cero al reiniciar, así que "hace cuánto" ya no se sabe
+    @Test
+    fun c515DespuesDeReiniciarLaEdadVaVacia() {
+        TrackLane.configure(app, "guarda-a", "llave-a")
+        track = { guarda(it, orden = orden("latido")) }
+        val o = TrackRule.order(JSONObject(orden("latido")), SystemClock.elapsedRealtime(), 1, null)
+        TrackStore.setOrder(app, "guarda-a", o)
+        val okAt = System.currentTimeMillis() - 5000
+        fun lectura() = TrackStore.add(app, "guarda-a", System.currentTimeMillis() - 1000, SystemClock.elapsedRealtime(), okAt, null, false, "sin", null, null, o)
+        lectura()
+        pass(60)
+        runJob()
+        assertEquals("sin reiniciar, lo que pasó de verdad", 60, reads().single().getInt("age_s"))
+
+        calls.clear()
+        lectura()
+        pass(60) // el contador ya pasó del de la lectura: solo el número de encendido dice que se reinició
+        Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 2)
+        runJob()
+        assertTrue("no se inventa", reads().single().isNull("age_s"))
+        assertEquals("va la última hora que se supo bien", BeatSender.iso(okAt), reads().single().getString("good_at"))
+    }
+
+    // C512: en Android, un error que nadie atrapa en cualquier hilo cierra la app entera, con el servicio de turno adentro
+    @Test
+    fun c512UnErrorDelRecorridoNoTumbaElServicioDeTurno() {
+        TrackLane.configure(app, "guarda-a", "llave-a")
+        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":86400""")) }
+        val sinAtrapar = CopyOnWriteArrayList<Throwable>()
+        val antes = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> sinAtrapar.add(e) }
+        try {
+            start()
+            until("siguiendo") { TrackLane.following }
+            // Se dañó el archivo del recorrido: guardar, contar y mandar fallan.
+            ReflectionHelpers.getField<SQLiteOpenHelper>(TrackStore, "helper").writableDatabase.execSQL("drop table reads")
+            fun fallas() = ShadowLog.getLogsForTag("saasdag").count { it.msg.startsWith("Recorrido: SQLite") }
+            until("falló al leer y al mandar") { pass(20); Thread.sleep(40); fallas() >= 4 }
+            val n = of("guard_beat_ticket").size
+            until("los latidos siguen") { pass(20); Thread.sleep(40); of("guard_beat_ticket").size >= n + 2 }
+            stop() // al entregar también falla: deja lo pendiente
+            assertEquals(emptyList<Throwable>(), sinAtrapar)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(antes)
+        }
     }
 }

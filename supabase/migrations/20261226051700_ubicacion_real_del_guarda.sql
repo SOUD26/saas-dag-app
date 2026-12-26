@@ -413,8 +413,9 @@ language sql stable security definer set search_path to '' as $$
          order by b.happened_at desc limit 1) u
      where n.site_id = p_site and n.lat is null and n.happened_at > now() - make_interval(days => l.zone_days)
        and private.photo_distance(u.lat, u.lng, p_lat, p_lng) <= l.zone_m),
-  -- Lo que se leyó después de dejar el puesto, cuando el relevo se supo tarde, no cuenta mientras se borra.
-  c as (select x.reception_id, t.until from (select distinct reception_id from g) x cross join lateral private.track_turn(null, now(), x.reception_id) t),
+  -- Lo que se leyó después de dejar el puesto, cuando el relevo se supo tarde, no cuenta mientras se borra. `materialized`: se pregunta una
+  -- vez por recibo; sin eso Postgres lo mete en la consulta de abajo y pregunta por cada lectura.
+  c as materialized (select x.reception_id, t.until from (select distinct reception_id from g) x cross join lateral private.track_turn(null, now(), x.reception_id) t),
   v as (select g.*, (g.happened_at at time zone private.photo_tz())::date as d from g join c using (reception_id) where c.until is null or g.happened_at < c.until),
   n as (
     select 'gps' as que, count(*) as n, count(distinct d) as dias, count(*) filter (where v.lat is null or v.accuracy_m > l.weak_m) as malas from v, l
@@ -490,13 +491,12 @@ begin
   if not private.module_on(s.company_id, 'ubicacion') then return jsonb_build_object('estado', 'apagado'); end if;
   select * into l from private.track_limits();
   select * into t from private.track_turn(p_guard, now());
-  if not found then
-    -- Está cubriendo este sitio sin haber recibido el puesto, o no está aquí.
+  -- Aquí no recibió: tiene el puesto de otro sitio, o ninguno. Puede estar cubriendo este sin haberlo recibido.
+  if t.site_id is distinct from p_site then
     return jsonb_build_object('estado', case when exists (
       select 1 from public.shift_events e join public.shifts sh on sh.id = e.shift_id and sh.site_id = p_site and not sh.cancelled and sh.ends_at > now()
        where e.event = 'covered' and e.covered_by = p_guard and private.cover_open(e.id)) then 'cubre' else 'fuera_de_turno' end);
   end if;
-  if t.site_id <> p_site then return jsonb_build_object('estado', 'fuera_de_turno'); end if;
 
   select * into u from private.guard_track g where g.reception_id = t.reception_id and (t.until is null or g.happened_at < t.until)
    order by g.happened_at desc, g.received_at desc limit 1;

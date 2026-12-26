@@ -94,3 +94,10 @@ Diseño y casos: `docs/disenos/ubicacion-real-del-guarda.md`. Es una ayuda para 
 - **Aviso al guarda:** sin "Entendido" no se guarda nada, y el turno y el latido siguen igual. El texto está en `track_notice.dart`; si cambia, se sube `notice_version` y todos lo ven otra vez.
 - **Se borra a los 90 días** (Isaac, 2026-12-25), o al cerrar el caso de ese turno si sigue abierto: `private.track_cleanup_tick`, cada hora. Queda un resumen por cuadros de 10 m, sin nombre (`private.site_track_month`). Es la única excepción a "el historial no se borra".
 - **Quién la ve:** quien puede ver las rondas de ese sitio, por `guard_place` y `round_path`. Nadie lee las tablas directo.
+
+**Datos personales nuevos** (para `registro-datos-legal`):
+- **Qué:** del guarda, mientras tiene un puesto recibido y solo si tocó "Entendido": ubicación, margen de error y hora; si la ubicación es falsa; si el teléfono tenía internet, no tenía, no le llegaba al sistema o lo había apagado; las rayitas de señal, la compañía telefónica y qué teléfono era (un código, no el número). Aparte, qué versión del aviso le salió y cuándo la aceptó (`private.guard_track_notice`).
+- **Para qué:** saber dónde está o por dónde salió cuando algo no cuadra, ver por dónde caminó en su ronda y saber en qué partes del sitio fallan el GPS o la señal. No decide alertas, turnos ni sanciones.
+- **Quién lo ve:** quien puede ver las rondas de ese sitio. Las coordenadas de otro sitio no salen. El guarda ve en el aviso qué se guarda.
+- **Cuánto:** 90 días; con un caso abierto de ese turno, hasta que se cierre.
+- **Qué queda después:** `private.site_track_month`, por mes y cuadro de 10 m: cuántas lecturas, cuántas con mal GPS o sin internet y cuántas rondas pasaron. Sin guarda, hora ni teléfono.
