@@ -19,7 +19,7 @@ class FranjaFicha extends StatelessWidget {
         null => const SizedBox.shrink(),
         final falta => Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: StaleStrip.card(since: estado.cargaFicha.at, what: falta, onRetry: estado.reintentarFicha),
+            child: StaleStrip.card(since: estado.fichaDesde, what: falta, onRetry: estado.reintentarFicha),
           ),
       };
 }

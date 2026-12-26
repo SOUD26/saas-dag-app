@@ -7,7 +7,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { servir } = require('./vista-servidor');
 const { LUGAR, CUADRO, mapaFalso, baseFalsa, guarda, sitio, en } = require('./vista-falsos');
-const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, demoMarcable, marcaFalsa, lejos } = require('./vista-modelos');
+const { SIN_RONDAS, residencial, bodegas, casiVacio, demoFalsa, demoEditable, demoMarcable, marcaFalsa, lejos, caminando, lugarFalso } = require('./vista-modelos');
 
 const RAIZ = path.resolve(__dirname, '../build/vista');
 const CAPTURAS = path.resolve(process.argv[2] || 'capturas-vista');
@@ -92,8 +92,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.getByText('Toque uno para ver su ficha.').or(p.locator('.vm-sitio').first()).first().waitFor();
   };
   /** La ficha es un dibujo: se baja con la rueda hasta que lo buscado quede entero a la vista. */
-  const bajarA = async (p, que) => {
-    const { width, height } = p.viewportSize();
+  const bajarA = async (p, que, tapado = 0) => { // `tapado`: lo que la línea de tiempo cubre abajo
+    const { width } = p.viewportSize(), height = p.viewportSize().height - tapado;
     await p.mouse.move(width - 100, height - 100);
     for (let i = 0; i < 40; i++) {
       const c = await que.boundingBox({ timeout: 300 }).catch(() => null);
@@ -1125,6 +1125,86 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
         exigir(Object.keys(l).filter((k) => /^p\d/.test(k)).length === 7 && l.ronda, `${como}: no salen los 7 puntos y quién leyó`);
         await foto(p, `${equipo}-10-ronda-monitoreo-${como}`);
       }
+    });
+  }
+
+  /** Abre a Noemí en el sitio grande. `conSubir`: la ficha a la mitad, para leerla. */
+  const abrirNoemi = async (p) => {
+    await entrar(p);
+    await p.locator('.vm-sitio[data-k=ss1]').click();
+    await quieto(p);
+    await enEscena(p, 'Noemí').click();
+    await p.getByRole('heading', { name: 'Noemí', exact: true }).waitFor();
+    await quieto(p);
+  };
+  /** Cuánta tinta oscura (la de la línea, los puntos y la flecha) hay en ese pedazo de la escena. */
+  const tinta = async (p, clip) => {
+    const url = (await p.screenshot({ clip })).toString('base64');
+    return p.evaluate(async (u) => {
+      const i = await createImageBitmap(new Blob([Uint8Array.from(atob(u), (q) => q.charCodeAt(0))])), c = new OffscreenCanvas(i.width, i.height).getContext('2d');
+      c.drawImage(i, 0, 0);
+      const d = c.getImageData(0, 0, i.width, i.height).data;
+      let n = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k] < 70 && d[k + 1] < 75 && d[k + 2] < 80) n++;
+      return n;
+    }, url);
+  };
+
+  for (const [equipo, tamano] of [['telefono', { width: 392, height: 851 }], ['pc', { width: 1280, height: 720 }]]) {
+    caso(`C537 ${equipo}: la ficha dice dónde está el guarda y la escena lo pone ahí, con su margen y hacia dónde iba; sin dirección, sin flecha`, async (abre) => {
+      const grande = residencial(), base = demoFalsa({ grande }), pasos = caminando(grande, grande.recorridos['Fase 1'].camino);
+      const como = (mas) => { base['rpc/guard_place'] = (u, { p_guard }) => (p_guard === 'g2' ? lugarFalso(pasos, mas) : { estado: 'apagado' }); };
+      como({ rumbo: 90, hacia: 'hacia Parque' });
+      const p = await abre(tamano, { base });
+      await abrirNoemi(p);
+      await foto(p, `${equipo}-11-ubicacion`);
+      const centro = async () => { const [x, y, w, h] = (await lugares(p)).gg2; return [x + w / 2, y + h]; };
+      const [x, y] = await centro(), pedazo = { x: Math.max(0, x - 70), y: Math.max(0, y - 10), width: Math.min(140, tamano.width - Math.max(0, x - 70)), height: 90 };
+      const conFlecha = await tinta(p, pedazo);
+      await p.locator('flt-semantics-host [aria-label^="Está dentro del sitio, contando el margen de error."]').waitFor();
+      if (tamano.width < 700) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+      await bajarA(p, p.getByText('margen de 15 m. Es aproximado.'));
+      exigir(await p.getByText('margen de 15 m. Es aproximado.').first().isVisible(), 'no se lee la hora con su margen');
+      await foto(p, `${equipo}-11-ubicacion-ficha`);
+      if (tamano.width < 700) await p.getByRole('button', { name: 'Bajar la ficha' }).click();
+      // La siguiente lectura no dice hacia dónde: la figura sigue ahí y la flecha se va.
+      como({});
+      await volver(p);
+      await p.getByText('Iba hacia Dirección desconocida').waitFor();
+      await quieto(p);
+      exigir(Math.hypot(...(await centro()).map((v, i) => v - [x, y][i])) < 3, 'al actualizar, el guarda cambió de lugar o el mapa se movió');
+      const sinFlecha = await tinta(p, pedazo);
+      exigir(sinFlecha < conFlecha - 150, `la flecha no se fue: ${conFlecha} puntos de tinta con ella y ${sinFlecha} después`);
+      exigir(!(await p.locator('flt-semantics-host [aria-label*="la flecha, hacia dónde iba"]').count()), 'la ficha explica una flecha que no está');
+    });
+
+    caso(`C538 ${equipo}: "Ver su ronda" va por donde caminó, con los ratos sin lecturas aparte; sin camino guardado, une los puntos y lo dice`, async (abre) => {
+      const grande = residencial(), base = demoFalsa({ grande });
+      const tramo = (hueco) => [{ guarda: 'g2', nombre: 'Noemí', desde: new Date(Date.now() - 6 * 36e5).toISOString(), puntos: caminando(grande, grande.recorridos['Fase 1'].camino, { hueco }) }];
+      base['rpc/round_path'] = (u, { p_round }) => (p_round === 'a1' ? tramo([.35, .6]) : []);
+      const p = await abre(tamano, { base });
+      await abrirNoemi(p);
+      if (tamano.width < 700) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+      const boton = p.getByRole('button', { name: 'Ver su ronda' });
+      await bajarA(p, boton);
+      await boton.click();
+      await p.getByRole('button', { name: 'Repetir' }).waitFor({ timeout: 60000 });
+      await quieto(p);
+      await foto(p, `${equipo}-12-camino`);
+      exigir((await p.locator('.vm-leyenda').innerText()).replace(/\s+/g, ' ') === 'Leído Falta Camino Sin lecturas', 'la leyenda no dice camino y sin lecturas');
+      exigir(/Noemí.*aquí/s.test(await p.locator('.vm-ahora').innerText()), 'no dice a qué hora estaba ahí');
+      await p.locator('.vm-plano').click();
+      await quieto(p);
+      await foto(p, `${equipo}-12-camino-plano`);
+      // La ronda de antes no guardó por dónde caminó: une los puntos, y lo dice.
+      const otra = p.getByRole('button', { name: /\d [AP]M (?!En curso)\S/ }).first();
+      if (tamano.width < 700) await p.getByRole('button', { name: 'Subir la ficha' }).click();
+      await bajarA(p, otra, tamano.width < 700 ? 145 : 0);
+      await otra.click();
+      await quieto(p);
+      exigir((await p.locator('.vm-leyenda').innerText()).replace(/\s+/g, ' ') === 'Leído Estimado', `la leyenda dice: ${await p.locator('.vm-leyenda').innerText()}`);
+      await bajarA(p, p.getByText('De esta ronda no se guardó por dónde caminó.'), tamano.width < 700 ? 145 : 0);
+      await foto(p, `${equipo}-12-sin-camino`);
     });
   }
 

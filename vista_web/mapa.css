@@ -48,6 +48,7 @@
 .vm-leyenda .vm-falta { background: #fff; border: 2.5px solid #59636e; }
 .vm-leyenda .vm-noLoLeyo { background: #f58a1f; }
 .vm-leyenda .vm-linea { width: 22px; height: 0; border-radius: 0; background: none; border-top: 4px dotted #14171b; }
+.vm-leyenda .vm-camino { width: 22px; height: 4px; border-radius: 2px; background: #14171b; }
 .vm-chico .vm-leyenda { display: none; }
 .vm-camara { z-index: 1; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: #2b5fb3; color: #fff !important; }
 .vm-camara::after { content: ''; position: absolute; inset: -12px; }

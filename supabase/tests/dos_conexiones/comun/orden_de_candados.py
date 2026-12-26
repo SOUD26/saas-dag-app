@@ -33,7 +33,8 @@ COBERTURA = ("covered", "cover_arrived", "cover_ended")  # los hechos de shift_e
 # (recorridos, entradas y cámaras) comparte uno: son sus dos puertas de guardar.
 TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("public.admin_action_attempt",), "primero"), "dnd:": (("public.report_phone_setup",), "primero"),
          "panic-ticket:": (("private.panic_by_ticket",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
-         "patrol-points:": (("public.save_patrol_points", "public.save_site_marks"), "primero")}
+         "patrol-points:": (("public.save_patrol_points", "public.save_site_marks"), "primero"),
+         "guard_track:": (("private.track_store",), "primero")}
 # Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.

@@ -11,12 +11,13 @@ import 'vista_datos.dart';
 import 'vista_edicion.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_estado.dart';
+import 'vista_lugar.dart' show lugarEnMapa;
 import 'vista_lugares.dart';
 import 'vista_marcas.dart' show kAlcanceMayor, kAlcanceMenor;
 import 'vista_modelo.dart' show Lugar;
 import 'vista_mapa_stub.dart' if (dart.library.js_interop) 'vista_mapa_web.dart';
 import 'vista_piezas.dart' show atencion;
-import 'vista_ronda.dart' show EstadoPunto, estadoDe, nombreDeRonda;
+import 'vista_ronda.dart' show EstadoPunto, caminado, estadoDe, nombreDeRonda;
 
 /// Lo que la escena necesita saber, en palabras propias: el JavaScript (`vista_web/mapa.js`) no conoce los campos del servidor
 /// ni decide colores o palabras. El modelo de un sitio va aparte ([modelosDelMapa]): pesa, y casi nunca cambia. [fondo]: alto que tendría la escena con la ficha a la mitad (0 en la computadora).
@@ -45,6 +46,7 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
     // Con modelo, afuera solo queda quien no está en su plano; por qué, lo dice la ficha.
     'textoFila': m == null ? 'Los guardas van en fila, afuera: no se sabe en qué punto están.' : 'Afuera del sitio, o en un puesto sin marcar.',
     'ronda': r == null || uno == null || x != null ? null : _ronda(e, uno, r),
+    'lugar': uno == null ? null : _lugar(e, uno),
     'recorrido': uno == null || r != null ? null : _recorrido(e, uno),
     // [de]: qué recorrido es. Al cambiar, la escena lo encuadra; al poner o mover un punto, no se mueve.
     'editando': x == null
@@ -123,7 +125,7 @@ String _editandoQue(Edicion x) => switch (x) {
 Map<String, Object?>? _recorrido(VistaEstado e, SitioVista s) {
   if (e.edicion is EdicionMarcas) return null;
   final x = e.edicion as EdicionRecorridos?, g = e.guarda;
-  if (x == null && (g == null || s.modelo == null)) return null;
+  if (x == null && (g == null || s.modelo == null || lugarEnMapa(e)?.fuera == true)) return null; // si se fue, importa dónde está
   final puntos = x != null ? [for (final p in x.recorrido) puntoDe(p)] : e.ficha.puntosDe(g!);
   if (puntos.isEmpty) return null;
   final quien = x == null ? g : s.guardas.where((q) => q.puestoId == x.puesto).firstOrNull;
@@ -142,10 +144,46 @@ PuntoVista puntoDe(PuntoEditado p) => PuntoVista(id: p.id, nombre: p.nombre, lat
 /// "7 puntos, 660 m, unos 10 min caminando": lo que se camina por la línea que dibuja la escena.
 String textoRecorrido(SitioVista s, List<PuntoVista> puntos) => Caminos.de(s.modelo).texto([...puntos.map((p) => metrosDesde(s, (p.lat, p.lng))).nonNulls], puntos.length);
 
+/// Dónde está el guarda elegido: su última ubicación con su margen, las de antes y hacia dónde iba.
+Map<String, Object?>? _lugar(VistaEstado e, SitioVista s) {
+  final l = lugarEnMapa(e), p = l?.donde;
+  if (l == null || p == null) return null;
+  return {
+    'guarda': e.guarda!.id,
+    'en': _pisada(s, p),
+    'margen': p.margen,
+    'antes': [for (final a in l.antes) _pisada(s, a)].nonNulls.toList(),
+    'rumbo': l.rumbo,
+  };
+}
+
+List<double>? _pisada(SitioVista s, Pisada p) => _par(alEditar(s, (p.lat, p.lng)));
+
+/// Por dónde iba hasta el momento que se mira: rayas seguidas, y aparte cada rato sin lecturas. De una persona a la que la relevó no hay
+/// línea.
+List<Map<String, Object?>> _camino(SitioVista s, List<({Pisada paso, bool corte})> van) {
+  final l = <Map<String, Object?>>[];
+  var via = <List<double>>[];
+  for (final (:paso, :corte) in van) {
+    final en = _pisada(s, paso)!;
+    if (corte) {
+      l.addAll([
+        {'via': via, 'hueco': false},
+        {'via': [via.last, en], 'hueco': true},
+      ]);
+      via = [];
+    }
+    via.add(en);
+  }
+  return [...l, {'via': via, 'hueco': false}];
+}
+
 /// La ronda abierta en el momento que se mira: sus puntos, cada uno con su estado; en qué orden los leyó, y quién leyó el último.
 Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
   final hasta = [for (final p in r.leidos) if (estadoDe(e, r, p) == EstadoPunto.leido) p], ultimo = hasta.lastOrNull;
-  final quien = ultimo?.guardaId ?? r.guardaId ?? '';
+  final tramos = caminado(e);
+  final (va, van) = tramos?.lastOrNull ?? (null, null);
+  final quien = va?.guardaId ?? ultimo?.guardaId ?? r.guardaId ?? '';
   final puestos = [...hasta.map((p) => enMaqueta(s, p)).nonNulls], caminos = Caminos.de(s.modelo);
   return {
     'id': r.id,
@@ -161,9 +199,15 @@ Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
     'leidos': [for (final p in hasta) r.puntos.indexOf(p)],
     // De cada lectura a la siguiente, entre las que salen en la maqueta.
     'vias': [for (var i = 1; i < puestos.length; i++) [for (final q in caminos.entre(puestos[i - 1], puestos[i])) _par(q)]],
+    // Por dónde caminó de verdad. Nulo: no se guardó, y se unen los puntos.
+    'camino': tramos == null ? null : [for (final (_, van) in tramos) ..._camino(s, van)],
     'quien': quien,
-    'nombre': e.nombreDe(quien) ?? 'Otro guarda',
-    'hora': ultimo == null ? null : 'leyó, ${timeOf(ultimo.leido!)}',
+    'nombre': va?.nombre ?? e.nombreDe(quien) ?? 'Otro guarda',
+    'hora': van != null
+        ? 'aquí, ${timeOf(van.last.paso.hora)}'
+        : ultimo == null
+        ? null
+        : 'leyó, ${timeOf(ultimo.leido!)}',
   };
 }
 

@@ -276,6 +276,7 @@ class MainActivity : FlutterActivity() {
                         BeatStore.unconfigure(this)
                     } else {
                         BeatStore.configure(this, url, key, ticket, call.argument<String>("phone"), call.argument<String>("build"))
+                        call.argument<String>("guard")?.let { TrackLane.configure(this, it, ticket) }
                     }
                     result.success(BeatStore.configured(this))
                 }
@@ -286,7 +287,18 @@ class MainActivity : FlutterActivity() {
                     "authBad" to BeatStore.authBad(this),
                     "lastOkAt" to BeatStore.lastOkAt(this),
                     "lastResult" to BeatStore.lastResult(this),
+                    // La versión del aviso de ubicación que este guarda tiene que ver. 0 = ninguna.
+                    "trackNotice" to (TrackStore.owner(this)?.let { TrackStore.noticeFor(this, it) } ?: 0),
                 ))
+                // Tocó "Entendido" en el aviso de ubicación.
+                "trackAccept" -> {
+                    val guard = call.argument<String>("guard")
+                    val version = call.argument<Int>("version")
+                    if (guard != null && version != null) { TrackStore.accept(this, guard, version); TrackLane.ask() }
+                    result.success(guard != null && version != null)
+                }
+                // Leyó un punto o abrió su ronda: la orden no espera al siguiente latido.
+                "trackNow" -> { TrackLane.ask(); result.success(true) }
                 // La lista "¿este teléfono está preparado?" (la misma que viaja en cada latido).
                 // "autostart_auto": este teléfono deja leer "Inicio automático" (el ✅ sale solo, sin preguntar).
                 "phoneReady" -> result.success(

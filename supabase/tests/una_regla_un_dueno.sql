@@ -282,6 +282,19 @@ create function pg_temp.entradas_y_camaras() returns text language sql as $f$
     'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
     'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
        where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R19: la ubicación del guarda. Quién la lee y la escribe, quién arma la frase, quién escribe un límite que es de private.track_limits y quién
+-- decide con la regla del latido, que cuenta media hora antes y después del turno.
+create function pg_temp.ubicacion() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* 'guard_track|site_track_month|track_|zone_quality|place_advice|casi nunca falla|Confírmelo con una llamada'),
+  t as (select * from f where q <> 'private.track_limits')
+  select concat_ws('; ',
+    'lee: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(from|join)\s+(private\.)?"?guard_track\M' and c !~* 'delete\s+from\s+private\.guard_track\M'),
+    'escribe: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?(private\.)?"?(guard_track|site_track_month)\M'),
+    'arma la frase: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'casi nunca falla|Confírmelo con una llamada'),
+    'escribe un límite: ' || (select string_agg(q, ', ' order by q) from t
+       where regexp_replace(c, '''[^'']*''', '''''', 'g') ~ '(?<![\d.\w])(20|25|30|40|60|90|100|120|150|300|900|1800|3000|3600|86400)(?![\d.\w])'),
+    'usa la regla del latido: ' || (select string_agg(q, ', ' order by q) from t where c ~* 'private\.guard_turn_site\s*\(')) $f$;
 -- Quien mide o muestra un punto pregunta por su lugar y por si está confirmado: no lee sus columnas.
 create function pg_temp.pregunta_lugar(codigo text) returns boolean language sql as $f$
   select pg_temp.limpio(codigo) ~ 'private\.patrol_(round_)?point_spot\(' and pg_temp.limpio(codigo) !~* '\m(p|pp)\.(map_)?(lat|lng|located_at)\M' $f$;
@@ -777,13 +790,27 @@ begin
   -- R18 (C210 de docs/disenos/vista-entradas-y-camaras.md): entradas y cámaras.
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'R18 C210 entradas y cámaras: cada regla tiene una sola dueña (' || v || ')',
-    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view; escribe: public.save_site_marks; '
+    v = 'lee: private.site_marks_stamp, private.track_heading, public.save_site_marks, public.site_marks_view; escribe: public.save_site_marks; '
       || 'pide el resumen: public.save_site_marks, public.site_marks_view');
   create function private.zz_ve_camaras(p uuid) returns bigint language sql as $f$ select count(*) from public.site_marks where site_id = p $f$;
   create function private.zz_mueve_camara(p uuid) returns void language sql as $f$ update public.site_marks set lat = 14, lng = -90 where id = p $f$;
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'S18 C210 detecta a quien las lee, las escribe o las mueve sin medir por su cuenta  [' || v || ']',
-    v like 'lee: private.site_marks_stamp, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
+    v like 'lee: private.site_marks_stamp, private.track_heading, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
+  -- R19 (docs/disenos/ubicacion-real-del-guarda.md): la ubicación del guarda. Ninguna función de alertas, turnos o pánico la lee.
+  v := pg_temp.ubicacion();
+  w := 'lee: private.track_heading, private.track_mode, private.track_phone_ok, private.track_store, private.zone_quality, public.guard_place, public.round_path; '
+    || 'escribe: private.track_cleanup_tick, private.track_store; arma la frase: private.place_advice';
+  r := pg_temp.t(r, 'R19 la ubicación del guarda: cada regla tiene una sola dueña (' || v || ')', v = w);
+  create function private.zz_lee_camino(p uuid) returns bigint language sql as $f$ select count(*) from private.guard_track where guard_id = p $f$;
+  create function private.zz_pone_camino(p uuid) returns void language sql as $f$ update private.guard_track set lat = 1 where id = p $f$;
+  create function private.zz_frase() returns text language sql as $f$ select 'Aquí el GPS a veces falla. Confírmelo con una llamada.' $f$;
+  create function private.zz_limite(p uuid) returns boolean language sql as $f$ select t.since > now() - make_interval(days => 90) from private.track_turn(p, now()) t $f$;
+  create function private.zz_latido(p uuid) returns boolean language sql as $f$ select private.guard_turn_site(p, now()) = t.site_id from private.track_turn(p, now()) t $f$;
+  v := pg_temp.ubicacion();
+  r := pg_temp.t(r, 'S19 detecta a quien la lee, la cambia, arma otra frase, escribe un límite o decide con la regla del latido  [' || v || ']',
+    v like '%private.zone_quality, private.zz_lee_camino, %' and v like '%escribe: private.track_cleanup_tick, private.track_store, private.zz_pone_camino; %'
+      and v like '%arma la frase: private.place_advice, private.zz_frase; escribe un límite: private.zz_limite; usa la regla del latido: private.zz_latido');
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
