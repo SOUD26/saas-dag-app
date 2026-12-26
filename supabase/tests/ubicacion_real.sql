@@ -97,11 +97,57 @@ begin
   select e.co, e.s, x.post_id, x.id, o.g, 'admin_closed', now() - interval '2 days' from public.post_handovers x where x.id = h;
 end $f$;
 
+-- Una jornada con de todo: dos fuera del sitio, uno callado, uno que terminó su horario sin entregar, una ronda vencida y un turno que cierra la
+-- administración. Contesta todo lo que nació, sonó y se cerró. [con] guarda además el recorrido y pregunta por él.
+create function pg_temp.jornada(con boolean) returns jsonb language plpgsql as $f$
+declare e pg_temp.escena := pg_temp.nueva(con); f pg_temp.escena; q uuid; adm uuid; i int; h uuid[]; j jsonb;
+begin
+  insert into public.patrol_settings (site_id, company_id, enabled, by_zone, every_minutes, window_minutes) values (e.s, e.co, true, true, 240, 20);
+  adm := pg_temp.mk('company_admin', e.co, 'Admin'); q := pg_temp.mk('supervisor', e.co, 'Súper'); perform pg_temp.mk('monitoreo', e.co, 'Moni');
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (q, e.s, e.co);
+  for i in 1..5 loop
+    f := case when i = 1 then e else pg_temp.guarda(e, 'Guarda ' || i) end;
+    if i > 1 then f.p := gen_random_uuid(); insert into public.site_posts (id, company_id, site_id, name) values (f.p, e.co, e.s, 'Puesto ' || i); end if;
+    insert into public.shifts (company_id, site_id, guard_id, post_id, starts_at, ends_at) values (e.co, e.s, f.g, f.p, now() - interval '9 hours', now() + case when i = 3 then interval '-1 hour' else interval '3 hours' end);
+    h[i] := pg_temp.releva(f, 'reception', '9 hours'); perform pg_temp.late(f, '8 hours');
+    insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, perms, lat, lng, accuracy_m, inside_site, distance_m, outside_since)
+    select f.g, e.co, e.s, t, t, '{"location": "ok", "gps_on": true}', 14.6 + m / 111194.93, -90.5, 10, m < 100, m, case when m > 100 then now() - case when i = 5 then interval '7 min' else interval '12 min' end end
+      from (select now() - case when i = 2 then interval '25 min' else interval '20 seconds' end as t, case when i in (1, 3, 5) then 400 else 0 end as m) y;
+    perform pg_temp.ronda(f, '50 min', '30 min', f.p);
+    insert into public.patrol_points (company_id, site_id, post_id, name, code) values (e.co, e.s, f.p, 'Punto ' || i, 'DAG1:' || gen_random_uuid());
+    if con then
+      perform pg_temp.dice(f, pg_temp.lee('90 min', 0), pg_temp.lee('12 min', 400), pg_temp.lee('9 min', 420, 0, 10, '{"mocked": true}'), pg_temp.lee('6 min', null, 0, 0, '{"net": "sin"}'), pg_temp.lee('1 min', 500));
+      perform pg_temp.orden(f), pg_temp.lugar(f, adm);
+    end if;
+  end loop;
+  for i in 1..2 loop
+    perform private.presence_tick(); perform private.patrol_tick(); perform private.relief_tick(); perform private.start_tick(); perform private.shift_rules_tick();
+    perform private.post_release_tick(); perform private.case_escalate_tick(); perform private.alarm_repeat_tick(); perform private.track_cleanup_tick();
+    if i = 1 then
+      if con and (select count(*) from private.guard_track g where g.company_id = e.co) < 15 then raise exception 'la jornada con recorrido no guardó lecturas'; end if;
+      perform private.duty_end(h[4], 'admin_closed', adm, now(), 'Cerrado por la administración', 'lo cerró la administración');
+    end if;
+  end loop;
+  select jsonb_build_object(
+    'alertas', (select jsonb_agg(jsonb_build_array(a.kind, a.severity, a.title, a.detail, private.alert_status(a), a.case_state) order by a.kind collate "C", a.title collate "C", a.detail collate "C") from public.alerts a where a.company_id = e.co),
+    'avisos', (select jsonb_agg(jsonb_build_array(p.role, p.full_name, o.kind, o.title, o.body) order by p.full_name collate "C", o.kind collate "C", o.title collate "C", o.body collate "C") from public.push_outbox o join public.profiles p on p.id = o.user_id where o.company_id = e.co),
+    'cierres', (select jsonb_agg(jsonb_build_array(p.full_name, x.reason) order by p.full_name collate "C") from public.post_holder_ends x join public.profiles p on p.id = x.guard_id where x.company_id = e.co),
+    'rondas', (select jsonb_agg(x.status order by x.status) from public.patrol_rounds x where x.company_id = e.co)) into j;
+  return j;
+end $f$;
+
 do $$
 declare
   r text := ''; e pg_temp.escena; f pg_temp.escena; o pg_temp.escena; h uuid; h2 uuid; q uuid; adm uuid; j jsonb; k jsonb; a jsonb; b jsonb; v text; w text; n bigint; x record;
   i int; c text;
 begin
+  -- C531: ninguna alerta, aviso ni cierre cambia porque haya recorrido
+  j := pg_temp.jornada(false); k := pg_temp.jornada(true);
+  r := pg_temp.t(r, 'C531 la misma jornada con y sin recorrido: ' || jsonb_array_length(j -> 'alertas') || ' alertas, ' || jsonb_array_length(j -> 'avisos') || ' avisos y ' || jsonb_array_length(j -> 'cierres') || ' cierres iguales',
+    j = k and jsonb_array_length(j -> 'alertas') >= 6 and jsonb_array_length(j -> 'avisos') >= 4 and jsonb_array_length(j -> 'cierres') >= 1);
+  r := pg_temp.t(r, 'C531 hay uno fuera, uno callado, un puesto sin guarda y una ronda vencida  [' || (select string_agg(distinct y ->> 0, ', ') from jsonb_array_elements(j -> 'alertas') y) || ']',
+    (select count(distinct y ->> 0) from jsonb_array_elements(j -> 'alertas') y) >= 4);
+
   -- C501: apagado
   e := pg_temp.nueva(false); perform pg_temp.releva(e, 'reception', '2 hours'); perform pg_temp.late(e, '1 hour');
   a := pg_temp.lee('5 min', 0); j := pg_temp.manda(e, a);

@@ -294,7 +294,7 @@ begin
               insert into private.guard_track (id, guard_id, company_id, site_id, reception_id, round_id, phone_key, happened_at,
                                                lat, lng, accuracy_m, is_mocked, net, net_bars, carrier)
               values (r.id, p_guard, t.company_id, t.site_id, t.reception_id, private.track_round(t.reception_id, e.at), p_phone, e.at,
-                      r.lat, r.lng, r.acc, coalesce(r.mocked, false), r.net, r.bars, nullif(left(btrim(r.carrier), 40), ''));
+                      r.lat, r.lng, r.acc, coalesce(r.mocked, false), r.net, r.bars, substring(btrim(r.carrier) from '^.{1,40}'));
               v_answer := 'guardada';
             end if;
           end if;
