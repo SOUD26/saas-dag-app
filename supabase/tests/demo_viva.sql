@@ -304,6 +304,7 @@ declare
   relojes int := 0;
   abiertas text;
   de_antes uuid[];
+  de_relleno uuid[]; -- las rondas que pone la prueba para que ya toque otra: no las lee nadie
   parado interval;
   prendidos boolean;
   puestos constant uuid[] := array['de300000-0000-4000-8000-000000000022', 'de300000-0000-4000-8000-000000000025']::uuid[];
@@ -368,12 +369,13 @@ begin
       delete from public.patrol_scans where company_id = demo;
       delete from public.patrol_rounds where company_id = demo;
       -- La anterior fue hace tres horas: ya toca otra, tenga el puesto quien lo tenga desde hace poco.
-      insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
-      select demo, residencial, p, true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours' from unnest(puestos) p;
+      with i as (insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
+        select demo, residencial, p, true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours' from unnest(puestos) p returning id)
+      select array_agg(id) into de_relleno from i;
       for i in 1..17 loop
         if prendidos then perform pg_temp.relojes(); end if;
         perform demo.poner_al_dia();
-        if i = 5 and exists (select 1 from public.patrol_rounds where company_id = demo and points_total > 0 and status <> 'pending') then
+        if i = 5 and exists (select 1 from public.patrol_rounds where company_id = demo and id <> all (de_relleno) and status <> 'pending') then
           mal := mal || ' terminó antes de tiempo'; end if;
         update public.patrol_rounds r set due_at = r.due_at - m.mueve, expires_at = r.expires_at - m.mueve, closed_at = r.closed_at - m.mueve
           from (select case when i = 5 then parado else interval '3 minutes' end as mueve) m where r.company_id = demo;
@@ -385,7 +387,7 @@ begin
                 from public.patrol_rounds r
                 left join public.patrol_scans x on x.round_id = r.id left join public.patrol_points pp on pp.id = x.point_id
                 left join public.profiles p on p.id = x.guard_id
-               where r.company_id = demo and r.points_total > 0 and r.status <> 'cancelled' group by r.id) v;
+               where r.company_id = demo and r.id <> all (de_relleno) and r.status <> 'cancelled' group by r.id) v;
       if n <> 0 or relojes <> 2 then mal := mal || format(' %s, %s de %s mal', case when prendidos then 'con todos los relojes' else 'solo' end || ' y parado ' || parado, n, relojes); end if;
       if exists (select 1 from public.patrol_scans where company_id = demo and (round_id is null or time_review)) then mal := mal || ' lecturas que no cuentan'; end if;
       mal := mal || coalesce(' abrió ' || pg_temp.abiertas(de_antes), '');
