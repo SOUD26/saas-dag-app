@@ -86,6 +86,10 @@
 --   R22 "¿Cambió algo en este caso?" (docs/disenos/el-caso-abierto-no-se-pide-solo.md, C25): dueña public.alert_case_stamp. Arma la huella
 --      preguntando a las mismas funciones que la pantalla (alert_card, alert_view_role, alert_admin_only, alert_own_panic, alert_rings y
 --      alert_return_info): no copia sus reglas, y del pánico no mira la posición. Nadie más arma una huella de una alerta.
+--   R24 "¿Este latido queda guardado, el turno es de este teléfono y ya se terminó lo que va después?"
+--      (docs/disenos/el-latido-se-guarda-primero.md, C20): guarda el latido y la última ubicación solo private.guard_beat_store; de qué
+--      teléfono es el turno lo contesta solo private.duty_phone_says; lo termina solo private.beat_settle, que llaman la que guarda y el
+--      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -184,7 +188,7 @@ create function pg_temp.deciden_cupo(lista text[]) returns text language sql as 
                where c.conrelid = 'public.site_posts'::regclass and a.attname = 'guards_on_duty' and c.contype <> 'n'
     union all select 3, 'ya no lee y sigue en la lista: ' || string_agg(l, ', ' order by l) from unnest(lista) l where l not in (select quien from leen)) y(n, x)
    where x is not null $f$;
--- R20: qué le falta preguntar a la huella del caso, qué lee de más, y quién más arma una huella de una alerta.
+-- R22: qué le falta preguntar a la huella del caso, qué lee de más, y quién más arma una huella de una alerta.
 create function pg_temp.huella_mal(src text) returns text language sql as $f$
   select nullif(concat_ws('; ',
     'no pregunta: ' || (select string_agg(f, ', ' order by f) from unnest(array['alert_card', 'alert_view_role', 'alert_admin_only', 'alert_own_panic', 'alert_rings', 'alert_return_info']) f
@@ -420,6 +424,17 @@ create function pg_temp.llave_del_panico() returns text language sql as $f$
     '; teléfono: ', (select string_agg(x, ', ' order by x) from f where q ~ 'has_live_phone\('),
     '; lo miran aparte: ', (select string_agg(x, ', ' order by x) from f where x <> 'private.has_live_phone'
        and q ~ 'device_tokens' and q ~* 'session_id\s+is\s+not\s+null' and q ~ 'platform\s*=\s*''android''')) $f$;
+-- R24: quién escribe los latidos y la última ubicación, quién mira de qué teléfono es el turno, quién termina un latido y quién corre al escribir.
+create function pg_temp.latidos() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private'))
+  select concat_ws('; ',
+    'latidos: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into|truncate(\s+table)?)\s+(only\s+)?(public\.)?"?guard_beats\M'),
+    'ubicación: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into|truncate(\s+table)?)\s+(only\s+)?(public\.)?"?guard_presence\M'),
+    'teléfono del turno: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mguard_duty_phone\M'),
+    'terminado: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\msettled\M|\mbeat_settle"?\s*\('),
+    'al escribir: ' || (select string_agg(t.tgname, ', ' order by t.tgname) from pg_trigger t
+                         where not t.tgisinternal and t.tgrelid in ('public.guard_beats'::regclass, 'public.guard_presence'::regclass))) $f$;
 -- R21: las estancias. Quién las escribe, quién las lee (función, vista o política) y quién pregunta si terminaron.
 create function pg_temp.estancias() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -1114,6 +1129,24 @@ begin
     v = 'no pregunta: alert_rings; lee de más: push_outbox, pos_at; otra huella: private.zz_huella');
   r := pg_temp.t(r, 'S22 C25 detecta que la huella deje de mirar la fila de la alerta', pg_temp.huella_mal(replace(w, 'to_jsonb(a)', 'null')) like 'no mira la fila de la alerta%');
   drop function private.zz_huella(uuid);
+  -- R24 (C20 de docs/disenos/el-latido-se-guarda-primero.md): el latido se guarda, se decide de qué teléfono es y se termina en un solo lugar.
+  -- Del teléfono del turno: duty_phone_says contesta; duty_phone_check lo anota; guard_phone_claim lo suelta al terminar el turno;
+  -- phone_key_link le cambia el nombre al mismo teléfono; las demás solo leen desde qué hora es.
+  w := 'latidos: private.beat_settle, private.guard_beat_store; ubicación: private.guard_beat_store; '
+    || 'teléfono del turno: private.beat_settle, private.duty_phone_check, private.duty_phone_guard, private.duty_phone_says, private.guard_beat_store, public.guard_phone_claim, public.phone_key_link; '
+    || 'terminado: private.beat_finish, private.beat_settle, private.guard_beat_store; al escribir: trg_hand_cut_after_close';
+  v := pg_temp.latidos();
+  r := pg_temp.t(r, 'R24 C20 el latido, su teléfono y lo que va después tienen una sola dueña cada uno' || case when v <> w then ' (' || v || ')' else '' end, v = w);
+  create function private.zz_latido(p uuid) returns void language sql as $f$ update public.guard_presence set last_beat_at = now() where guard_id = p; delete from public.guard_beats where guard_id = p $f$;
+  create function private.zz_telefono(p uuid, k uuid) returns boolean language sql as $f$ select exists (select 1 from private.guard_duty_phone where guard_id = p and phone_key = k) $f$;
+  create procedure private.zz_termina_latidos() language sql as $f$ select private.beat_settle(id, false) from public.guard_beats $f$;
+  create trigger zz_colgado after update on public.guard_presence for each row execute function private.hand_cut_after_close();
+  v := pg_temp.latidos();
+  r := pg_temp.t(r, 'S24 C20 detecta a quien escribe latidos, decide el teléfono, termina uno o cuelga algo de la ubicación  [' || v || ']',
+    v = replace(replace(replace(replace(replace(w, 'private.guard_beat_store; ubicación: private.guard_beat_store', 'private.guard_beat_store, private.zz_latido; ubicación: private.guard_beat_store, private.zz_latido'),
+      'private.guard_beat_store, public.guard_phone_claim', 'private.guard_beat_store, private.zz_telefono, public.guard_phone_claim'),
+      'private.guard_beat_store; al escribir', 'private.guard_beat_store, private.zz_termina_latidos; al escribir'), 'trg_hand_cut_after_close', 'trg_hand_cut_after_close, zz_colgado'), '  ', ' '));
+  drop trigger zz_colgado on public.guard_presence; drop procedure private.zz_termina_latidos(); drop function private.zz_latido(uuid); drop function private.zz_telefono(uuid, uuid);
 
   -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
   -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.

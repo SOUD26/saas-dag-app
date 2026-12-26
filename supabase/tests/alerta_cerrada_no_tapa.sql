@@ -22,7 +22,6 @@ begin
   insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita Tapa');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g, now() - interval '5 hours', now() + interval '6 hours');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g, now() - interval '5 hours');
-  alter table public.guard_presence disable trigger trg_presence_on_beat;
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)
   values (g, co, s, now(), now() - interval '100 minutes', 14.6, -90.5, 80, true, '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}');
 
