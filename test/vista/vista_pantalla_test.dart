@@ -132,7 +132,24 @@ void main() {
     await asentar(t);
     await escribirClave(t);
     expect(find.text('No tiene sitios asignados en la base de pruebas.'), findsOneWidget);
-    expect(find.text('Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás no salen aquí.'), findsOneWidget);
+    expect(find.text('Ve los sitios que supervisa. Mientras cubre monitoreo salen todos los de la empresa.'), findsOneWidget);
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('C22 supervisor que cubre monitoreo: la lista dice por qué salen todos; al terminar, solo los suyos', (t) async {
+    const cubre = 'Cubre monitoreo: ve todos los sitios de la empresa. Al terminar, solo los que supervisa.';
+    const solo = 'Ve los sitios que supervisa. Mientras cubre monitoreo salen todos los de la empresa.';
+    final mio = Respuesta.sitio('mio', 'Los Pinos');
+    contestar(rol: 'supervisor', sitios: [mio, Respuesta.sitio('otro', 'El Roble', suyo: false)]);
+    final e = await entrarVista(t);
+    expect(find.text(cubre), findsOneWidget);
+    expect(find.text('El Roble'), findsWidgets);
+    contestar(rol: 'supervisor', sitios: [mio]);
+    await t.pump(const Duration(seconds: 61));
+    await asentar(t);
+    expect(find.text(solo), findsOneWidget);
+    expect(find.text(cubre), findsNothing);
+    expect(find.text('El Roble'), findsNothing);
     await cerrarVista(t, e);
   });
 

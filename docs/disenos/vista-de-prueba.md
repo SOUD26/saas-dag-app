@@ -97,7 +97,8 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | Con datos de staging, en el mapa | "En la base de pruebas los sitios están corridos de lugar a propósito." |
 | Entra un guarda, cliente o residente | "Esta vista es para administrador, supervisor y monitoreo. Use la app de siempre." |
 | Cuenta sin ficha, o cuenta o empresa desactivada | "Esta cuenta no está activa en la base de pruebas. Entre con otra." |
-| Entra un supervisor, sobre la lista | "Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás no salen aquí." |
+| Entra un supervisor, sobre la lista | "Ve los sitios que supervisa. Mientras cubre monitoreo salen todos los de la empresa." |
+| Un supervisor mientras cubre monitoreo, sobre la lista | "Cubre monitoreo: ve todos los sitios de la empresa. Al terminar, solo los que supervisa." |
 | Supervisor sin sitios | "No tiene sitios asignados en la base de pruebas." |
 | Correo o contraseña mal | "El correo o la contraseña no coinciden. Aquí van los de la base de pruebas, no los de siempre." |
 | Staging caído o lento al entrar | "La base de pruebas no responde. No es su contraseña: intente en unos minutos." |
@@ -134,7 +135,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 | C19 | Lista vacía por carga buena y por fallo: se leen distinto | `test/vista/vista_pantalla_test.dart` |
 | C20 | Entra un guarda, un cliente o un residente: mensaje y ninguna consulta de sitios | `test/vista/vista_pantalla_test.dart` |
 | C21 | Cuenta sin ficha, cuenta desactivada, empresa desactivada y supervisor sin sitios: cada uno su mensaje | `test/vista/vista_pantalla_test.dart` |
-| C22 | Supervisor que cubre monitoreo: `sites` trae todos los de la empresa y `supervisor_overview` solo los suyos; la lista y el mapa enseñan solo los suyos, y la pantalla lo dice | `test/vista/vista_datos_test.dart` |
+| C22 | Supervisor que cubre monitoreo: la lista y el mapa enseñan los que da `supervisor_overview` (los suyos; mientras cubre, todos los activos, con `mine` en falso en los ajenos), y la pantalla dice por qué | `test/vista/vista_datos_test.dart`, `test/vista/vista_pantalla_test.dart` |
 | C23 | Súper admin cambia de empresa: sitios y formato de hora se piden de nuevo y no queda nada de la anterior, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
 | C24 | Sale y entra otra cuenta: no queda nada de la primera, ni una respuesta que llegue tarde | `test/vista/vista_datos_test.dart` |
 | C25 | Consulta que no contesta: se corta a los 25 s, y mientras siga no sale otra vuelta | `test/vista/vista_datos_test.dart` |

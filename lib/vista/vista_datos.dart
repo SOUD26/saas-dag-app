@@ -153,6 +153,9 @@ class SitioVista {
   String get id => '${_f['id']}';
   String get nombre => (_f['name'] as String?) ?? 'Sitio';
   String? get direccion => _f['address'] as String?;
+
+  /// Un supervisor lo ve solo porque cubre monitoreo: lo dice la base (`mine`, docs/disenos/sitios-al-cubrir-monitoreo.md).
+  bool get ajeno => _f['mine'] == false;
   bool get enMapa => lat != null && lng != null;
 
   /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos puestos tienen
@@ -1014,10 +1017,12 @@ abstract final class Respuesta {
     int minutos = 0,
     String? faltaEmergencia,
     (String, DateTime)? proximo,
+    bool suyo = true,
   }) =>
       {
         'id': id,
         'name': nombre,
+        'mine': suyo,
         'address': direccion,
         'posts': puestos,
         'on_duty': deTurno,
