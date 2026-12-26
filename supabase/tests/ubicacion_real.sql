@@ -75,7 +75,12 @@ begin return (select string_agg(j ->> (x ->> 'id'), ',' order by n) from unnest(
 create function pg_temp.hay(e pg_temp.escena) returns bigint language sql as $f$ select count(*) from private.guard_track g where g.guard_id = e.g $f$;
 create function pg_temp.orden(e pg_temp.escena) returns jsonb language sql as $f$ select private.track_mode(e.g) $f$;
 create function pg_temp.min_de(j jsonb) returns numeric language sql as $f$ select round(extract(epoch from (j ->> 'hasta')::timestamptz - now()) / 60) $f$;
+-- Dos puntos sin lugar: la base no abre una ronda sin puntos (PR 268).
+create function pg_temp.puntos(e pg_temp.escena, puesto uuid) returns void language sql as $f$
+  insert into public.patrol_points (company_id, site_id, post_id, name, code, sort_order) select e.co, e.s, puesto, 'Punto ' || i, 'DAG1:' || gen_random_uuid(), i from generate_series(1, 2) i
+   where not exists (select 1 from private.patrol_points_for(e.s, puesto, puesto is not null)) $f$;
 create function pg_temp.ronda(e pg_temp.escena, desde interval, hasta interval, puesto uuid) returns uuid language sql as $f$
+  select pg_temp.puntos(e, puesto);
   insert into public.patrol_rounds (id, company_id, site_id, post_id, zoned, due_at, expires_at, points_total, status)
   values (gen_random_uuid(), e.co, e.s, puesto, puesto is not null, now() - desde, now() - hasta, 2, 'pending') returning id $f$;
 create function pg_temp.lugar(e pg_temp.escena, adm uuid) returns jsonb language sql as $f$ select pg_temp.pide(adm, format('select public.guard_place(%L, %L)', e.g, e.s)) $f$;
@@ -114,7 +119,6 @@ begin
     select f.g, e.co, e.s, t, t, '{"location": "ok", "gps_on": true}', 14.6 + m / 111194.93, -90.5, 10, m < 100, m, case when m > 100 then now() - case when i = 5 then interval '7 min' else interval '12 min' end end
       from (select now() - case when i = 2 then interval '25 min' else interval '20 seconds' end as t, case when i in (1, 3, 5) then 400 else 0 end as m) y;
     perform pg_temp.ronda(f, '50 min', '30 min', f.p);
-    insert into public.patrol_points (company_id, site_id, post_id, name, code) values (e.co, e.s, f.p, 'Punto ' || i, 'DAG1:' || gen_random_uuid());
     if con then
       perform pg_temp.dice(f, pg_temp.lee('90 min', 0), pg_temp.lee('12 min', 400), pg_temp.lee('9 min', 420, 0, 10, '{"mocked": true}'), pg_temp.lee('6 min', null, 0, 0, '{"net": "sin"}'), pg_temp.lee('1 min', 500));
       perform pg_temp.orden(f), pg_temp.lugar(f, adm);
@@ -383,6 +387,7 @@ begin
 
   e := pg_temp.nueva(); h := pg_temp.releva(e, 'reception', '100 days');
   q := gen_random_uuid();
+  perform pg_temp.puntos(e, e.p);
   insert into public.patrol_rounds (id, company_id, site_id, post_id, zoned, due_at, expires_at, points_total, status, closed_at)
   select q, e.co, e.s, e.p, true, d, d + interval '20 min', 2, 'done', d + interval '20 min'
     from (select (date_trunc('month', (now() at time zone private.photo_tz()) - interval '4 months') + interval '1 month' - interval '10 min') at time zone private.photo_tz() as d) y;
@@ -418,6 +423,7 @@ begin
 
   -- C555: relevo a mitad de ronda y solo uno con el caso
   e := pg_temp.nueva(); f := pg_temp.guarda(e, 'Beto'); h := pg_temp.releva(e, 'reception', '95 days'); h2 := pg_temp.releva(f, 'reception', '94 days'); perform pg_temp.releva(f, 'delivery', '93 days');
+  perform pg_temp.puntos(e, e.p);
   insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, points_total, status, closed_at)
   select e.co, e.s, e.p, true, now() - d - interval '10 min', now() - d + interval '10 min', 2, 'done', now() - d + interval '10 min' from unnest(array[interval '94 days', interval '93 days 12 hours']) d;
   insert into private.guard_track (id, guard_id, company_id, site_id, reception_id, round_id, happened_at, lat, lng, accuracy_m, net)

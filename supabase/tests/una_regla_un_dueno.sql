@@ -70,7 +70,8 @@
 --      diseño dice por qué. Una nueva se suma ahí con su motivo, o mejor: pregunta a la dueña.
 --   R19 "¿Está completa esta ronda?" (docs/disenos/ronda-completa.md, C16): qué puntos lleva una nueva, private.patrol_points_for, y solo
 --      le pregunta el disparador; si le falta alguno, private.patrol_round_left; para qué ronda es una lectura, private.patrol_round_for;
---      qué rondas hay en curso, private.patrol_open_rounds. Quien cuenta lo leído solo para mostrarlo está en una lista cerrada.
+--      qué rondas hay en curso, private.patrol_open_rounds. En qué ronda caminaba, private.track_round, es otra pregunta: la lectura del GPS
+--      no trae punto, así que decide el puesto de su turno (docs/disenos/ubicacion-real-del-guarda.md, C541). Quien cuenta lo leído solo para mostrarlo está en una lista cerrada.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -857,7 +858,7 @@ begin
   r := pg_temp.t(r, 'R19 C16 cada pregunta sobre una ronda tiene una sola dueña, y quien cuenta para mostrar está en la lista (' || v || ')',
     v = 'escribe el total: private.trg_patrol_round_points; '
       || 'mira lo leído en una ronda: private.patrol_my_missed, private.patrol_round_left, private.patrol_tick, public.client_patrol_day, public.patrol_guard_state, public.patrol_status, public.site_rounds; '
-      || 'busca la ronda de una lectura: private.patrol_round_for; pide los de una nueva: private.trg_patrol_round_points; '
+      || 'busca la ronda de una lectura: private.patrol_round_for, private.track_round; pide los de una nueva: private.trg_patrol_round_points; '
       || 'pide lo que falta: private.patrol_notify, private.patrol_open_rounds, private.patrol_record, private.patrol_tick; '
       || 'pide la ronda de una lectura: private.patrol_record; pide las que hay en curso: public.patrol_status');
   create function private.zz_total(p uuid) returns void language sql as $f$ update public.patrol_rounds set held_at = null, points_total = 2 where id = p $f$;
