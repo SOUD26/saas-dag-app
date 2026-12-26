@@ -47,9 +47,7 @@ declare
   v_yes boolean;
   e public.panic_events%rowtype;
 begin
-  if p_answer is null or p_answer not in ('attend', 'coming') then
-    raise exception 'respuesta desconocida' using errcode = '22023';
-  end if;
+  -- Primero la llave: a quien no la trae no se le contesta nada más.
   if p_key ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[0-9a-f]{64}$' then
     v_uid := split_part(p_key, '.', 1)::uuid;
   end if;
@@ -57,6 +55,9 @@ begin
      or not exists (select 1 from public.profiles p where p.id = v_uid and p.active)
      or not private.has_live_phone(v_uid) then
     raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if p_answer is null or p_answer not in ('attend', 'coming') then
+    raise exception 'respuesta desconocida' using errcode = '22023';
   end if;
 
   -- Lo mismo que hace Supabase con una sesión, solo para esta llamada: así valen las reglas y los disparadores de siempre.

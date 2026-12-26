@@ -197,6 +197,8 @@ begin
   end loop;
   r := pg_temp.t(r, 'C22 llave falsa, incompleta, de otra persona o de otro pánico: el mismo rechazo', mal = '' and pg_temp.foto(e) = antes, mal);
   r := pg_temp.t(r, 'C22 la llave de este pánico no sirve en otro', pg_temp.contesta(otro, k) = '42501 no autorizado');
+  v := concat_ws(' / ', pg_temp.contesta(null, null, null), pg_temp.contesta(e, null, 'close'), pg_temp.contesta(e, julia || '.' || repeat('0', 64), null));
+  r := pg_temp.t(r, 'C22 sin llave buena no se contesta otra cosa, ni a la llamada vacía', v = concat_ws(' / ', '42501 no autorizado', '42501 no autorizado', '42501 no autorizado'), v);
   v := pg_temp.contesta(e, k, 'close');
   r := pg_temp.t(r, 'C22 la llave no sirve para otra cosa', v like '22023%' and pg_temp.foto(e) = antes, v);
 
