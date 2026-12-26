@@ -501,7 +501,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               .maybeSingle());
       final aF = runOnce(supabase
           .from('alerts')
-          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role')
           .eq('id', widget.alertId)
           .maybeSingle());
       final rowsF = runOnce(supabase
@@ -510,9 +510,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           .eq('alert_id', widget.alertId)
           .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
-      final roleF = currentCaseRole();
-      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF, roleF]);
-      final role = await roleF;
+      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF]);
       if (readF != null) {
         _cut = DateTime.tryParse(((await readF)?['read_at'] as String?) ?? '');
         _cutSet = true;
@@ -527,7 +525,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       if (_ownPanic == null && a?['source'] == 'panic' && a?['guard_id'] == null) unawaited(_loadPanicSender(a!['source_id']));
       final grew = rows.length != _msgs.length;
       setState(() {
-        _role = role;
+        _role = alertRole(a);
         _alert = a == null ? null : Map<String, dynamic>.from(a);
         _msgs = [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
         _state.ok();
@@ -547,7 +545,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card')
+              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));

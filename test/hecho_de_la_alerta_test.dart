@@ -81,7 +81,7 @@ void main() {
     testWidgets('la hoja no ofrece ir ni cubrir, y no dice que se cierra sola', (t) async {
       pantalla(t);
       await t.pumpWidget(MaterialApp(
-          home: Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [puesto(conDato: false)], testRole: 'supervisor')))));
+          home: Scaffold(body: SingleChildScrollView(child: SiteAlertsCard(testRows: [{...puesto(conDato: false), 'alert_view_role': 'supervisor'}])))));
       await t.tap(find.text('Puesto sin guarda'));
       await espera(t);
       expect(find.text('Entendido, ya lo veo'), findsOneWidget, reason: 'la hoja sí se abre');

@@ -52,13 +52,13 @@ void main() {
         builder: (c, w) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: const TextScaler.linear(0.55)), child: w!),
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SiteAlertsCard(testRole: 'monitor', testRows: [
+            child: SiteAlertsCard(testRows: [
               {
                 'id': 'a1', 'site_id': 's1', 'post_id': 'p1', 'guard_id': null, 'source': 'relief', 'severity': 'red',
                 'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
                 'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
                 'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'cover_state': null,
-                'sites': {'name': 'Casa'}, 'alert_card': {'needs_cover': true}, // lo que contesta la base de este hecho
+                'sites': {'name': 'Casa'}, 'alert_view_role': 'monitor', 'alert_card': {'needs_cover': true}, // lo que contesta la base de este hecho
               },
             ]),
           ),
@@ -73,7 +73,7 @@ void main() {
 
       await t.tap(find.text('Mandar a alguien'));
       await settle(t);
-      expect(find.textContaining('Yo ('), findsNothing, reason: 'monitoreo no cubre en persona');
+      expect(find.text('Yo'), findsNothing, reason: 'monitoreo no cubre en persona');
       expect(find.text('Pedro'), findsOneWidget);
       expect(find.text('Juan'), findsOneWidget);
       expect(narrowTexts(t), isEmpty);
@@ -100,13 +100,13 @@ void main() {
           'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
           'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
           'case_state': 'open', 'response_kind': 'on_way', 'response_name': mando, 'resolved_at': null,
-          'cover_state': 'en_camino', 'cover_name': 'Juan',
+          'cover_state': 'en_camino', 'cover_name': 'Juan', 'alert_view_role': 'supervisor',
         };
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(),
       home: Scaffold(
         body: SingleChildScrollView(
-          child: SiteAlertsCard(testRole: 'supervisor', testRows: [fila('a1', 'Ana Monitoreo'), fila('a2', 'Juan')]),
+          child: SiteAlertsCard(testRows: [fila('a1', 'Ana Monitoreo'), fila('a2', 'Juan')]),
         ),
       ),
     ));

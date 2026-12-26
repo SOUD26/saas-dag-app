@@ -20,3 +20,9 @@
 - Las de los sitios activos de su empresa, con el módulo Monitoreo encendido. El supervisor que cubre monitoreo, las de todos los sitios mientras cubre (Isaac). Solo mira: encenderlas y cambiarlas sigue igual que antes.
 - Dueña de quién las ve: `private.can_see_rounds`. Dueña de qué se ve: `public.site_rounds(sitio)`. Monitoreo sigue sin leer `patrol_points`, `patrol_scans` ni `patrol_rounds`: ahí está el código secreto de cada QR, y la función no lo entrega. Prueba: `supabase/tests/rondas_para_la_vista.sql`; la vigila R16 de `una_regla_un_dueno.sql`.
 - Hoy la usa solo la vista de prueba (`docs/disenos/vista-ver-su-ronda.md`). **Pendiente:** la app real, y las fotos de los puntos para monitoreo.
+
+## Con qué papel mira y actúa una persona en un sitio (diseño `docs/disenos/sitios-al-cubrir-monitoreo.md`)
+- **Dueñas:** para mirar, `private.site_role(sitio)`: `manager` (es de los suyos), `monitor` (no lo es, pero hace de monitoreo en esa empresa con el módulo encendido) o vacío. Para actuar, `private.acting_role(sitio)`, y por la alerta `public.alert_view_role(alerta)`. Nadie más lee el rol de la cuenta para esto: lo vigila R18 de `supabase/tests/una_regla_un_dueno.sql` con una lista cerrada.
+- **Quien cubre monitoreo** (Isaac, 2026-12-26): ve los sitios de toda la empresa mientras cubre. En los suyos sigue siendo supervisor; en los demás atiende a distancia, igual que el operador: manda a un guarda, le da número a un caso, ve novedades y las vuelve incidente, pero no cubre en persona ni marca "Llegué". Al terminar el relevo, solo los suyos.
+- **La app no lo deduce:** la lista trae `mine` por sitio, cada alerta trae `alert_view_role`, y `public.monitor_relief_state()` dice si su relevo está `vigente`, `vencio`, `terminado`, `modulo_apagado` o `ninguno`.
+- **Pendiente:** en un pánico `public.alert_view_role` todavía contesta por la cuenta, igual que `public.attend_panic`. Las dos cambian juntas en el PR del pánico.
