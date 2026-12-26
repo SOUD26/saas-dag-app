@@ -32,15 +32,15 @@ Las dos respuestas son del 26 de diciembre, en el hilo de este PR y en el chat d
 **La ronda guarda sus puntos al abrirse, no al cerrarse.** Agregar, quitar o pasar un punto a otro puesto vale desde la ronda siguiente.
 
 - `private.patrol_points_for` recibe sitio, puesto y si va por puestos, y da los puntos activos que tocan ahora. El disparador `patrol_round_points` le pregunta al nacer la ronda y anota `point_ids` y `points_total` de esa misma lectura. Si no hay puntos, la ronda no nace. Nadie más los escribe. El lugar de cada punto (`point_spots`) se sigue anotando al cerrar.
-- `private.patrol_round_for` recibe punto, persona y hora: la ronda en curso o vencida en cuyo plazo cae la hora y **que tiene ese punto en su lista**. Si dos lo tienen (lo pasaron de puesto y ya abrió la del otro), gana la del puesto de esa persona. Se lleva la regla de "puesto ajeno" que hoy está dentro de `private.patrol_record`, sin cambiarla.
+- `private.patrol_round_for` recibe punto, persona y hora: la ronda en curso o vencida en cuyo plazo cae la hora y **que tiene ese punto en su lista**. Se lleva, sin cambiarla, la regla de "puesto ajeno" que hoy está dentro de `private.patrol_record`: la persona tiene el puesto ahora, lo cubre, o lo tenía al leer. Si dos rondas pasan (movieron el punto de puesto y ya abrió la del otro), gana **la del puesto que la persona tenía a la hora de la lectura**; si no tenía ninguno de los dos, la del que tiene ahora. La hora de la lectura manda porque la lectura puede llegar mucho después, con la persona ya en otro puesto.
 - Así una lectura solo queda en una ronda que tiene ese punto, y contar los leídos da siempre un número de su propia lista, en cualquier pantalla.
-- `private.patrol_round_left` dice el total, cuántos y cuáles faltan en su orden, y si está completa: tiene puntos y no falta ninguno. Al que ya no está le agrega "(lo quitaron con la ronda abierta)" o "(lo pasaron a otro puesto con la ronda abierta)".
+- `private.patrol_round_left` dice el total, cuántos y cuáles faltan en su orden, y si está completa: tiene puntos y no falta ninguno. Al que quitaron le agrega "(lo quitaron con la ronda abierta)". En una ronda por puesto, al que ahora es de otro puesto le agrega "(lo pasaron a otro puesto con la ronda abierta)"; en una por sitio no, porque ahí el puesto del punto no cambia nada.
 
-**Un punto quitado se sigue recibiendo si alguna ronda reciente lo tenía.** `public.patrol_scan` y `public.patrol_photo` rechazan un punto desactivado solo si no está en la lista de ninguna ronda de ese sitio en las últimas 24 horas. Si cuenta o no lo decide `private.patrol_round_for`, como con cualquier otro. Así no se pierde una lectura sin señal, ni la que llega tan tarde que solo queda por revisar.
+**Recibir una lectura no depende de cómo está el punto hoy.** `public.patrol_scan` y `public.patrol_photo` rechazan un punto desactivado solo si **ninguna ronda de ese sitio lo tuvo nunca**. No hay límite de tiempo: una lectura hecha a tiempo se guarda aunque llegue días después, igual que la de un punto activo. Si cuenta o no lo decide `private.patrol_round_for`, y si la hora es vieja queda "por revisar", como hoy.
 
 **Un punto agregado con la ronda en curso** no está en su lista. Al leerlo, la app le dice "Ese punto es de la próxima ronda": usa la lista `others`, que la app instalada ya sabe mostrar.
 
-**El aviso a quien edita.** Al guardar un cambio que agrega, quita o pasa de puesto un punto, la app pregunta en ese momento a `public.patrol_status` qué rondas hay en curso. Si el cambio toca una, muestra quién la hace, cuántos puntos lleva y qué pasará, con "Guardar" y "Volver". No impide guardar. Si una ronda abre justo después del aviso, no pasa nada malo: cada ronda conserva la lista con la que nació. Cambiar el nombre o las instrucciones no avisa.
+**El aviso a quien edita.** Al guardar un cambio que agrega, quita o pasa de puesto un punto, la app pregunta en ese momento a `public.patrol_status` qué rondas hay en curso. Si el cambio toca una, muestra quién la hace, cuántos puntos lleva y qué pasará, con "Guardar" y "Volver". No impide guardar. Si la pregunta falla por falta de señal, no guarda y lo dice. Si una ronda abre justo después del aviso, no pasa nada malo: cada ronda conserva la lista con la que nació. Cambiar el nombre o las instrucciones no avisa.
 
 ## Qué se borra
 - `private.patrol_tick`: sus cuentas de leídos, total y faltantes, y la comparación de cantidades.
@@ -54,7 +54,7 @@ Las dos respuestas son del 26 de diciembre, en el hilo de este PR y en el chat d
 - `public.patrol_guard_state`: `others` trae también los puntos agregados después, por puesto y por sitio.
 - `public.patrol_status`: agrega las rondas en curso. `public.patrol_editor` las recibe de ahí, sin cambiar.
 - `lib/screens/sites/patrol.dart`: el aviso antes de guardar.
-- `supabase/tests/una_regla_un_dueno.sql`: las cinco dueñas. `supabase/tests/vista_editar_recorridos.sql`: C117 y C118 con la regla nueva.
+- `supabase/tests/una_regla_un_dueno.sql`: las cinco dueñas. `supabase/tests/vista_editar_recorridos.sql`: C117 y C118 con la regla nueva. `supabase/tests/demo_viva.sql`: V11 reconoce sus rondas de relleno porque no tienen total, y ahora todas nacen con él; las reconocerá de otra forma y seguirá exigiendo lo mismo.
 - `docs/disenos/vista-editar-recorridos.md`, `docs/disenos/vista-ver-su-ronda.md`, `docs/guarda-y-rondas.md` y `docs/mapa-de-pantallas.md`.
 - Las funciones nuevas del esquema `private` no las puede llamar nadie desde fuera.
 
@@ -62,6 +62,7 @@ Las dos respuestas son del 26 de diciembre, en el hilo de este PR y en el chat d
 - `public.patrol_status`, `private.patrol_my_missed`, `public.client_patrol_day` y `lib/screens/sites/patrol.dart`: cuentan los leídos para mostrarlos.
 - `private.patrol_tick`: cuántos leyó cada guarda, para "escanearon: Beto 1, Juan 1".
 - `public.patrol_guard_state` y `public.site_rounds`: dicen de cada punto si se leyó y cuándo.
+- `lib/screens/guard/guard_patrol.dart` ("¡Ronda completa!") y `lib/vista/vista_ronda.dart` ("Ronda completa", "No hizo la ronda"): cuentan en la pantalla sobre esa lista de puntos. Como la lista ya no cambia con la ronda abierta, dan lo mismo que la base. No cierran nada: la ronda la cierra la base.
 
 ## La vista 3D
 La lleva otro hilo, y este PR no toca `lib/vista/`. Dos de sus textos dejan de ser verdad: "Lo que guarde le toca ya a quien la está haciendo" y "Si hay una en curso, saldrá como no hecha". **Este PR no se fusiona hasta que ese hilo tenga listos los textos nuevos y el mismo aviso**, para publicar los dos seguidos. Los textos nuevos están en la tabla.
@@ -74,9 +75,12 @@ La lleva otro hilo, y este PR no toca `lib/vista/`. Dos de sus textos dejan de s
 | Guarda | Quitan un punto a media ronda | Su lista no cambia: sigue con sus tres puntos y puede leerlos |
 | Guarda | Lee uno agregado a media ronda | "Ese punto es de la próxima ronda", "No es de su ronda. Busque los puntos de la lista." |
 | Guarda | A la mitad del plazo, con uno leído y después quitado | "Ronda: quedan 15 min", "Faltan 2 puntos." |
+| Supervisor, monitoreo y administración | Llega con más de 2 horas de atraso la lectura de un punto ya quitado | La alerta naranja de hoy: "Escaneo de ronda con hora por revisar", "Bodega · el teléfono declaró una hora de hace más de 2 horas · no cuenta para la ronda hasta que alguien lo revise" |
 | Guarda | Venció incompleta | La alarma de hoy, con "2 de 3 puntos" |
 | Administración o supervisor que edita | Guarda un cambio de puntos con una ronda en curso | "Beto está haciendo una ronda", "Lleva 2 de 3 puntos y la termina con los que tenía. Si le falta alguno, se avisará. Su cambio vale desde la ronda siguiente." Botones "Guardar" y "Volver" |
 | Los mismos | La ronda ya venció y espera al teléfono del guarda | "La ronda de Beto aún no se cierra", con el mismo texto |
+| Los mismos | Nadie tiene el puesto en ese momento (entre entrega y recibo) | "Hay una ronda en curso en Garita, sin guarda en este momento", "Lleva 2 de 3 puntos. Quien reciba el puesto la termina con los que tenía. Su cambio vale desde la ronda siguiente." |
+| Los mismos | No hay señal al preguntar | "No se pudo guardar. Revise la señal e intente otra vez." |
 | Los mismos | Hay varias en curso por puesto | Un renglón por ronda que el cambio toca: "Garita: Beto, 2 de 3 puntos" |
 | Los mismos, vista 3D | Hay una ronda en curso | "Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente." |
 | Los mismos, vista 3D | Quitan el último | "Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará." |
@@ -88,6 +92,8 @@ Ninguno cambia quién puede, a quién le suena ni quién responde. Se le muestra
 - El aviso informa y deja guardar; no lo impide.
 - El texto junto al punto dice "con la ronda abierta" y no "a media ronda", porque también vale si lo quitaron después de vencer y antes de cerrarse.
 - Leer un punto agregado a media ronda no cuenta para esa ronda.
+- La lectura de un punto quitado se guarda si alguna ronda lo tuvo, sin límite de tiempo. El contrato de rondas no pone ninguno (R3: sin señal no se pierde nada). La regla de 24 horas de Isaac es para la llegada al turno y no se toca. Si llega con más de 2 horas de atraso no cuenta sola: sale la alerta naranja que ya existe para un punto activo, "Escaneo de ronda con hora por revisar", a los mismos de siempre. Hoy, con el punto quitado, se rechaza y nadie se entera.
+- Si un punto está en dos rondas abiertas, la lectura cuenta en la del puesto que la persona tenía al leer.
 - La alerta dice lo que había **al vencer** y no se reescribe si después llega una lectura hecha a tiempo y sin señal; las pantallas dicen lo de ahora. Cuando llegan todas, se anota "por revisar". Es como funciona hoy.
 - El punto que se mueve en el mapa, o cuyo QR se cambia, sigue como hoy: vale de inmediato para la ronda en curso, porque es el mismo punto.
 
@@ -113,12 +119,12 @@ La app instalada sigue funcionando. El aviso antes de guardar necesita la web o 
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
 | C1 | Lee A y B; quitan A; vence: incompleta, 2 de 3, una alerta que dice que falta C. Por puesto y por sitio. Con el código de antes sale hecha | `supabase/tests/ronda_completa.sql` |
-| C2 | Lee A y B; quitan C; vence: incompleta, 2 de 3, "C (lo quitaron con la ronda abierta)". Por puesto y por sitio | `supabase/tests/ronda_completa.sql` |
+| C2 | Lee A y B; quitan C; vence: incompleta, 2 de 3, "C (lo quitaron con la ronda abierta)". Por puesto y por sitio. "(lo pasaron a otro puesto…)" sale por puesto y no sale por sitio | `supabase/tests/ronda_completa.sql` |
 | C3 | Lee A y B; quitan C; lee C antes de vencer: se acepta, y queda hecha, 3 de 3, sin alerta. Con QR y con foto | `supabase/tests/ronda_completa.sql` |
 | C4 | Lee C a tiempo y sin señal; quitan C; llega después, con la ronda en curso o ya vencida: se guarda. En curso la completa; vencida queda "por revisar", con su alerta abierta | `supabase/tests/ronda_completa.sql` |
-| C5 | Un punto quitado que ninguna ronda de 24 horas tenía: se rechaza con el mensaje de hoy. Si lo tenía una ya pasada: se guarda y no cuenta para la nueva | `supabase/tests/ronda_completa.sql` |
+| C5 | Un punto quitado que ninguna ronda tuvo: se rechaza con el mensaje de hoy. Si alguna lo tuvo: se guarda, no cuenta para la nueva, y da igual que llegue 25 horas o 10 días después: queda "por revisar", igual que con el punto activo. Con QR y con foto | `supabase/tests/ronda_completa.sql` |
 | C6 | Agregan D a media ronda: no le toca, leerlo no la completa ni la cambia, y el guarda ve "la próxima ronda". La siguiente sí lo trae. Por puesto y por sitio | `supabase/tests/ronda_completa.sql` |
-| C7 | Pasan A de Garita a Patio: sigue en la ronda en curso de Garita y no en la de Patio; en las siguientes, al revés. Con las dos abiertas y A en ambas, la lectura de cada guarda cuenta en la de su puesto | `supabase/tests/ronda_completa.sql` |
+| C7 | Pasan A de Garita a Patio: sigue en la ronda en curso de Garita y no en la de Patio; en las siguientes, al revés. Con las dos abiertas y A en ambas, la lectura de cada guarda cuenta en la del puesto que tenía al leer. Beto lee A en Garita sin señal, pasan A a Patio, Beto pasa a Patio y Juan recibe Garita; llega la lectura: cuenta en Garita, que sale hecha, y nada queda a nombre de Juan ni en Patio | `supabase/tests/ronda_completa.sql` |
 | C8 | Lee A; quitan los tres: sigue con 3 y sale "Ronda incompleta", 1 de 3. Sin leer nada: "Ronda no hecha", 0 de 3. Ningún texto dice "de 0" | `supabase/tests/ronda_completa.sql` |
 | C9 | Con la anterior sin hacer, quitan todos y no la completa: sube a roja, porque sí le faltaron. Con el recorrido vacío no nace otra; al volver a poner puntos, nace con esos | `supabase/tests/ronda_completa.sql` |
 | C10 | Lee A, quitan A, mitad del plazo: el aviso dice que faltan 2, sin alarma. Sin leer nada: la alarma de hoy | `supabase/tests/ronda_completa.sql` |
@@ -130,6 +136,6 @@ La app instalada sigue funcionando. El aviso antes de guardar necesita la web o 
 | C16 | Falla si otra función escribe los puntos de una ronda, elige los de una nueva, decide cuáles faltan o busca la ronda de una lectura; o si alguien fuera de la lista cerrada cuenta los leídos | `supabase/tests/una_regla_un_dueno.sql` |
 | C17 | Al publicar, una ronda en curso con A leído y ya quitado queda con A, B y C: ni pierde la lectura ni se completa sola. Las cerradas no cambian | `supabase/tests/ronda_completa.sql` |
 | C18 | Dos conexiones: quitan C mientras el reloj cierra, y mientras entra una lectura. La alerta, el total y los puntos guardados dicen lo mismo, y nadie espera sin fin | `supabase/tests/dos_conexiones/ronda_y_puntos.sh` |
-| C19 | Agregar, quitar o pasar de puesto un punto con una ronda en curso muestra el aviso con nombre y cuenta; "Volver" no guarda y "Guardar" sí. Sin ronda, con la de otro puesto o al cambiar solo el nombre, no sale | `test/aviso_ronda_en_curso_test.dart` |
+| C19 | Agregar, quitar o pasar de puesto un punto con una ronda en curso muestra el aviso con nombre y cuenta; "Volver" no guarda y "Guardar" sí. Con el puesto sin guarda en ese momento, lo dice sin nombre; si no hay señal al preguntar, no guarda y lo dice. Sin ronda, con la de otro puesto o al cambiar solo el nombre, no sale | `test/aviso_ronda_en_curso_test.dart` |
 | C20 | Las rondas en curso que da la base traen a quien la tiene ahora, también tras un relevo; las ve quien maneja el sitio, y nadie de otra empresa | `supabase/tests/ronda_completa.sql` |
 | C21 | Las dueñas nuevas no las puede llamar nadie desde fuera | `supabase/tests/ronda_completa.sql` |
