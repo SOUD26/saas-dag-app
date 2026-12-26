@@ -13,6 +13,7 @@ import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/run_once.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
@@ -22,10 +23,11 @@ import '../../panic/panic.dart' show PanicHost;
 import '../../panic/sos_nav_item.dart';
 import '../../modules.dart';
 import '../monitor/monitor_home.dart';
+import '../monitor/monitor_relief.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
-import '../sites/site_detail.dart';
 import '../sites/site_form.dart';
+import '../sites/site_open.dart';
 import '../sites/visit_history.dart';
 import 'cover_active.dart' show CoverActiveBanner;
 import 'site_board.dart';
@@ -43,6 +45,7 @@ class SupervisorHome extends StatefulWidget {
 
 class _SupervisorHomeState extends State<SupervisorHome> {
   List<Map<String, dynamic>>? _sites;
+  MonitorRelief? _relief; // en qué va su relevo de monitoreo, dicho por la base
   final LoadState _state = LoadState();
   int _tab = 0; // 0 Inicio (sitios), 1 Alertas, 2 Más
   final _alerts = GlobalKey<SiteAlertsCardState>();
@@ -90,7 +93,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     super.dispose();
   }
 
-  /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para responder.
+  /// Se tocó un aviso de un sitio ("El relevo no llegó", "No puedo llegar"): se abre ese sitio.
   void _onNotice() {
     if (!mounted) return;
     final c = NoticeRouter.instance.take(NoticeRouter.isCase);
@@ -103,19 +106,20 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted)
-        openSiteDetail(context,
-            siteId: m['site_id']!, asAdmin: false, reload: _load);
+      if (mounted) _openSite(m['site_id']!);
     });
   }
 
   Future<void> _load() async {
     try {
+      final reliefF = loadPart<MonitorRelief?>(runOnce(MonitorRelief.load()));
       final b = await loadSiteBoard();
+      final relief = await reliefF;
       if (!mounted) return;
       setState(() {
         _sites = b.sites;
-        b.complete ? _state.ok() : _state.fail();
+        _relief = relief.or(_relief);
+        b.complete && relief.ok ? _state.ok() : _state.fail();
       });
       _loadPhotos(b.sites);
     } catch (_) {
@@ -155,10 +159,52 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   }
 
   void _openSite(String id) =>
-      openSiteDetail(context, siteId: id, asAdmin: false, reload: _load);
+      openSite(context, siteId: id, known: _sites, covering: true, reload: _load);
+
+  /// "Cubriendo monitoreo". Al volver, por el camino que sea, se pregunta otra vez en qué va el relevo.
+  Future<void> _openMonitor() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => PanicHost(
+        profile: widget.profile,
+        showButton: false,
+        child: MonitorHome(profile: widget.profile, covering: true),
+      ),
+    ));
+    if (mounted) await _load();
+  }
+
+  Future<void> _endRelief() async {
+    if (await endMonitorRelief(context) && mounted) await _load();
+  }
+
+  /// Franja de Inicio mientras el relevo sigue vigente, también tras salir con "atrás" o reabrir la app.
+  Widget _reliefBanner(MonitorRelief r) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.support_agent_rounded, color: AppColors.navy),
+              const SizedBox(width: 10),
+              Expanded(child: Text(r.activeText, style: const TextStyle(fontWeight: FontWeight.w700))),
+            ]),
+            const SizedBox(height: 10),
+            Wrap(spacing: 10, runSpacing: 8, children: [
+              FilledButton(onPressed: _openMonitor, child: const Text('Volver a monitoreo')),
+              OutlinedButton(onPressed: _endRelief, child: const Text('Terminar relevo')),
+            ]),
+          ]),
+        ),
+      );
+
+  Widget _group(String title, int n) => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Text('$title ($n)', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+      );
 
   /// Cubrir monitoreo con el código que genera el administrador o el operador de turno.
   Future<void> _cover() async {
+    // Con el relevo vigente no hace falta otro código.
+    if (_relief?.active ?? false) return _openMonitor();
     final c = TextEditingController();
     final code = await showDialog<String>(
       context: context,
@@ -188,13 +234,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           await supabase.rpc('monitor_code_redeem', params: {'p_code': code});
       if (!mounted) return;
       if (r is Map && r['ok'] == true) {
-        await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => PanicHost(
-            profile: widget.profile,
-            showButton: false,
-            child: MonitorHome(profile: widget.profile, covering: true),
-          ),
-        ));
+        await _openMonitor();
       } else {
         final blocked = r is Map && r['reason'] == 'bloqueado';
         toast(
@@ -312,11 +352,16 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   Widget build(BuildContext context) {
     final sites = _sites;
     final proposals =
-        (sites ?? const []).where((s) => s['status'] != 'approved').toList();
-    final mine = (sites ?? const [])
+        (sites ?? const []).where((s) => s['mine'] == true && s['status'] != 'approved').toList();
+    final approved = (sites ?? const [])
         .where((s) => s['status'] == 'approved')
         .toList()
       ..sort(SiteLevels.compare);
+    final mine = approved.where((s) => s['mine'] == true).toList();
+    // Los ajenos solo los entrega la base mientras cubre monitoreo.
+    final others = approved.where((s) => s['mine'] != true).toList();
+    final relief = _relief;
+    final covering = relief?.active ?? false;
     final withVisits = [
       for (final s in mine)
         if (s['visitor_control'] == true)
@@ -326,7 +371,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         .where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty)
         .length;
     final returned = proposals.where((s) => s['status'] == 'returned').length;
-    final pendingAlerts = mine.fold<int>(0, (a, s) => a + (((s['pending_alerts'] as num?) ?? 0).toInt()));
+    // La lista de Alertas trae las de todos los sitios que ve: el número suma los mismos.
+    final pendingAlerts = approved.fold<int>(0, (a, s) => a + (((s['pending_alerts'] as num?) ?? 0).toInt()));
 
     Widget page(List<Widget> children) => LayoutBuilder(builder: (context, c) {
           final side = ((c.maxWidth - 640) / 2).clamp(16.0, double.infinity);
@@ -356,23 +402,40 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                 ? (_state.good ? 'Sin sitios asignados.' : 'Sitios: $kNoData')
                 : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
         CompanyCodeLine(code: widget.profile.companyCode, companyId: widget.profile.companyId),
+        if (relief != null && covering) _reliefBanner(relief),
+        if (relief != null && relief.expired)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(relief.expiredText, style: const TextStyle(color: AppColors.muted)),
+          ),
         const UnreadAlertsBanner(),
         const PushStatusBanner(),
+        if (covering && mine.isNotEmpty) _group('Sus sitios', mine.length),
         LoadScope(
           good: _state.good,
           child: mine.isEmpty
-              ? const Panel(
+              ? Panel(
                   child: EmptyState(Icons.place_outlined,
-                      'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
+                      covering
+                          ? 'No tiene sitios asignados. Mientras cubre ve los de toda la empresa.'
+                          : 'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
                 )
               : SiteGrid(
                   sites: mine,
                   onOpen: _openSite,
                   photos: _photos,
-                  canMarkSeen: true,
                   canMarkArrival: true,
                   onChanged: _load),
         ),
+        if (others.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _group('Los demás sitios de la empresa', others.length),
+          LoadScope(
+            good: _state.good,
+            child: SiteGrid(
+                sites: others, onOpen: _openSite, photos: _photos, canMarkArrival: true, onChanged: _load),
+          ),
+        ],
       ]);
     } else if (_tab == 1) {
       body = page([
@@ -380,7 +443,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         const UnreadAlertsBanner(),
         SiteAlertsCard(
           key: _alerts,
-          title: 'Alertas de mis sitios',
+          title: covering ? 'Alertas de todos los sitios' : 'Alertas de mis sitios',
           onOpenSite: _openSite,
           onChanged: _load,
         ),

@@ -197,7 +197,7 @@ void main() {
     FakeSupabase.answers.addAll({
       'profiles': [{'role': 'company_admin', 'company_id': 'c1'}],
       'alerts': [
-        {'id': 'a1', 'guard_id': 'g1', 'case_state': 'closed', 'case_outcome': 'fault', 'fault_type': 'abandoned', 'title': 'X', 'source': 'x',
+        {'id': 'a1', 'alert_view_role': 'admin', 'guard_id': 'g1', 'case_state': 'closed', 'case_outcome': 'fault', 'fault_type': 'abandoned', 'title': 'X', 'source': 'x',
           'severity': 'red', 'created_at': '2026-12-22T12:00:00Z', 'closed_at': '2026-12-22T13:00:00Z', 'closed_role': 'admin', 'closed_name': 'J'},
       ],
       'case_consequences': [
