@@ -528,7 +528,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await p.getByText(PUBLICO).waitFor();
     exigir(await p.getByText('no se sabe en qué punto están').first().isVisible(), 'no se dice que la fila no es su lugar');
     exigir(await p.locator('.vm-credito').isVisible(), 'falta el crédito del mapa');
-    exigir((await p.locator('.vm-guarda').count()) === 1 && /Ana leyó Portón, \d+:\d\d [AP]M/.test(await p.locator('.vm-lectura').getAttribute('aria-label')), 'el guarda o su lectura');
+    // Leyó hace una hora: de 12 a 1 de la madrugada eso fue ayer, y la hora va con su día.
+    exigir((await p.locator('.vm-guarda').count()) === 1 && /^Ana leyó Portón, (\d\d\/\d\d )?\d+:\d\d [AP]M$/.test(await p.locator('.vm-lectura').getAttribute('aria-label')), 'el guarda o su lectura');
     exigir((await p.locator('.vm-camara, .vm-puerta').count()) === 0, 'staging no tiene entradas ni cámaras');
     const antes = await quieto(p), pedidos = cuadrosDe(p);
     exigir(pedidos.length >= 2 && pedidos.length <= 10 && pedidos.every((u) => /\/(planet|\d+\/\d+\/\d+\.pbf)$/.test(u)), `cuadros: ${pedidos}`);
