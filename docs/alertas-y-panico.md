@@ -69,6 +69,7 @@
 - Qué motivos del teléfono son "cortado a mano": `private.cut_by_hand` (apagado, modo avión, datos y Wi-Fi apagados). Si una alerta tuvo un corte a mano: `alert_cut_by_hand`.
 - Qué alerta SOLO cierra el administrador: `private.case_admin_only` (la que alguien le pasó a mano y todo corte a mano, también en pausa). La usan `case_close` y la pantalla (columna calculada `alert_admin_only`). **Prohibido** repetir esa regla en la pantalla.
 - Cada cuánto reporta el teléfono: `private.beat_seconds()` = 180. Los mínimos de tiempos salen de ahí (`presence_limits`).
+- La ubicación y el recorrido del guarda (`private.guard_track`, PR 265) no abren, no callan ni cambian ninguna alerta: ninguna función de aquí los lee. La frase que ayuda a decidir es de `private.place_advice`. Detalle en `docs/guarda-y-rondas.md`.
 - El veredicto en palabras y colores: `AlertReturn.verdict` (`lib/alerts/alert_return.dart`). Lo usan las listas de los tres roles, la conversación y la hoja del administrador. La lista lo lee de la columna calculada `alert_return_card`, que pasa por `alert_return_info`.
 - Abrir una ubicación: `openLocation` y `LocationButton` (`site_location.dart`). **Prohibido** volver a poner botones separados de Maps y Waze.
 - Texto de una alerta cerrada en pantalla: `closedLabel` (`lib/alerts/alert_return.dart`). Lo que cerró el sistema dice "Se cerró sola", nunca "Justificada".
