@@ -73,6 +73,13 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   void mostrar(P p) => elegido = p.id;
   String? alMover(P antes) => null;
 
+  /// Lo escrito toca algo que la persona tiene que saber antes de mandarlo: se lee la base en ese momento.
+  bool get hayQueRevisar => false;
+
+  /// Lo que hay que decirle con lo que hay en [hoy]. Nulo: se manda. Si dice que sí, sigue [seguir].
+  Pregunta? antesDeGuardar(L hoy, void Function() seguir) => null;
+  String get noSePudoRevisar => 'No se pudo revisar.';
+
   String get dondeQuedo; // "Guardado. ..."
   String get losQueEdita; // "el recorrido"
   String get comoQueda; // si se descarta lo propio
@@ -104,7 +111,9 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   Pregunta? pregunta;
 
   bool get lista => paso == PasoEdicion.lista;
-  bool get editable => lista && !ocupada && !sinReleer;
+
+  /// Con una pregunta abierta no se cambia nada: se contesta sobre lo que se está viendo.
+  bool get editable => lista && !ocupada && !sinReleer && pregunta == null;
   int get cambios => lista ? borrador.cambios : 0;
 
   /// Hay algo que mandar o que confirmar: Guardar está a la vista y salir pregunta.
@@ -224,6 +233,29 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
     poniendo = false;
     aviso = null;
     _alCambiar();
+    if (!hayQueRevisar) return _guardar();
+    final Pregunta? ojo;
+    try {
+      final hoy = await leer();
+      if (!_viva) return;
+      _alcanzar(hoy); // antes de decirle qué toca su cambio, que sea suyo
+      ojo = antesDeGuardar(hoy, () => unawaited(_guardar()));
+    } on Rechazo catch (e) {
+      return _noGuardo(e);
+    } catch (_) {
+      if (!_viva) return;
+      ocupada = false;
+      final queda = borrador.dudoso ? 'Seguimos sin saber si se guardó lo que mandó antes.' : 'No se guardó nada.';
+      return preguntar(Pregunta('$noSePudoRevisar $queda', 'Reintentar', 'Volver', () => unawaited(guardar())));
+    }
+    if (ojo == null) return _guardar();
+    ocupada = false;
+    preguntar(ojo);
+  }
+
+  Future<void> _guardar() async {
+    ocupada = true;
+    _alCambiar();
     final dice = dondeQuedo;
     try {
       await _mandar();
@@ -239,8 +271,11 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
 
   Future<void> _mandar() async {
     for (var vuelta = 1;; vuelta++) {
-      if (borrador.dudoso) await _verSiEntro();
-      if (!_viva) return;
+      if (borrador.dudoso) {
+        final hoy = await leer();
+        if (!_viva) return;
+        _alcanzar(hoy);
+      }
       final antes = borrador.dudoso; // uno anterior sigue sin aclararse, y puede entrar mientras viaja este
       try {
         return await mandar(borrador.mandar(), _marca);
@@ -251,10 +286,10 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
     }
   }
 
-  /// Hay envíos sin respuesta. Si uno entró, y nadie más tocó nada, lo de ahora va encima de él.
-  Future<void> _verSiEntro() async {
-    final l = await leer();
-    if (!_viva || l.marca == _marca) return;
+  /// La base cambió desde que se leyó. Si fue por un envío propio sin respuesta, y nadie más tocó nada, lo de ahora va encima de él; si no, fue
+  /// otra persona.
+  void _alcanzar(L l) {
+    if (l.marca == _marca) return;
     final hoy = borradorDe(l);
     if (!borrador.entroEn(hoy)) throw const OtraPersona();
     tomarLoDemas(l);

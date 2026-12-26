@@ -64,10 +64,10 @@ class _JustificationsViewState extends State<JustificationsView> {
     setState(() => _busy = j.id);
     try {
       await supabase.rpc('presence_justification_confirm', params: {'p_id': j.id});
-      if (mounted) toast(context, 'Confirmada. Queda tu nombre y la hora.');
+      if (mounted) toast(context, 'Confirmada. Queda su nombre y la hora.');
       await widget.onChanged();
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Intenta de nuevo.');
+      if (mounted) toast(context, 'No se guardó. Intente de nuevo.');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -127,7 +127,7 @@ class _JustificationsViewState extends State<JustificationsView> {
           const SizedBox(height: 4),
           const Text(
             'Una justificación vale 30 minutos. Si el guarda sigue igual, la alerta vuelve a salir sola. '
-            'Aquí las revisas con calma: confírmala si estás de acuerdo o rectifícala si no.',
+            'Aquí las revisa con calma: confírmela si está de acuerdo o rectifíquela si no.',
             style: TextStyle(color: AppColors.muted, fontSize: 13),
           ),
           const SizedBox(height: 10),

@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 
 import '../../models/profile.dart';
-import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart';
@@ -12,6 +11,7 @@ import '../role_screen.dart';
 import 'company_form.dart';
 import 'company_page.dart';
 import 'super_data.dart';
+import '../../widgets/sign_out.dart';
 
 class SuperHome extends StatefulWidget {
   const SuperHome({super.key, required this.profile});
@@ -66,7 +66,7 @@ class _SuperHomeState extends State<SuperHome> {
   Future<void> _newCompany() async {
     final id = await openCompanyForm(context);
     if (id == null || !mounted) return;
-    toast(context, 'Empresa creada. Ahora crea su administrador.');
+    toast(context, 'Empresa creada. Ahora cree su administrador.');
     await _open(id);
   }
 
@@ -81,7 +81,7 @@ class _SuperHomeState extends State<SuperHome> {
           IconButton(
             tooltip: 'Cerrar sesión',
             icon: const Icon(Icons.logout_rounded),
-            onPressed: () => supabase.auth.signOut(),
+            onPressed: () => confirmSignOut(context),
           ),
         ],
       ),
@@ -107,7 +107,7 @@ class _SuperHomeState extends State<SuperHome> {
       ),
       const SizedBox(height: 4),
       const Text(
-        'Tus empresas de seguridad. Toca una para ver sus administradores, crear usuarios o abrir su panel.',
+        'Sus empresas de seguridad. Toque una para ver sus administradores, crear usuarios o abrir su panel.',
         style: TextStyle(color: AppColors.muted),
       ),
       const SizedBox(height: 16),
@@ -136,7 +136,7 @@ class _SuperHomeState extends State<SuperHome> {
         ),
       ),
       if (list.isEmpty)
-        const Panel(child: EmptyState(Icons.business_outlined, 'Aún no hay empresas. Crea la primera.'))
+        const Panel(child: EmptyState(Icons.business_outlined, 'Aún no hay empresas. Cree la primera.'))
       else
         for (final c in list)
           Padding(

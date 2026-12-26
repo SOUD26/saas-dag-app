@@ -502,9 +502,9 @@ String siteDbError(PostgrestException e) {
   // Las funciones del servidor responden en español con estos códigos.
   if (e.code == '22023' || e.code == 'P0001') return e.message;
   if (e.code == '42501') {
-    return e.message.startsWith('permission denied') ? 'No tienes permiso para hacer esto.' : e.message;
+    return e.message.startsWith('permission denied') ? 'No tiene permiso para hacer esto.' : e.message;
   }
-  return 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
+  return 'No se pudo guardar. Revise su conexión e intente de nuevo.';
 }
 
 Future<String> saveSite(String? siteId, Map<String, dynamic> payload, {bool submit = false}) async {

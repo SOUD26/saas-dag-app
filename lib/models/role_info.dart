@@ -32,7 +32,7 @@ RoleInfo infoFor(AppRole role) {
     case AppRole.companyAdmin:
       return const RoleInfo(
         title: 'Administración',
-        subtitle: 'Tu empresa de seguridad',
+        subtitle: 'Su empresa de seguridad',
         icon: Icons.business_rounded,
         color: Color(0xFF1B6CA8),
         modules: [
@@ -46,7 +46,7 @@ RoleInfo infoFor(AppRole role) {
     case AppRole.supervisor:
       return const RoleInfo(
         title: 'Supervisión y monitoreo',
-        subtitle: 'Tus sitios y tus guardas',
+        subtitle: 'Sus sitios y sus guardas',
         icon: Icons.monitor_heart_rounded,
         color: Color(0xFF2E7D6B),
         modules: [

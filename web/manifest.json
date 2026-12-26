@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "SaaS-DAG: guardas, sitios y turnos de su empresa de seguridad.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

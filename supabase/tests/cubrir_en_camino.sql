@@ -1,6 +1,7 @@
 -- Prueba: cubrir turno "en camino" -> "Llegué al sitio" con GPS, avisos, alerta si no llega, turno de cobertura
 -- para un sitio sin turnos, y un solo caso de "Supervisor sin actividad". Corre como cada rol y se deshace al final.
 -- Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid();
@@ -47,7 +48,7 @@ begin
   st := private.shift_state(sh) ->> 'state';
   r := r || ' | C1 al cubrir queda en camino: ' || case when st = 'cubierto_camino' then 'ok' else 'FALLA ' || st end;
   select count(*) into n from public.push_outbox where user_id in (adm, mon) and title like '%va a cubrir%';
-  r := r || ' | C2 avisan al admin y a monitoreo (2): ' || case when n = 2 then 'ok' else 'FALLA ' || n end;
+  r := r || ' | C2 que alguien va se ve en la alerta: al admin y a monitoreo no les llega otro aviso: ' || case when n = 0 then 'ok' else 'FALLA ' || n end;
   r := r || ' | C3 aparece en mis pendientes: ' || case when (select count(*) from (select jsonb_array_elements(public.my_cover_pending())) x where false) = 0 then 'ok' else 'FALLA' end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
@@ -77,12 +78,14 @@ begin
   update public.shift_events set happened_at = now() - interval '50 minutes', cover_from = now() - interval '50 minutes'
    where shift_id = sh and event = 'covered';
   alter table public.shift_events enable trigger trg_shift_events_fixed;
-  k := private.cover_arrival_tick();
-  k := k + private.cover_arrival_tick();
+  update public.shift_cover_eta t set eta = now() - interval '5 minutes' from public.shift_events e where e.id = t.event_id and e.shift_id = sh;
+  k := private.alert_ladder_tick();
+  k := k + private.alert_ladder_tick();
   select count(*) into n from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado';
   r := r || ' | C8 alerta roja única por no llegar: ' || case when n = 1 and k = 1 then 'ok' else 'FALLA n=' || n || ' k=' || k end;
-  r := r || ' | C9 sube sola al admin: ' || case when (select case_state from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado') = 'escalated'
-          and (select count(*) from public.push_outbox where user_id = adm and title like '%no ha llegado%') >= 1 then 'ok' else 'FALLA' end;
+  r := r || ' | C9 empieza en monitoreo, porque el único supervisor es quien no llegó: ' || case when (select case_state = 'open' and step = 2 from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado')
+          and exists (select 1 from public.push_outbox where user_id = mon and title like '%no ha llegado%')
+          and not exists (select 1 from public.push_outbox where user_id in (adm, sup) and title like '%no ha llegado%') then 'ok' else 'FALLA' end;
 
   -- C10 llega dentro del radio -> cubierto en el sitio, la alerta se resuelve y avisan
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
@@ -136,8 +139,8 @@ begin
   perform private.supervisor_idle_tick();
   select count(*) into n from public.alerts where company_id = co and title like 'Supervisor sin actividad%';
   r := r || ' | S1 un solo caso aunque el aviso corra varias veces: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
-  r := r || ' | S2 dice el motivo con el número del caso, sitio y enlace: ' || case when
-      (select detail like '%No atendió la alerta #%Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1 and related_guard_id = sup
+  r := r || ' | S2 dice el motivo, el sitio y el enlace: ' || case when
+      (select detail like '%No atendió la alerta Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1 and related_guard_id = sup
          from public.alerts where company_id = co and title like 'Supervisor sin actividad%') then 'ok'
       else 'FALLA ' || (select detail from public.alerts where company_id = co and title like 'Supervisor sin actividad%') end;
   -- S3 pasa otra "ventana" de inactividad (y hasta cambia el día): suma a su línea de tiempo, sin número nuevo

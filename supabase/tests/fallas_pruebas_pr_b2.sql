@@ -1,5 +1,6 @@
 -- Prueba PR B2 de las fallas de las pruebas reales (2026-12-15): tiempo "atendido" en segundos, rol de quien
 -- cierra, aviso sin sitio repetido y casos anteriores con número y fecha. Se deshace sola (INFORME). Esperado: todo "ok".
+\ir replica/con_telefono.sql
 create function pg_temp.as_user(p uuid) returns void language plpgsql as $f$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);

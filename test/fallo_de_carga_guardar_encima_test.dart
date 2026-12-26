@@ -229,15 +229,15 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  testWidgets('B10 Supervisor sin sitios: si luego falla, no dice "Aún no tienes sitios" y hay una sola franja', (t) async {
+  testWidgets('B10 Supervisor sin sitios: si luego falla, no dice "Aún no tiene sitios" y hay una sola franja', (t) async {
     FakeSupabase.answers.addAll({...healthy(), 'rpc/supervisor_overview': []});
     await show(t, SupervisorHome(profile: person(AppRole.supervisor)), size: wide);
-    expect(find.textContaining('Aún no tienes sitios'), findsOneWidget);
+    expect(find.textContaining('Aún no tiene sitios'), findsOneWidget);
     FakeSupabase.allDown = down;
     t.state<RefreshIndicatorState>(find.byType(RefreshIndicator).first).show();
     await settle(t);
     await settle(t);
-    expect(find.textContaining('Aún no tienes sitios'), findsNothing);
+    expect(find.textContaining('Aún no tiene sitios'), findsNothing);
     expect(find.textContaining(notUpdated), findsWidgets);
     await FakeSupabase.closeScreen(t);
   });

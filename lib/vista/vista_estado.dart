@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color;
 
+import '../models/profile.dart' show AppRole;
 import '../theme.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
@@ -269,7 +270,7 @@ class VistaEstado extends ChangeNotifier {
   /// Qué ve cada cámara. Nulo si no se sabe cuáles hay.
   Vigilancia? get vigilancia {
     final s = sitio, l = marcas;
-    return s == null || l == null ? null : Vigilancia(sitio: s, marcas: l, puede: ficha.marcas?.puede ?? false, rol: quien?.rol, leido: conLugares, cuenta: _ven?.$1 == s.id ? _ven!.$2 : null, sinMapa: sinMapa);
+    return s == null || l == null ? null : Vigilancia(sitio: s, marcas: l, puede: ficha.marcas?.puede ?? false, rol: papel, leido: conLugares, cuenta: _ven?.$1 == s.id ? _ven!.$2 : null, sinMapa: sinMapa);
   }
 
   (String, Map<String, LoQueVe>)? _ven;
@@ -511,6 +512,9 @@ class VistaEstado extends ChangeNotifier {
     if (v == _vuelta) _enCurso = null;
   }
 
+  /// Con qué papel mira el sitio elegido.
+  AppRole? get papel => sitio?.papel(quien?.rol);
+
   /// Por qué no se ve el modelo del sitio elegido.
   FallaModelo? get fallaModelo => sitio?.falla;
 
@@ -518,10 +522,10 @@ class VistaEstado extends ChangeNotifier {
   bool estaFuera(GuardaVista g) => ficha.reportes[g.id]?.fuera ?? false;
 
   Future<void> _cargarFicha() async {
-    final id = elegido, datos = _datos, q = quien;
-    if (id == null || datos == null || q == null) return;
+    final s = sitio, id = elegido, datos = _datos;
+    if (s == null || datos == null) return;
     final v = _vuelta;
-    final r = await datos.ficha(id, q, deTurno: [for (final g in sitio?.guardas ?? const <GuardaVista>[]) g.id], antes: ficha);
+    final r = await datos.ficha(s, antes: ficha);
     if (v != _vuelta || id != elegido) return;
     ficha = r.ficha;
     if (ronda == null) _pararRonda(); // ya no llega: la ficha lo dice
