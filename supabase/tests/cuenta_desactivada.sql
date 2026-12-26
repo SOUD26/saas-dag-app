@@ -1,6 +1,7 @@
 -- Prueba: desactivar la cuenta de un guarda en turno (prueba real de Isaac, 2026-12-18).
 -- Antes: la cuenta quedaba "Inactivo" pero el turno seguía abierto (Sitios "1 de 1 en turno"), sin "Puesto sin guarda",
 -- el teléfono seguía con sesión y su pánico se rechazaba. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

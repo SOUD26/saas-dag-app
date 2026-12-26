@@ -1,0 +1,50 @@
+name: Ya pasó
+description: >-
+  Dice si este trabajo ya pasó completo con el mismo código en este pull request (solo cambiaron documentos), para no
+  repetirlo. La regla vive en ci/ya-paso.sh. Cómo se escribe en un trabajo lo exige ci/barrera/obligatorios.py.
+inputs:
+  trabajo:
+    description: Nombre único del trabajo, con cada valor de su matriz
+    required: true
+outputs:
+  paso:
+    description: "true = ya pasó con este mismo código; los pasos largos se saltan"
+    value: ${{ steps.decide.outputs.paso }}
+  anotar:
+    description: "true = si este trabajo termina bien, se anota"
+    value: ${{ steps.decide.outputs.anotar }}
+  llave:
+    description: Nombre con el que se anota
+    value: ${{ steps.huella.outputs.llave }}
+runs:
+  using: composite
+  steps:
+    - id: huella
+      shell: bash
+      env:
+        TRABAJO: ${{ inputs.trabajo }}
+        EVENTO: ${{ github.event_name }}
+        INTENTO: ${{ github.run_attempt }}
+      run: bash ci/ya-paso.sh "$TRABAJO"
+    # GitHub guarda lo de un pull request aparte: otro PR no lo ve. Solo vale la llave exacta (sin `restore-keys`).
+    - id: antes
+      if: ${{ steps.huella.outputs.buscar == 'true' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/ya-paso
+        key: ${{ steps.huella.outputs.llave }}
+    - id: decide
+      shell: bash
+      env:
+        ENCONTRADO: ${{ steps.antes.outputs.cache-hit }}
+        LLAVE: ${{ steps.huella.outputs.llave }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/ya-paso"
+        if [ "$ENCONTRADO" = true ]; then
+          echo "paso=true" >> "$GITHUB_OUTPUT"; echo "anotar=false" >> "$GITHUB_OUTPUT"
+          echo "No se repite: hoy ya pasó completo en este PR con este mismo código. $(cat "$RUNNER_TEMP/ya-paso/corrida.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          echo "paso=false" >> "$GITHUB_OUTPUT"
+          if [ -n "$LLAVE" ]; then echo "anotar=true" >> "$GITHUB_OUTPUT"; else echo "anotar=false" >> "$GITHUB_OUTPUT"; fi
+          echo "Corrida que lo probó: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/ya-paso/corrida.txt"
+        fi

@@ -144,6 +144,10 @@ begin
                    case when r.col ~ 'lat' then 'dlat' else 'dlng' end, r.col);
   end loop;
 end $$;
+-- Los lugares que anota una ronda al cerrarse van dentro de un json ({punto: [lat, lng]}): se mueven igual que los de arriba.
+update public.patrol_rounds r set point_spots = (
+  select coalesce(jsonb_object_agg(k, jsonb_build_array((v ->> 0)::float8 + d.dlat, (v ->> 1)::float8 + d.dlng)), '{}') from jsonb_each(r.point_spots) x(k, v), anon.delta d)
+ where r.point_spots is not null;
 update public.staff_records set birth_date = birth_date + ((anon.h(ctid::text) % 721)::int - 360) where birth_date is not null;
 
 -- Cuentas de acceso: correo falso, sin teléfono, sin datos de perfil, clave única de staging.

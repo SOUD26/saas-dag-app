@@ -1488,8 +1488,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ]),
       );
 
-  /// De turno ahora. Con un solo puesto de un guarda, la lista simple de siempre; si no, agrupada por puesto
-  /// con "2 de 2" (en naranja si falta alguien), para que se vea a TODOS los guardas de un puesto con cupo.
+  /// De turno ahora. Con un solo puesto, la lista simple de siempre; con varios, agrupada por puesto,
+  /// con "Sin guarda" en el que no tiene a nadie.
   List<Widget> _dutyByPost(SiteFull s) {
     final duty = _duty;
     final rows = <Widget>[];
@@ -1498,7 +1498,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       rows.add(w);
     }
 
-    final grouped = s.posts.length > 1 || s.posts.any((p) => p.guardsOnDuty > 1);
+    final grouped = s.posts.length > 1;
     if (!grouped) {
       for (final g in duty) {
         add(_dutyRow(g, false));
@@ -1512,8 +1512,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           if (g['post_id'] != null ? g['post_id'] == p.id : g['post'] == p.name) g,
       ];
       shown.addAll(here);
-      final cupo = p.guardsOnDuty < 1 ? 1 : p.guardsOnDuty;
-      add(DutyPostHeader(name: p.name, count: here.length, cupo: cupo));
+      add(DutyPostHeader(name: p.name, empty: here.isEmpty));
       for (final g in here) {
         rows.add(_dutyRow(g, false));
       }
@@ -1795,12 +1794,11 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 }
 
-/// Encabezado de un puesto en "De turno ahora": nombre y "2 de 2" (naranja si falta alguien).
+/// Encabezado de un puesto en "De turno ahora": su nombre, y "Sin guarda" si no hay nadie.
 class DutyPostHeader extends StatelessWidget {
-  const DutyPostHeader({super.key, required this.name, required this.count, required this.cupo});
+  const DutyPostHeader({super.key, required this.name, required this.empty});
   final String name;
-  final int count;
-  final int cupo;
+  final bool empty;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1809,15 +1807,14 @@ class DutyPostHeader extends StatelessWidget {
           Expanded(
             child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              count == 0 ? 'nadie · 0 de $cupo' : '$count de $cupo',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                  fontWeight: FontWeight.w700, fontSize: 13.5, color: count < cupo ? kOrange : AppColors.muted),
+          if (empty) ...[
+            const SizedBox(width: 8),
+            const Flexible(
+              child: Text('Sin guarda',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: kOrange)),
             ),
-          ),
+          ],
         ]),
       );
 }

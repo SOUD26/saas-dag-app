@@ -62,6 +62,7 @@
 --      private.can_see_rounds, que solo suma lo que digan private.photo_manages_site y private.monitor_company con el módulo, y
 --      private.patrol_round_point_ids. public.site_rounds les pregunta a las dos. Los puntos que guarda una ronda al cerrarse
 --      (patrol_rounds.point_ids) los escribe solo private.trg_patrol_round_points.
+--   R17 "¿Cuántos guardas a la vez lleva un puesto?" (25 dic): uno; dueña private.site_post_one_guard.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -122,6 +123,18 @@ create function pg_temp.numeran() returns text language sql as $f$
         (5, 'decide si es un caso', '\mfault_type\s+is\s+not\s+null', array['private.alert_is_case']),
         (6, 'nombra el caso', '#''\s*\|\|', array['private.case_ref', 'private.hand_cut_note', 'public.alert_case_open'])) l(n, que, patron, duenas)) x
    where quien is not null $f$;
+-- R17: quién lee cuántos guardas a la vez lleva un puesto (función o vista), qué restricción lo limita, y quién sobra en la lista.
+create function pg_temp.deciden_cupo(lista text[]) returns text language sql as $f$
+  with leen as (
+    select n.nspname || '.' || p.proname as quien from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mguards_on_duty\M'
+    union select schemaname || '.' || viewname from pg_views where schemaname in ('public', 'private') and definition ~ '\mguards_on_duty\M')
+  select string_agg(x, '; ' order by n) from (
+    select 1, 'lee: ' || string_agg(quien, ', ' order by quien) from leen where quien <> all (lista)
+    union all select 2, 'limita: ' || string_agg(c.conname, ', ' order by c.conname) from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+               where c.conrelid = 'public.site_posts'::regclass and a.attname = 'guards_on_duty' and c.contype <> 'n'
+    union all select 3, 'ya no lee y sigue en la lista: ' || string_agg(l, ', ' order by l) from unnest(lista) l where l not in (select quien from leen)) y(n, x)
+   where x is not null $f$;
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
@@ -246,6 +259,32 @@ create function pg_temp.rondas_decide(codigo text) returns boolean language sql 
 create function pg_temp.escriben_puntos() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* '(\mset|,)\s*"?point_ids"?\s*=|\mnew\."?point_ids"?\s*:?=(?!=)|insert\s+into\s+(public\.)?"?patrol_rounds"?\s*\([^)]*\mpoint_ids\M' $f$;
+-- R17: el lugar de un punto de ronda. Quién habla del lugar del mapa, del que anota una ronda cerrada, quién resume los puntos de un sitio y
+-- quién escribe un lugar sin preguntar si queda muy lejos.
+create function pg_temp.lugar_del_punto() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* 'patrol_|map_lat|point_spots')
+  select concat_ws('; ',
+    'lugar del mapa: ' || (select string_agg(q, ', ' order by q) from f where regexp_replace(c, '''[^'']*''', '''''', 'g') ~* '\mmap_(lat|lng)\M'),
+    'lugar de una ronda cerrada: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mpoint_spots\M'),
+    'resume los puntos: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mmd5\s*\([^;]*\mstring_agg\M[^;]*\mpatrol_points\M'),
+    'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.patrol_points_mark\s*\('),
+    'escribe un lugar sin medirlo: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '(update\s+public\.patrol_points\M[^;]*\mset\M[^;]*\m(lat|map_lat)\s*=(?!\s*null))|insert\s+into\s+public\.patrol_points\s*\([^)]*\m(lat|map_lat)\M'
+         and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R18: entradas y cámaras. Quién las lee, quién las escribe, quién resume cómo están y quién pone un lugar sin preguntar si queda muy lejos.
+create function pg_temp.entradas_y_camaras() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* '\msite_marks')
+  select concat_ws('; ',
+    'lee: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(from|join)\s+(public\.)?"?site_marks(_sheets)?\M'),
+    'escribe: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?(public\.)?"?site_marks(_sheets)?\M'),
+    'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
+    'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- Quien mide o muestra un punto pregunta por su lugar y por si está confirmado: no lee sus columnas.
+create function pg_temp.pregunta_lugar(codigo text) returns boolean language sql as $f$
+  select pg_temp.limpio(codigo) ~ 'private\.patrol_(round_)?point_spot\(' and pg_temp.limpio(codigo) !~* '\m(p|pp)\.(map_)?(lat|lng|located_at)\M' $f$;
 -- Y person_photos: su único filtro es la lista que le piden y la dueña.
 create function pg_temp.foto_pregunta(codigo text) returns boolean language sql as $f$
   select codigo ~ 'where p\.id = any \(p_ids\) and private\.can_view_person\(p\.id\);' $f$;
@@ -335,6 +374,9 @@ declare
                                           'private.cover_alert_sync', 'private.cover_arrival_tick', 'private.cover_alert_tick', 'private.cover_arrive_do',
                                           'public.shift_cover_arrive', 'private.register_verification_do',
                                           'public.shift_cover_leave', 'private.cover_arrive_lock'];
+  -- R17: las ocho que leen el cupo se borran con el PR 224 (post_holders en su etapa 1). La lista solo se achica.
+  leen_cupo constant text[] := array['private.site_post_one_guard', 'public.save_site', 'private.post_holders', 'private.handover_displace',
+    'private.post_short_tick', 'private.cover_gap_text', 'private.cover_excess', 'private.cover_to_replace', 'private.submit_handover_do', 'public.post_occupancy'];
   dicen_camino constant text[] := array['public.site_cover_options', 'public.site_cover_shifts', 'public.relief_status'];
   preguntan_quien_manda constant text[] := array['private.shift_cover_do', 'public.site_cover_open', 'public.site_cover_options',
     'public.site_cover_shifts', 'public.site_cover_candidates', 'public.shift_cover_candidates', 'private.cover_can_replace'];
@@ -710,6 +752,38 @@ begin
   create function private.zz_puntos_no(p uuid) returns boolean language sql as $f$ select point_ids = '{}' from public.patrol_rounds where id = p $f$;
   v := pg_temp.escriben_puntos();
   r := pg_temp.t(r, 'S16 C12 detecta a quien los escribe por su cuenta, y no a quien los lee  [' || coalesce(v, 'nada') || ']', v = 'private.trg_patrol_round_points, private.zz_puntos_1, private.zz_puntos_2');
+  -- R17: el lugar de un punto de ronda.
+  v := pg_temp.lugar_del_punto();
+  r := pg_temp.t(r, 'R17 C122 cada regla del lugar de un punto tiene una sola dueña (' || v || ')',
+    v = 'lugar del mapa: private.patrol_point_spot, private.patrol_points_mark, public.save_patrol_points; '
+      || 'lugar de una ronda cerrada: private.patrol_round_point_spot, private.trg_patrol_round_points; '
+      || 'resume los puntos: private.patrol_points_mark; pide el resumen: public.patrol_editor, public.save_patrol_points');
+  create function private.zz_mapa(p uuid) returns double precision language sql as $f$ select coalesce(lat, map_lat) from public.patrol_points where id = p $f$;
+  create function private.zz_ronda(p uuid) returns jsonb language sql as $f$ select point_spots from public.patrol_rounds where id = p $f$;
+  create function private.zz_marca(p uuid) returns text language sql as $f$ select md5(string_agg(name, '')) from public.patrol_points where site_id = p $f$;
+  create function private.zz_pone_lugar(p uuid) returns void language sql as $f$ update public.patrol_points set name = 'x', lat = 14, lng = -90 where id = p $f$;
+  create function private.zz_quita_lugar(p uuid) returns void language sql as $f$ update public.patrol_points set lat = null, lng = null where id = p $f$;
+  v := pg_temp.lugar_del_punto();
+  r := pg_temp.t(r, 'S17 C122 detecta a quien decide el lugar, lee el de una ronda, resume los puntos o escribe un lugar sin medirlo, y no a quien lo quita  [' || v || ']',
+    v like 'lugar del mapa: private.patrol_point_spot, private.patrol_points_mark, private.zz_mapa, public.%; lugar de una ronda cerrada: %, private.zz_ronda; '
+      || 'resume los puntos: private.patrol_points_mark, private.zz_marca; %; escribe un lugar sin medirlo: private.zz_pone_lugar');
+  foreach v in array array['private.patrol_record', 'public.site_rounds', 'public.patrol_editor'] loop
+    select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname || '.' || p.proname = v;
+    r := pg_temp.t(r, 'R17 C122 ' || v || ' pregunta dónde está el punto y si está confirmado', pg_temp.pregunta_lugar(w));
+  end loop;
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'patrol_record';
+  r := pg_temp.t(r, 'S17 C122 detecta si patrol_record decide por su cuenta si está confirmado',
+    not pg_temp.pregunta_lugar(replace(w, 'not v_spot.confirmed', 'pp.lat is null')) and not pg_temp.pregunta_lugar(replace(w, 'private.patrol_point_spot(pp)', '(select 1)')));
+  -- R18 (C210 de docs/disenos/vista-entradas-y-camaras.md): entradas y cámaras.
+  v := pg_temp.entradas_y_camaras();
+  r := pg_temp.t(r, 'R18 C210 entradas y cámaras: cada regla tiene una sola dueña (' || v || ')',
+    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view; escribe: public.save_site_marks; '
+      || 'pide el resumen: public.save_site_marks, public.site_marks_view');
+  create function private.zz_ve_camaras(p uuid) returns bigint language sql as $f$ select count(*) from public.site_marks where site_id = p $f$;
+  create function private.zz_mueve_camara(p uuid) returns void language sql as $f$ update public.site_marks set lat = 14, lng = -90 where id = p $f$;
+  v := pg_temp.entradas_y_camaras();
+  r := pg_temp.t(r, 'S18 C210 detecta a quien las lee, las escribe o las mueve sin medir por su cuenta  [' || v || ']',
+    v like 'lee: private.site_marks_stamp, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
@@ -723,6 +797,16 @@ begin
   r := pg_temp.t(r, 'S14 C27 detecta a quien pide un número, lo pone, manda a ponerlo, decide si es un caso o lo nombra por su cuenta  [' || coalesce(v, 'nada') || ']',
     v = 'pide un número: private.zz_pide; pone un número: private.zz_pone; manda a numerar: private.zz_numera; pregunta si es un caso: private.zz_pregunta; '
         || 'decide si es un caso: private.zz_decide; nombra el caso: private.zz_nombra');
+
+  -- R17 (C311 de docs/disenos/un-puesto-un-guarda-en-la-ficha.md): cuántos guardas a la vez lleva un puesto lo decide private.site_post_one_guard.
+  v := pg_temp.deciden_cupo(leen_cupo);
+  r := pg_temp.t(r, 'R17 C311 un puesto, un guarda: nadie más lee ni limita cuántos a la vez' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_cupo(p uuid) returns boolean language sql as $f$ select guards_on_duty > 1 from public.site_posts where id = p $f$;
+  alter table public.site_posts add constraint zz_tope check (guards_on_duty <= 3);
+  v := pg_temp.deciden_cupo(leen_cupo);
+  r := pg_temp.t(r, 'S17 C311 detecta una función nueva que lee el cupo y otra restricción sobre esa columna  [' || coalesce(v, 'nada') || ']',
+    v = 'lee: private.zz_cupo; limita: zz_tope');
+  drop function private.zz_cupo(uuid); alter table public.site_posts drop constraint zz_tope;
 
   raise exception E'\nINFORME:%', r;
 end $$;

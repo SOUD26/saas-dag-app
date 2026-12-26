@@ -297,6 +297,7 @@ declare
   turno uuid;
   n bigint;
   mal text := '';
+  leyo_mal text;
   x jsonb;
   t timestamptz;
   inicio timestamptz;
@@ -354,6 +355,12 @@ begin
   -- Las rondas. La base solo sabe la hora de este momento: en vez de adelantar la hora, la ronda y sus lecturas se mueven 3 minutos atrás en
   -- cada vuelta. En la vuelta 5 todo puede haber estado parado un rato. `prendidos`: los demás relojes también corren, como en las pruebas
   -- de noche; si no, solo `demo-viva`, que es lo de siempre en staging.
+  -- A las 7:00 y a las 19:00 entra otro guarda, y nadie lee por el que se fue: con el relevo recién hecho, la ronda de antes se cancela, como
+  -- debe ser. Aquí el turno empezó hace rato: si el relevo fue hace menos de 6 horas, turnos y relevos del sitio se corren 6 horas atrás.
+  if exists (select 1 from public.post_handovers where site_id = residencial and kind = 'reception' and created_at > now() - interval '6 hours') then
+    update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where site_id = residencial;
+    update public.post_handovers set created_at = created_at - interval '6 hours', happened_at = happened_at - interval '6 hours' where site_id = residencial;
+  end if;
   mal := '';
   select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;
   for prendidos, parado in select * from unnest(array[false, false, false, true, true], array['3 minutes', '1 hour', '3 hours', '3 minutes', '1 hour']::interval[]) loop
@@ -433,6 +440,40 @@ begin
   end;
   r := r || E'\nV11 y C21 de las rondas: cada guarda lee los siete puntos de su puesto, en orden, a tiempo y sin abrir alertas, con los relojes apagados o prendidos, también si todo estuvo parado; la de una persona es de ella, y la que está en espera no se cancela: ' ||
     case when mal = '' then 'ok' else 'FALLA' || left(mal, 400) end;
+  -- C123 de docs/disenos/vista-editar-recorridos.md: alguien edita el recorrido en el mapa. Pone un punto lejos del centro, sin confirmar, le
+  -- quita el lugar a otro, vuelve a poner uno de los cuatro puntos viejos y pasa el sitio a foto.
+  mal := '';
+  select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;
+  begin
+    delete from public.patrol_scans where company_id = demo;
+    delete from public.patrol_rounds where company_id = demo;
+    update public.patrol_points set lat = null, lng = null, located_at = null, map_lat = 14.6418 + .0036, map_lng = -90.5133, map_at = now() where post_id = puestos[1] and sort_order = 3;
+    update public.patrol_points set lat = null, lng = null, located_at = null where post_id = puestos[1] and sort_order = 4;
+    update public.patrol_points set active = true, post_id = puestos[1], sort_order = 8 where id = 'de300000-0000-4000-8000-000000000031' and not active;
+    if not found then mal := mal || ' el punto viejo no estaba quitado'; end if;
+    update public.patrol_settings set method = 'photo' where site_id = residencial;
+    select jsonb_agg(to_jsonb(p) order by p.id) into x from public.patrol_points p where p.company_id = demo;
+    insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
+    select demo, residencial, puestos[1], true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours';
+    for i in 1..17 loop
+      perform demo.poner_al_dia();
+      update public.patrol_rounds r set due_at = r.due_at - interval '3 minutes', expires_at = r.expires_at - interval '3 minutes', closed_at = r.closed_at - interval '3 minutes' where r.company_id = demo;
+      update public.patrol_scans c set scanned_at = c.scanned_at - interval '3 minutes' where c.company_id = demo;
+    end loop;
+    select r.id into turno from public.patrol_rounds r where r.company_id = demo and r.post_id = puestos[1] and r.status = 'done' and r.done_at is not null;
+    if turno is null then mal := mal || ' no terminó la ronda'; end if;
+    select string_agg(format('punto %s: %s, %s m, fuera %s', p.sort_order, c.method, c.point_distance_m, c.outside), '; ') into leyo_mal from public.patrol_scans c join public.patrol_points p on p.id = c.point_id
+     where c.round_id = turno and (c.method <> 'photo' or c.outside or (p.sort_order = 3 and coalesce(c.point_distance_m, 1000) > 1));
+    mal := mal || coalesce(' ' || leyo_mal, '');
+    if (select count(*) from public.patrol_scans where round_id = turno) <> 8 then mal := mal || ' no leyó los ocho'; end if;
+    if x is distinct from (select jsonb_agg(to_jsonb(p) order by p.id) from public.patrol_points p where p.company_id = demo) then mal := mal || ' el reloj deshizo lo editado'; end if;
+    if (select method from public.patrol_settings where site_id = residencial) <> 'photo' then mal := mal || ' volvió a QR'; end if;
+    mal := mal || coalesce(' abrió ' || pg_temp.abiertas(de_antes), '');
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then mal := mal || ' ' || sqlerrm; end if;
+  end;
+  perform set_config('request.jwt.claims', '{}', true);
+  r := r || E'\nC123 el recorrido editado en el mapa se queda como lo dejaron, y el guarda lee cada punto en su lugar y con foto: ' || case when mal = '' then 'ok' else 'FALLA' || left(mal, 400) end;
   relojes := 0;
   select count(*) filter (where p.username is null or l.category <> 'incidente'), count(*) into n, relojes from public.site_log l
     left join public.profiles p on p.id = l.author_id and p.username like 'inventado%' where l.company_id = demo;

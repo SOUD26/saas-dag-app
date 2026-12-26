@@ -5,6 +5,7 @@
 -- Quien no podía llegar no tenía cómo decirlo: había que esperar a que venciera su hora. Monitoreo no podía mandar a nadie.
 -- Por rol: administración, supervisor del sitio, supervisor de OTRO sitio, monitoreo, monitoreo de otra empresa y guarda.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

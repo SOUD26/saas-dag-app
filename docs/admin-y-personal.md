@@ -22,5 +22,12 @@
 - El pánico de una cuenta desactivada se rechaza siempre (Isaac, 2026-12-18).
 - Prueba: `supabase/tests/cuenta_desactivada.sql`.
 
+## Entradas y cámaras de un sitio: quién las ve y quién las cambia (2026-12-25)
+Las guardan `site_marks` y `site_marks_sheets`; por ahora solo se usan en la vista de prueba (`docs/disenos/vista-entradas-y-camaras.md`).
+- **Las ven** (con los puntos ciegos): administrador, súper admin, el supervisor de ese sitio y monitoreo de la empresa, también el supervisor mientras cubre monitoreo. El guarda, el cliente y el residente, no (Isaac, 2026-12-25). Lo decide `public.site_marks_view`.
+- **Las ponen, mueven y quitan**: administrador, súper admin y el supervisor de ese sitio. Lo decide `public.save_site_marks`. Quitar es `active = false`, y queda en `audit_log` quién y cuántas, sin nombres ni lugares.
+- **La ubicación del sitio** la corrige quien puede guardar su ficha; al supervisor, en un sitio ya aprobado, la vista le dice que avise a la administración.
+- No se guarda video, ni usuario, clave o dirección de ninguna cámara. No son datos personales.
+
 ## Foto de perfil: quién la ve (2026-12-25)
 **Datos personales** (para `registro-datos-legal`): la foto de perfil de un guarda activo la ve ahora también quien está de monitoreo en su empresa, mientras el módulo Monitoreo esté encendido, para reconocerlo en una emergencia. No se recolecta nada nuevo ni se comparte fuera de la empresa. También ve las rondas de cada guarda de las últimas 24 horas: qué punto leyó, a qué hora, y si no contó, por qué (`public.site_rounds`). Son datos que ya se guardaban.
