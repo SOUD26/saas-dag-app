@@ -144,6 +144,11 @@ module.exports = async (aud) => {
       await admin.rpc('case_close', { p_alert_id: al.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
       return venEn(todos, /Cerrado · /, desde, 3);
     });
+    // El aviso de que se cerró le llega a cada página con su siguiente pregunta de alarmas (cada 15 s) y la hace releer los
+    // pánicos: se cuenta después de eso, cuando de verdad ya nada cambia.
+    const alarmas = (p) => p.pedidos.filter((x) => x === 'rpc/web_listen').length;
+    const antes = todos.map(alarmas);
+    await esperar('cada página se entera del cierre', async () => todos.every((p, i) => alarmas(p) > antes[i]), { max: 45, cada: 1 });
     await dormir(10e3);
 
     await paso('C1 El caso ya cerrado sigue abierto en las tres pantallas: casi los mismos pedidos que el panel solo', todos,
