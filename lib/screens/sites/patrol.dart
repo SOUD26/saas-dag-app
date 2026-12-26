@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
@@ -6,6 +7,7 @@ import '../../place.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
+import '../../widgets/aviso_ronda_en_curso.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, SectionHead, toast, kOk;
 import '../guard/patrol_code.dart';
@@ -335,9 +337,24 @@ class _PatrolPageState extends State<PatrolPage> {
   }
 
   Future<void> _savePoints(List<Map<String, dynamic>> list, {String? ok}) => _run(() async {
+        if (!await _rondaEnCursoOk(list)) return;
         await supabase.rpc('save_patrol_points', params: {'p_site': widget.siteId, 'p_points': list});
         await _load();
-      }, ok: ok);
+        if (ok != null && mounted) toast(context, ok);
+      });
+
+  /// Si alguien está haciendo una ronda que este cambio toca, se le dice a quien guarda. Se pregunta en el momento, no con lo cargado al
+  /// abrir; si la pregunta falla, no se guarda y [_run] lo dice.
+  Future<bool> _rondaEnCursoOk(List<Map<String, dynamic>> list) async {
+    final Recorrido antes = {for (final p in _points) if (p.active) p.id: p.postId};
+    final Recorrido despues = {
+      for (final (i, p) in list.indexed) if (p['active'] == true) (p['id'] as String?) ?? 'nuevo $i': p['post_id'] as String?
+    };
+    if (mapEquals(antes, despues)) return true; // solo cambió un nombre o una instrucción
+    final estado = await supabase.rpc('patrol_status', params: {'p_site': widget.siteId}) as Map;
+    final aviso = avisoRondaEnCurso(estado['en_curso'] as List, antes, despues);
+    return aviso == null || (mounted && await confirmarRondaEnCurso(context, aviso));
+  }
 
   Future<void> _saveSettings({bool? enabled, bool? byZone, String? method}) => _run(() async {
         await supabase.rpc('save_patrol_settings', params: {
