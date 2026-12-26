@@ -1,23 +1,18 @@
 package com.saasdag.saas_dag_app
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.RingtoneManager
-import android.os.Build
 
 /**
- * Avisos de trabajo (foto de un punto, solicitud del cliente, relevo que no llegó).
+ * Avisos de trabajo (alertas, foto de un punto, solicitud del cliente, relevo que no llegó).
  * Llegan como mensaje de datos con prioridad alta (type = "notice"), así se muestran con sonido aunque
- * la pantalla esté bloqueada o la app cerrada. No es la alarma de pánico: suena una vez, como un mensaje.
+ * la pantalla esté bloqueada o la app cerrada. No es la alarma de pánico. Cómo suena cada uno, según
+ * su color, lo decide AlertSoundRule.
  * Tocarlo abre la app en la pantalla de inicio, donde está la tarjeta del aviso.
  */
 object GuardNotice {
-    const val CHANNEL = "avisos_trabajo"
     const val EXTRA_KIND = "notice_kind"
     const val EXTRA_TASK = "notice_task"
     const val EXTRA_SITE = "notice_site"
@@ -52,46 +47,15 @@ object GuardNotice {
         return p
     }
 
-    fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL) != null) return
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Avisos de trabajo", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Fotos de punto, solicitudes del cliente y relevo"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 200, 400)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-            }
-        )
-    }
-
     /** Quita de la barra los avisos de trabajo ya entregados: al abrir la app sus tarjetas están a la vista. */
-    fun clearAll(context: Context) {
-        try {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            nm.activeNotifications?.forEach { sbn ->
-                if (sbn.notification.channelId == CHANNEL) nm.cancel(sbn.id)
-            }
-        } catch (_: Exception) {
-        }
-    }
+    fun clearAll(context: Context) = AlertSound.clearWork(context)
 
     fun show(context: Context, data: Map<String, String>) {
-        // Ronda no hecha / sin empezar: suena como despertador hasta que la abran (no es un aviso que suena una vez).
-        if (data["kind"] == "patrol_alarm") {
+        val tone = AlertSoundRule.of(data["kind"], data["sev"])
+        if (tone == AlertSoundRule.Tone.ROUND) {
             RoundAlarm.show(context, data)
             return
         }
-        ensureChannel(context)
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val open = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             // La app lee esto al abrirse y va directo a la cámara (foto) o a la ficha del sitio (relevo).
@@ -107,28 +71,15 @@ object GuardNotice {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val body = data["body"] ?: ""
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, CHANNEL)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-                .setPriority(Notification.PRIORITY_HIGH)
-                .setDefaults(Notification.DEFAULT_ALL)
-        }
-        val n = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(data["title"] ?: "Aviso")
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
-            .setCategory(Notification.CATEGORY_REMINDER)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-        try {
-            nm.notify(key.hashCode(), n)
-        } catch (_: SecurityException) {
-            // Sin permiso de notificaciones: la tarjeta sigue en la app.
+        AlertSound.post(context, key.hashCode(), tone, data["alert_id"]) {
+            it.setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(data["title"] ?: "Aviso")
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
         }
     }
 }

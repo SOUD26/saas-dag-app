@@ -160,7 +160,7 @@ begin
   select string_agg(t.source || ' · ' || t.title || ': ' || t.kind || ' o ' || coalesce(c.j ->> 'kind', 'nada'), ', ') into v
     from prueba.titulos t cross join lateral (select private.alert_kind_card(jsonb_populate_record(null::public.alerts, jsonb_build_object('source', t.source, 'title', t.title, 'kind', t.kind, 'site_id', s))) as j,
       private.alert_kind_card(jsonb_populate_record(null::public.alerts, jsonb_build_object('source', t.source, 'title', t.title, 'kind', t.kind))) as sin) c
-   where c.j is distinct from jsonb_build_object('kind', t.kind, 'needs_cover', t.cover, 'phone_grant', t.phone) or (c.sin ->> 'needs_cover')::boolean is distinct from t.cover_nosite;
+   where (c.j - 'since') is distinct from jsonb_build_object('kind', t.kind, 'needs_cover', t.cover, 'phone_grant', t.phone) or (c.sin ->> 'needs_cover')::boolean is distinct from t.cover_nosite;
   r := pg_temp.t(r, 'La lista con que se prueba la app dice lo que contesta la base (' || (select count(*) from prueba.titulos) || ' títulos)', v is null and (select count(*) from prueba.titulos) > 80, v);
   select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where not exists (select 1 from prueba.titulos t where t.kind = k2.kind);
   -- "sitio_sin_guarda" lleva el mismo título que "puesto_sin_guarda" (lo decide private.site_unguarded): por el título no se distinguen.
