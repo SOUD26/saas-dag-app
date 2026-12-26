@@ -177,6 +177,7 @@ class TrackLaneServiceTest {
         }
     }
 
+    // C512
     @Test
     fun c512ElLatidoEsIgualConElRecorridoApagadoEncendidoOColgado() {
         TrackLane.configure(app, "guarda-a", "llave-a")
@@ -250,6 +251,7 @@ class TrackLaneServiceTest {
         assertFalse("el envío pendiente pidió el GPS", asked)
     }
 
+    // C545
     @Test
     fun c545LoPendienteSaleDespuesDeEntregarSinLeerElGps() {
         TrackLane.configure(app, "guarda-a", "llave-a")
@@ -282,6 +284,7 @@ class TrackLaneServiceTest {
         repeat(n) { TrackStore.add(app, owner, System.currentTimeMillis() - 1000 + it, SystemClock.elapsedRealtime(), 0, null, false, "sin", null, null, o) }
     }
 
+    // C546
     @Test
     fun c546CadaGuardaConSuLlave() {
         TrackLane.configure(app, "guarda-a", "llave-a")

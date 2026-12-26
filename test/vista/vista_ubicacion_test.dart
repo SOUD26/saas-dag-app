@@ -297,11 +297,14 @@ void main() {
     });
 
     testWidgets('antes de la primera que sirve no hay línea, tampoco la de los puntos', (t) async {
-      dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1, floja: true, margen: 90), paso(6), paso(9, norte: 1)])]);
+      dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1, floja: true, margen: 90), paso(6, hueco: true), paso(9, norte: 1)])]);
       final e = await abrirRonda(t);
       e.moverRonda(.3);
       await asentar(t);
       expect([escena(e)['camino'], escena(e)['hora']], [isEmpty, 'leyó, 4:02 PM']);
+      e.moverRonda(1);
+      await asentar(t);
+      expect(rayas(e), [(2, false)], reason: 'un rato sin lecturas antes de la primera no une nada');
       await cerrarVista(t, e);
     });
 
