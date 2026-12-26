@@ -58,7 +58,7 @@ class SordoAudioManager : ShadowAudioManager() {
  * C35 de docs/disenos/la-roja-se-oye-con-la-alarma-baja.md. Si se oye de verdad se ve en el Redmi.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [SordoAudioManager::class, ServicioNegado::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [SordoAudioManager::class, ServicioNegado::class, ListaAtrasada::class])
 class AlertVolumeTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val nm get() = app.getSystemService(NotificationManager::class.java)
@@ -87,6 +87,7 @@ class AlertVolumeTest {
         servicio?.destroy()
         PanicTrackStore.clear(app)
         nm.cancelAll()
+        ListaAtrasada.olvidar(app)
     }
 
     private fun alarma(v: Int) { am.setStreamVolume(AudioManager.STREAM_ALARM, v, 0); SordoAudioManager.puestos.clear() }
@@ -446,6 +447,111 @@ class AlertVolumeTest {
         AlertSound.release(app)
         assertEquals(1, volumen())
         assertFalse(AlertVolume.held(app))
+    }
+
+    // C31
+    @Test
+    fun c31SiElTelefonoLlevaUnSoloVolumenAlCambiarDeSalidaVuelveAlDeLaPersona() {
+        val altavoz = intArrayOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val audifonos = intArrayOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_WIRED_HEADSET)
+        for ((antes, despues, mientras) in listOf(Triple(altavoz, audifonos, 5), Triple(audifonos, altavoz, 8))) {
+            salida(*antes)
+            llega("a", "red")
+            salida(*despues)
+            pasan(1)
+            assertEquals("el mínimo de la salida nueva, desde el 1 de la persona", mientras, volumen())
+            salida(*antes)
+            pasan(1)
+            salida(*despues)
+            pasan(62)
+            assertEquals(1, volumen())
+            assertFalse(AlertVolume.held(app))
+            nm.cancelAll()
+            pasan(6)
+        }
+    }
+
+    // C31
+    @Test
+    fun c31UnSoloVolumenYLaPersonaLoMovioOLaRojaTerminoAlCambiar() {
+        val audifonos = intArrayOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_WIRED_HEADSET)
+        llega("a", "red")
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 3, 0)
+        pasan(1)
+        salida(*audifonos)
+        pasan(5)
+        assertEquals("lo movió ella: no se vuelve a subir", 3, volumen())
+        pasan(60)
+        assertEquals(3, volumen())
+        assertFalse(AlertVolume.held(app))
+
+        alarma(1)
+        salida(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        llega("b", "red")
+        nm.cancel("alert:b".hashCode())
+        salida(*audifonos)
+        pasan(1)
+        assertEquals("se conectan justo al terminar", 1, volumen())
+
+        // Más de lo que pide la salida nueva: queda el de la persona, sin subir.
+        alarma(6)
+        salida(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        llega("c", "red")
+        assertEquals(8, volumen())
+        salida(*audifonos)
+        pasan(1)
+        assertEquals(6, volumen())
+        pasan(62)
+        assertEquals(6, volumen())
+    }
+
+    // C4
+    @Test
+    fun c4AndroidTardaEnListarLaRojaYElVolumenNoSeDevuelveAlNacer() {
+        ListaAtrasada.parar(nm)
+        llega("a", "red")
+        assertEquals(8, volumen())
+        assertFalse(apagado())
+        pasan(2)
+        assertEquals("sigue contando como sonando", Tone.RED, AlertSound.playing(app))
+        assertEquals(8, volumen())
+        ListaAtrasada.alDia()
+        pasan(57)
+        assertEquals(8, volumen())
+        pasan(3)
+        assertEquals(1, volumen())
+    }
+
+    // C30
+    @Test
+    fun c30SiAndroidNuncaListaLaRojaElVolumenVuelve() {
+        ListaAtrasada.parar(nm)
+        llega("a", "red")
+        pasan(6)
+        assertEquals(1, volumen())
+        assertTrue(apagado())
+    }
+
+    // C5
+    @Test
+    fun c5LaAbreAntesDeQueAndroidLaListe() {
+        ListaAtrasada.parar(nm)
+        llega("a", "red")
+        AlertSound.seen(app, "a")
+        assertEquals(1, volumen())
+        assertNull(AlertSound.playing(app))
+        assertTrue(apagado())
+    }
+
+    // C5
+    @Test
+    fun c5LaAbreYAndroidTardaEnQuitarlaDeLaLista() {
+        llega("a", "red")
+        ListaAtrasada.parar(nm)
+        AlertSound.seen(app, "a")
+        assertEquals(1, volumen())
+        assertNull(AlertSound.playing(app))
+        assertTrue(apagado())
     }
 
     // C34

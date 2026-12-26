@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Vibrator
 import com.saasdag.saas_dag_app.AlertSoundRule.Tone
 import org.junit.After
@@ -33,7 +34,7 @@ import java.time.Duration
  * docs/disenos/la-roja-se-oye-con-la-alarma-baja.md. Que el Redmi lo cumpla se ve en el Redmi.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, shadows = [ServicioNegado::class])
+@Config(sdk = [34], manifest = Config.NONE, shadows = [ServicioNegado::class, ListaAtrasada::class])
 class AlertCallTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val nm get() = app.getSystemService(NotificationManager::class.java)
@@ -62,6 +63,7 @@ class AlertCallTest {
         servicio?.destroy()
         PanicTrackStore.clear(app)
         nm.cancelAll()
+        ListaAtrasada.olvidar(app)
     }
 
     private fun llamada(modo: Int = AudioManager.MODE_IN_CALL) { am.mode = modo }
@@ -93,6 +95,41 @@ class AlertCallTest {
     private fun apagado() = shadowOf(servicio!!.get()).isStoppedBySelf
     private fun volumen() = am.getStreamVolume(AudioManager.STREAM_ALARM)
     private fun dice() = AlertSound.waitNotice(app).extras.getString(Notification.EXTRA_TITLE)
+
+    // C17
+    @Test
+    fun c17SuenaAlColgarAunqueAndroidTardeEnListarla() {
+        for (sev in listOf("red", "orange")) {
+            llamada()
+            ListaAtrasada.parar(nm)
+            llega(sev, sev)
+            assertFalse("no se apaga sin haberla cuidado", apagado())
+            ListaAtrasada.alDia()
+            pasan(20)
+            cuelga()
+            // Al sonar, Android todavía lista la muestra anterior, la callada: no puede sonar otra vez.
+            ListaAtrasada.parar(nm)
+            pasan(1)
+            val sono = SystemClock.elapsedRealtime()
+            pasan(3)
+            if (sev == "red") assertEquals("ni se devuelve el volumen mientras timbra", 8, volumen())
+            ListaAtrasada.alDia()
+            assertEquals(if (sev == "red") roja else naranja, canal(sev))
+            assertTrue("una sola vez", aviso(sev)!!.extras.getLong("saasdag.until") <= sono + AlertSoundRule.busyMs(Tone.valueOf(sev.uppercase())))
+            pasan(70)
+            nm.cancelAll()
+            pasan(6)
+        }
+    }
+
+    // C18
+    @Test
+    fun c18LaTocaAntesDeQueLaAppLaVeaListadaYNoVuelveALaBarra() {
+        llega("n", "orange")
+        nm.cancel("alert:n".hashCode()) // Android la quita al tocarla
+        AlertSound.silence(app)
+        assertNull(aviso("n"))
+    }
 
     // C16
     @Test

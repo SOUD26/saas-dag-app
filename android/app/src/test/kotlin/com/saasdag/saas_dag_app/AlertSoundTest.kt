@@ -58,6 +58,7 @@ class AlertSoundTest {
     fun fin() {
         PanicTrackStore.clear(app)
         nm.cancelAll()
+        ListaAtrasada.olvidar(app)
     }
 
     private fun alerta(id: String, sev: String?, kind: String = "alert") = GuardNotice.show(app, buildMap {

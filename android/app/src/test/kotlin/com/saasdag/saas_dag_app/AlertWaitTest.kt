@@ -34,7 +34,7 @@ import java.time.Duration
  * docs/disenos/la-roja-se-oye-con-la-alarma-baja.md). Que Android lo cumpla con la pantalla apagada se ve en el Redmi.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [ListaAtrasada::class])
 class AlertWaitTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val nm get() = app.getSystemService(NotificationManager::class.java)
@@ -60,6 +60,7 @@ class AlertWaitTest {
         espera?.destroy()
         PanicTrackStore.clear(app)
         nm.cancelAll()
+        ListaAtrasada.olvidar(app)
     }
 
     private fun llega(id: String, sev: String) {
@@ -77,6 +78,20 @@ class AlertWaitTest {
     private fun canal(id: String) = aviso(id)?.channelId
     private fun pasan(s: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(s))
     private fun apagado() = shadowOf(espera!!.get()).isStoppedBySelf
+
+    // C48
+    @Test
+    fun c48SuenaAunqueAndroidTardeEnListarlas() {
+        ListaAtrasada.parar(nm)
+        llega("r", "red")
+        llega("n", "orange")
+        pasan(0)
+        assertFalse(apagado())
+        ListaAtrasada.alDia()
+        assertEquals("sabe que la roja timbra aunque no esté en la lista", callada, canal("n"))
+        pasan(62)
+        assertEquals(suena, canal("n"))
+    }
 
     // C48
     @Test
