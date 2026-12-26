@@ -66,17 +66,20 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 | Un paso con `if` (otra salida, la rama, quién lo sube, `false`, `failure()`, solo fuera de un PR) | sin `if`, "solo en un PR", `always()` o `!cancelled()`; el salto por «ya pasó», en su única forma |
 | Un trabajo con `if`, o que depende de otro que se saltó | la condición de `build` (en un PR siempre da "sí") o la forma de `todas-las-pruebas` |
 | `continue-on-error`, escrito o con una expresión | nada |
-| `prueba \| tee registro`: da el resultado de `tee` | `shell: bash` escrito, o `set -o pipefail` en el primer renglón |
-| Otro intérprete, otra máquina, un contenedor, o variables que cambian bash (`BASH_ENV`, `SHELLOPTS`, `PATH`) | bash o sh, en `ubuntu-…` |
-| Una matriz con `include`, `exclude` o expresiones, o dos combinaciones con el mismo nombre | valores escritos, y cada uno en el nombre |
-| Una acción propia que por dentro se salta un paso o se traga una falla | las mismas reglas, por dentro |
-| El mismo nombre producido por otro disparador que GitHub también cuenta (`push` a la rama del PR, `pull_request_target`…) | `pull_request`, y `push` solo a `app-login` y `main` |
+| `prueba \| tee registro`: da el resultado de `tee` | `shell: bash` escrito, si la orden trae `\|` en cualquier parte (no se interpreta el texto) |
+| Otro intérprete, otra máquina o un contenedor | bash o sh, en `ubuntu-latest` |
+| Una variable que cambia cómo corre la prueba (`BASH_ENV`, `SHELLOPTS`, `NODE_OPTIONS`…) | solo los nombres de la lista `VARIABLES`: las que leen nuestros guiones |
+| Una acción de otros que no se conoce, en otra versión, o `checkout` con `ref` (probaría otro código) | solo las de la lista `ACCIONES`, con esa versión y esas opciones |
+| Una matriz con `include`, `exclude` o expresiones, dos combinaciones con el mismo nombre, o un nombre que solo calcula GitHub y podría salir igual al de un obligatorio | valores escritos, y cada uno en el nombre |
+| Una acción propia que por dentro se salta un paso o se traga una falla | escrita `./.github/actions/nombre`, y las mismas reglas por dentro |
+| El mismo nombre producido por otro disparador que GitHub también cuenta (`push` a la rama del PR, `pull_request_target`…) | `pull_request`; `push` solo a `app-login` y `main`; a mano o de noche, que no cuentan |
 | Filtro de rutas, de ramas o de tipo de evento | ninguno que deje fuera un PR a `app-login` |
 | Una clave de GitHub que el guion no conoce | nada, hasta agregarla ahí |
 
-- **Pasos que no revisan nada** (copiar un registro, firmar al publicar) van en `NO_REVISAN`, con su archivo, su trabajo y el motivo. Guardar archivos (`upload-artifact`, `cache/save`) puede saltarse siempre.
+- **Pasos que no revisan nada** (copiar un registro, firmar al publicar) van en `NO_REVISAN`, con su archivo, su trabajo, la condición exacta que se les perdona y el motivo; cada nombre, una sola vez en el trabajo. Guardar archivos (`upload-artifact`, `cache/save`) puede saltarse siempre.
+- **Al agregar a un chequeo obligatorio una acción, una versión o una variable nueva,** `barrera` sale en rojo hasta que se sume a su lista. Es a propósito: ahí el revisor ve qué entra.
 - **No cuentan para el PR y por eso no se miran:** una corrida a mano (`workflow_dispatch`), una nocturna, y `[skip ci]` o una corrida cancelada, que dejan el PR sin poder fusionarse.
-- **Lo que no ve, y mira el revisor:** lo que la orden o el guion hacen por dentro (`|| true`, `exit 0`, una lista de pruebas más corta), un paso borrado, un paso de `NO_REVISAN` al que le metan una prueba, y las acciones de otros.
+- **Lo que no ve, y mira el revisor:** lo que la orden o el guion hacen por dentro (`|| true`, `exit 0`, escribir en `GITHUB_ENV`, una lista de pruebas más corta), los valores de `env`, `with` y `working-directory` (que sí se aceptan por nombre), un paso borrado, una prueba metida dentro de un paso de `NO_REVISAN`, lo que hacen por dentro las acciones de otros, y un cambio en estas mismas listas.
 
 ## Barrera de fusión (2026-12-23, PR 12 del plan; H-33 y H-35)
 - **Por qué:** fallas reales llegaron a staging sin que nada las frenara: una lectura ambigua de `profiles` dejó la bitácora sin cargar desde el PR 96, una línea se perdió al reescribir una función SQL y unas pruebas esperaban un texto viejo. Las pruebas de base no eran obligatorias y solo corrían si el PR tocaba `supabase/`; el candado de Condominios miraba el nombre de la rama; y la base real se migraba antes de compilar.

@@ -485,6 +485,8 @@ for c in "steps.x.outputs.y == 'si'" "github.actor != 'x'" "github.event_name !=
 done
 con "Un paso con \`if: false\` sin llaves: frena" "$SALTA" "steps: [{ if: false, run: a }]"
 con "Un paso con \`if\` vacío: frena" "$SALTA" "steps: [{ if: '', run: a }]"
+con "Las variables de nuestros guiones: pasa" "" "steps: [{ run: a, env: { PGURL: x, PARTE: x } }]"
+con "\`env\` que sale de una expresión: frena" "una expresión" "steps: [{ run: a, env: '\${{ fromJSON(github.event.x) }}' }]"
 con "Una acción de otros que se salta: frena" "$SALTA" "steps: [{ uses: denoland/setup-deno@v2, if: failure() }]"
 con "Guardar archivos puede saltarse: pasa" "" "steps: [{ run: a }, { uses: actions/upload-artifact@v4, if: failure() }]"
 con "Un paso de NO_REVISAN, en otro trabajo: frena" "$SALTA" "steps: [{ name: Registro de Supabase local si falló, if: failure(), run: a }]"
@@ -492,12 +494,12 @@ con "Un paso decide el salto sin la acción que lo decide: frena" "$SALTA" "step
 con "continue-on-error con una expresión: frena" "continue-on-error" "steps: [{ run: a, continue-on-error: '\${{ true }}' }]"
 con "Una tubería sin pipefail: frena" "usa una tubería" "steps: [{ run: 'prueba | tee registro' }]"
 con "Una tubería con \`shell: sh\`: frena" "usa una tubería" "steps: [{ shell: sh, run: 'prueba | tee registro' }]"
-con "pipefail puesto después de la tubería: frena" "usa una tubería" 'steps: [{ run: "prueba | tee registro\nset -o pipefail" }]'
+con "Una tubería entre dos apóstrofos: frena" "usa una tubería" "steps: [{ run: \"echo it's; prueba | tee registro; echo it's\" }]"
 con "Una tubería con \`shell: bash\`: pasa" "" "steps: [{ shell: bash, run: 'prueba | tee registro' }]"
-con "Una tubería con pipefail al empezar: pasa" "" 'steps: [{ run: "# nota\nset -euo pipefail\nprueba | tee registro" }]'
+con "Una tubería con pipefail en la orden y sin \`shell: bash\`: frena" "usa una tubería" 'steps: [{ run: "# nota\nset -euo pipefail\nprueba | tee registro" }]'
 con "El trabajo entero con \`shell: bash\`: pasa" "" "defaults: { run: { shell: bash } }, steps: [{ run: 'prueba | tee registro' }]"
 con "Un \`||\` no es una tubería: pasa" "" "steps: [{ run: \"a || { echo no; exit 1; }\" }]"
-for v in BASH_ENV SHELLOPTS PATH; do
+for v in BASH_ENV SHELLOPTS PATH NODE_OPTIONS PYTEST_ADDOPTS CUALQUIERA; do
   con "El paso pone $v: frena" "$v" "steps: [{ run: a, env: { $v: x } }]"
   con "El trabajo pone $v: frena" "$v" "env: { $v: x }, steps: [{ run: a }]"
   DEFECTO="env: { $v: x }" con "El flujo pone $v: frena" "$v" "steps: [{ run: a }]"
@@ -509,9 +511,35 @@ con "Un trabajo sin pasos: frena" "no tiene pasos" "steps: []"
 M="name: '\${{ matrix.n }}', steps: [{ run: a }]"
 con "Matriz con valores escritos: pasa" "" "strategy: { matrix: { n: [uno] } }, $M"
 con "Matriz con \`exclude\`: frena" "la matriz" "strategy: { matrix: { n: [uno, tres], exclude: [{ n: tres }] } }, $M"
-con "Matriz con \`include\`: frena" "la matriz" "strategy: { matrix: { n: [uno], include: [{ n: uno, z: 1 }] } }, $M"
+con "Matriz con \`include\`: frena" "solo lo calcula GitHub" "strategy: { matrix: { n: [uno], include: [{ n: uno, z: 1 }] } }, $M"
 con "Matriz que sale de una expresión: frena" "la matriz" "strategy: { matrix: '\${{ fromJSON(needs.x.outputs.y) }}' }, name: uno, steps: [{ run: a }]"
-con "Dos combinaciones con el mismo nombre: frena" "mismo nombre" "strategy: { matrix: { n: [1, 2] } }, name: uno, steps: [{ run: a }]"
+con "Dos combinaciones con el mismo nombre: frena" "lo producen varios" "strategy: { matrix: { n: [1, 2] } }, name: uno, steps: [{ run: a }]"
+con "Matriz sin \`name\`: el chequeo sale con otro nombre: frena" "ningún trabajo" "strategy: { matrix: { n: [1] } }, steps: [{ run: a }]"
+con "El nombre lo calcula GitHub: frena" "solo lo calcula GitHub" "name: \"\${{ 'uno' }}\", steps: [{ run: a }]"
+con "Otro trabajo podría salir con el mismo nombre: frena" "solo lo calcula GitHub" "steps: [{ run: a }] }
+  tres: { runs-on: ubuntu-latest, name: 'un\${{ github.x }}', steps: [{ run: a }]"
+con "Otro trabajo con un nombre calculado que no se puede parecer: pasa" "" "steps: [{ run: a }] }
+  tres: { runs-on: ubuntu-latest, name: 'guion \${{ github.x }}', steps: [{ run: a }]"
+# Qué acciones y con qué.
+con "Una acción propia escrita con su nombre completo: frena" "no está en ACCIONES" "steps: [{ uses: soud26/saas-dag-app/.github/actions/buena@app-login }]"
+for u in ./.github/actions/buena/ ./.github/actions/../otra ./otra/buena '.github/actions/buena' 'docker://otra' 'otra/accion@v1' 'actions/checkout@otra-rama'; do
+  con "\`uses: $u\`: frena" "no está en ACCIONES" "steps: [{ uses: '$u' }]"
+done
+con "checkout del PR: pasa" "" "steps: [{ uses: actions/checkout@v4, with: { fetch-depth: 0 } }, { run: a }]"
+for w in 'ref: app-login' 'repository: otro/repo' 'path: otra' 'sparse-checkout: ci'; do
+  con "checkout con \`$w\`: frena" "no está en ACCIONES" "steps: [{ uses: actions/checkout@v4, with: { $w } }]"
+done
+con "\`with\` que sale de una expresión: frena" "no está en ACCIONES" "steps: [{ uses: actions/checkout@v4, with: '\${{ fromJSON(github.event.x) }}' }]"
+# NO_REVISAN perdona a un paso, una vez y solo lo suyo. Es el trabajo matriz-local en pequeño, con el nombre de la lista.
+R="name: Registro de Supabase local si falló"
+no_revisa() { FLUJO=matriz-local.yml caso "$1" "$([ -n "$2" ] && echo 1 || echo 0)" "${2:-OK}" <<< "on: pull_request
+jobs:
+  matriz-local: { runs-on: ubuntu-latest, name: uno, steps: [{ run: a }, $3] }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: a }] }"; }
+no_revisa "Un paso de NO_REVISAN, tal cual: pasa" "" "{ $R, if: failure(), run: a }"
+no_revisa "Otro paso con el mismo nombre de NO_REVISAN: frena" "solo puede haber uno" "{ $R, if: failure(), run: a }, { $R, if: failure(), run: a }"
+no_revisa "Un paso de NO_REVISAN con otra condición: frena" "$SALTA" "{ $R, if: false, run: a }"
+no_revisa "Un paso de NO_REVISAN con continue-on-error de más: frena" "continue-on-error" "{ $R, if: failure(), continue-on-error: true, run: a }"
 # Lo mismo dentro de una acción del repositorio.
 accion() { mkdir -p "$T/raiz/.github/actions/$1"; cat > "$T/raiz/.github/actions/$1/action.yml"; }
 accion buena <<< 'runs: { using: composite, steps: [{ shell: bash, run: "a | b" }, { if: "${{ steps.c.outputs.cache-hit }}", uses: actions/cache/save@v4 }] }'
@@ -540,7 +568,7 @@ jobs:
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 YML
 # El mismo nombre, producido por otro disparador que GitHub también cuenta para el PR.
-for d in "push:" "push: { branches: [app-login, 'claude/**'] }" "push: { branches: [main], tags: ['*'] }" "pull_request_target:" "pull_request_review:" "deployment:"; do
+for d in "merge_group:" "issue_comment:" "push:" "push: { branches: [app-login, 'claude/**'] }" "push: { branches: [main], tags: ['*'] }" "pull_request_target:" "pull_request_review:" "deployment:"; do
   caso "También corre con \`$d\`: frena" 1 "también lo produce" <<< "on: { pull_request: , $d }
 jobs:
   uno: { runs-on: ubuntu-latest, steps: [{ run: a }] }

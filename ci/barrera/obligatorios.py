@@ -7,7 +7,7 @@ Lee ci/chequeos-obligatorios.txt y los flujos de .github/workflows. Falla si un 
   - puede saltarse (condición `if`, o depende de un trabajo que no es obligatorio): un chequeo saltado cuenta como
     aprobado para GitHub;
   - puede quedar verde sin haber probado: un paso con una condición que lo salta, `continue-on-error`, otro intérprete, una
-    tubería que se traga la falla, una matriz que no corre completa… en él, en un trabajo del que depende o en una acción del
+    tubería que se traga la falla, una matriz que no corre completa, una acción o una variable que no está en su lista… en él, en un trabajo del que depende o en una acción del
     repositorio que use (`queda_verde_sin_probar`, la única que lo decide).
 La lista de formas de saltarse un chequeo, y las que este guion no ve, está en docs/ci-y-entorno.md.
 Y falla si cualquier trabajo se salta pasos por «ya pasó» sin estar en PUEDEN_SALTAR o escrito de otra forma
@@ -32,19 +32,50 @@ IF_PERMITIDOS = {
     "${{ !inputs.solo_probar_migraciones }}",  # build: `inputs` está vacío en un pull request
 }
 # Pasos de un trabajo obligatorio que no revisan nada: los únicos que pueden saltarse en un PR o fallar sin ponerlo en rojo.
-# Cada uno, con su archivo y su trabajo. Agregar uno es decir que, si no corre, no se deja de probar nada: lo mira el revisor.
+# Cada uno con su archivo, su trabajo y lo que se le perdona, tal cual, y una sola vez por trabajo. Agregar uno es decir que,
+# si no corre, no se deja de probar nada: lo mira el revisor.
+SI_FALLO = {"if": "failure()"}
 NO_REVISAN = {
     ("build.yml", "build"): {
-        "Llave de firma propia (secretos de GitHub; la llave NO está en el repo)",  # solo al publicar: en un PR no se firma
-        "Mostrar el error exacto",  # solo si ya falló: copia el error a la página del PR
-        "Guardar carpetas android/web generadas",  # solo al publicar
-        "Publicar registro en la rama ci-logs",  # guarda el registro; de build cuelgan la migración y la publicación
+        # solo al publicar: en un PR no se firma
+        "Llave de firma propia (secretos de GitHub; la llave NO está en el repo)": {"if": "github.event_name != 'pull_request'"},
+        # copia el error a la página del PR
+        "Mostrar el error exacto": SI_FALLO,
+        # solo al publicar
+        "Guardar carpetas android/web generadas": {"if": "success() && github.event_name != 'pull_request'"},
+        # guarda el registro; de build cuelgan la migración y la publicación
+        "Publicar registro en la rama ci-logs": {"if": "always() && steps.ya.outputs.paso != 'true'", "continue-on-error": True},
     },
-    ("simulacro-local.yml", "local"): {"Registro de Supabase local si falló"},
-    ("matriz-local.yml", "matriz-local"): {"Registro de Supabase local si falló"},
+    ("simulacro-local.yml", "local"): {"Registro de Supabase local si falló": SI_FALLO},
+    ("matriz-local.yml", "matriz-local"): {"Registro de Supabase local si falló": SI_FALLO},
 }
-# Acciones que solo guardan archivos: saltárselas no deja nada sin probar. (Lo que anota «ya pasó» lo mira `salto_mal_escrito`.)
-SOLO_GUARDAN = ("actions/upload-artifact@", "actions/cache/save@")
+# Acciones de otros que puede usar un chequeo obligatorio, con su versión y lo que se les puede pasar. `checkout` no lleva `ref`
+# ni `repository`: probaría un código que no es el del PR.
+ACCIONES = {
+    "actions/checkout@v4": {"fetch-depth"},
+    "actions/setup-node@v4": {"node-version"},
+    "actions/cache@v4": {"path", "key", "restore-keys"},
+    "actions/cache/restore@v4": {"path", "key"},
+    "actions/cache/save@v4": {"path", "key"},
+    "actions/upload-artifact@v4": {"name", "path", "if-no-files-found", "overwrite", "retention-days"},
+    "actions/download-artifact@v4": {"pattern", "merge-multiple", "path"},
+    "denoland/setup-deno@v2": {"deno-version"},
+    "subosito/flutter-action@v2": {"channel", "flutter-version", "cache"},
+    "supabase/setup-cli@v1": {"version"},
+}
+# De esas, las que solo guardan archivos: saltárselas no deja nada sin probar. (Lo que anota «ya pasó» lo mira `salto_mal_escrito`.)
+SOLO_GUARDAN = {"actions/upload-artifact@v4", "actions/cache/save@v4"}
+# Las propias se escriben así, y se leen por dentro.
+ACCION_PROPIA = re.compile(r"\./\.github/actions/[\w-]+")
+# Variables que puede recibir un chequeo obligatorio: solo las que leen nuestros guiones. Otra podría cambiar cómo corre la
+# prueba sin que se note (BASH_ENV, SHELLOPTS=noexec, NODE_OPTIONS=--test-name-pattern…).
+VARIABLES = {
+    "ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "LOGS_BRANCH",  # build
+    "RAMA", "BASE", "ETIQUETA", "GH_TOKEN", "NUMERO",  # candado-condominio y barrera
+    "PGURL", "PGHOST", "PGPORT", "PGPASSWORD", "PARTE", "PARTES", "ANOTAR",  # pruebas de la base
+    "CON_FUNCIONES", "MATRIZ_LOCAL", "CATALOGO", "VERIFICAR_FRENO",  # matriz-local
+    "E2E_OUT", "E2E_BASE", "JWT_EXP", "SIMULACRO_PRIMERO", "SUPABASE_INTERNAL_IMAGE_REGISTRY",  # simulacro-local
+}
 # Un chequeo obligatorio puede depender de un trabajo que no lo es solo si toda falla de ese trabajo llega hasta él:
 #   1. el obligatorio corre SIEMPRE y su primer paso se cae cuando el otro no pasó, escrito de una sola forma (`exige_que_pase`);
 #   2. el otro trabajo no se traga sus fallas ni depende a su vez de otro (`por_que_no_llega`): no hay cadena que revisar.
@@ -58,8 +89,7 @@ INTERPRETES = {"bash", "sh"}
 # rechaza: hay que saber antes si con ella el chequeo puede quedar verde sin probar (`container`, por ejemplo, cambia el intérprete).
 CLAVES_OBLIGATORIO = {"name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "strategy", "env", "services", "defaults", "steps", "continue-on-error"}
 CLAVES_DE_PASO = {"name", "id", "if", "uses", "with", "run", "env", "shell", "working-directory", "timeout-minutes", "continue-on-error"}
-# Variables con las que bash corre otra cosa, o nada (SHELLOPTS=noexec), y sale bien.
-CAMBIAN_BASH = re.compile(r"BASH.*|ENV|SHELLOPTS|PATH|LD_.*")
+MAQUINAS = {"ubuntu-latest"}
 # Un trabajo largo puede saltarse sus pasos si ya pasó completo con el mismo código (ci/ya-paso.sh), escrito de una sola forma.
 YA_PASO = "./.github/actions/ya-paso"
 # Los únicos que pueden, y con qué nombre anota cada uno. Un trabajo que mira algo fuera del código (como `barrera`, que lee
@@ -103,8 +133,9 @@ ACCION = {
     ]},
 }
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
-# Disparadores cuyo resultado cuenta para un PR (GitHub, "Troubleshooting required status checks"). Una corrida a mano no cuenta.
-CUENTAN_EN_UN_PR = {"push", "pull_request", "pull_request_review", "pull_request_target", "deployment", "deployment_status"}
+# Disparadores cuyo resultado GitHub no toma en cuenta para un PR ("Troubleshooting required status checks"), y el que solo sirve
+# para llamar a un flujo desde otro. Cualquier otro se da por contado.
+NO_CUENTAN = {"workflow_dispatch", "schedule", "workflow_call"}
 RAMAS_PUBLICADAS = {"app-login", "main"}  # un `push` a estas no cae en el commit de un PR
 
 
@@ -122,19 +153,27 @@ def leer_lista(ruta):
 
 
 def nombres_del_trabajo(clave, trabajo):
-    """Nombres con los que el trabajo sale en el PR (uno por combinación de la matriz)."""
-    nombre = trabajo.get("name")
-    if not nombre:
-        return [clave]
-    matriz = (trabajo.get("strategy") or {}).get("matrix") or {}
-    ejes = {k: v for k, v in matriz.items() if isinstance(v, list)} if isinstance(matriz, dict) else {}
-    if "${{" not in nombre or not ejes:
+    """Nombres con los que el trabajo sale en el PR (uno por combinación de la matriz). Lo que no se puede calcular queda como `${{ … }}`."""
+    estrategia = trabajo.get("strategy") if isinstance(trabajo.get("strategy"), dict) else {}
+    matriz = estrategia.get("matrix")
+    nombre = str(trabajo.get("name") or clave)
+    if not matriz:
         return [nombre]
+    if not isinstance(matriz, dict) or "include" in matriz or not all(isinstance(v, list) for v in matriz.values()):
+        return [nombre if trabajo.get("name") else nombre + " (${{ matrix }})"]
+    ejes = {k: v for k, v in matriz.items() if k != "exclude"}
     salida = []
     for combo in itertools.product(*ejes.values()):
         valores = dict(zip(ejes.keys(), combo))
-        salida.append(re.sub(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", lambda m: str(valores.get(m.group(1), m.group(0))), nombre))
+        salida.append(re.sub(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", lambda m: str(valores.get(m.group(1), m.group(0))), nombre)
+                      if trabajo.get("name") else f"{nombre} ({', '.join(map(str, combo))})")
     return salida
+
+
+def podria_llamarse(nombre, chequeo):
+    """Un nombre con algo que solo GitHub calcula podría salir igual al de un chequeo obligatorio."""
+    partes = re.split(r"\$\{\{.*?\}\}", nombre, flags=re.S)
+    return len(partes) > 1 and bool(re.fullmatch(".*".join(map(re.escape, partes)), chequeo, flags=re.S))
 
 
 def como_lista(x):
@@ -153,7 +192,7 @@ def cuentan_en_un_pr(flujo):
     d = disparadores_de(flujo)
     push = d.get("push") or {}
     fuera = {"push"} if "tags" not in push and push.get("branches") and set(como_lista(push["branches"])) <= RAMAS_PUBLICADAS else set()
-    return (set(d) & CUENTAN_EN_UN_PR) - fuera
+    return set(d) - NO_CUENTAN - fuera
 
 
 def sin_llaves(condicion):
@@ -166,13 +205,23 @@ def como_se_llama(paso):
     return paso.get("name") or paso.get("uses") or str(paso.get("run", ""))[:40]
 
 
-def tuberia_suelta(paso, shell):
-    """`prueba | tee registro` da el resultado de `tee`. Solo `shell: bash` escrito, o `set -o pipefail` al empezar, da el de la prueba."""
-    renglones = [x for x in str(paso.get("run", "")).splitlines() if x.strip() and not x.strip().startswith("#")]
-    if shell == "bash" or not renglones or re.match(r"\s*set -[a-z]*o pipefail\b", renglones[0]):
-        return False
-    sin_comillas = re.sub(r"'[^']*'", "", "\n".join(renglones))
-    return "|" in sin_comillas.replace("||", "")
+def variables_ajenas(de):
+    env = de.get("env") or {}
+    malas = sorted(str(k) for k in env if k not in VARIABLES) if isinstance(env, dict) else ["una expresión"]
+    return [f"pone en `env` algo que no está en VARIABLES ({', '.join(malas)}): podría cambiar cómo corre la prueba, o que no corra. Si la lee un guion nuestro, agrégala en ci/barrera/obligatorios.py."] if malas else []
+
+
+def accion_no_aceptada(paso, raiz, vistas):
+    """Por qué el `uses` de un paso no se acepta. Una acción de otros, solo de la lista; una propia, escrita de una forma y leída por dentro."""
+    usa = str(paso["uses"])
+    if usa == YA_PASO:
+        return []  # la compara entera `accion_cambiada`
+    if ACCION_PROPIA.fullmatch(usa):
+        return [f"es una acción propia: {m}" for m in accion_sin_probar(usa, raiz, vistas)]
+    if usa not in ACCIONES:
+        return [f"usa `{usa}`, que no está en ACCIONES (ci/barrera/obligatorios.py). Una acción propia se escribe `./.github/actions/nombre`; una de otros se agrega a la lista, con su versión."]
+    de_mas = set(paso.get("with") or {}) - ACCIONES[usa] if isinstance(paso.get("with") or {}, dict) else {"una expresión"}
+    return [f"le pasa a `{usa}` algo que no está en ACCIONES ({', '.join(sorted(map(str, de_mas)))}): podría probar otra cosa."] if de_mas else []
 
 
 def pasos_sin_probar(pasos, no_revisan, corre, shell, raiz, vistas):
@@ -180,24 +229,28 @@ def pasos_sin_probar(pasos, no_revisan, corre, shell, raiz, vistas):
     motivos = []
     if not isinstance(pasos, list) or not pasos or not all(isinstance(p, dict) for p in pasos):
         return ["no tiene pasos que se puedan leer."]
+    nombres = [p.get("name") for p in pasos]
+    motivos += [f"hay varios pasos que se llaman '{n}', que está en NO_REVISAN: solo puede haber uno." for n in no_revisan if nombres.count(n) > 1]
     for paso in pasos:
-        cual, revisa = como_se_llama(paso), paso.get("name") not in no_revisan
+        cual, falta = como_se_llama(paso), "Quítalo o, si el paso no revisa nada, agrégalo a NO_REVISAN en ci/barrera/obligatorios.py explicando por qué."
         ajenas = set(paso) - CLAVES_DE_PASO
         if ajenas:
             motivos.append(f"el paso '{cual}' trae algo que no se conoce ({', '.join(sorted(map(str, ajenas)))}): no se sabe si con eso puede quedar verde sin probar.")
         si = sin_llaves(paso["if"]) or "vacía" if "if" in paso else ""
-        if revisa and si not in corre and not str(paso.get("uses", "")).startswith(SOLO_GUARDAN):
-            motivos.append(f"el paso '{cual}' tiene una condición con la que se puede saltar en un PR (`{si}`), y un paso saltado no pone el chequeo en rojo. Quítala o, si el paso no revisa nada, agrégalo a NO_REVISAN en ci/barrera/obligatorios.py explicando por qué.")
-        if revisa and paso.get("continue-on-error"):
-            motivos.append(f"el paso '{cual}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. Quítalo o, si el paso no revisa nada, agrégalo a NO_REVISAN en ci/barrera/obligatorios.py explicando por qué.")
+        perdona = no_revisan.get(paso.get("name"), {})
+        if si not in corre | {perdona.get("if", "")} and paso.get("uses") not in SOLO_GUARDAN:
+            motivos.append(f"el paso '{cual}' tiene una condición con la que se puede saltar en un PR (`{si}`), y un paso saltado no pone el chequeo en rojo. {falta}")
+        if paso.get("continue-on-error") and paso["continue-on-error"] is not perdona.get("continue-on-error"):
+            motivos.append(f"el paso '{cual}' tiene `continue-on-error`: si falla, el chequeo sale verde igual. {falta}")
         if "shell" in paso and paso["shell"] not in INTERPRETES:
             motivos.append(f"el paso '{cual}' corre con otro intérprete (`shell: {paso['shell']}`): la orden podría no ejecutarse y salir verde.")
-        if revisa and tuberia_suelta(paso, paso.get("shell", shell)):
+        # `prueba | tee registro` da el resultado de `tee`, salvo con `shell: bash` escrito, que trae pipefail. No se interpreta el
+        # texto: si trae `|`, aunque sea entre comillas o en una nota, se pide `shell: bash`, que no estorba.
+        if "|" in str(paso.get("run", "")).replace("||", "") and paso.get("shell", shell) != "bash":
             motivos.append(f"el paso '{cual}' usa una tubería (`|`) sin `shell: bash`: si falla lo de la izquierda, sale verde igual. Ponle `shell: bash`.")
-        motivos += [f"el paso '{cual}' {m}" for m in cambia_bash(paso)]
-        usa = str(paso.get("uses", "")).rstrip("/")
-        if usa.startswith((".", "$")) and usa != YA_PASO:  # la de «ya pasó» la compara entera `accion_cambiada`
-            motivos += [f"el paso '{cual}', acción del repositorio: {m}" for m in accion_sin_probar(usa, raiz, vistas)]
+        motivos += [f"el paso '{cual}' {m}" for m in variables_ajenas(paso)]
+        if "uses" in paso:
+            motivos += [f"el paso '{cual}' {m}" for m in accion_no_aceptada(paso, raiz, vistas)]
     return motivos
 
 
@@ -215,12 +268,7 @@ def accion_sin_probar(usa, raiz, vistas):
     corre = accion.get("runs") if isinstance(accion, dict) else None
     if not isinstance(corre, dict) or corre.get("using") != "composite":
         return ["no se puede leer, o no es una lista de pasos (`using: composite`): no se ve si puede quedar verde sin probar."]
-    return pasos_sin_probar(corre.get("steps"), set(), IF_CORRE, None, raiz, vistas | {usa})
-
-
-def cambia_bash(de):
-    malas = sorted(str(k) for k in (de.get("env") or {}) if CAMBIAN_BASH.fullmatch(str(k))) if isinstance(de.get("env") or {}, dict) else ["env"]
-    return [f"pone {', '.join(malas)} en `env`: con eso las órdenes podrían no ejecutarse y salir verde."] if malas else []
+    return pasos_sin_probar(corre.get("steps"), {}, IF_CORRE, None, raiz, vistas | {usa})
 
 
 def matriz_incompleta(trabajo):
@@ -241,8 +289,8 @@ def queda_verde_sin_probar(archivo, clave, trabajo, flujo, raiz):
     ajenas = set(trabajo) - CLAVES_OBLIGATORIO
     if ajenas:
         motivos.append(f"trae algo que no se conoce ({', '.join(sorted(map(str, ajenas)))}): no se sabe si con eso puede quedar verde sin probar.")
-    if not str(trabajo.get("runs-on", "")).startswith("ubuntu-"):
-        motivos.append("no corre en `ubuntu-…`: en otra máquina el intérprete es otro.")
+    if str(trabajo.get("runs-on", "")) not in MAQUINAS:
+        motivos.append("no corre en `ubuntu-latest`: en otra máquina el intérprete puede ser otro.")
     if trabajo.get("continue-on-error"):
         motivos.append("tiene `continue-on-error`: nunca saldría en rojo.")
     shell = None
@@ -251,10 +299,10 @@ def queda_verde_sin_probar(archivo, clave, trabajo, flujo, raiz):
         if suyo is not None and suyo not in INTERPRETES:
             motivos.append(f"{lugar} cambia el intérprete de todos los pasos (`defaults.run.shell: {suyo}`): las órdenes podrían no ejecutarse y salir verde.")
         shell = suyo or shell
-        motivos += [f"{lugar} {m}" for m in cambia_bash(de)]
+        motivos += [f"{lugar} {m}" for m in variables_ajenas(de)]
     motivos += matriz_incompleta(trabajo)
     salta = aqui in PUEDEN_SALTAR and any(isinstance(p, dict) and str(p.get("uses", "")).rstrip("/") == YA_PASO for p in trabajo.get("steps") or [])
-    return motivos + pasos_sin_probar(trabajo.get("steps"), NO_REVISAN.get(aqui, set()), IF_CORRE | (IF_YA_PASO if salta else set()), shell, raiz, set())
+    return motivos + pasos_sin_probar(trabajo.get("steps"), NO_REVISAN.get(aqui, {}), IF_CORRE | (IF_YA_PASO if salta else set()), shell, raiz, set())
 
 
 def accion_cambiada(ruta):
@@ -308,7 +356,7 @@ def salto_mal_escrito(archivo, clave, trabajo):
         elif i < anota[0]:
             if si not in IF_ANTES_DE_ANOTAR:
                 motivos.append(f"el paso '{cual}' tiene que llevar `if: ${{{{ {CORRE} }}}}` (tiene: {si or 'nada'}).")
-        elif si not in IF_DESPUES and p.get("name") not in NO_REVISAN.get((os.path.basename(archivo), clave), set()):
+        elif si not in IF_DESPUES and p.get("name") not in NO_REVISAN.get((os.path.basename(archivo), clave), {}):
             motivos.append(f"el paso '{cual}' va después de anotar que pasó: si es una prueba y falla, ya quedó anotada como buena. Muévelo antes de «Anotar que pasó».")
     return motivos
 
@@ -366,6 +414,12 @@ def revisar(lista, carpeta, ruleset=None, raiz="."):
             for n in nombres_del_trabajo(clave, trabajo):
                 quien.setdefault(n, []).append((archivo, clave, flujo, trabajo))
 
+    for nombre, lugares in quien.items():
+        parecidos = [c for c in todos if podria_llamarse(nombre, c)]
+        for archivo, clave, flujo, _ in lugares if parecidos else []:
+            if cuentan_en_un_pr(flujo):
+                errores.append(f"{archivo}, trabajo {clave}: su nombre (`{nombre}`) solo lo calcula GitHub y podría salir igual a '{parecidos[0]}', que es obligatorio: uno taparía al otro. Escríbelo de forma que se pueda leer.")
+
     for chequeo in todos:
         lugares = quien.get(chequeo, [])
         if not lugares:
@@ -389,15 +443,8 @@ def revisar(lista, carpeta, ruleset=None, raiz="."):
             de_mas = cuentan_en_un_pr(su_flujo) - {"pull_request"}
             if de_mas:
                 errores.append(f"'{chequeo}': {otro}, trabajo {su_clave}, también lo produce con {', '.join(f'`{d}`' for d in sorted(de_mas))}. GitHub contaría ese resultado para el PR, aunque ahí se salten los pasos que son solo de un PR. Quita ese disparador o, si es `push`, limítalo a app-login y main.")
-        ejes = (trabajo.get("strategy") or {}).get("matrix") or {} if isinstance(trabajo.get("strategy"), dict) else {}
-        if isinstance(ejes, dict) and trabajo.get("name") and not all(re.search(r"\$\{\{\s*matrix\." + re.escape(str(e)) + r"\s*\}\}", str(trabajo["name"])) for e in ejes):
-            errores.append(f"{donde}: varias combinaciones de la matriz saldrían con el mismo nombre, y la que pasa taparía a la que falla. El `name` tiene que llevar cada valor de la matriz.")
-        for filtro in ("paths", "paths-ignore"):
-            if filtro in pr:
-                errores.append(f"{donde}: el disparador pull_request tiene `{filtro}`. Un PR que no toque esas rutas se quedaría esperando el chequeo para siempre. Quita el filtro.")
-        for filtro in ("branches-ignore",):
-            if filtro in pr:
-                errores.append(f"{donde}: el disparador pull_request tiene `{filtro}`; usa `branches` con app-login.")
+        for filtro in sorted(set(pr) - {"branches", "types"}):
+            errores.append(f"{donde}: el disparador pull_request tiene `{filtro}`. Un PR que quede fuera se quedaría esperando el chequeo para siempre. Quita el filtro.")
         ramas = como_lista(pr.get("branches"))
         if ramas and "app-login" not in ramas:
             errores.append(f"{donde}: el disparador pull_request no incluye la rama app-login (tiene {ramas}).")
