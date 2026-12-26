@@ -48,12 +48,6 @@ function residencial() {
   m.piezas = [[403.5, -117, 12.6, 12.6, 6.3, 'pared', 0], [403.5, -117, 16.8, 16.8, 1.5, 'techo', 6.3]];
   m.afuera = [[[450, -570], [438, -270], [444, -102], [426, 120], [468, 360], [450, 600]], [[444, -102], [570, -180], [780, -174]], [[426, 120], [300, 384], [60, 420], [-210, 360], [-450, 396]],
     [[-450, 396], [-384, 60], [-450, -270], [-330, -570]], [[438, -270], [180, -384], [-120, -366], [-450, -270]]].map((l) => [12, l]);
-  const marca = (tipo, nombre, x, z, mira, ve, alcance) => ({ tipo, nombre, x, z, mira, ve, ...(alcance && { alcance }) });
-  m.marcas = [
-    marca('ambas', 'Entrada principal', 438, -102, -1.5708, ['Cámara garita']), marca('ambas', 'Puente a Fase 3', 69, 60, 0, []),
-    marca('camara', 'Cámara garita', 393, -96, 1.6, ['Garita', 'Entrada principal'], 48), marca('camara', 'Cámara parque', 114, -192, .36, ['Fase 1'], 54),
-    marca('camara', 'Cámara Fase 2', -198, -72, 1.2, ['Fase 2'], 48), marca('camara', 'Cámara Fase 3', 36, 234, .8, ['Fase 3'], 60),
-  ];
   m.puestos = { Garita: [408, -102], 'Fase 1': [123, -168], 'Fase 2': [-180, -60], 'Fase 3': [66, 258] };
   const fila = (color, mas) => ({ color, tez: '#a56a45', documentos: 'Al día', ...mas });
   m.muestra = {
@@ -73,14 +67,13 @@ function bodegas() {
   const nave = (x, z, ancho, largo, giro, claros) => ({ x, z, ancho, largo, hombro: 7, punta: 8.5, zocalo: 2, giro, claros });
   const patio = [[-60, -4], [44, -4], [44, 30], [-60, 30]];
   return {
-    version: 1, origen: { x: 0, z: 0, giro: .3 }, centro: [0, 0], camaras: 'no tiene', toque: 'Toque el guarda o un portón',
+    version: 1, origen: { x: 0, z: 0, giro: .3 }, centro: [0, 0], toque: 'Toque el guarda o un portón',
     vista: { escala: .6, alto: 1, sube: 0, placa: [70.8, 31.8], persona: 1.8, giro: [.4, .5], limites: [-90, 90, -60, 60], cabe: [66, 42] },
     suelo: [{ borde: [[-66, -40], [60, -40], [60, 36], [-66, 36]], material: 'lote', alto: 0 }, { borde: [[48, -40], [60, -40], [60, 36], [48, 36]], material: 'via', alto: .09 }, { borde: patio, material: 'cemento', alto: .1 }],
     naves: [nave(-40, -20, 24, 30, 0, [[1, 4], [-1, -8]]), nave(-14, -20, 24, 30, 0, [[1, -5]]), nave(22, -20, 24, 44, 1.5708, [])],
     muros: [{ camino: [[46, 16], [46, 34], [-64, 34], [-64, -36]], alto: 3, grueso: .3, material: 'block' }],
     portones: [[46, 4, 10, 1.5708], [46, 13, 4.5, 1.5708]],
     piezas: [[-40, -4.8, 5, .3, 4.6, 'orilla', 0], [-14, -4.8, 5, .3, 4.6, 'orilla', 0], [40, -1, 4, 4, .2, 'azul', 2.4]],
-    marcas: [{ tipo: 'ambas', nombre: 'Portón grande', x: 51, z: 4, mira: -1.5708, ve: [] }, { tipo: 'salida', nombre: 'Salida de visitas', x: 51, z: 13, mira: -1.5708, ve: [] }],
     puestos: { Portón: [40, 6] },
     medidas: { datos: [['Naves', '3'], ['Alto', '8.5 m en la punta']], nota: 'Medidas inventadas.' },
     muestra: { ingresos: 'Sin datos todavía', puestos: { Portón: { color: '#7c5cfc', tez: '#a56a45', documentos: 'Al día' } } },
@@ -89,7 +82,7 @@ function bodegas() {
 
 /** Lo mínimo que la escena sabe levantar: un pedazo de suelo y una casa. */
 function casiVacio() {
-  const nada = ['casas', 'naves', 'calles', 'afuera', 'redondos', 'arboles', 'muros', 'huecos', 'portones', 'piezas', 'marcas', 'zonas'];
+  const nada = ['casas', 'naves', 'calles', 'afuera', 'redondos', 'arboles', 'muros', 'huecos', 'portones', 'piezas', 'zonas', 'rutas'];
   return {
     ...Object.fromEntries(nada.map((k) => [k, []])), origen: { x: 0, z: 0, giro: 0 }, centro: [0, 0], puestos: {}, recorridos: {},
     vista: { escala: 1, alto: 1, sube: 0, persona: 2, giro: [0, .5], limites: [-50, 50, -50, 50] },
@@ -105,6 +98,16 @@ function enElMundo(modelo, [x, z], pin = LUGAR) {
   const { x: ox, z: oz, giro } = modelo.origen, a = x - ox, b = z - oz, c = Math.cos(giro), s = Math.sin(giro);
   return lejos(pin, a * c - b * s, a * s + b * c);
 }
+
+/** Una entrada o cámara como la guarda la base, puesta en un lugar del modelo y mirando a tantos grados del norte. */
+const marcaFalsa = (modelo, id, kind, name, en, heading, range_m = null) => ({ id, kind, name, ...enElMundo(modelo, en), heading, range_m, active: true });
+/** Las de los dos sitios. La garita y el portón de la entrada los ve una cámara; el Puente a Fase 3, ninguna. */
+const marcasGrande = (m) => ({ sin_camaras: false, marcas: [
+  marcaFalsa(m, 'm1', 'ambas', 'Entrada principal', [438, -102], 270), marcaFalsa(m, 'm2', 'ambas', 'Puente a Fase 3', [69, 60], 180),
+  marcaFalsa(m, 'm3', 'camara', 'Cámara garita', [393, -96], 88, 48), marcaFalsa(m, 'm4', 'camara', 'Cámara parque', [114, -192], 159, 54),
+  marcaFalsa(m, 'm5', 'camara', 'Cámara Fase 2', [-198, -72], 111, 48), marcaFalsa(m, 'm6', 'camara', 'Cámara Fase 3', [36, 234], 134, 60),
+] });
+const marcasChico = (m) => ({ sin_camaras: true, marcas: [marcaFalsa(m, 'n1', 'ambas', 'Portón grande', [51, 4], 287), marcaFalsa(m, 'n2', 'salida', 'Salida de visitas', [51, 13], 287)] });
 
 const SIN_RONDAS = { estado: 'encendidas', by_post: true, manages: true, puntos: [], rondas: [], lecturas: [] };
 /** Una ronda de esos puntos. `leidos`: minutos después de empezar, uno por punto; null si no lo leyó; un objeto cambia lo que haga falta. */
@@ -146,6 +149,7 @@ function demoFalsa({ grande = residencial(), chico = bodegas(), nombres = ['Vill
     modelos: { s1: grande, s2: chico },
     'rpc/site_guard_presence': (u, cuerpo) => q(5, (i) => ({ guard_id: `g${i + 1}`, inside_site: true, seen_at: en(-.01), battery: 80 - i * 6, charging: false, distance_m: 40 })).filter((_, i) => (cuerpo.p_site === 's1') === i < 4),
     'rpc/site_rounds': (u, cuerpo) => (cuerpo.p_site === 's1' ? rondasFalsas(puntos) : { ...SIN_RONDAS, estado: 'apagadas' }),
+    'rpc/site_marks_view': (u, cuerpo) => ({ puede: true, marca: 'e1', ...(cuerpo.p_site === 's1' ? marcasGrande(grande) : marcasChico(chico)) }),
     site_log: (u) => (u.searchParams.get('site_id') === 'eq.s1' ? [{ id: 'i1', author_id: 'g2', body: 'Portón de una casa abierto, se avisó al dueño', happened_at: en(-2), client_visible: true }] : []),
   };
 }
@@ -173,4 +177,19 @@ function demoEditable(base = demoFalsa()) {
   return base;
 }
 
-module.exports = { demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
+/** La misma empresa, con las entradas y cámaras de los dos sitios que se pueden cambiar. `base.puestas`: lo guardado de cada uno. */
+function demoMarcable(base = demoFalsa()) {
+  const lee = base['rpc/site_marks_view'];
+  base.puestas = { s1: lee(null, { p_site: 's1' }), s2: lee(null, { p_site: 's2' }) };
+  base.marcados = [];
+  base['rpc/site_marks_view'] = (u, { p_site }) => base.puestas[p_site];
+  base['rpc/save_site_marks'] = (u, { p_site, p_marks, p_no_cameras }) => {
+    base.marcados.push(p_marks);
+    const van = new Set(p_marks.map((q) => q.id)), antes = base.puestas[p_site];
+    base.puestas[p_site] = { ...antes, marca: `${antes.marca}x`, sin_camaras: p_no_cameras, marcas: [...p_marks, ...antes.marcas.filter((q) => !van.has(q.id))] };
+    return [];
+  };
+  return base;
+}
+
+module.exports = { demoMarcable, marcaFalsa, demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };

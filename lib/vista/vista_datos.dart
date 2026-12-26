@@ -16,7 +16,10 @@ import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'solo_mirar.dart';
 import 'vista_borrador.dart';
 import 'vista_fotos.dart' show FotoNoEsta;
+import 'vista_marcas.dart';
 import 'vista_modelo.dart';
+
+export 'vista_marcas.dart' show MarcaEditada;
 
 // Lo único de la vista de prueba que habla con el servidor o conoce los nombres de sus campos. Si una respuesta cambia, se
 // corrige aquí y en ningún otro archivo de `lib/vista/` (docs/disenos/vista-de-prueba.md, punto 3).
@@ -370,6 +373,7 @@ enum ParteFicha {
   enCamino('quién va en camino'),
   ronda('la ronda'),
   incidentes('los incidentes'),
+  marcas('las entradas y cámaras'),
   nombres('los nombres'),
   fotos('las fotos');
 
@@ -385,7 +389,11 @@ class FichaVista {
     this.incidentes = const [],
     this.nombres = const {},
     this.fotos = const {},
+    this.marcas,
   });
+
+  /// Las entradas y cámaras. Nulo mientras la base no haya contestado: no es lo mismo que no tener.
+  final MarcasVista? marcas;
 
   /// Los de 30 días en el sitio, del más nuevo al más viejo, hasta [kHistoryRows].
   final List<IncidenteVista> incidentes;
@@ -489,7 +497,56 @@ class AjustesRonda {
 }
 
 /// Lo que hace falta para editar los recorridos de un sitio (`patrol_editor`).
-class EditorVista {
+/// Lo que hay guardado de una lista del sitio, para editarla.
+abstract interface class LecturaDeSitio {
+  /// Cómo estaba al leerla. Al guardar se devuelve, y así la base sabe si alguien la cambió en medio.
+  String get marca;
+}
+
+/// Las entradas y cámaras de un sitio, como las da la base.
+class MarcasVista implements LecturaDeSitio {
+  MarcasVista(Fila f)
+      : puede = f['puede'] == true,
+        sinPermiso = false,
+        marca = '${f['marca']}',
+        sinCamaras = f['sin_camaras'] == true,
+        todas = [
+          for (final m in _filas(f['marcas']))
+            MarcaEditada(
+              id: '${m['id']}',
+              nombre: '${m['name']}',
+              tipo: TipoMarca.values.byName('${m['kind']}'),
+              rumbo: _num(m['heading']) ?? 0,
+              alcance: _num(m['range_m']),
+              activo: m['active'] == true,
+              lat: _num(m['lat']),
+              lng: _num(m['lng']),
+            ),
+        ];
+
+  /// La base contestó que quien mira no puede verlas.
+  const MarcasVista.sinPermiso()
+      : puede = false,
+        sinPermiso = true,
+        marca = '',
+        sinCamaras = false,
+        todas = const [];
+
+  /// Quien mira puede ponerlas y moverlas.
+  final bool puede;
+  final bool sinPermiso;
+
+  /// Alguien dijo que el sitio no tiene. Si no hay ninguna y esto es falso, nadie las ha marcado.
+  final bool sinCamaras;
+  @override
+  final String marca;
+
+  /// En su orden; las quitadas vienen solo para quien puede volver a ponerlas.
+  final List<MarcaEditada> todas;
+  List<MarcaEditada> get puestas => [for (final m in todas) if (m.activo) m];
+}
+
+class EditorVista implements LecturaDeSitio {
   EditorVista(Fila f)
       : ajustes = AjustesRonda(Fila.from(f['ajustes'] as Map)),
         marca = '${f['marca']}',
@@ -509,8 +566,7 @@ class EditorVista {
             ),
         ];
   final AjustesRonda ajustes;
-
-  /// Cómo estaban los puntos al leerlos. Al guardar se devuelve, y así la base sabe si alguien los cambió en medio.
+  @override
   final String marca;
 
   /// Todos, también los quitados, en su orden.
@@ -547,6 +603,10 @@ abstract class FuenteVista {
   Future<Fila> editor(String sitio);
   Future<void> guardarPuntos(String sitio, List<Fila> puntos, String marca);
   Future<Fila> ajustar(String sitio, Fila cambio);
+
+  /// Las entradas y cámaras del sitio, y guardarlas. Contestan que no como las de recorridos.
+  Future<Fila> marcas(String sitio);
+  Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca);
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -596,6 +656,26 @@ class VistaDatos {
             if (p.nuevo || p.movido) ...{'map_lat': p.lat, 'map_lng': p.lng},
           },
       ],
+      marca);
+
+  Future<MarcasVista> marcas(String sitio) async => MarcasVista(await fuente.marcas(sitio));
+
+  /// El lugar viaja solo en las nuevas y en las movidas: ahí mira la base qué tan lejos queda del sitio.
+  Future<void> guardarMarcas(String sitio, List<MarcaEditada> marcas, {required bool sinCamaras, required String marca}) => fuente.guardarMarcas(
+      sitio,
+      [
+        for (final m in marcas)
+          {
+            'id': m.id,
+            'name': m.nombre,
+            'kind': m.tipo.name,
+            'heading': m.rumbo,
+            if (m.esCamara) 'range_m': m.alcance,
+            'active': m.activo,
+            if (m.nuevo || m.movido) ...{'lat': m.lat, 'lng': m.lng},
+          },
+      ],
+      sinCamaras,
       marca);
 
   /// Cambia un dato y nada más.
@@ -651,6 +731,14 @@ class VistaDatos {
     }
   }
 
+  Future<MarcasVista> _marcas(String sitio) async {
+    try {
+      return await marcas(sitio);
+    } on SinPermiso {
+      return const MarcasVista.sinPermiso();
+    }
+  }
+
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
   /// [deTurno]: quiénes están de turno en el sitio.
   Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
@@ -660,12 +748,13 @@ class VistaDatos {
     final reportesF = loadPart(fuente.reportes(sitio));
     final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
     final rondasF = loadPart(_rondas(sitio));
+    final marcasF = loadPart(_marcas(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
     final fotosF = loadPart(_fotos({...deTurno}));
     // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
     final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
     final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
-    final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF;
+    final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF, marcas = await marcasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
     return (
       ficha: FichaVista(
@@ -682,12 +771,14 @@ class VistaDatos {
         incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
         nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
         fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
+        marcas: marcas.ok ? marcas.or(const MarcasVista.sinPermiso()) : ya.marcas,
       ),
       fallo: {
         if (mal(reportes)) ParteFicha.reportes,
         if (mal(relevos)) ParteFicha.enCamino,
         if (mal(rondas)) ParteFicha.ronda,
         if (mal(incidentes)) ParteFicha.incidentes,
+        if (mal(marcas)) ParteFicha.marcas,
         if (mal(nombres)) ParteFicha.nombres,
         if (mal(fotos)) ParteFicha.fotos,
       },
@@ -816,20 +907,27 @@ class ServidorVista implements FuenteVista {
   Future<List<Fila>> relevos(String sitio) async => _filas(await supabase.rpc('relief_status', params: {'p_site': sitio}));
 
   @override
-  Future<Fila> rondas(String sitio) async => Fila.from(await _deRondas('site_rounds', {'p_site': sitio}) as Map);
+  Future<Fila> rondas(String sitio) async => Fila.from(await _pedir('site_rounds', {'p_site': sitio}) as Map);
 
   @override
-  Future<Fila> editor(String sitio) async => Fila.from(await _deRondas('patrol_editor', {'p_site': sitio}) as Map);
+  Future<Fila> editor(String sitio) async => Fila.from(await _pedir('patrol_editor', {'p_site': sitio}) as Map);
 
   @override
   Future<void> guardarPuntos(String sitio, List<Fila> puntos, String marca) =>
-      _deRondas('save_patrol_points', {'p_site': sitio, 'p_points': puntos, 'p_seen': marca});
+      _pedir('save_patrol_points', {'p_site': sitio, 'p_points': puntos, 'p_seen': marca});
 
   @override
-  Future<Fila> ajustar(String sitio, Fila cambio) async => Fila.from(await _deRondas('save_patrol_settings', {'p_site': sitio, 'p_data': cambio}) as Map);
+  Future<Fila> ajustar(String sitio, Fila cambio) async => Fila.from(await _pedir('save_patrol_settings', {'p_site': sitio, 'p_data': cambio}) as Map);
+
+  @override
+  Future<Fila> marcas(String sitio) async => Fila.from(await _pedir('site_marks_view', {'p_site': sitio}) as Map);
+
+  @override
+  Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca) =>
+      _pedir('save_site_marks', {'p_site': sitio, 'p_marks': marcas, 'p_no_cameras': sinCamaras, 'p_seen': marca});
 
   /// Un "no" de la base se dice por su nombre; lo demás es una falla, y sigue como llegó.
-  Future<Object?> _deRondas(String funcion, Fila con) async {
+  Future<Object?> _pedir(String funcion, Fila con) async {
     try {
       return await supabase.rpc<Object?>(funcion, params: con);
     } on PostgrestException catch (e) {
@@ -1010,6 +1108,20 @@ abstract final class Respuesta {
         'radius_m': 30,
       };
   static Fila ajustado({bool encendidas = true, bool porPuesto = true, String? metodo = 'qr'}) => {'site_id': 's1', 'enabled': encendidas, 'by_zone': porPuesto, 'method': metodo};
+
+  /// Lo que contesta `site_marks_view`.
+  static Fila marcas(List<Fila> marcas, {bool puede = true, String marca = 'e1', bool sinCamaras = false}) =>
+      {'puede': puede, 'marca': marca, 'sin_camaras': sinCamaras, 'marcas': marcas};
+  static Fila marca(String id, String tipo, String nombre, double lat, double lng, {num rumbo = 0, num? alcance, bool activa = true}) => {
+        'id': id,
+        'kind': tipo,
+        'name': nombre,
+        'lat': lat,
+        'lng': lng,
+        'heading': rumbo,
+        'range_m': alcance ?? (tipo == 'camara' ? 25 : null),
+        'active': activa,
+      };
 
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
       {'guard_id': guarda, 'name': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};
