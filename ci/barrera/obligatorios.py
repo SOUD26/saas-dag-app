@@ -6,7 +6,8 @@ Lee ci/chequeos-obligatorios.txt y los flujos de .github/workflows. Falla si un 
   - no corre en todo pull request hacia app-login (filtro de rutas, de ramas o de tipo de evento);
   - puede saltarse (condición `if`, o depende de un trabajo que no es obligatorio): un chequeo saltado cuenta como
     aprobado para GitHub;
-  - puede tragarse una falla: `continue-on-error` u otro intérprete, en él, en uno de sus pasos o en un trabajo del que depende.
+  - puede tragarse una falla: `continue-on-error` u otro intérprete, en él, en uno de sus pasos o en un trabajo del que depende;
+  - se salta pasos de otra forma que la de .github/actions/ya-paso (`salto_mal_escrito`).
 Con --ruleset <archivo.json> (la regla tal como la devuelve GitHub) compara además la lista con lo que la regla exige.
 
 Uso: python3 ci/barrera/obligatorios.py [--lista ARCHIVO] [--flujos CARPETA] [--ruleset ARCHIVO.json]
@@ -39,6 +40,19 @@ SIEMPRE = "${{ always() }}"
 CLAVES_TRABAJO = {"name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"}
 CLAVES_PASO = {"name", "env", "run"}
 INTERPRETES = {"bash", "sh"}
+# Un trabajo largo puede saltarse sus pasos si ya pasó completo con el mismo código (ci/ya-paso.sh), escrito de una sola forma.
+YA_PASO = "./.github/actions/ya-paso"
+CORRE = "steps.ya.outputs.paso != 'true'"
+EN_PR = "github.event_name == 'pull_request'"
+ANOTA = {
+    "if": "steps.ya.outputs.anotar == 'true'",
+    "uses": "actions/cache/save@v4",
+    "with": {"path": "${{ runner.temp }}/ya-paso", "key": "${{ steps.ya.outputs.llave }}"},
+}
+# Antes de anotar, cada paso corre siempre que haga falta. Lo demás que se acepta no revisa nada en un PR.
+IF_ANTES = {CORRE, f"{EN_PR} && {CORRE}", "github.event_name != 'pull_request'", "failure()"}
+IF_DESPUES = {"always()", f"always() && {CORRE}", "!cancelled()", "failure()", "github.event_name != 'pull_request'",
+              "success() && github.event_name != 'pull_request'"}
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}
 
 
@@ -97,6 +111,51 @@ def se_traga_fallas(trabajo, flujo):
     return motivos
 
 
+def sin_llaves(condicion):
+    """La condición de un `if` sin su `${{ }}`, que en un `if` se puede escribir o no."""
+    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", str(condicion).strip(), flags=re.S)
+    return m.group(1) if m else str(condicion).strip()
+
+
+def salto_mal_escrito(trabajo):
+    """Por qué el salto por «ya pasó con este mismo código» podría dejar sin correr una prueba que sí hacía falta."""
+    pasos = [p for p in trabajo.get("steps") or [] if isinstance(p, dict)]
+    usa = [i for i, p in enumerate(pasos) if str(p.get("uses", "")).rstrip("/") == YA_PASO]
+    if not usa:
+        return [f"el paso '{p.get('name') or p.get('uses')}' se salta según otro paso (`if: {p['if']}`): solo se acepta con {YA_PASO}."
+                for p in pasos if "steps." in str(p.get("if", ""))]
+    motivos = []
+    ya = pasos[usa[0]]
+    if len(usa) > 1 or ya.get("id") != "ya" or "if" in ya or sum(p.get("id") == "ya" for p in pasos) != 1:
+        motivos.append(f"usa {YA_PASO} mal: va una sola vez, con `id: ya` y sin `if`.")
+    nombre = str((ya.get("with") or {}).get("trabajo", ""))
+    matriz = (trabajo.get("strategy") or {}).get("matrix") or {}
+    ejes = set(re.findall(r"\$\{\{ matrix\.([\w-]+) \}\}", nombre))
+    if not isinstance(matriz, dict) or {"include", "exclude"} & set(matriz) or ejes != set(matriz):
+        motivos.append("`trabajo` tiene que nombrar cada valor de la matriz: si no, una combinación que pasó haría saltar a otra que no corrió.")
+    anota = [i for i, p in enumerate(pasos) if str(p.get("uses", "")).startswith("actions/cache/save")]
+    if len(anota) != 1 or {**{k: v for k, v in pasos[anota[0]].items() if k != "name"}, "if": sin_llaves(pasos[anota[0]].get("if", ""))} != ANOTA:
+        motivos.append("tiene que anotar que pasó una sola vez, con el paso «Anotar que pasó» copiado de otro trabajo.")
+        return motivos
+    for i, p in enumerate(pasos):
+        if i <= usa[0] or i == anota[0]:
+            continue
+        cual, si = p.get("name") or p.get("uses") or str(p.get("run", ""))[:40], sin_llaves(p.get("if", ""))
+        if i < anota[0] and si not in IF_ANTES:
+            motivos.append(f"el paso '{cual}' tiene que llevar `if: ${{{{ {CORRE} }}}}` (tiene: {si or 'nada'}).")
+        if i > anota[0] and si not in IF_DESPUES:
+            motivos.append(f"el paso '{cual}' va después de anotar que pasó: una prueba ahí no contaría. Muévelo antes de «Anotar que pasó».")
+    return motivos
+
+
+def nombre_para_anotar(trabajo):
+    """Con qué nombre anota el trabajo que ya pasó (sin los valores de la matriz), o None si no anota."""
+    for p in trabajo.get("steps") or []:
+        if isinstance(p, dict) and str(p.get("uses", "")).rstrip("/") == YA_PASO:
+            return re.sub(r"\$\{\{.*?\}\}", "*", str((p.get("with") or {}).get("trabajo", "")))
+    return None
+
+
 def exige_que_pase(trabajo, necesita, flujo):
     """El trabajo corre siempre y su primer paso se cae si `necesita` no terminó bien."""
     pasos = trabajo.get("steps") or []
@@ -120,7 +179,7 @@ def por_que_no_llega(clave, flujo):
     trabajo = (flujo.get("jobs") or {}).get(clave)
     if not isinstance(trabajo, dict) or "uses" in trabajo:
         return [f"`{clave}` no existe o llama a otro flujo: no se puede ver si sus fallas salen en rojo."]
-    motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo)]
+    motivos = [f"`{clave}`: {m}" for m in se_traga_fallas(trabajo, flujo) + salto_mal_escrito(trabajo)]
     if "needs" in trabajo:
         motivos.append(f"`{clave}`, que a su vez depende de otro (`needs`). No se acepta una cadena: el de en medio puede correr aunque falle el anterior y tapar esa falla. Quítale `needs`.")
     return motivos
@@ -136,6 +195,7 @@ def revisar(lista, carpeta, ruleset=None):
 
     # nombre del chequeo -> [(archivo, clave del trabajo, flujo, trabajo)]
     quien = {}
+    anotan = {}  # nombre con que un trabajo anota que ya pasó -> trabajos que lo usan
     for archivo in sorted(glob.glob(os.path.join(carpeta, "*.yml")) + glob.glob(os.path.join(carpeta, "*.yaml"))):
         try:
             flujo = yaml.safe_load(open(archivo, encoding="utf-8")) or {}
@@ -143,10 +203,16 @@ def revisar(lista, carpeta, ruleset=None):
             errores.append(f"{archivo}: no se puede leer como YAML: {str(e).splitlines()[0]}")
             continue
         for clave, trabajo in (flujo.get("jobs") or {}).items():
+            if isinstance(trabajo, dict) and nombre_para_anotar(trabajo) is not None:
+                anotan.setdefault(nombre_para_anotar(trabajo), []).append(f"{archivo}:{clave}")
             if not isinstance(trabajo, dict) or "uses" in trabajo:
                 continue  # un trabajo que llama a otro flujo sale con otro nombre ("a / b"): no puede ser de la lista
             for n in nombres_del_trabajo(clave, trabajo):
                 quien.setdefault(n, []).append((archivo, clave, flujo, trabajo))
+
+    for nombre, trabajos in anotan.items():
+        if len(trabajos) > 1:
+            errores.append(f"Varios trabajos anotan que pasaron con el mismo nombre '{nombre}' ({', '.join(trabajos)}): uno haría saltar al otro. Cada uno lleva el suyo.")
 
     for chequeo in todos:
         lugares = quien.get(chequeo, [])
@@ -191,7 +257,7 @@ def revisar(lista, carpeta, ruleset=None):
             necesarios = []
         elif condicion is not None and str(condicion).strip() not in IF_PERMITIDOS and not corre_siempre:
             errores.append(f"{donde}: tiene una condición `if` ({str(condicion).strip()[:90]}). Si da \"no\", el chequeo se salta y GitHub lo cuenta como aprobado. Quítala o, si en un PR siempre da \"sí\", agrégala a IF_PERMITIDOS en ci/barrera/obligatorios.py explicando por qué.")
-        errores += [f"{donde}: {m}" for m in se_traga_fallas(trabajo, flujo)]
+        errores += [f"{donde}: {m}" for m in se_traga_fallas(trabajo, flujo) + salto_mal_escrito(trabajo)]
         if corre_siempre:
             errores += [f"{donde}: depende de {m}" for n in necesarios for m in por_que_no_llega(n, flujo)]
         for necesita in [] if corre_siempre else necesarios:

@@ -33,6 +33,13 @@
 - Un chequeo obligatorio solo puede depender de otro trabajo escrito de una sola forma, la de `todas-las-pruebas`: corre siempre y su primer paso se cae cuando el otro no pasó. Y el otro no puede tragarse una falla (`continue-on-error`, otro intérprete) ni depender a su vez de un tercero (`needs`). Todo lo demás lo rechaza `ci/barrera/obligatorios.py`; no se le agregan excepciones, se copia la forma.
 - Para repetir una prueba en local, hacerlo en una copia nueva del molde: una réplica usada muchas veces queda en ese mismo estado lento.
 
+## Un cambio solo de documentos no repite las pruebas largas (2026-12-26)
+- **Qué hace:** en un PR, `build`, los dos `local` y las tres partes de las pruebas de la base se dan por pasados en segundos si ese mismo trabajo ya pasó completo, hoy (día UTC) y en ese mismo PR, con el mismo código. Los demás chequeos corren siempre: `barrera`, `matriz-local`, `numeracion-casos`, `sonda-staging`, `candado-condominio` y, dentro de `build`, las fechas de las migraciones.
+- **Qué es "el mismo código":** todo lo que quedaría al fusionar (el PR unido con `app-login`), menos `docs/**/*.md`, `CLAUDE.md` y `README.md`. Cualquier otro archivo distinto, del PR o de `app-login`, hace correr todo. La regla vive solo en `ci/ya-paso.sh`.
+- **Por qué no puede tapar una falla:** solo se anota un trabajo que terminó bien; cada combinación anota lo suyo; GitHub no deja que un PR lea lo que anotó otro; y esos documentos se borran de la copia antes de probar, así que una prueba que lea uno falla. Si GitHub no contesta, corre todo.
+- **Al publicar nunca se salta nada**, tampoco al lanzarlo a mano. Para obligar a repetir en un PR: "Re-run all jobs".
+- **Cómo se escribe:** `ci/barrera/obligatorios.py` solo acepta la forma de `simulacro-local.yml`: el paso `ya`, cada prueba con su condición y "Anotar que pasó" después de la última prueba. Pruebas: `ci/barrera/ya_paso_prueba.sh` y `ci/barrera/obligatorios_prueba.sh`.
+
 ## Pruebas que escriben datos: SOLO en el staging (Isaac, 2026-12-19)
 - Motivo: dos simulacros a la vez saturaron la base real; un pánico real en ese momento habría recibido error.
 - `simulacro`, `maestro-guarda`, `rondas-zona` y `matriz-roles` corren contra el staging (`vculwfdymwjfekrhwiwj`). `e2e/api.js` se niega a arrancar si la dirección es la de la real. La web del simulacro y el APK de Maestro se compilan con `--dart-define=SUPABASE_URL/SUPABASE_KEY` del staging; `rondas-zona` usa https://saas-dag-staging.pages.dev.

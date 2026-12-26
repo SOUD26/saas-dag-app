@@ -467,6 +467,72 @@ jobs:
     runs-on: ubuntu-latest
     steps: [{ run: "true" }]
 YML
+# El salto por «ya pasó con este mismo código» (.github/actions/ya-paso): una sola forma. Cada caso cambia UNA cosa del bueno.
+SALTO='on: pull_request
+jobs:
+  uno:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { n: [1, 2] } }
+    name: uno
+    steps:
+      - uses: actions/checkout@v4
+      - id: ya
+        uses: ./.github/actions/ya-paso
+        with: { trabajo: "uno-${{ matrix.n }}" }
+      - name: Probar
+        if: ${{ steps.ya.outputs.paso != '"'true'"' }}
+        run: "true"
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == '"'true'"' }}
+        uses: actions/cache/save@v4
+        with: { path: "${{ runner.temp }}/ya-paso", key: "${{ steps.ya.outputs.llave }}" }
+      - name: Capturas
+        if: always()
+        run: "true"
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+'
+# salto <nombre> <texto que debe salir> <busca> <pon>   (cambia una sola cosa del flujo bueno; frena siempre)
+salto() {
+  local malo="${SALTO/"$3"/"$4"}"
+  [ "$malo" != "$SALTO" ] || { echo "MAL  $1: el caso no cambió nada"; mal=1; return; }
+  caso "$1" 1 "$2" <<< "$malo"
+}
+SI_YA="if: \${{ steps.ya.outputs.paso != 'true' }}"
+caso "Se salta lo que ya pasó, bien escrito: pasa" 0 "OK" <<< "$SALTO"
+salto "La prueba se salta al revés: frena" "tiene que llevar" "paso != 'true'" "paso == 'true'"
+salto "La prueba con otra condición: frena" "tiene que llevar" "$SI_YA" "if: \${{ github.actor == 'x' }}"
+salto "Un paso antes de anotar sin condición: frena" "tiene que llevar" "$SI_YA
+        run" "run"
+salto "Un paso que corre siempre, antes de anotar: frena" "tiene que llevar" "$SI_YA" "if: always()"
+salto "La matriz no entra en el nombre: frena" "cada valor de la matriz" 'uno-${{ matrix.n }}' 'uno-1'
+salto "Anota aunque algo falle: frena" "una sola vez" "if: \${{ steps.ya.outputs.anotar == 'true' }}" "if: \${{ always() && steps.ya.outputs.anotar == 'true' }}"
+salto "Anota con otra llave: frena" "una sola vez" 'key: "${{ steps.ya.outputs.llave }}"' 'key: "fija"'
+salto "Nunca anota: frena" "una sola vez" "uses: actions/cache/save@v4" "uses: actions/otra@v4"
+salto "Una prueba después de anotar: frena" "después de anotar" "if: always()" "$SI_YA"
+salto "El paso que decide lleva condición: frena" "va una sola vez" "- id: ya" "- id: ya
+        if: failure()"
+salto "El paso que decide tiene otro id: frena" "va una sola vez" "- id: ya" "- id: otro"
+salto "Otro trabajo anota con el mismo nombre: frena" "mismo nombre" "  dos: { runs-on: ubuntu-latest, steps: [{ run: \"true\" }] }" '  dos: { runs-on: ubuntu-latest, steps: [{ uses: ./.github/actions/ya-paso, id: ya, with: { trabajo: "uno-${{ matrix.n }}" } }] }'
+caso "Un paso se salta según otro paso cualquiera: frena" 1 "según otro paso" <<'YML'
+on: pull_request
+jobs:
+  uno: { runs-on: ubuntu-latest, steps: [{ id: x, run: "true" }, { if: "${{ steps.x.outputs.y }}", run: "true" }] }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+caso "El salto mal escrito en un trabajo del que depende un obligatorio: frena" 1 "según otro paso" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, steps: [{ id: x, run: "true" }, { if: "${{ steps.x.outputs.y }}", run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
 regla active '{"context":"uno"}'
 caso "La regla exige lo de la lista; el pendiente avisa y no frena" 0 "todavía NO lo exige" x <<< "$BIEN"
 regla active '{"context":"uno"},{"context":"dos"}'
