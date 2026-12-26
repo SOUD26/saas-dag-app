@@ -334,6 +334,7 @@ public.works_permits	days	keep
 public.works_permits	description	text
 public.works_permits	review_note	text
 public.works_permits	status	keep
+private.panic_answer_secret	secret	secret
 private.panic_tickets	token_hash	secret
 private.shift_snapshots	facts	keep
 public.company_shift_rules	note	text
