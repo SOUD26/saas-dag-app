@@ -678,6 +678,8 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       const antes = (await parte.boundingBox()).height;
       await parte.click({ position: { x: 40, y: 20 } });
       await quieto(p);
+      await p.mouse.wheel(0, 300); // solo se mide lo que cabe en la ficha
+      await quieto(p);
       const despues = (await parte.boundingBox()).height;
       exigir(antes < 140 && despues > antes + 40 && /Ver menos/.test(await parte.innerText()), `el parte largo mide ${antes} cortado y ${despues} abierto`);
       await foto(p, `${equipo}-9-parte-abierto`);
