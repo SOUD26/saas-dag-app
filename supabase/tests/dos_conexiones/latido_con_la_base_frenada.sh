@@ -10,7 +10,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 COMUN="$(cd "$(dirname "$0")" && pwd)/comun"
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 r=""; t() { if [ "$2" = "1" ]; then r="$r"$'\n'"$1: ok"; else r="$r"$'\n'"$1: FALLA"; fi; }
-q -c "grant usage on schema extensions to public" -f "$COMUN/latido.sql" -c "create table latido.casos (n text primary key, c latido.caso, k2 uuid, tk2 text)" > "$TMP/prep" || { echo "INFORME: FALLA no se pudo preparar: $(grep -m1 ERROR "$TMP/prep")"; exit 1; }
+q -c "grant usage on schema extensions to public" -f "$COMUN/latido.sql" -c "create table latido.casos (n text primary key, c latido.caso, k2 uuid, tk2 text) with (autovacuum_enabled = false)" > "$TMP/prep" || { echo "INFORME: FALLA no se pudo preparar: $(grep -m1 ERROR "$TMP/prep")"; exit 1; }
 nuevo() { q -c "insert into latido.casos select '$1', latido.caso()" -c "update latido.casos set k2 = gen_random_uuid() where n = '$1'" -c "update latido.casos set tk2 = latido.llave((c).g, k2) where n = '$1'" > /dev/null; }
 de() { q -c "select $2 from latido.casos where n = '$1'"; }                      # un dato de ese caso
 id() { cat /proc/sys/kernel/random/uuid; }
