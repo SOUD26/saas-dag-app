@@ -18,6 +18,13 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Este repo es PÚBLICO: nunca guardar secretos, contraseñas ni datos reales aquí.
 - El repo `SOUD26/Saas-DAG` es de otra app: no usar.
 
+## Reglas de Seguridad: dónde se deciden
+- **Primera página: `/mnt/project-files/planes/reglas-base.md`** (puesto, rondas, alertas, SOS, cubrir, turnos y sonidos, numeradas). Manda sobre todo lo demás. El detalle está en tres contratos de la misma carpeta: `contrato-turnos.md`, `contrato-rondas.md` y `contrato-unico-alertas-v2.md`.
+- Viven en la carpeta del proyecto y no aquí, porque este repo es público. Quien no la tenga se las pide a Isaac antes de tocar una de estas reglas.
+- `CLAUDE.md` y `docs/` cuentan cómo funciona el código y no copian esas reglas: las citan como "regla base N". Si una línea de aquí dice otra cosa, manda la página y la línea se corrige.
+- Cuando una regla cambia, se cambia allá y se borra lo viejo aquí. No se agrega una nota al lado de la línea vieja.
+- Que una regla valga no quiere decir que la app ya la cumpla: la página lo dice en cada una. Lo de su lista "Sin confirmar" no es regla y no se programa.
+
 ## Reglas que no se rompen
 - Vocabulario en pantalla: lo que en código/BD se llama `flagged`/`flag_reason` se muestra como **Alerta**. No renombrar lo interno.
 - Roles (nombres de Isaac): Nosotros = `super_admin`, Administradores = `company_admin`, Clientes = `client`, Usuarios = `resident`, más `supervisor` y `guard`.
@@ -25,7 +32,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Las reglas de permisos viven en SQL (RLS y funciones), no solo en la app. Cambios de permisos = migración + prueba de aislamiento.
 - Quitar acceso = `active=false`; nunca borrar. Todo cambio sensible va a `audit_log`.
 - Guarda: usuario + contraseña + cara + GPS, sin prueba de vida (decisión de Isaac). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
-- Alertas en 3 niveles para toda la app (`alerts.severity`): red = actuar ya, orange = revisar hoy, yellow = revisar cuando se pueda. Nunca se bloquea el inicio de turno por una falla del sistema. Excepciones decididas por Isaac: sin GPS activo no se inicia turno (2026-12-05), y el candado de teléfonos registrados también bloquea iniciar turno y recibir puesto en un teléfono no registrado. El candado NUNCA bloquea pánico, login ni cierre de sesión.
+- Color de una alerta en el código (`alerts.severity`): `red`, `orange` y `yellow`. Cuáles suenan, a quién, en qué orden y a los cuántos minutos: reglas base 11 a 19. Nunca se bloquea el inicio de turno por una falla del sistema. Excepciones decididas por Isaac: sin GPS activo no se inicia turno (2026-12-05), y el candado de teléfonos registrados también bloquea iniciar turno y recibir puesto en un teléfono no registrado. El candado NUNCA bloquea pánico, login ni cierre de sesión.
 - Supervisor: cara 1:1 contra su propia plantilla (por construir).
 - Panel de accesos: cada módulo nuevo que tenga funciones delegables debe insertar sus permisos en la tabla `permissions` (key, label, module, description, grantable_to) en su migración; aparecen solos en el panel. Nunca agregar un permiso que el SQL (RLS/funciones) no haga cumplir: una casilla que no hace nada da falsa seguridad.
 - Cada módulo que recolecta datos personales debe registrarlos en el documento `registro-datos-legal` del Project de claude.ai.
@@ -87,7 +94,7 @@ Detalle en `docs/contrato-y-revision.md`. Resumen:
 
 ## Mensajes, tiempos y vigilancia de reglas (todo PR)
 - **Mensajes claros (Isaac, 2026-12-24):** el sistema guía a la persona en cada paso: qué pasó, qué pasa si sigue y qué le toca hacer ahora. Si algo no se puede, dice por qué y cómo resolverlo. Cada PR lista en su descripción los mensajes que verá cada rol; si falta uno o no se entiende, el revisor dice NO PASA.
-- **Tiempos (Isaac, 2026-12-23):** los tiempos de alertas los puede cambiar el administrador, con mínimo y máximo y sin chocar con el latido. Los del pánico quedan fijos. Un valor así no se escribe suelto en el código: sale de un solo lugar.
+- **Tiempos de alertas:** quién los cambia y cuáles son fijos, reglas base 12 y 13; mínimos y máximos, contrato de alertas, sección 2. Un valor así no se escribe suelto en el código: sale de un solo lugar.
 - **Vigilancia:** todo PR que toque una regla de negocio que nadie vigila la suma a `supabase/tests/una_regla_un_dueno.sql` con su dueña.
 
 ## Índice: qué leer según la tarea (lee SOLO lo que toques)
