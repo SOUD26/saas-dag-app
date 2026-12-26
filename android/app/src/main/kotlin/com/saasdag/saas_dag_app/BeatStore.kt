@@ -29,10 +29,29 @@ object BeatStore {
         // Desde cuándo hay turno en este teléfono: se guarda aquí (no en la memoria del servicio, que se pierde cada
         // vez que el teléfono lo cierra) para saber cuándo un turno quedó abandonado.
         if (!active(c)) e.putLong("dutySince", System.currentTimeMillis())
+        e.remove("endedAt") // encender es lo único que borra la marca
         e.apply()
     }
 
     fun dutySince(c: Context): Long = p(c).getLong("dutySince", 0L)
+
+    /**
+     * La marca: a qué hora el servidor apagó este servicio porque ya no hay turno. 0 = no hay marca. Con ella puesta la app
+     * relee el turno antes de encender otra vez (`GuardBeat.start`). [clearDuty] no la borra: apagar no prueba nada.
+     */
+    fun endedAt(c: Context): Long = p(c).getLong("endedAt", 0L)
+
+    fun markEnded(c: Context) { p(c).edit().putLong("endedAt", System.currentTimeMillis()).apply() }
+
+    /**
+     * ¿Lo último que contestó el servidor es que ya no hay turno? Una llave rechazada no lo dice. De turno en otro teléfono
+     * tampoco: ese teléfono tiene que seguir preguntando para poder recibir el turno si el otro se rompe.
+     */
+    fun saidNoDuty(c: Context): Boolean {
+        if (authBad(c)) return false
+        val r = try { JSONObject(lastResult(c) ?: return false) } catch (_: Exception) { return false }
+        return !r.optBoolean("other_phone", false) && (r.optBoolean("off_turn", false) || !r.optBoolean("on_post", true))
+    }
 
     /** Se acabó el turno: no queda nada que mandar ni que reportar. */
     fun clearDuty(c: Context) {

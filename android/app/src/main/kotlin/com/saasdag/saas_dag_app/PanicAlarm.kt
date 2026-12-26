@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.service.notification.StatusBarNotification
 
 /** Alarma de pánico tipo despertador: suena en bucle hasta que alguien la detiene. */
 object PanicAlarm {
@@ -59,6 +60,11 @@ object PanicAlarm {
             )
         }
     }
+
+    /** ¿Ese aviso de la barra es la sirena? Mientras siga ahí, está sonando. */
+    fun isAlarm(sbn: StatusBarNotification): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) sbn.notification.channelId.let { it == CHANNEL || it == FALLBACK_CHANNEL }
+        else sbn.notification.category == Notification.CATEGORY_ALARM && !RoundAlarm.isAlarm(sbn)
 
     fun idFor(eventId: String?) = (eventId ?: "panic").hashCode()
 
@@ -164,8 +170,7 @@ object PanicAlarm {
         }
         val nm = context.getSystemService(NotificationManager::class.java)
         nm?.activeNotifications?.forEach { sbn ->
-            val ch = sbn.notification.channelId
-            if (ch == CHANNEL || ch == FALLBACK_CHANNEL) nm.cancel(sbn.id)
+            if (isAlarm(sbn)) nm.cancel(sbn.id)
         }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName))
     }

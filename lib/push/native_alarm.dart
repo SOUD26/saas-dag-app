@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart' show TargetPlatform, debugPrint, defaul
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme.dart';
+
 /// Puente con la alarma nativa de Android (sirena en bucle, pantalla completa).
 class NativeAlarm {
   static const _ch = MethodChannel('saasdag/alarm');
@@ -125,6 +127,23 @@ class NativeAlarm {
     } catch (_) {}
   }
 
+  /// Se abrió esa alerta en la app: su aviso sale de la barra y deja de sonar en este teléfono. La alerta sigue como está.
+  static Future<void> seen(String alertId) => _tell('alertSeen', {'id': alertId});
+
+  /// Hace sonar en este teléfono el sonido de un color (`sev` = red, orange o vacío), por el mismo camino de una alerta real.
+  static Future<void> testSound(String title, String sev) => _tell('testSound', {'title': title, 'sev': sev});
+
+  static Future<void> _tell(String method, Map<String, String> args) async {
+    if (!available) return;
+    try {
+      await _ch.invokeMethod<bool>(method, args);
+    } on MissingPluginException {
+      // pruebas sin Android
+    } on PlatformException catch (e) {
+      debugPrint('NativeAlarm: Android no hizo $method ($e)');
+    }
+  }
+
   /// Calla la alarma de ronda (la ronda ya está a la vista en la pantalla del guarda).
   static Future<void> stopRoundAlarm() async {
     if (!available) return;
@@ -243,35 +262,75 @@ class NativeAlarm {
   }
 }
 
-/// Botón de la barra (administrador y supervisor): hace sonar la alarma de pánico en este teléfono.
+/// Los sonidos que se pueden probar. Cómo suena cada uno y cuánto dura lo decide el teléfono (`AlertSoundRule`): aquí solo se pide.
+enum TestSound {
+  short('Aviso corto', 'Avisos de trabajo: una foto pedida, un relevo, un mensaje.', Icons.notifications_rounded, AppColors.navy),
+  orange('Naranja', 'Hay que revisarla hoy. Con el teléfono en silencio no suena.', Icons.warning_rounded, AppColors.warn),
+  red('Roja', 'Hay que actuar ya. Timbra como una llamada, también en silencio.', Icons.error_rounded, AppColors.danger),
+  panic('Pánico', 'Sirena y pantalla roja. Se calla con "SOLO CALLAR ESTE TELÉFONO".', Icons.sos_rounded, AppColors.danger);
+
+  const TestSound(this.label, this.hint, this.icon, this.color);
+  final String label, hint;
+  final IconData icon;
+  final Color color;
+
+  Future<void> play() => switch (this) {
+        panic => NativeAlarm.test(),
+        red => NativeAlarm.testSound(label, 'red'),
+        orange => NativeAlarm.testSound(label, 'orange'),
+        short => NativeAlarm.testSound(label, ''),
+      };
+}
+
+/// Botón de la barra (administrador y supervisor): hace sonar en este teléfono el sonido que se elija. No crea ninguna alerta.
 class TestAlarmButton extends StatelessWidget {
   const TestAlarmButton({super.key});
+
+  static const wait = Duration(seconds: 10);
 
   @override
   Widget build(BuildContext context) {
     if (!NativeAlarm.available) return const SizedBox.shrink();
     return IconButton(
-      tooltip: 'Probar alarma de pánico',
+      tooltip: 'Probar los sonidos',
       icon: const Icon(Icons.campaign_rounded),
       onPressed: () async {
-        final ok = await showDialog<bool>(
+        final messenger = ScaffoldMessenger.of(context);
+        final sound = await showDialog<TestSound>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Probar alarma'),
-            content: const Text(
-              'La sirena sonará fuerte en este teléfono durante 10 segundos y se abrirá la pantalla roja. '
-              'Toque "SOLO CALLAR ESTE TELÉFONO" para callarla. Para probarla con el teléfono bloqueado: bloquéelo en esos 10 segundos.',
-              style: TextStyle(fontSize: 16),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
-              FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Probar')),
-            ],
+            scrollable: true,
+            title: const Text('Probar los sonidos'),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                'Toque uno y sonará en este teléfono a los ${wait.inSeconds} segundos: alcanza para bloquearlo y oírlo así. '
+                'Dirá "PRUEBA" y no le llega a nadie más.',
+                style: const TextStyle(fontSize: 15),
+              ),
+              const SizedBox(height: 8),
+              for (final s in TestSound.values)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(s.icon, color: s.color),
+                  title: Text(s.label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(s.hint),
+                  onTap: () => Navigator.of(ctx).pop(s),
+                ),
+              const SizedBox(height: 8),
+              const Text(
+                'Una roja solo se calla si el volumen de «Alarma» está en cero, si «No molestar» está en silencio total o si hay una llamada en curso.',
+                style: TextStyle(fontSize: 13, color: AppColors.muted),
+              ),
+            ]),
+            actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancelar'))],
           ),
         );
-        if (ok != true) return;
-        await Future<void>.delayed(const Duration(seconds: 10));
-        await NativeAlarm.test();
+        if (sound == null) return;
+        messenger.removeCurrentSnackBar();
+        messenger.showSnackBar(SnackBar(
+            duration: wait, content: Text('${sound.label}: sonará en ${wait.inSeconds} segundos. Si quiere, bloquee el teléfono ahora.')));
+        await Future<void>.delayed(wait);
+        await sound.play();
       },
     );
   }
