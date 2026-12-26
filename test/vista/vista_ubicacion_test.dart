@@ -123,6 +123,23 @@ void main() {
       await cerrarVista(t, e);
     });
 
+    testWidgets('si fallan la ficha y la ubicación, dice desde cuándo la más vieja de las dos', (t) async {
+      dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11)));
+      final e = await abrir(t);
+      Future<void> otra(int minuto, List<String> caen) async {
+        ya = a(minuto);
+        Nube.caidas.addAll(caen);
+        unawaited(e.cargar());
+        await asentar(t);
+      }
+
+      await otra(20, ['rpc/site_rounds']);
+      expect(e.fichaDesde, a(12));
+      await otra(25, ['rpc/guard_place']);
+      expect(e.fichaDesde, a(12), reason: 'la ubicación es de las 4:20, pero las rondas son de las 4:12');
+      await cerrarVista(t, e);
+    });
+
     testWidgets('la respuesta de un guarda que llega tarde no sale en la ficha de otro', (t) async {
       final tarde = Completer<Object?>();
       dar();
