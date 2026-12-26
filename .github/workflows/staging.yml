@@ -112,6 +112,8 @@ jobs:
           psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 \
             -v real_ref="$REAL_REF" -v stg_ref="$STG_REF" -v stg_anon="$STG_ANON" \
             -f ci/staging-redirigir.sql
+          # Y se comprueba: si algo sigue apuntando a otra base, sale en rojo.
+          psql "$(cat supabase/.temp/pooler-url)" -X -v ON_ERROR_STOP=1 -v permitida="$STG_REF" -f ci/sin-direccion-ajena.sql
 
       # Una migración vuelve a crear relojes prendidos.
       - name: Relojes como se pidieron (después de migrar)
