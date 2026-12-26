@@ -41,57 +41,67 @@ El dato nace con el PR 265 (`private.guard_track`), pero solo se contesta de un 
 El sitio se parte en cuadros de 10 metros, los mismos del resumen mensual: contados desde el ecuador y el meridiano cero, así que mover el pin del sitio no los corre. Las capas muestran los que quedan dentro del círculo del sitio más 100 metros. Ese corte es solo de `public.site_layer`: la ficha de un guarda que se alejó más sigue contestando con el historial de donde está.
 
 ### Calientes y frías
-La primera versión contaba visitas a los puntos, y la segunda contaba líneas. Las dos fallaban por lo mismo: **lo que no se sabía se leía como "nadie pasó"**. Aquí cada ronda contesta una de tres cosas de cada cuadro: **pasó**, **no pasó** o **no se sabe**. Solo se dice "poco" o "nadie" cuando lo que no se sabe no alcanza para cambiarlo.
+Las tres primeras versiones fallaron por lo mismo: **lo que no se sabía se leía como "nadie pasó"**. La tercera ya tenía tres respuestas, pero la de fábrica era "no pasó", y cada caso olvidado acusaba a un guarda. Aquí se da vuelta: la respuesta de fábrica es **no se sabe**. "Pasó" y "no pasó" hay que probarlos. Un caso que falte deja un rayado de más; nunca una acusación.
 
 **Qué rondas cuentan** (`private.walked_rounds`): las que se abrieron en los últimos 7 días, contando hoy, desde la medianoche en la zona horaria del resumen mensual (`private.photo_tz`); que ya terminaron, no se cancelaron, y en las que alguien leyó al menos un punto. La que nadie hizo no cuenta: no hay camino que falte. La que quedó incompleta sí: la pregunta es por dónde se pasó. La de 11:50 PM a 12:10 AM cuenta entera por el día en que se abrió.
 
-**Qué contesta cada ronda de un cuadro** (`private.round_cells`). Se miran las lecturas de `private.round_reads`, de una en una con la que sigue:
+**Qué contesta cada ronda de un cuadro** (`private.round_cells`):
+- **Pasó:** alguna línea segura llegó a 10 metros o menos de su centro.
+- **No pasó:** todo el tiempo de la ronda, desde que se abrió hasta que terminó, está cubierto por tramos, y en ninguno pudo llegar a ese cuadro.
+- **No se sabe:** todo lo demás.
 
-| Entre dos lecturas buenas seguidas | Qué contesta |
+El tiempo de la ronda se parte en tramos, de una lectura buena a la siguiente, sin dejar ningún rato fuera. El primero sale de la última buena **de antes de abrirse**, del mismo recibo; el último llega hasta que la ronda terminó o ese guarda entregó. No hay reglas aparte para las orillas:
+
+| Tramo | Dónde pudo estar |
 |---|---|
-| 90 segundos o menos entre ellas, y las dos con margen de 12 m o menos | **Pasó** por los cuadros con el centro a 10 metros o menos de la línea |
-| 90 segundos o menos, y alguna con margen de 12 a 40 m | **No se sabe** en la franja de 10 metros más el margen mayor. Fuera de ella, no pasó por ahí |
-| Más de 90 segundos (sin lecturas, flojas, falsas o sin ubicación) | **No se sabe** en todo lo que pudo alcanzar a 2 metros por segundo, paso muy rápido, de la primera a la segunda en ese tiempo |
-| Más de 90 segundos, pero quieto: a 25 metros o menos una de otra, 4 minutos o menos, y ninguna mala en medio | Se quedó ahí. Quieto, el teléfono lee cada 3 minutos |
+| 90 segundos o menos, y las dos lecturas con margen de 12 m o menos | En la línea: **línea segura** |
+| 90 segundos o menos, y alguna con margen de 12 a 40 m | En la franja de 10 metros más el margen mayor |
+| Quieto: el teléfono venía siguiendo y ya llevaba quieto lo que dice `still_s` (2 minutos de lecturas a 25 metros o menos), y la que sigue llega antes de 4 minutos, a 25 metros o menos y sin ninguna mala en medio | Ahí mismo: línea segura si las dos tienen margen de 12 m o menos; si no, la franja |
+| Cualquier otro | Hasta donde alcanzó a ir y llegar en ese tiempo, al paso máximo, más 20 metros por el error. Si el tramo empezó antes de abrirse la ronda, solo cuenta lo que alcanzó después |
+| Con una lectura en una sola punta (no hay buena antes de abrir, o no hay después de la última) | Lo que alcanzó desde esa punta |
+| Entre las dos puntas fue más rápido que el paso máximo, o no hay ninguna lectura buena | En cualquier parte |
 
-| Las orillas | Qué contesta |
+**El paso máximo** es 2 metros por segundo, o vez y cuarto lo más rápido que se le vio en esa ronda en tramos de 90 segundos o menos: si va en bicicleta, su hueco alcanza más.
+
+**Quién caminó.** Cada persona con el puesto durante la ronda tiene sus tramos, desde que recibió o se abrió la ronda, y nunca se unen con los de otra. Si un punto lo leyó alguien sin lecturas en esa ronda (un supervisor que cubre, un teléfono viejo, el aviso sin aceptar), esa persona pudo estar en cualquier parte. También si hubo un rato sin nadie en el puesto. "No pasó" pide que ninguna haya podido llegar.
+
+Dos pasadas en la misma ronda cuentan una, y diez minutos parado también. Donde el GPS falla siempre sale "no se sabe" sin regla aparte.
+
+**Lo usual es una proporción:** en cada cuadro, de las rondas de las que se sabe, cuántas pasaron. Se toma la mediana de esas proporciones pesada por las pasadas, y solo con cuadros de los que se sabe en 5 rondas o más. Pesada, para que la orilla que toca el error del GPS no la baje. En proporción, para que tampoco la baje un sitio donde el GPS falla mucho: si pasan 45 de 45 y se ven 15, lo usual sigue siendo todas.
+
+**Qué sale de cada cuadro** (`private.walk_cells`). Sobre todas las rondas caminadas, *lo menos* es la parte que se sabe que pasó, y *lo más*, esa más las que no se saben. **Un color sale solo si es el mismo con lo menos y con lo más:**
+
+| Color | Cuándo |
 |---|---|
-| De la hora en que se abrió, o en que ese guarda recibió, a su primera lectura buena, si pasan 4 minutos | **No se sabe** en lo que pudo alcanzar en ese tiempo |
-| De su última lectura buena a la hora en que terminó, o en que entregó | Igual |
-| Entre el guarda y su relevo | Nunca se unen: cada uno tiene sus dos orillas |
-| Un punto lo leyó alguien que no tiene lecturas en esa ronda (un supervisor que cubre, un teléfono viejo, el aviso sin aceptar) | **No se sabe** en ningún cuadro, salvo en los que sí pasó otro |
-| Ninguna lectura buena en toda la ronda | **No se sabe** en ningún cuadro |
+| Mucho | Lo menos llega a vez y media lo usual |
+| Normal | Lo menos llega a la mitad de lo usual, y lo más no llega a vez y media |
+| Poco | Lo más no llega a la mitad de lo usual |
+| Nadie pasa (sin color) | Lo más es cero |
+| No se sabe (rayado gris) | Todo lo demás |
 
-Lo que no cae en ninguna de esas filas es **no pasó**. Si una ronda dice "pasó" y también "no se sabe" del mismo cuadro, vale "pasó". Dos pasadas en la misma ronda cuentan una, y diez minutos parado también.
+**Probado en una simulación** de 45 rondas, antes de escribirlo:
 
-Así, donde el GPS falla siempre el cuadro sale "no se sabe", nunca "nadie": no hace falta otra regla para esas zonas.
-
-**Lo usual** es la mediana de las **pasadas**, no de los cuadros: se ordenan los cuadros por cuántas rondas pasaron, y se toma el que llega a la mitad de todas las pasadas. Con la de los cuadros, un error normal del GPS toca muchos cuadros de la orilla con una o dos rondas y la baja tanto que la calle descuidada sale normal.
-
-**Qué sale de cada cuadro** (`private.walk_cells`). *Pasaron* son las rondas que pasaron; *pudieron*, esas más las que no se saben:
-
-| Color | Cuándo, en este orden |
+| Qué pasó | Qué sale |
 |---|---|
-| Mucho | Pasaron vez y media lo usual, o más |
-| Normal | Pasaron la mitad de lo usual, o más |
-| Nadie pasa (sin color) | Pudieron: ninguna |
-| Poco | Pudieron menos de la mitad de lo usual |
-| No se sabe (rayado gris) | Lo demás: pasaron pocas que se sepa, y las que faltan podrían cambiarlo |
+| Todo bien, 4 m de error | Toda la vuelta normal |
+| El teléfono empieza a seguir con el latido, 0 a 3 min tarde | Los primeros 100 m rayados; el resto normal |
+| Sin ubicación buena los primeros o los últimos 3 minutos y medio | Ese pedazo rayado; el resto normal |
+| Bicicleta a 4 m/s, con un hueco de 100 segundos | Todo el tramo del hueco rayado; donde se le vio, normal |
+| Batería baja, solo el latido | Todo rayado |
+| El GPS falla siempre en un tramo | Ese tramo rayado |
+| Una calle lateral con 15 de 45, sitio grande, error de 0, 4 y 8 m | La vuelta normal y la lateral poco |
+| Igual, con 12 m de error (unos 18 de margen, que el diseño ya no acepta como línea segura) | La vuelta normal; la lateral poco en 8 de 9 pedazos |
+| En casi todo el sitio se ven 15 de 45 por GPS malo; una calle descuidada tiene 10 de 45, sabidas | Lo visto a medias, rayado; la descuidada, poco |
 
-**Hasta qué error de GPS se confía.** Simulado: 45 rondas por una vuelta, y una calle lateral por la que solo pasaron 15.
+| La misma lateral en un sitio de un tercio del tamaño (40 m de calle), 8 m de error | La vuelta normal; de tres pedazos, uno poco, uno rayado y uno normal: tan cerca de la vuelta no se distinguen |
 
-| Margen de las lecturas | Lo usual | La vuelta sale normal | La lateral sale poco |
-|---|---|---|---|
-| Perfecto | 45 | 100 % | 100 % |
-| Unos 6 m | 41 | 100 % | 100 % |
-| Unos 12 m | 32 | 100 % | 97 % |
-| Unos 18 m | 24 | 99 % | 43 % |
+En ninguna salió "poco" ni "nadie" donde sí pasaron.
 
-Por eso el límite es 12 metros. Con más margen la lectura no dice por qué calle iba, y pasa a "no se sabe".
+**Lo que cuesta, y se acepta.** Si el guarda no abre la ronda en su pantalla, el teléfono empieza a seguir con el siguiente latido, y lo cercano a la garita se queda rayado. En un sitio chico puede ser casi todo lo que no se camina. Por eso la leyenda dice cómo mejorarlo. Que el teléfono sepa de antemano a qué hora se abre la ronda lo quitaría de raíz: es del seguimiento, no de esta capa, y va en su propio PR.
 
 **Con menos de 5 rondas en las que algo se sepa no hay colores:** se dice cuántas van.
 
-**El resumen mensual cuenta igual.** Hoy `private.track_cleanup_tick` suma una ronda a un cuadro si hubo una lectura dentro. Pasa a preguntarle a `private.round_cells`, antes de borrar, por las rondas de `private.walked_rounds`: suma las que pasaron, también en cuadros sin ninguna lectura. Todavía no hay nada resumido: empieza a los 90 días.
+**El resumen mensual cuenta igual.** Hoy `private.track_cleanup_tick` suma una ronda a un cuadro si hubo una lectura dentro. Pasa a preguntarle a `private.round_cells`, antes de borrar, por las rondas de `private.walked_rounds`: suma solo las que pasaron, sin calcular lo que se pudo alcanzar, también en cuadros sin ninguna lectura. Todavía no hay nada resumido: empieza a los 90 días.
 
 **"Ver su ronda" usa las mismas lecturas.** Hoy mide el hueco contra la lectura anterior, buena o floja, y une dos buenas aunque entre ellas haya varios minutos flojos. Pasa a medirlo entre buenas: ahí la línea sale cortada y dice "Sin ubicación buena entre 4:10 y 4:14 PM". Las lecturas flojas se siguen entregando igual.
 
@@ -106,7 +116,7 @@ Los mismos tres niveles, límites y 30 días que ya usa la ficha del guarda (dis
 Por cuadro: su centro, su nivel, cuántas lecturas o cuántas rondas pasaron y de cuántas no se sabe, y la última vez que se sabe que pasó una. **Ni guardas, ni horas de cada lectura, ni caminos.** Las lecturas de después de entregar no cuentan, aunque todavía no se hayan borrado (C543 del PR 265).
 
 ### Cuánto tarda
-Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, y una de cada seis rondas con un hueco. Calientes y frías, 7 días y unas 280 rondas: 1.2 s. Internet y GPS, 30 días: 0.1 s. Calientes y frías con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Se pide al encender la capa y no se repite cada minuto. No se guarda una copia aparte.
+Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, 8 rondas al día en cada puesto. Internet y GPS, 30 días: 0.1 s. Calientes y frías, 7 días y unas 280 rondas: 1.2 s si una de cada seis tiene un hueco, y 2.3 s si lo tienen todas, de más de tres minutos. Con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Los cuadros se calculan solo dentro del corte de la capa. Se pide al encenderla, dice "Buscando…" y no se repite cada minuto. No se guarda una copia aparte.
 
 ## Cómo se ve
 Igual a la muestra. Un botón **Capas** sobre el mapa del sitio abre la lista con un interruptor por capa. Cámaras se enciende sola o junto con otra; las otras tres pintan las calles y va una a la vez.
@@ -122,9 +132,9 @@ Iguales para administrador, supervisor de ese sitio, monitoreo (y el supervisor 
 | Cuándo | Qué se lee |
 |---|---|
 | Lista de capas | "Encienda lo que quiera ver sobre el mapa." |
-| Calientes y frías, encendida | "Por dónde pasó la ronda en 7 días. Se caminaron 45 rondas; lo usual es que pasen 32 por un mismo lugar. Es aproximado: cada cuadro mide 10 metros." |
+| Calientes y frías, encendida | "Por dónde pasó la ronda en 7 días. Se caminaron 45 rondas; lo usual es que por un mismo lugar pasen 32. Es aproximado: cada cuadro mide 10 metros." |
 | Hay rondas de las que falta algo | "De 8 rondas falta parte del camino o todo." Al tocarlo: "El teléfono estuvo sin ubicación buena, o quien caminó no la estaba guardando." |
-| Hay lugares en "no se sabe" | "Rayado: no se sabe si se pasa. No cuente ese lugar como descuidado." |
+| Hay lugares en "no se sabe" | "Rayado: no se sabe si se pasa. No cuente ese lugar como descuidado. Se sabe más si el guarda abre la ronda en su pantalla antes de salir." |
 | Sitio sin calles | "Donde no hay color no se vio pasar ninguna ronda." |
 | Pocas rondas | "Van 3 rondas con camino guardado en 7 días. Los colores salen desde la quinta." |
 | Ninguna ronda caminada | "No hay rondas hechas en estos 7 días." |
@@ -162,14 +172,17 @@ Migración y vista en la misma publicación, en ese orden. Una vista vieja abier
 |---|---|---|
 | C401 | Una ronda que pasa dos veces por un cuadro cuenta una; tres rondas, tres. Un guarda parado 10 minutos, una, y nada alrededor queda en "no se sabe" | `supabase/tests/vista_capas.sql` |
 | C402 | Dos lecturas a 25 metros: los cuadros de en medio también cuentan; a 9 metros del centro cuenta y a 11 no, también en la fila de arriba. Entre el guarda y su relevo, no se unen | `supabase/tests/vista_capas.sql` |
-| C403 | Hueco de 91 segundos, tramo flojo, falso o sin ubicación: "no se sabe" en lo que pudo alcanzar, y "no pasó" justo fuera. Con margen de 12 m, pasó; de 13, no se sabe en la franja | `supabase/tests/vista_capas.sql` |
-| C404 | La primera parte sin internet y nunca llegada, la última lectura mucho antes de terminar, y el relevo a media ronda: cada orilla da "no se sabe" en su alcance | `supabase/tests/vista_capas.sql` |
+| C403 | Hueco de 91 segundos, falso, flojo o sin ubicación: "no se sabe" hasta donde alcanzó, y "no pasó" justo fuera. Con margen de 12 m es línea segura; de 13, "no se sabe" en la franja | `supabase/tests/vista_capas.sql` |
+| C404 | Las orillas: la orden de seguir que llega 1, 2 y 3 minutos tarde, 3 minutos y medio sin GPS al salir y al terminar, sin ninguna lectura antes de abrir, y relevo a media ronda. Lo que pudo alcanzar, "no se sabe" | `supabase/tests/vista_capas.sql` |
+| C428 | Ningún rato sin respuesta: en cada ronda de la prueba, los tramos de cada persona suman exactamente el tiempo de la ronda; al quitar una lectura cualquiera, ningún cuadro pasa de "pasó" o "no se sabe" a "no pasó" | `supabase/tests/vista_capas.sql` |
+| C429 | Más rápido que el paso máximo: "no se sabe" en todo. En bicicleta a 4 m/s, el hueco alcanza según su paso y no sale "nadie" donde pasó | `supabase/tests/vista_capas.sql` |
+| C430 | Ida y vuelta por una calle entre dos latidos, con batería baja: "no se sabe". Quieto de verdad, siguiendo y con 2 minutos quieto: ahí mismo, y nada alrededor en "no se sabe". Quieto con margen de 13 m: la franja | `supabase/tests/vista_capas.sql` |
 | C405 | 7 días cortan a la medianoche de `private.photo_tz`; la ronda de 11:50 PM a 12:10 AM entra entera por el día en que se abrió | `supabase/tests/vista_capas.sql` |
 | C406 | Cuáles se caminaron: hecha e incompleta con un punto, sí. Cancelada, abierta ahora, y sin ningún punto leído, no | `supabase/tests/vista_capas.sql` |
 | C421 | El supervisor que cubre lee los puntos mientras el guarda sigue en la garita con su teléfono: esa ronda es "no se sabe" fuera de la garita, nunca "no pasó". Igual con teléfono viejo o aviso sin aceptar | `supabase/tests/vista_capas.sql` |
 | C422 | Zona donde el GPS falla siempre, con 45 rondas que sí pasaron: "no se sabe". Nunca "nadie" ni "poco" | `supabase/tests/vista_capas.sql` |
-| C423 | Los límites exactos: vez y media, la mitad, y pudieron. Una ronda más de "no se sabe" que cruza la mitad cambia de "poco" a "no se sabe". Con una sola de "no se sabe" y ninguna pasada, no dice "nadie" | `supabase/tests/vista_capas.sql` |
-| C424 | 45 rondas por una vuelta y 15 por la lateral, con margen de 0, 6 y 12 metros (lecturas fijas, sacadas de la simulación): la vuelta normal y la lateral poco. Una garita con diez veces más rondas no vuelve "poco" al resto | `supabase/tests/vista_capas.sql` |
+| C423 | Los cuatro colores en su límite exacto, con lo menos y lo más a cada lado: uno que cruza da "no se sabe". Casi todo el sitio con 15 vistas de 45 y 30 sin saber: lo usual no baja, la calle con 10 de 45 sale "poco" y lo demás rayado | `supabase/tests/vista_capas.sql` |
+| C424 | 45 rondas por una vuelta y 15 por la lateral, con margen de 0, 6 y 12 metros (lecturas fijas, sacadas de la simulación): la vuelta normal y la lateral poco | `supabase/tests/vista_capas.sql` |
 | C425 | Con 4 rondas en que algo se sabe no hay niveles y dice cuántas van; con 5, sí | `supabase/tests/vista_capas.sql` |
 | C407 | Internet y GPS: los límites de 5 y 20 %, 19 lecturas, 200 de un solo día, internet apagado a mano, lectura sin ubicación, y por compañía | `supabase/tests/vista_capas.sql` |
 | C408 | La ficha del guarda y la capa dicen lo mismo en cada cuadro del sitio, con cada compañía. Las pruebas de zona del PR 265 (C526 a C529) siguen pasando | `supabase/tests/vista_capas.sql`, `supabase/tests/ubicacion_real.sql` |
@@ -192,7 +205,7 @@ Migración y vista en la misma publicación, en ese orden. Una vista vieja abier
 Ninguno cambia lo que suena ni quién responde.
 - **Quién las ve:** los mismos que ven las rondas y la ubicación. Es ver algo nuevo: se le muestra a Isaac antes de fusionar.
 - Calientes y frías cuenta rondas y no tiempo, y compara con lo usual del sitio.
-- Los límites: la mitad y vez y media, 5 rondas para dar colores, 7 días, margen de 12 metros para decir por qué calle iba, 2 metros por segundo como paso más rápido.
+- Los límites: la mitad y vez y media, 5 rondas para dar colores, 7 días, margen de 12 metros para decir por qué calle iba, 2 metros por segundo como paso máximo si no se le vio ir más rápido.
 - El rayado de "no se sabe", que la muestra no traía.
 - "Ver su ronda" corta la línea también cuando hubo varios minutos sin ubicación buena.
 - El internet se ve por compañía telefónica.
