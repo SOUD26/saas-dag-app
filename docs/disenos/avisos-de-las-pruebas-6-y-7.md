@@ -47,12 +47,12 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 - **Quién corta a quién.** Orden: sirena, ronda, roja, naranja, corto. Un aviso suena solo si va igual o más arriba que lo que está sonando; si va más abajo, se muestra sin sonido y no corta nada, salvo la naranja durante una roja, que espera (abajo). Así una naranja no corta una roja, y una roja no corta la ronda ni la sirena: el teléfono ya está sonando y la roja se repite cada 5 min. Una roja sí corta una naranja. "Está sonando" se lee de la barra: un aviso de ese canal puesto hace menos de lo que dura; ronda y sirena, mientras su aviso siga ahí.
 - **La naranja espera a la roja** (Isaac, 26 de diciembre: "Suena al terminar la roja"). `AlertSoundRule.out` contesta "espera" solo para una naranja que llega mientras suena una roja. Sale de una vez en pantalla, sin sonido y con una marca en el propio aviso, y suena cuando la roja termina, sea porque se cumplió su minuto o porque la persona la calló. Una sola función, `AlertSound.release`, mira qué espera y qué suena, le vuelve a preguntar a `AlertSoundRule.out` y la hace sonar. La llaman el reloj de espera, abrir la app y abrir una alerta.
   - Varias naranjas en espera: suena una vez, por la última; todas quedan a la vista.
-  - Llega otra roja: tampoco se corta; la naranja espera a que termine esa. Es el único caso en que pasa del minuto, con tope de 170 segundos. Pasado el tope queda en pantalla sin sonar y suena cuando el servidor la repita, como hoy.
-  - Está sonando un pánico (o la ronda) cuando le toca: no suena ni sigue esperando; queda en pantalla y el servidor la repite.
+  - Llega otra roja: tampoco se corta; la naranja espera a que termine esa. Es el único caso en que pasa del minuto, con tope de 170 segundos contados desde la primera naranja que empezó a esperar; las que llegan después comparten esa hora, porque el límite de 3 minutos de Android corre desde que arrancó el servicio. Pasado el tope queda en pantalla y **ya no le suena a esa persona en ese paso**: si nadie la atiende, sube a sus minutos y le suena al que sigue. Solo en administración se repite, a la hora.
+  - Está sonando un pánico (o la ronda) cuando le toca: no suena ni sigue esperando, a propósito: esa persona atiende algo más grave y un tono encima estorba. Lo mismo la que llega durante un pánico, como ya estaba. El costo: queda en pantalla y no le vuelve a sonar en ese paso; si nadie la atiende, sube a sus minutos y le suena al que sigue.
   - Quien tiene su SOS abierto: le vibra 10 segundos, sin sonido, como cualquier naranja.
   - La abrió en este teléfono, o la quitó de la barra: ya no suena. Si la atendió o cerró otra persona, el teléfono no se entera y suena: es el mismo límite de abajo.
   - Abrir la app calla la roja y entonces suena la naranja, que nadie ha oído. Una naranja que ya estaba sonando se calla al abrir, como las demás.
-  - **Quién espera:** `AlertWaitService`, un servicio corto de Android (`shortService`, menos de 3 minutos, sin permiso nuevo), porque con la pantalla apagada Android congela la app y un reloj suelto no se cumple. Mientras espera muestra "Otra alerta sonará al terminar la roja.", en un canal mudo que también es de la dueña. Si Android no deja arrancarlo, la naranja queda en pantalla sin sonar, como sin este cambio, y suena si abre la app antes del tope.
+  - **Quién espera:** `AlertWaitService`, un servicio corto de Android (`shortService`, menos de 3 minutos, sin permiso nuevo), porque con la pantalla apagada Android congela la app y un reloj suelto no se cumple. Mientras espera muestra "Otra alerta sonará al terminar la roja.", en un canal mudo que también es de la dueña. Si Android no deja arrancarlo, la naranja queda en pantalla sin sonar, con ese mismo costo, y suena si abre la app antes del tope.
 - **Hasta que la vea.** La roja y la naranja son un sonido que dura eso y suena una sola vez, sin relojes. Lo cortan:
   1. tocar el aviso o bajar la barra (lo hace Android);
   2. abrir la app o volver a ella, en cualquier rol: `MainActivity.onResume` pasa lo que suena al canal sin sonido y el aviso se queda en la barra (si una naranja esperaba, suena ahí);
@@ -147,14 +147,18 @@ El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de c
 
 ## Decidido por Claude
 Se le muestra a Isaac antes de fusionar.
-1. Con un SOS propio abierto, la roja y la naranja solo vibran en ese teléfono. **Cambia lo que él eligió para la roja: espera su respuesta.**
+1. Con un SOS propio abierto, la roja y la naranja solo vibran en ese teléfono. Lo eligió Isaac en una tarjeta el 26 de diciembre: "No, que solo vibre".
 2. "Su SOS NO ha salido" solo vibra si el teléfono está en silencio, en «No molestar» o sin volumen.
-3. Sirena, ronda, roja, naranja, corto: el de abajo no corta al de arriba y se muestra sin sonido. El costo: una naranja que llega durante el minuto de una roja se queda sin su tono en ese paso.
+3. Sirena, ronda, roja, naranja, corto: el de abajo no corta al de arriba y se muestra sin sonido. La naranja que llega durante una roja suena al terminar la roja: lo eligió Isaac en una tarjeta el 26 de diciembre.
 4. Abrir la app o esa alerta corta el sonido.
 5. Duraciones: roja 60 s (suyo), naranja 10 s (con su 👍; la ajusta al oírla), SOS sin salir 10 s.
 6. La ventana de prueba trae los cuatro sonidos, para administrador y supervisor.
 7. Cuando alguien pasa una alerta a la administración, ese aviso suena con el color de la alerta en vez de corto. Les llega a los mismos de hoy.
 8. "Alerta desde…" en vez de la hora en que nació la primera alerta.
+9. La naranja que espera puede pasar del minuto que decía la tarjeta solo si llega otra roja, con tope de 170 segundos. Pasado el tope no le suena a esa persona en ese paso.
+10. Varias naranjas en espera suenan una sola vez, y todas quedan a la vista.
+11. Una naranja a la que le toca durante un pánico o una ronda pierde su tono en ese paso; queda en pantalla y sube si nadie la atiende.
+12. Al abrir la app durante la roja, la roja se calla y suena la naranja que esperaba.
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
@@ -210,8 +214,8 @@ Se le muestra a Isaac antes de fusionar.
 | C49 | La persona abre la app mientras timbra la roja: la roja se calla y la naranja que esperaba suena. Abre esa roja desde la lista: igual | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 | C50 | La naranja se abre o se quita de la barra mientras espera: no suena | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 | C51 | Dos naranjas durante la misma roja: suena una vez y las dos siguen a la vista | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
-| C52 | Llega otra roja: la naranja espera a esa. Si pasa de 170 s, queda a la vista sin sonar | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
-| C53 | Suena un pánico cuando le toca: no suena ni sigue esperando | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C52 | Llega otra roja: la naranja espera a esa. Si pasa de 170 s desde la primera que esperó, queda a la vista y no suena en ese teléfono en ese paso; una segunda naranja no alarga el tope | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C53 | Suena un pánico cuando le toca: no suena ni sigue esperando, tampoco al callarse el pánico; queda a la vista | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 | C54 | Pide auxilio mientras la naranja espera: solo le vibra 10 s | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 | C55 | La naranja en espera se vuelve roja: suena como roja y no queda nada esperando | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 | C56 | El servicio de espera se apaga solo al terminar; Android no lo deja arrancar: la naranja sigue a la vista y nada falla | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
