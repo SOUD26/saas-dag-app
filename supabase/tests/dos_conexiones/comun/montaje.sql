@@ -174,6 +174,10 @@ begin
       values (v_co, c.s, c.p2, c.nuevo, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba', 'no_inicio_turno')
       on conflict do nothing;
     end if;
+    if p_pareja ~ '(relojes|pendiente)' then  -- Beto reportó una ubicación falsa y lo que va después de guardar quedó pendiente
+      insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, accuracy_m, is_mocked, settled)
+      values (gen_random_uuid(), c.beto, v_co, c.s, now() - interval '3 minutes', 5, true, false);
+    end if;
     insert into cruces.caso select c.*;
   end loop;
 end $$;
@@ -257,6 +261,8 @@ begin
     when 'relojes' then
       perform private.temp_assign_tick(); perform private.alert_ladder_tick(); perform private.cover_arrival_tick();
       perform private.relief_tick(); perform private.shift_end_tick();
+      -- Lo que hace private.beat_finish con cada latido pendiente (un procedimiento que guarda uno por uno no se puede llamar aquí dentro).
+      perform private.beat_settle(b.id, false) from public.guard_beats b where b.company_id = c.co and not b.settled;
   end case;
 end $$;
 grant usage on schema cruces to authenticated;

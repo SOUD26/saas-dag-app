@@ -13,7 +13,7 @@ declare
   d text;
 begin
   for r in select p.oid from pg_proc p join pg_namespace s on s.oid = p.pronamespace
-            where s.nspname in ('public', 'private') and p.prokind = 'f'
+            where s.nspname in ('public', 'private') and p.prokind in ('f', 'p')
               and pg_get_functiondef(p.oid) ~* '\ynow\s*\(|clock_timestamp|current_date|current_timestamp' loop
     d := pg_get_functiondef(r.oid);
     d := regexp_replace(d, '(pg_catalog\.)?\yclock_timestamp\s*\(\s*\)', 'reloj.clock()', 'gi');

@@ -12,8 +12,9 @@ DB="${1:?falta la url de la base}"
 . "$COMUN/dos_a_la_vez.sh"
 ACCIONES="$(sed -n 's/^PUERTAS="\(.*\)"$/\1/p' "$(dirname "$0")/orden_de_candados_por_parejas.sh" | tr ' ' '\n' | grep -v '^panico')"
 RELOJES="$(SOLO_RELOJES=1 python3 "$COMUN/orden_de_candados.py" "$DB" "$RAIZ")"
-# Un reloj se corre con "select reloj()": lo que lleva datos no es un reloj de verdad.
-RELOJES="$(for x in $RELOJES; do [ "$(q -c "select count(*) from pg_proc p where p.oid = '$x'::regproc and p.pronargs - p.pronargdefaults = 0")" = 1 ] && echo "$x"; done)"
+# Un reloj se corre con "select reloj()": lo que lleva datos no es un reloj de verdad. private.beat_finish es un procedimiento, que guarda
+# latido por latido: se prueba aparte con lo que hace por cada uno, que es lo más largo que retiene algo.
+RELOJES="$(for x in $RELOJES; do [ "$(q -c "select count(*) from pg_proc p where p.oid = '$x'::regproc and p.prokind = 'f' and p.pronargs - p.pronargdefaults = 0")" = 1 ] && echo "$x"; done)"
 t "C129 hay acciones y relojes que probar ($(wc -w <<<"$ACCIONES") y $(wc -w <<<"$RELOJES"))" "$([ "$(wc -w <<<"$ACCIONES")" -ge 40 ] && [ "$(wc -w <<<"$RELOJES")" -ge 20 ] && echo 1)"
 
 # Los cuatro SOS, uno tras otro, cada uno en su propia operación.
@@ -53,7 +54,9 @@ for x in ${SOLO:-$ACCIONES $RELOJES}; do
     relojes|reloj_fuera|libera) corre "$x" "" "$(hace "$x")" "$x:sos";;
     *) corre "$x" "$(printf "cruces.quien(c, '%s')" "$x")" "$(hace "$x")" "$x:sos";;
   esac
-done; wait
+done
+[ -n "${SOLO:-}" ] || corre "el reloj termina un latido pendiente" "" "select private.beat_settle((select b.id from public.guard_beats b where b.company_id = c.co and not b.settled), false) is null" "pendiente:sos"
+wait
 for x in $TODO; do r="$r"$'\n'"$(cat "$TMP/caso.$x")"; [ -s "$TMP/caso.$x" ] || r="$r"$'\n'"$x no contestó: FALLA"; done
 
 # ── C140: otra tarea tiene la numeración de casos ──

@@ -69,7 +69,7 @@ REGLA_SQL = re.compile(
     r"\b(?:create|alter|drop)\s+(?:or\s+replace\s+)?(?:constraint\s+)?(?:function|procedure|policy|trigger)\b"
     r"|\b(?:add|drop|alter)\s+constraint\b|\bconstraint\s+\S+\s+(?:check|exclude|unique)\b"
     r"|\bcheck\s*\(|\bcreate\s+unique\s+index\b|\brow\s+level\s+security\b")
-CREA_FUNCION = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+\"?(private|public)\"?\.\"?([a-z_][a-z0-9_]*)", re.I)
+CREA_FUNCION = re.compile(r"create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+\"?(private|public)\"?\.\"?([a-z_][a-z0-9_]*)", re.I)
 TITULO = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")  # como GitHub: sin espacio después de # no es un título (#216 …)
 MARCA_NO_CAMBIA = "no cambia quien puede, a quien le suena ni quien responde"
 VISTO = re.compile(r"isaac lo vio:\s*(?:\[[^\]]*\]\(\s*)?<?(\S+)")

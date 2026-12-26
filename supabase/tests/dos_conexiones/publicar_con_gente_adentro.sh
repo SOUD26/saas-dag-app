@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PUBLICAR CON GENTE ADENTRO (docs/contrato-y-revision.md §10; casos C44 a C46 de docs/disenos/que-hecho-es-una-alerta.md y C36 de
-# docs/disenos/numero-de-caso.md; C104 a C106, C112 y C306 de docs/disenos/una-alerta-no-se-calla-gratis.md).
+# docs/disenos/numero-de-caso.md; C104 a C106, C112 y C306 de docs/disenos/una-alerta-no-se-calla-gratis.md; C17 de
+# docs/disenos/el-latido-se-guarda-primero.md: el latido que entra mientras se publica no se pierde ni queda a medias).
 # Una función que ya empezó sigue con su texto viejo hasta el final, aunque una migración la cambie mientras espera. Aquí cada
 # migración que toca alertas o pánico se aplica como lo hace el CI, entera o nada, mientras un guarda pide auxilio y otros mandan
 # avisos. Lo que quede tiene que ser lo mismo que si lo hubieran hecho en calma:
@@ -79,6 +80,8 @@ for m in $TOCAN; do
     and mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')) l join pg_class c on c.oid = l.relation and c.relkind = 'r' join pg_namespace s on s.oid = c.relnamespace and s.nspname in ('public', 'private')")"
   acciones; wait
   [ "$(cat "$TMP/publica.rc")" = 0 ] || mala "$n no entró: $(grep -m1 ERROR "$TMP/publica")"
+  t "C17 $n: el latido que entró mientras se publicaba quedó guardado y terminado" \
+    "$([ "$(b -c "select count(*) from public.guard_beats b where b.id = prueba.u('b2') and coalesce((to_jsonb(b) ->> 'settled')::boolean, true)")" = 1 ] && echo 1)"
   t "C44 $n: el pánico que empieza mientras se publica entra al primer intento, y los avisos y el latido también $(errores)" \
     "$([ -z "$(errores)" ] && [ "$(b -c "select (select count(*) from public.panic_events) || ' ' || (select count(*) from public.guard_beats where id = prueba.u('b2'))")" = "1 1" ] && echo 1)"
   colgadas="$(b -c "with hay as (select n.nspname || '.' || p.proname as nombre from pg_proc p join pg_namespace n on n.oid = p.pronamespace)
