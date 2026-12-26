@@ -17,6 +17,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 | "Puesto sin guarda · 6:39 AM" en un puesto que se vació a las 10:06 | La amarilla se convirtió en esta roja (`private.alert_fact`) y nadie guarda cuándo; se muestra la hora en que nació la amarilla | Base |
 | La roja late y no suena, sin explicación | `private.alert_hold` la calla porque a esa hora el puesto no pide guarda (así lo decidió Isaac), y la pantalla no lo recibe | Base |
 | "Ni teléfono con la app ni la página abierta" con la página abierta | Falta decir que la página sin sonido activado tampoco cuenta | Base |
+| Se cerró el turno desde la web a las 11:01; "Turno activo en Casa" se fue a las 11:05 y volvió a los 35 segundos, sin turno | El servicio se apaga bien cuando el servidor contesta dos veces "ya no hay turno". La pantalla, viva por detrás, mira cada 45 segundos si el servicio corre (`GuardBeat`) y lo enciende otra vez con su copia del turno, que puede tener 10 minutos. Se escribió así para el turno iniciado sin señal, y no distingue los dos casos | App |
 
 ## Función dueña de la regla
 - Qué sonido y qué vibración lleva cada aviso, cuánto dura y si corta al que ya suena: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
@@ -26,6 +27,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 - Si a esta hora el puesto ya no pide guarda: `private.post_off_hours`
 - Si por eso esta alerta no suena: `private.alert_off_hours`
 - Que nadie puede oír la alerta: `private.alert_nobody`
+- Si la app vuelve a encender el servicio de turno que no está corriendo: `GuardBeat` en `lib/screens/guard/guard_beat.dart`
 
 ## Cómo decide
 **Sonido.** `AlertSoundRule.of(kind, sev)` da el tono, y con el estado del teléfono dice cómo sale:
@@ -73,11 +75,17 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 | `directo`, `falla`, `decidir` | Siempre traen su propia nota | la que traen, como hoy | el que traen, como hoy |
 | `persona`, `reabre` | Las pasó una persona | ninguno, como hoy | no avisa por aquí |
 
-`v_heard` contesta por qué sube **ahora**, y para eso sirve; al nacer es nulo, y ese caso se reconoce porque la alerta aún no tenía paso. Si nace y le toca a su primer paso, no hay motivo que decir. Una que sigue a otra dice "Viene de otra alerta", como hoy.
+`v_heard` contesta por qué sube **ahora**, y para eso sirve; al nacer es nulo, y ese caso se reconoce porque la alerta aún no tenía paso. Si nace y le toca a su primer paso, no hay motivo que decir. Una que sigue a otra dice "Es el mismo problema de una alerta anterior: sigue donde iba." en el historial, como hoy, y ahora también en la nota del expediente, que decía "nadie la atendió" de una recién nacida. El aviso empieza con el nombre del sitio y no lo repite dentro del texto.
 
 **Desde cuándo** (`alert_fact`). Cuando el hecho empeora o el puesto queda vacío (la misma condición con la que ya vuelve a sonar), anota `now()` en `alerts.fact_at`. No es la hora en que se vació el puesto, que ya está en el detalle: es desde cuándo la alerta dice eso, y así se escribe en pantalla: "Alerta desde hoy 10:06 AM". Vacía, se muestra `created_at` como hoy. "Sin atender hace X min" cuenta desde ahí. Las pantallas la reciben en `alert_card.since`, que ya piden todas esas consultas. El orden de las listas, las ventanas de 12 y 48 horas y el historial de casos ("Atendida en…") siguen con `created_at`.
 
 **Fuera de horario.** `post_off_hours` es la condición que hoy está escrita dos veces, en `alert_hold` y en `alert_commit`; las dos le preguntan. `alert_off_hours` le suma que la alerta sea de puesto vacío, como ya hace `alert_hold`; la usan `alert_hold` y la tarjeta. Mismo resultado que hoy.
+
+**Turno que ya no existe** (`GuardBeat`). Quién está de turno lo dice el servidor, y en el teléfono la sesión del guarda (`GuardSession.reports`), que lo copia. Cuando el servicio se apaga porque el servidor lo dijo (`DutyService.endedByServer`), lo deja anotado (`BeatStore`) y `beatStatus` lo cuenta como `ended`. Con esa marca, `GuardBeat` no enciende nada ni manda ubicación con su copia: primero relee el turno (`GuardSession.refresh`, que ya es quien lo compara con la cola).
+- Ya no hay turno: queda apagado y el guarda lee por qué, como hoy al abrir la app.
+- El turno sigue (se inició sin señal y su registro acababa de salir): se enciende otra vez.
+- No pudo releer (sin señal): no decide; pregunta de nuevo a los 45 segundos.
+Encender el servicio, o que la app lo apague al entregar, borra la marca. Sin la marca (Android lo cerró) se enciende enseguida, como hoy. El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de cada vuelta.
 
 ## Qué se borra
 - El canal "SOS sin confirmar" (`CHANNEL_LOUD`) de `PanicTrackService.kt`
@@ -93,6 +101,7 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 - `private.alert_kind_card`: agrega `since` (la hora del hecho).
 - `private.alert_card_who`: agrega `off_hours` (no suena por el horario) y deja de repetir "nadie la atendió a tiempo" cuando no hay nota guardada.
 - `GuardNotice.kt`, `MainActivity.kt`, `PanicTrackService.kt` y `PanicTrackRule.kt`: preguntan el sonido a su dueña.
+- `BeatStore.kt`, `DutyService.kt` y `MainActivity.kt`: guardan y cuentan que al servicio lo apagó el servidor.
 - Pantallas `case_rings.dart`, `case_panel.dart`, `alert_chat.dart`, `site_alerts_card.dart`, `alert_views.dart`, `admin_data.dart`, `alert_card.dart`, `close_duty.dart` y `native_alarm.dart`: textos, hora, orden y quitar el aviso al abrir la alerta.
 
 **Publicación con gente adentro.** Una sola migración: agrega una columna vacía y reescribe funciones con la misma firma. Una función vieja que siga corriendo no lee la columna; una nueva la lee vacía y usa `created_at`. Lo ya abierto no se toca: su hora y su nota quedan como están, y desde ahí se escribe lo nuevo. Una alerta abierta que nadie puede oír puede recibir la nota nueva una vez, porque su texto cambió.
@@ -100,6 +109,7 @@ Lee los mismos dos datos que abren "Guarda sin ubicación" (`PhoneReady.hasLocat
 ## Qué no entra
 - Que la naranja deje de repetirse cada hora a la administración: es `private.alert_repeats`, cambia cuándo suena y las reglas base (punto 18) dicen que se queda igual hasta que Isaac conteste.
 - El canal de respaldo de la sirena, que guarda el sonido por número de recurso: va en otro PR.
+- El turno que está en otro teléfono: el que ya no es suyo se comporta como hoy.
 - El sonido de la página web, y la vibración del compañero en un pánico: no son de estas pruebas.
 
 ## Decidido por Claude
@@ -151,5 +161,10 @@ Se le muestra a Isaac antes de fusionar.
 | C33 | Quitar el permiso: al revivir, el servicio arranca con el texto del permiso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 | C34 | Quien iba a un puesto que ya no pide guarda: `alert_commit` deja de esperarlo, como hoy | `supabase/tests/avisos_pruebas_6_y_7.sql` |
 | C35 | Pasan a la administración una roja o una naranja sin atender: el aviso lleva su color. Con alguien en camino, o un pánico: sin color. Las personas son las mismas | `supabase/tests/avisos_pruebas_6_y_7.sql` |
+| C36 | El servidor apagó el servicio y al releer ya no hay turno: no se enciende otra vez ni sale ubicación, ni en la vuelta de 45 segundos ni al cambiar el GPS | `test/turno_cerrado_no_vuelve_test.dart` |
+| C37 | El servidor lo apagó y al releer el turno sigue: se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
+| C38 | El servidor lo apagó y no hay señal para releer: no se enciende; a la vuelta siguiente pregunta otra vez | `test/turno_cerrado_no_vuelve_test.dart` |
+| C39 | Android cerró el servicio, sin la marca: se enciende enseguida, sin releer | `test/turno_cerrado_no_vuelve_test.dart` |
+| C40 | La marca queda al apagarlo el servidor, sobrevive a que Android cierre la app, y se borra al empezar otro turno o al entregar | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 
 Falta ver en el Redmi: los sonidos, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.
