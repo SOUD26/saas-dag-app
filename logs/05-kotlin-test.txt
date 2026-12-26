@@ -1,0 +1,726 @@
+> Task :gradle:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle:compileKotlin UP-TO-DATE
+> Task :gradle:compileJava NO-SOURCE
+> Task :gradle:compileGroovy NO-SOURCE
+> Task :gradle:pluginDescriptors UP-TO-DATE
+> Task :gradle:processResources UP-TO-DATE
+> Task :gradle:classes UP-TO-DATE
+> Task :gradle:jar UP-TO-DATE
+
+> Configure project :app
+WARNING: The option setting 'android.builtInKotlin=false' is deprecated.
+The current default is 'true'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+Add android.sync.suppressAgpWarnings=UNSUPPORTED_PROJECT_OPTION_USE to the gradle.properties file to suppress this warning.
+WARNING: The option setting 'android.newDsl=false' is deprecated.
+The current default is 'true'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+Add android.sync.suppressAgpWarnings=UNSUPPORTED_PROJECT_OPTION_USE to the gradle.properties file to suppress this warning.
+WARNING: API 'applicationVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling applicationVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+Add android.sync.suppressAgpWarnings=DEPRECATED_DSL to the gradle.properties file to suppress this warning.
+WARNING: API 'testVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling testVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+Add android.sync.suppressAgpWarnings=DEPRECATED_DSL to the gradle.properties file to suppress this warning.
+WARNING: API 'unitTestVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling unitTestVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+Add android.sync.suppressAgpWarnings=DEPRECATED_DSL to the gradle.properties file to suppress this warning.
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':app' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :app_links
+WARNING: API 'libraryVariants' is obsolete and has been replaced with 'AndroidComponentsExtension'.
+It will be removed in version 10.0 of the Android Gradle plugin.
+The legacy variant API is disabled by default in AGP 9.0, but can be re-enabled by adding 
+    android.newDsl=false
+to this project's gradle.properties file.
+For more information, see http://developer.android.com/build/r/new-dsl.
+
+To determine what is calling libraryVariants, use -Pandroid.debug.obsoleteApi=true on the command line to display more information.
+Add android.sync.suppressAgpWarnings=DEPRECATED_DSL to the gradle.properties file to suppress this warning.
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':app_links' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :firebase_core
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':firebase_core' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :firebase_messaging
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':firebase_messaging' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :flutter_plugin_android_lifecycle
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':flutter_plugin_android_lifecycle' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :geolocator_android
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':geolocator_android' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :image_picker_android
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':image_picker_android' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :jni
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':jni' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :jni_flutter
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':jni_flutter' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :mobile_scanner
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':mobile_scanner' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :package_info_plus
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':package_info_plus' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :permission_handler_android
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':permission_handler_android' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :shared_preferences_android
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':shared_preferences_android' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Configure project :url_launcher_android
+w: ⚠️ Deprecated 'org.jetbrains.kotlin.android' plugin usage
+The 'org.jetbrains.kotlin.android' plugin in project ':url_launcher_android' is no longer required for Kotlin support since AGP 9.0.
+Solution: Remove both `android.builtInKotlin=true` and `android.newDsl=false` from `gradle.properties`, then migrate to built-in Kotlin.
+See https://kotl.in/gradle/agp-built-in-kotlin for more details.
+
+
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:validateCompileSdkVersion
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app_links:preBuild UP-TO-DATE
+> Task :app_links:preDebugBuild UP-TO-DATE
+> Task :app_links:processDebugNavigationResources UP-TO-DATE
+> Task :firebase_core:preBuild UP-TO-DATE
+> Task :firebase_core:preDebugBuild UP-TO-DATE
+> Task :firebase_core:processDebugNavigationResources UP-TO-DATE
+> Task :firebase_messaging:preBuild UP-TO-DATE
+> Task :firebase_messaging:preDebugBuild UP-TO-DATE
+> Task :firebase_messaging:processDebugNavigationResources UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:preBuild UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:preDebugBuild UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:processDebugNavigationResources UP-TO-DATE
+> Task :geolocator_android:preBuild UP-TO-DATE
+> Task :geolocator_android:preDebugBuild UP-TO-DATE
+> Task :geolocator_android:processDebugNavigationResources UP-TO-DATE
+> Task :image_picker_android:preBuild UP-TO-DATE
+> Task :image_picker_android:preDebugBuild UP-TO-DATE
+> Task :image_picker_android:processDebugNavigationResources UP-TO-DATE
+> Task :jni:preBuild UP-TO-DATE
+> Task :jni:preDebugBuild UP-TO-DATE
+> Task :jni:processDebugNavigationResources UP-TO-DATE
+> Task :jni_flutter:preBuild UP-TO-DATE
+> Task :jni_flutter:preDebugBuild UP-TO-DATE
+> Task :jni_flutter:processDebugNavigationResources UP-TO-DATE
+> Task :mobile_scanner:preBuild UP-TO-DATE
+> Task :mobile_scanner:preDebugBuild UP-TO-DATE
+> Task :mobile_scanner:processDebugNavigationResources UP-TO-DATE
+> Task :package_info_plus:preBuild UP-TO-DATE
+> Task :package_info_plus:preDebugBuild UP-TO-DATE
+> Task :package_info_plus:processDebugNavigationResources UP-TO-DATE
+> Task :permission_handler_android:preBuild UP-TO-DATE
+> Task :permission_handler_android:preDebugBuild UP-TO-DATE
+> Task :permission_handler_android:processDebugNavigationResources UP-TO-DATE
+> Task :shared_preferences_android:preBuild UP-TO-DATE
+> Task :shared_preferences_android:preDebugBuild UP-TO-DATE
+> Task :shared_preferences_android:processDebugNavigationResources UP-TO-DATE
+> Task :url_launcher_android:preBuild UP-TO-DATE
+> Task :url_launcher_android:preDebugBuild UP-TO-DATE
+> Task :url_launcher_android:processDebugNavigationResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app_links:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app_links:generateDebugResources UP-TO-DATE
+> Task :app_links:packageDebugResources UP-TO-DATE
+> Task :app_links:parseDebugLocalResources UP-TO-DATE
+> Task :app_links:generateDebugRFile UP-TO-DATE
+> Task :app_links:compileDebugKotlin NO-SOURCE
+> Task :app_links:javaPreCompileDebug UP-TO-DATE
+> Task :app_links:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app_links:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :firebase_core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :firebase_core:generateDebugBuildConfig UP-TO-DATE
+> Task :firebase_core:generateDebugResources UP-TO-DATE
+> Task :firebase_core:packageDebugResources UP-TO-DATE
+> Task :firebase_core:parseDebugLocalResources UP-TO-DATE
+> Task :firebase_core:generateDebugRFile UP-TO-DATE
+> Task :firebase_core:compileDebugKotlin NO-SOURCE
+> Task :firebase_core:javaPreCompileDebug UP-TO-DATE
+> Task :firebase_core:compileDebugJavaWithJavac UP-TO-DATE
+> Task :firebase_core:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :firebase_messaging:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :firebase_messaging:generateDebugBuildConfig UP-TO-DATE
+> Task :firebase_messaging:generateDebugResources UP-TO-DATE
+> Task :firebase_messaging:packageDebugResources UP-TO-DATE
+> Task :firebase_messaging:parseDebugLocalResources UP-TO-DATE
+> Task :firebase_messaging:generateDebugRFile UP-TO-DATE
+> Task :firebase_messaging:compileDebugKotlin NO-SOURCE
+> Task :firebase_messaging:javaPreCompileDebug UP-TO-DATE
+> Task :firebase_messaging:compileDebugJavaWithJavac UP-TO-DATE
+> Task :firebase_messaging:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :flutter_plugin_android_lifecycle:generateDebugResources UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:packageDebugResources UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:parseDebugLocalResources UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:generateDebugRFile UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:compileDebugKotlin NO-SOURCE
+> Task :flutter_plugin_android_lifecycle:javaPreCompileDebug UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:compileDebugJavaWithJavac UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :geolocator_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :geolocator_android:generateDebugResources UP-TO-DATE
+> Task :geolocator_android:packageDebugResources UP-TO-DATE
+> Task :geolocator_android:parseDebugLocalResources UP-TO-DATE
+> Task :geolocator_android:generateDebugRFile UP-TO-DATE
+> Task :geolocator_android:compileDebugKotlin NO-SOURCE
+> Task :geolocator_android:javaPreCompileDebug UP-TO-DATE
+> Task :geolocator_android:compileDebugJavaWithJavac UP-TO-DATE
+> Task :geolocator_android:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :image_picker_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :image_picker_android:generateDebugResources UP-TO-DATE
+> Task :image_picker_android:packageDebugResources UP-TO-DATE
+> Task :image_picker_android:parseDebugLocalResources UP-TO-DATE
+> Task :image_picker_android:generateDebugRFile UP-TO-DATE
+> Task :image_picker_android:compileDebugKotlin UP-TO-DATE
+> Task :image_picker_android:javaPreCompileDebug UP-TO-DATE
+> Task :image_picker_android:compileDebugJavaWithJavac UP-TO-DATE
+> Task :image_picker_android:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :jni:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :jni:generateDebugResources UP-TO-DATE
+> Task :jni:packageDebugResources UP-TO-DATE
+> Task :jni:parseDebugLocalResources UP-TO-DATE
+> Task :jni:generateDebugRFile UP-TO-DATE
+> Task :jni:compileDebugKotlin NO-SOURCE
+> Task :jni:javaPreCompileDebug UP-TO-DATE
+> Task :jni:compileDebugJavaWithJavac UP-TO-DATE
+> Task :jni:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :jni_flutter:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :jni_flutter:generateDebugResources UP-TO-DATE
+> Task :jni_flutter:packageDebugResources UP-TO-DATE
+> Task :jni_flutter:parseDebugLocalResources UP-TO-DATE
+> Task :jni_flutter:generateDebugRFile UP-TO-DATE
+> Task :jni_flutter:compileDebugKotlin NO-SOURCE
+> Task :jni_flutter:javaPreCompileDebug UP-TO-DATE
+> Task :jni_flutter:compileDebugJavaWithJavac UP-TO-DATE
+> Task :jni_flutter:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :mobile_scanner:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mobile_scanner:generateDebugResources UP-TO-DATE
+> Task :mobile_scanner:packageDebugResources UP-TO-DATE
+> Task :mobile_scanner:parseDebugLocalResources UP-TO-DATE
+> Task :mobile_scanner:generateDebugRFile UP-TO-DATE
+> Task :mobile_scanner:compileDebugKotlin UP-TO-DATE
+> Task :mobile_scanner:javaPreCompileDebug UP-TO-DATE
+> Task :mobile_scanner:compileDebugJavaWithJavac NO-SOURCE
+> Task :mobile_scanner:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :package_info_plus:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :package_info_plus:generateDebugResources UP-TO-DATE
+> Task :package_info_plus:packageDebugResources UP-TO-DATE
+> Task :package_info_plus:parseDebugLocalResources UP-TO-DATE
+> Task :package_info_plus:generateDebugRFile UP-TO-DATE
+> Task :package_info_plus:compileDebugKotlin UP-TO-DATE
+> Task :package_info_plus:javaPreCompileDebug UP-TO-DATE
+> Task :package_info_plus:compileDebugJavaWithJavac NO-SOURCE
+> Task :package_info_plus:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :permission_handler_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :permission_handler_android:generateDebugResources UP-TO-DATE
+> Task :permission_handler_android:packageDebugResources UP-TO-DATE
+> Task :permission_handler_android:parseDebugLocalResources UP-TO-DATE
+> Task :permission_handler_android:generateDebugRFile UP-TO-DATE
+> Task :permission_handler_android:compileDebugKotlin NO-SOURCE
+> Task :permission_handler_android:javaPreCompileDebug UP-TO-DATE
+> Task :permission_handler_android:compileDebugJavaWithJavac UP-TO-DATE
+> Task :permission_handler_android:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :shared_preferences_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :shared_preferences_android:generateDebugResources UP-TO-DATE
+> Task :shared_preferences_android:packageDebugResources UP-TO-DATE
+> Task :shared_preferences_android:parseDebugLocalResources UP-TO-DATE
+> Task :shared_preferences_android:generateDebugRFile UP-TO-DATE
+> Task :shared_preferences_android:compileDebugKotlin UP-TO-DATE
+> Task :shared_preferences_android:javaPreCompileDebug UP-TO-DATE
+> Task :shared_preferences_android:compileDebugJavaWithJavac NO-SOURCE
+> Task :shared_preferences_android:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :url_launcher_android:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :url_launcher_android:generateDebugBuildConfig UP-TO-DATE
+> Task :url_launcher_android:generateDebugResources UP-TO-DATE
+> Task :url_launcher_android:packageDebugResources UP-TO-DATE
+> Task :url_launcher_android:parseDebugLocalResources UP-TO-DATE
+> Task :url_launcher_android:generateDebugRFile UP-TO-DATE
+> Task :url_launcher_android:compileDebugKotlin UP-TO-DATE
+> Task :url_launcher_android:javaPreCompileDebug UP-TO-DATE
+> Task :url_launcher_android:compileDebugJavaWithJavac UP-TO-DATE
+> Task :url_launcher_android:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app_links:writeDebugAarMetadata UP-TO-DATE
+> Task :firebase_core:writeDebugAarMetadata UP-TO-DATE
+> Task :firebase_messaging:writeDebugAarMetadata UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:writeDebugAarMetadata UP-TO-DATE
+> Task :geolocator_android:writeDebugAarMetadata UP-TO-DATE
+> Task :image_picker_android:writeDebugAarMetadata UP-TO-DATE
+> Task :jni:writeDebugAarMetadata UP-TO-DATE
+> Task :jni_flutter:writeDebugAarMetadata UP-TO-DATE
+> Task :mobile_scanner:writeDebugAarMetadata UP-TO-DATE
+> Task :package_info_plus:writeDebugAarMetadata UP-TO-DATE
+> Task :permission_handler_android:writeDebugAarMetadata UP-TO-DATE
+> Task :shared_preferences_android:writeDebugAarMetadata UP-TO-DATE
+> Task :url_launcher_android:writeDebugAarMetadata UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app_links:extractDeepLinksDebug UP-TO-DATE
+> Task :app_links:processDebugManifest UP-TO-DATE
+> Task :firebase_core:extractDeepLinksDebug UP-TO-DATE
+> Task :firebase_core:processDebugManifest UP-TO-DATE
+> Task :firebase_messaging:extractDeepLinksDebug UP-TO-DATE
+> Task :firebase_messaging:processDebugManifest UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:extractDeepLinksDebug UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:processDebugManifest UP-TO-DATE
+> Task :geolocator_android:extractDeepLinksDebug UP-TO-DATE
+> Task :geolocator_android:processDebugManifest UP-TO-DATE
+> Task :image_picker_android:extractDeepLinksDebug UP-TO-DATE
+> Task :image_picker_android:processDebugManifest UP-TO-DATE
+> Task :jni:extractDeepLinksDebug UP-TO-DATE
+> Task :jni:processDebugManifest UP-TO-DATE
+> Task :jni_flutter:extractDeepLinksDebug UP-TO-DATE
+> Task :jni_flutter:processDebugManifest UP-TO-DATE
+> Task :mobile_scanner:extractDeepLinksDebug UP-TO-DATE
+> Task :mobile_scanner:processDebugManifest UP-TO-DATE
+> Task :package_info_plus:extractDeepLinksDebug UP-TO-DATE
+> Task :package_info_plus:processDebugManifest UP-TO-DATE
+> Task :permission_handler_android:extractDeepLinksDebug UP-TO-DATE
+> Task :permission_handler_android:processDebugManifest UP-TO-DATE
+> Task :shared_preferences_android:extractDeepLinksDebug UP-TO-DATE
+> Task :shared_preferences_android:processDebugManifest UP-TO-DATE
+> Task :url_launcher_android:extractDeepLinksDebug UP-TO-DATE
+> Task :url_launcher_android:processDebugManifest UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:outputDebugAppLinkSettings UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app_links:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app_links:compileDebugLibraryResources UP-TO-DATE
+> Task :firebase_core:mapDebugSourceSetPaths UP-TO-DATE
+> Task :firebase_core:compileDebugLibraryResources UP-TO-DATE
+> Task :firebase_messaging:mapDebugSourceSetPaths UP-TO-DATE
+> Task :firebase_messaging:compileDebugLibraryResources UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:mapDebugSourceSetPaths UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:compileDebugLibraryResources UP-TO-DATE
+> Task :geolocator_android:mapDebugSourceSetPaths UP-TO-DATE
+> Task :geolocator_android:compileDebugLibraryResources UP-TO-DATE
+> Task :image_picker_android:mapDebugSourceSetPaths UP-TO-DATE
+> Task :image_picker_android:compileDebugLibraryResources UP-TO-DATE
+> Task :jni:mapDebugSourceSetPaths UP-TO-DATE
+> Task :jni:compileDebugLibraryResources UP-TO-DATE
+> Task :jni_flutter:mapDebugSourceSetPaths UP-TO-DATE
+> Task :jni_flutter:compileDebugLibraryResources UP-TO-DATE
+> Task :mobile_scanner:mapDebugSourceSetPaths UP-TO-DATE
+> Task :mobile_scanner:compileDebugLibraryResources UP-TO-DATE
+> Task :package_info_plus:mapDebugSourceSetPaths UP-TO-DATE
+> Task :package_info_plus:compileDebugLibraryResources UP-TO-DATE
+> Task :permission_handler_android:mapDebugSourceSetPaths UP-TO-DATE
+> Task :permission_handler_android:compileDebugLibraryResources UP-TO-DATE
+> Task :shared_preferences_android:mapDebugSourceSetPaths UP-TO-DATE
+> Task :shared_preferences_android:compileDebugLibraryResources UP-TO-DATE
+> Task :url_launcher_android:mapDebugSourceSetPaths UP-TO-DATE
+> Task :url_launcher_android:compileDebugLibraryResources UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :app:preDebugUnitTestBuild
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :app_links:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :app_links:processDebugJavaRes NO-SOURCE
+> Task :firebase_core:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :firebase_core:processDebugJavaRes NO-SOURCE
+> Task :firebase_messaging:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :firebase_messaging:processDebugJavaRes NO-SOURCE
+> Task :flutter_plugin_android_lifecycle:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :flutter_plugin_android_lifecycle:processDebugJavaRes NO-SOURCE
+> Task :geolocator_android:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :geolocator_android:processDebugJavaRes NO-SOURCE
+> Task :image_picker_android:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :image_picker_android:processDebugJavaRes UP-TO-DATE
+> Task :jni:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :jni:processDebugJavaRes NO-SOURCE
+> Task :jni_flutter:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :jni_flutter:processDebugJavaRes NO-SOURCE
+> Task :mobile_scanner:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :mobile_scanner:processDebugJavaRes UP-TO-DATE
+> Task :package_info_plus:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :package_info_plus:processDebugJavaRes UP-TO-DATE
+> Task :permission_handler_android:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :permission_handler_android:processDebugJavaRes NO-SOURCE
+> Task :shared_preferences_android:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :shared_preferences_android:processDebugJavaRes UP-TO-DATE
+> Task :url_launcher_android:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :url_launcher_android:processDebugJavaRes UP-TO-DATE
+
+> Task :app:testDebugUnitTest
+
+AlertSoundTest > c7ElDeAbajoNoCortaAlDeArriba PASSED
+
+AlertSoundTest > c8AlAbrirElInicioSeQuitanLosDeTrabajoDeTodosLosCanales PASSED
+
+AlertSoundTest > c8AbrirEsaAlertaQuitaSoloSuAviso PASSED
+
+AlertSoundTest > c31EnAndroid7ElAvisoLlevaSuSonidoYSuVibracion PASSED
+
+AlertSoundTest > c4LaRondaNoHechaSigueSiendoElDespertador PASSED
+
+AlertSoundTest > c2NaranjaDiezSegundosPorElVolumenDeNotificacion PASSED
+
+AlertSoundTest > c5LosArchivosYLaVibracionDuranLoQueDiceLaDuena PASSED
+
+AlertSoundTest > c9QuitarOtroAvisoNoCortaLaVibracion PASSED
+
+AlertSoundTest > c8VolverALaAppCallaYDejaElAviso PASSED
+
+AlertSoundTest > c29ConSuSosAbiertoLaRojaYLaNaranjaSoloVibran PASSED
+
+AlertSoundTest > c29NoSePideOtraVibracionEncimaDeLaSirena PASSED
+
+AlertSoundTest > c7LaRojaNoCortaLaRondaNiLaSirena PASSED
+
+AlertSoundTest > c9ConElTelefonoCalladoSoloVibra PASSED
+
+AlertSoundTest > c9ElSosSinSalirSuenaSiSeVaAOir PASSED
+
+AlertSoundTest > c3SinColorEsElAvisoCortoDeHoy PASSED
+
+AlertSoundTest > c1RojaTimbraUnMinutoPorElVolumenDeAlarma PASSED
+
+AlertSoundTest > c7LaMismaAlertaQueSubeVuelveASonar PASSED
+
+AlertSoundTest > c6CambiarLaDuracionCreaOtroCanalYBorraElViejo PASSED
+
+AlertSoundTest > c29PedirAuxilioCallaLaRojaQueYaTimbraba PASSED
+
+AlertWaitTest > c52OtraRojaTampocoSeCorta PASSED
+
+AlertWaitTest > c54SiCallarFallaElSosSale PASSED
+
+AlertWaitTest > c48SuenaAlTerminarLaRoja PASSED
+
+AlertWaitTest > c53ConUnPanicoSonandoNoSuenaNiSigueEsperando PASSED
+
+AlertWaitTest > c49AbrirEsaRojaDesdeLaListaTambienLaSuelta PASSED
+
+AlertWaitTest > c55LaQueEsperaSeVuelveRoja PASSED
+
+AlertWaitTest > c52PasadoElTopeQuedaALaVistaSinSonar PASSED
+
+AlertWaitTest > c56AndroidLeAvisaQueSeAcaboElTiempoYSeApaga PASSED
+
+AlertWaitTest > c56SiAndroidNoDejaEsperarLaNaranjaSigueALaVista PASSED
+
+AlertWaitTest > c56ApagarNoSeLlevaUnArranqueQueVieneEnCamino PASSED
+
+AlertWaitTest > c49AbrirLaAppCallaLaRojaYSuenaLaQueEsperaba PASSED
+
+AlertWaitTest > c50LaQueSeAbreOSeQuitaMientrasEsperaNoSuena PASSED
+
+AlertWaitTest > c54PedirAuxilioMientrasEsperaSoloVibra PASSED
+
+AlertWaitTest > c56ElAvisoDeEsperaVaPorUnCanalMudo PASSED
+
+AlertWaitTest > c51DosNaranjasSuenanUnaVezYQuedanALaVista PASSED
+
+DutyNoticeTest > c14LaLlaveRechazadaMandaSobreLoDemas PASSED
+
+DutyNoticeTest > c12UbicacionApagadaLoDiceYLlevaASusAjustes PASSED
+
+DutyNoticeTest > c12SeRepintaAlMomentoConLaAppCerrada PASSED
+
+DutyNoticeTest > c13SinPermisoLoDiceAunqueAdemasEsteApagada PASSED
+
+DutyNoticeTest > c44EnOtroTelefonoNoQuedaMarca PASSED
+
+DutyNoticeTest > c47ApagarQuitaUnLetreroPegadoSinServicio PASSED
+
+DutyNoticeTest > c40ElPuestoLoRecibioElRelevoTambienMarca PASSED
+
+DutyNoticeTest > c44LaLlaveRechazadaNoDiceQueNoHayTurno PASSED
+
+DutyNoticeTest > c15UnSoloPunto PASSED
+
+DutyNoticeTest > c46UnaVueltaQueTerminaDespuesDelApagadoNoDejaElLetrero PASSED
+
+DutyNoticeTest > c33AlRevivirSinPermisoArrancaConSuTexto PASSED
+
+DutyNoticeTest > c40LaMarcaQuedaHastaQueSeEnciende PASSED
+
+NoDutyRuleTest > unaViejaYUnaSolaDespuesDeUnaHoraSinSenalNoApaga PASSED
+
+NoDutyRuleTest > dosSeguidasAUnaVueltaApagan PASSED
+
+NoDutyRuleTest > dosMuyJuntasNoApaganPeroLaTerceraSi PASSED
+
+NoDutyRuleTest > unaSolaRespuestaNoApaga PASSED
+
+NoDutyRuleTest > relojMovidoHaciaAtrasEmpiezaDeNuevo PASSED
+
+PanicLaneReviveTest > laAlarmaDeGuardiaNoSaltaElPánico PASSED
+
+PanicLaneReviveTest > loQueYaTerminóNiReviveNiDejaAlarma PASSED
+
+PanicLaneReviveTest > alEncenderElTeléfonoRevive PASSED
+
+PanicLaneReviveTest > laAlarmaPropiaReviveElCarrilYVuelveAQuedarPuesta PASSED
+
+PanicLaneReviveTest > siAndroidNoDejaArrancarElServicioLaAlarmaTrabajaSinÉl PASSED
+
+PanicLaneReviveTest > elServicioTrabajandoDejaSuAlarmaPuesta PASSED
+
+PanicLaneRuleTest > alQueNoSalióSeLeRepiteYAlConfirmadoNo PASSED
+
+PanicLaneRuleTest > aunConSmsEnviadoElPánicoSigueIntentandoLlegarAlServidor PASSED
+
+PanicLaneRuleTest > sinInternetElSmsSaleDeInmediato PASSED
+
+PanicLaneRuleTest > recibidoPeroSinAtenderALosDosMinutosSaleElSms PASSED
+
+PanicLaneRuleTest > sinPermisoDeSmsNoSeQuedaIntentandoElSms PASSED
+
+PanicLaneRuleTest > laRespuestaTardíaDeUnIntentoViejo PASSED
+
+PanicLaneRuleTest > llaveRechazadaElSmsSaleIgualYSeReintentaCadaMinuto PASSED
+
+PanicLaneRuleTest > sinLíneaSeInsisteHastaDiezMinutosOHastaQueAtiendan PASSED
+
+PanicLaneRuleTest > laCuentaSeLeDiceAlCasoAntesDeTerminar PASSED
+
+PanicLaneRuleTest > llaveRechazadaDelTodoQuedaParaLaAppNoHuérfano PASSED
+
+PanicLaneRuleTest > faltarLaConfirmaciónNoEsMotivoParaRepetir PASSED
+
+PanicLaneRuleTest > elPánicoDeOtroGuardaNoPideAbrirLaAppAQuienNoPuedeMandarlo PASSED
+
+PanicLaneRuleTest > atendidoNoMandaSms PASSED
+
+PanicLaneRuleTest > unErrorPasajeroNoFrenaElReintentoNiElSms PASSED
+
+PanicLaneRuleTest > elOrdenDeLaCuentaSubeConCadaCambio PASSED
+
+PanicLaneRuleTest > conMuchosNúmerosYSinLíneaNoPasaDeVeinteSmsPorMinuto PASSED
+
+PanicLaneRuleTest > rechazadoParaSiempreNoSeReintentaNiMandaSms PASSED
+
+PanicLaneRuleTest > laNotificaciónNoDiceQueSeEnvíaSiYaNadieLoIntenta PASSED
+
+PanicLaneRuleTest > unSinLíneaQueLlegaDespuésDe90sTodavíaTieneQuienLoSiga PASSED
+
+PanicLaneRuleTest > soloElRechazoDeLaBaseEsDefinitivo PASSED
+
+PanicLaneRuleTest > seReintentaCadaDiezSegundosNoCada45 PASSED
+
+PanicLaneRuleTest > unFalloAlEntregarElSmsSoloEsRechazoSiElMensajeEstáMal PASSED
+
+PanicLaneRuleTest > laCuentaNoCallaANadieYNoCuentaLosQueTodavíaPuedenResultarSinLínea PASSED
+
+PanicLaneRuleTest > pasadasDoceHorasSeSuelta PASSED
+
+PanicLaneRuleTest > mientrasElSegundoIntentoSaleQuedaAlgoPorEsperar PASSED
+
+PanicLaneRuleTest > conInternetQueNoRespondeElSmsSaleALos12sNoALos28 PASSED
+
+PanicLaneRuleTest > reciénPresionadoSeEnvíaYa PASSED
+
+PanicLaneRuleTest > fueUnErrorNoFrenaElPánicoPeroSíElSms PASSED
+
+PanicLaneRuleTest > despuésDeDiezMinutosInsisteCadaMinutoYYaNoIntentaElSms PASSED
+
+PanicLaneSmsTest > elSmsDelSupervisorUsaLaMismaCuentaYNoMandaElPánicoPorElCarril PASSED
+
+PanicLaneSmsTest > unSoloSmsPorNúmeroSalvoQueNoHubieraLínea PASSED
+
+PanicLaneSmsTest > siLaAppMuereAlEntregarElPrimeroLosDemásSalenAlRevivir PASSED
+
+PanicLaneSmsTest > siYaLoAtiendenNoSeRepite PASSED
+
+PanicLaneSmsTest > unNúmeroMalEscritoSíEsRechazoYNoSeRepite PASSED
+
+PanicLaneSmsTest > elCasoSabeQueADosNoLesSalióPorFaltaDeLínea PASSED
+
+PanicLaneSmsTest > laConfirmaciónQueLlegaTardeTambiénCuenta PASSED
+
+PanicLaneSmsTest > sinLíneaAndroid14LanzaUnErrorDePermisoYElSmsSeRepiteHastaQueSale PASSED
+
+PanicLaneSmsTest > unSinLíneaQueLlegaDespuésDe90sSeRepiteYSeFrenaSiYaAtienden PASSED
+
+PanicLaneSmsTest > duranteElSegundoIntentoLaAppSabeQueQuedaAlgoPorEsperar PASSED
+
+PanicLaneSmsTest > unErrorAmbiguoAlEntregarNoSeRepite PASSED
+
+PanicLaneSmsTest > unaRedTrabadaNoAtrasaElSms PASSED
+
+PanicLaneSmsTest > elCasoRecibeLaCuentaYLaCorrigeSiCambia PASSED
+
+PanicLaneSmsTest > esperarLaRespuestaDelSmsNoFrenaElInternet PASSED
+
+PanicSmsWordsTest > lasPalabrasDeLaNotificaciónSonLasMismasQueLasDeLaApp PASSED
+
+PanicTrackRuleTest > llegóLaAyudaOSeCerróElCasoYSeDejaDeMandar PASSED
+
+PanicTrackRuleTest > unaRespuestaBuenaBorraElRechazoYSinSeñalLoConserva PASSED
+
+PanicTrackRuleTest > elServidorDiceAbiertoYSeSigue PASSED
+
+PanicTrackRuleTest > conLaAppCerradaYSinConfirmarNoDiceEnviandoYAvisaConSonido PASSED
+
+PanicTrackRuleTest > aLas12HorasSeApagaAunqueSigaAbierto PASSED
+
+PanicTrackRuleTest > llaveRechazadaSeInsiste30MinPorqueElPánicoPuedeNoHaberLlegado PASSED
+
+PanicTrackRuleTest > noDiceRecibidoHastaQueElServidorContestaPorEsePánico PASSED
+
+PanicTrackRuleTest > sinSeñalNoEsUnNoYSeSigueIntentando PASSED
+
+PhoneWatchTest > enchufadoAUnCargadorLentoEstaCargando PASSED
+
+PhoneWatchTest > bateriaBajaAvisaYa PASSED
+
+PhoneWatchTest > quitarYPonerElModoAvionNoLoEsconde PASSED
+
+PhoneWatchTest > modoAvionConWifiNoEsUnCorte PASSED
+
+PhoneWatchTest > ahorroDeBateriaAvisaYaYViajaEnElLatido PASSED
+
+PhoneWatchTest > soloLosDatosApagadosQuedaAnotadoSinAcusar PASSED
+
+PhoneWatchTest > loRecibidoPorElServidorSeOlvida PASSED
+
+PhoneWatchTest > apagarElGpsAvisaYaYUnaSolaVez PASSED
+
+PhoneWatchTest > fueraDeTurnoNoEscucha PASSED
+
+PhoneWatchTest > perderLaCoberturaNoAcusaANadie PASSED
+
+PhoneWatchTest > datosYWifiApagadosQuedaAnotado PASSED
+
+PhoneWatchTest > modoAvionQuedaAnotadoYSaleAlVolver PASSED
+
+PhoneWatchTest > quitarElPermisoDeUbicacionAvisaYa PASSED
+
+PowerRuleTest > sinNadaQueContarNoHayReporte PASSED
+
+PowerRuleTest > apagadoAvisadoSinSaberLaBateriaEsAMano PASSED
+
+PowerRuleTest > avisoDeApagadoViejoNoCuenta PASSED
+
+PowerRuleTest > apagadoAvisadoConBateriaBajaEsSinBateria PASSED
+
+PowerRuleTest > masDeSeisMinutosAManoCuentaAunqueSeaMenosDeLaMitad PASSED
+
+PowerRuleTest > queInterruptorCorta PASSED
+
+PowerRuleTest > encendidoSinPoderEnviarEsSinInternet PASSED
+
+PowerRuleTest > sinInternetYLuegoReinicioDiceSinInternet PASSED
+
+PowerRuleTest > reinicioSinAvisoEsBruscoDesdeLaUltimaVuelta PASSED
+
+PowerRuleTest > unEnvioFallidoAntesDeApagarNoTapaElApagado PASSED
+
+PowerRuleTest > modoAvionYLuegoReinicioSigueSiendoModoAvion PASSED
+
+PowerRuleTest > conModoAvionLoDiceConSuHora PASSED
+
+PowerRuleTest > apagadoAvisadoConBateriaEsAMano PASSED
+
+PowerRuleTest > unEnvioFallidoNoEsUnCorte PASSED
+
+PowerRuleTest > conLosDatosApagadosLoDiceSinTaparElCorteAMano PASSED
+
+PowerRuleTest > appCerrada PASSED
+
+PowerRuleTest > quitarYPonerElModoAvionParaRecuperarSenalNoAcusa PASSED
+
+PowerRuleTest > datosYWifiApagadosLoDice PASSED
+
+[Incubating] Problems report is available at: file:///home/runner/work/saas-dag-app/saas-dag-app/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 16s
+223 actionable tasks: 2 executed, 221 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html
