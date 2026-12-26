@@ -93,7 +93,7 @@ Lo que diga "hacia" es un nombre solo si hay un punto de ronda del sitio a menos
 
 | | Qué pasa | Frase |
 |---|---|---|
-| 0 | Terminó su horario, no ha entregado, y su última señal es más nueva que su última lectura guardada | "Su turno terminó a las 6:00 PM y no ha entregado el puesto. Si salió del sitio, ya no se guarda dónde está. Llámelo." |
+| 0 | Terminó su horario, no ha entregado, y su última señal es más nueva que su última lectura guardada por más de lo que tarda en mandar una (`private.track_limits`): el latido y el recorrido van por carriles distintos | "Su turno terminó a las 6:00 PM y no ha entregado el puesto. Si salió del sitio, ya no se guarda dónde está. Llámelo." |
 | 1 | La última lectura es falsa | "El teléfono manda una ubicación falsa. Llámelo." |
 | 2 | Callado, y ahí su internet casi nunca falla | "Aquí el internet casi nunca falla y dejó de reportar. Llámelo ya." |
 | 3 | Callado, y ahí a veces falla o falla seguido | "Dejó de reportar, y aquí el internet a veces falla." (o "falla seguido") "Confírmelo con una llamada." |
@@ -134,8 +134,9 @@ El teléfono lee solo con el servicio de turno encendido. El servidor lo comprue
 | Termina porque se fue sin entregar y el sistema liberó el puesto (`abandoned`) | `post_holder_ends.ended_at`, con el límite de abajo: esa hora llega dos horas o más después de que se fue |
 
 **Terminó su horario y no ha entregado.** Marvin termina a las 6:00 PM, olvida entregar y se va con el teléfono. La base lo cree con el puesto hasta pasadas las 8:00. Por eso, desde el fin de su horario **solo se guarda lo que está dentro del sitio** (`private.track_side` contesta "dentro"): puede estar esperando al relevo. Lo de fuera, lo que no se sabe y lo que no dio ubicación se descarta para siempre, y no manda seguir. La orden de seguir por estar fuera nunca pasa del fin del horario, así que sin internet tampoco sigue.
-- Su horario es el turno cargado en ese sitio, suyo o el que cubre, que empezó de último antes de la lectura. Si otro turno suyo sigue pegado, cuenta ese.
-- Sin turno cargado no hay hora de fin: vale hasta que deja el puesto.
+- Su horario es el turno cargado en ese sitio, suyo o el que cubre, que **ya empezó a la hora de la lectura y termina después de que recibió este puesto**, con la hora del toque. Es como lo elige `private.duty_end`. Si hay varios, el que empezó de último: con otro turno suyo pegado, cuenta ese.
+- Si ninguno cumple, su horario no ha terminado: vale hasta que deja el puesto. Así, quien hoy recibe a las 5:40 AM para entrar a las 6:00 no carga con el turno de ayer, y quien hoy no tiene turno cargado tampoco.
+- La orden de seguir por **ronda** también corta al fin del horario si está fuera del sitio: lo que mandara se descartaría.
 - Si se va **antes** de terminar su horario, se sigue como dice este diseño: es el caso que Isaac pidió.
 
 **El relevo que se supo tarde.** Beto recibe sin señal a las 6:00 y su aviso llega a las 8:00. Entre las 6:00 y las 8:00 la base creía que Marvin seguía, y guardó lo suyo. Cada lectura lleva de qué recibo es. Al leer, `public.guard_place` y `public.round_path` cortan en el fin de ese recibo, así que su camino a casa no se ve desde el momento en que se supo. `private.track_cleanup_tick` borra esas lecturas en la pasada de cada hora.
@@ -300,7 +301,7 @@ Con este diseño los dos que faltan se ubican por la hora: la lectura del guarda
 | C550 | Ronda de 11:50 PM a 12:10 AM: cuenta una vez en cada cuadro, en el día en que se abrió, con la zona horaria de la empresa | `supabase/tests/ubicacion_real.sql` |
 | C551 | Mueven el pin del sitio: los cuadros viejos quedan donde estaban y los nuevos caen en la misma cuadrícula | `supabase/tests/ubicacion_real.sql` |
 | C552 | A los 91 días, con un pánico o un caso de ese turno abierto: se queda; al cerrarlo, pasa al resumen y se borra | `supabase/tests/ubicacion_real.sql` |
-| C553 | Termina a las 6:00 PM, no entrega y se va: nada de fuera entra ni manda seguir, y lo de dentro sí. Sale "Su turno terminó", nunca "Está dentro". El sistema libera el puesto a las 8:30: nada cambia. Con otro turno pegado, se sigue. Sin turno cargado, hasta que deja el puesto. Se va a las 5:00 PM: se sigue hasta las 5:30; a las 5:50: hasta las 6:00 | `supabase/tests/ubicacion_real.sql` |
+| C553 | Termina a las 6:00 PM, no entrega y se va: nada de fuera entra ni manda seguir, y lo de dentro sí. Sale "Su turno terminó", nunca "Está dentro". El sistema libera el puesto a las 8:30: nada cambia. Con otro turno pegado, se sigue. Sin turno cargado, hasta que deja el puesto. Turno diario de 6 a 6 y hoy recibe a las 5:40 AM: a las 5:45 entra también lo que cruza la orilla y no sale "Su turno terminó". Ayer tuvo turno y hoy recibe sin turno cargado: igual, todo el día. Latido recién llegado con su lectura en camino: no sale el renglón 0. Ronda abierta al fin del horario y él fuera: latido. Se va a las 5:00 PM: se sigue hasta las 5:30; a las 5:50: hasta las 6:00 | `supabase/tests/ubicacion_real.sql` |
 | C554 | Recibe y entrega sin internet, y todo llega después: entran sus lecturas aunque no haya ningún latido. Con el recibo abierto, "todavía no". Si un segundo teléfono manda del mismo recibo, se descarta. Con latidos de otro teléfono, manda ese | `supabase/tests/ubicacion_real.sql` |
 | C555 | Relevo a mitad de ronda y solo uno con el caso abierto: a los 91 días se queda la ronda entera; al cerrar el caso cuenta una vez en cada cuadro. Las otras rondas del que no tiene caso sí pasan | `supabase/tests/ubicacion_real.sql` |
 
