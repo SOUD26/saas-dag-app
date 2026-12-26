@@ -114,7 +114,7 @@ En esta escalera los dos casos ya tienen respuesta: si alguien recibe el puesto,
 2. **La anterior terminó hace menos de 30 minutos.** Si Pedro cubre el puesto, la falta de Beto terminó; si se va cinco horas después, la nueva empieza en el minuto 0.
 3. **Una persona cerró la anterior con el hecho todavía vivo**, y por eso vuelve. Hereda aunque tarde más de 30 minutos en volver.
 
-Si hay varias, cuenta la que va en el paso más alto. Si por los minutos heredados ya le tocaba subir, sube un paso, y el siguiente cuenta desde que suena. En cualquier otro caso empieza en el minuto 0 de su fila; también si no se sabe con certeza de quién es.
+Si hay varias, cuenta la que va en el paso más alto; a igual paso, la que lleva más minutos en él, y a iguales minutos, la última que nació. Si por los minutos heredados ya le tocaba subir, sube un paso, y el siguiente cuenta desde que suena. En cualquier otro caso empieza en el minuto 0 de su fila; también si no se sabe con certeza de quién es.
 
 - **Quién va se hereda solo si esa persona va a ese mismo puesto o por ese mismo guarda**, y sigue a tiempo. Si no, la nueva heredaría un silencio que nadie prometió. De una que cerraron a mano se hereda solo quien va a cubrir el puesto vacío (tabla anterior); los 30 minutos del cierre nunca, porque no son la promesa de nadie.
 - **No se hereda que quien iba a cubrir no llegó** (`cover_failed`): es un hecho de la anterior, que ya queda por decidir. La nueva la cierran los de siempre.
@@ -187,7 +187,8 @@ Sin mala intención es mucho menos: a las 18:02 mandan a [Persona A] para las 18
 | Hasta cuándo es la promesa de un envío y si todavía vale: leerla | `private.cover_promise` (nueva) |
 | Subir de paso, hacer sonar y pasar a administración | `private.alert_climb` (nueva) |
 | De quién hereda el paso una alerta que nace, o si empieza de cero | `private.alert_problem` (nueva; lee el dato de `private.alert_kinds`). Se pregunta en un solo lugar, al nacer cada alerta, después de `private.alert_one_case`: una que ya se juntó no pregunta |
-| Quién va a cubrir el puesto de una alerta que nace o que se reabre, o quién iba y no llegó | `private.alert_who_goes` (nueva; lo lee del envío, con `private.post_on_way` y `private.post_broken`). La llaman `private.alert_problem` y `public.case_reopen`; ninguna de las dos lo decide por su cuenta |
+| Si una alerta que nace o que se reabre espera a alguien: quién va, quién ya está en el puesto, o quién iba y no llegó | `private.alert_who_goes` (nueva; lo lee del envío y del puesto, con `private.post_on_way`, `private.post_guards` y `private.post_broken`). La llaman `private.alert_problem` y `public.case_reopen`; ninguna de las dos lo decide por su cuenta |
+| Qué alertas resuelve alguien que cubre un puesto | `private.cover_ends` (nueva; la condición estaba escrita dentro de `private.cover_alerts`, que ahora le pregunta, igual que la de arriba) |
 | Los minutos de un sitio | `public.set_site_alert_steps` |
 | A quién tiene que llamar una persona: "su supervisor", "la administración" o a nadie | `private.cover_off_who` (nueva). La usa la de abajo, y el 224 en sus propios mensajes |
 | Qué se le dice a quien ya no va o ya no cubre | `private.cover_off_text` (nueva). Hoy lo escriben por su cuenta `private.shift_cover_do`, `private.cover_release` y `private.cover_end_without_site`; pasan a preguntarle |
@@ -236,13 +237,11 @@ Se vacían de esa decisión y quedan con lo suyo: `private.cover_arrival_tick` (
 - **Leen la promesa por la misma puerta:** `private.guard_covering` y `public.my_cover_pending`. `private.cover_allowed` acepta mandar a alguien con la alerta cerrada y el puesto vacío. `private.shift_cover_do` deja además cambiar la hora de quien ya va en un turno de cobertura.
 - **`private.monitor_gap_tick`** pierde su lista de administradores: "Sin monitoreo" avisa por su fila.
 - **`private.alert_color`:** un pánico es rojo hasta que termina, lo atienda quien lo atienda.
-- **Reabrir un caso** deja la alerta diciendo lo que pasa en el puesto en ese momento, no lo que decía al cerrarla:
-  - Alguien va a cubrir y está a tiempo: queda con su nombre y su hora, y espera callada hasta esa hora, como hoy. Si pidió otra hora antes, la vez sigue usada.
-  - Quien iba no llegó: suena, y sigue diciendo quién no llegó.
-  - El puesto ya tiene quien lo cubra, o volvió su guarda, antes o después de cerrarla: no suena y queda por decidir en administración.
-  - Nadie va: suena.
+- **Reabrir un caso** deja la alerta diciendo lo que pasa en el puesto en ese momento, no lo que decía al cerrarla. La tabla completa, por tipo y por situación, está en "Reabrir un caso: la tabla completa". Todas sus filas las contesta `private.alert_who_goes`, la misma función que usa una alerta que nace; `public.case_reopen` escribe lo que ella diga y no agrega condiciones.
+  - Para que nadie llegue ni cambie a quien va mientras se reabre, `public.case_reopen` toma antes el candado del sitio, en el orden de siempre: el sitio y después la alerta.
   - Un "voy en camino" o una llamada que no eran para cubrir el puesto se borran: esa persona contestó a la alerta que se cerró.
-  - Lo primero y lo segundo lo dice `private.alert_who_goes`, leyendo el envío: la misma función que usa una alerta que nace. Lo tercero, `private.post_empty_check`, que ya mira cada puesto cada minuto: aquí se le pregunta de una vez, para que no suene en falso ese minuto. Para que nadie llegue ni cambie a quien va mientras se reabre, `public.case_reopen` toma antes el candado del sitio, en el orden de siempre: el sitio y después la alerta.
+  - Si alguien va a cubrir y ya había pedido otra hora, la vez sigue usada.
+  - Que un guarda salió y volvió sin recibir otra vez lo ve `private.post_empty_check`, el reloj que ya mira cada puesto cada minuto. Al reabrir una de puesto vacío se le pregunta de una vez, para que no suene en falso ese minuto.
 - **Reabrir o pasar a administración un pánico** pasa por `private.alert_climb` sin pasos; el resto del pánico no se toca.
 - **El corte a mano sin respuesta** manda un solo aviso, con un solo título.
 - **"Llegué" en una alerta de puesto vacío** se acepta (la persona está ahí) y da los 15 minutos una vez por paso.
@@ -336,6 +335,28 @@ No cambian: "Abrir caso", "Pasar al administrador", cerrar con falta, reabrir, c
 | Quien abre un caso que solo cierra el administrador | Al abrirlo, no solo al intentar cerrarlo | Si falló quien iba, lo mismo de arriba. Si no: "Este caso solo lo cierra el administrador." |
 | Administrador | En la ficha del sitio | "Roja: suena al supervisor de inmediato, a monitoreo a los 8 min y a usted a los 18." |
 | Administrador | Pone 4 o 61 | "El supervisor debe tener entre 5 y 60 minutos antes de que suba." En el paso de monitoreo: "Monitoreo debe tener entre 5 y 60 minutos antes de que suba." (los números salen de la fila) |
+
+## Reabrir un caso: la tabla completa
+
+Un caso reabierto lo tiene la administración y lo cierra solo ella, como hoy. Si nadie lo lleva, les suena a los tres (supervisor, monitoreo y administración): una roja cada 5 minutos y una naranja cada hora, contando desde la última vez que sonó. Una roja que sonó hace 5 minutos o más suena en el primer minuto de reabierta.
+
+Solo espera callada la alerta que esa ida resuelve. Lo dice `private.cover_ends`, igual que cuando la alerta está abierta. Que alguien vaya a cubrir el puesto no resuelve un incidente ni un teléfono callado.
+
+| Al reabrirla | Pánico | Incidente, ronda no hecha, "Sin señales", "Fuera del puesto", sin ubicación y "El relevo no llegó" | "Puesto sin guarda", "No ha iniciado su turno" y "Dijo que cubría y no ha llegado" |
+|---|---|---|---|
+| Nadie va | No suena; queda en administración, como hoy | Suena a los tres | Suena a los tres |
+| Alguien va a cubrir ese puesto, a tiempo | No suena | Suena a los tres, y no dice que alguien va | Dice quién va y a qué hora. Callada hasta esa hora; si no llega, suena a los tres |
+| Antes de cerrarla alguien le dijo "voy en camino" | No suena | Se borra: suena a los tres | En "No ha iniciado su turno" se borra. A las otras dos no se les puede decir "voy" sin cubrir el puesto: el sistema dice qué tocar. Suena a los tres |
+| Quien iba ya llegó, antes o después de cerrarla | No suena | Suena a los tres | No suena: dice quién está y queda por decidir |
+| Quien iba llegó y además recibió el puesto | No suena | Suena a los tres | No suena: queda por decidir |
+| Llegó y recibió el guarda que faltaba | No suena | Suena a los tres | No suena: queda por decidir |
+| Su guarda salió y volvió sin recibir otra vez | No suena | Suena a los tres | "Puesto sin guarda" no suena: queda por decidir |
+| A quien iba se le pasó la hora | No suena | Suena a los tres | Suena a los tres y dice quién no llegó |
+| Hay otra alerta abierta en el mismo puesto | No suena | Suena a los tres: cada una por la suya | Suena a los tres: cada una por la suya |
+
+- **"El relevo no llegó" va en la columna del medio** porque el puesto no está vacío: el guarda anterior sigue ahí. Reabierta hace lo mismo que si nunca se hubiera cerrado: hoy tampoco se apaga cuando alguien recibe, y eso no cambia en este PR.
+- **"Queda por decidir"** es lo de siempre: a administración le llega "Puesto cubierto, falta por decidir" y ella dice si hubo falta.
+- **El pánico** no cambia: reabierto no le suena a nadie, medido hoy y con el cambio.
 
 ## Tocar una alerta no choca con quien guarda algo en ella
 
@@ -532,7 +553,7 @@ Las demás acciones, el resto del pánico, el registro rechazado y el teléfono 
 | C66 | Sitio sin puestos, faltan Beto y Pedro: dos alertas, cada una desde su minuto 0. Llega Beto: la suya termina y la de Pedro sigue sonando y sube a su hora | `supabase/tests/escalera_puesto_vacio.sql` |
 | C69 | Un guarda sale del sitio, se le va la ubicación y le vuelve estando afuera: "Fuera del puesto" nunca se cerró y sigue sonando. Lo mismo si lo que se va y vuelve es la señal: queda sonando la de fuera o la del puesto vacío | `supabase/tests/escalera_causa.sql` |
 | C70 | "Fuera del puesto" va con monitoreo y al guarda se le va la ubicación: la segunda nace con monitoreo y con los minutos de la primera; siguen siendo dos, y cerrar una no toca la otra | `supabase/tests/escalera_causa.sql` |
-| C71 | El mismo guarda en su turno siguiente, otro guarda, o el puesto de al lado: empiezan en el minuto 0. Una alerta del puesto sin puesto ni guarda anotados, también | `supabase/tests/escalera_de_alertas.sql` |
+| C71 | El mismo guarda en su turno siguiente, otro guarda, o el puesto de al lado: empiezan en el minuto 0. Una alerta del puesto sin puesto ni guarda anotados, también. Un hecho que va y vuelve ocho veces no gana otra vez de correr la hora | `supabase/tests/escalera_de_alertas.sql` |
 | C72 | Alguien va por un guarda sin señales y nace otra del mismo guarda: hereda quién va y su hora. Alguien va a cubrir un puesto y nace otra de otro puesto: suena | `supabase/tests/escalera_quien_va.sql` |
 | C73 | Quien iba a cubrir no llegó, otro recibe el puesto y se vacía antes de 30 minutos: la nueva hereda el paso y la cierran los de siempre; la anterior la cierra solo el administrador | `supabase/tests/escalera_quien_va.sql` |
 | C74 | Dos hechos vivos a la vez y termina uno, para cada tipo: ningún otro hecho vivo queda sin alerta, y da lo mismo que en la lista medida hoy | `supabase/tests/dos_hechos_a_la_vez.sql` |
@@ -587,6 +608,8 @@ Las demás acciones, el resto del pánico, el registro rechazado y el teléfono 
 | C121 | Quien iba no llegó, la cierran y la reabren: suena y sigue diciendo quién no llegó | `supabase/tests/escalera_reabrir.sql` |
 | C122 | Un "voy en camino" que no es de cubrir se borra al reabrir | `supabase/tests/escalera_reabrir.sql` |
 | C123 | Lo mismo que C114 con "No ha iniciado su turno", que no es de puesto vacío: dice quién va en su lugar | `supabase/tests/escalera_reabrir.sql` |
+| C124 | La tabla de "Reabrir un caso" entera: diez tipos de alerta contra nueve situaciones, 90 filas. En cada una, qué dice la alerta, a quién le suena y en qué minuto; las calladas se miran 65 minutos | `supabase/tests/escalera_reabrir_tabla.sql` |
+| C125 | El guarda salió del sitio y su puesto quedó sin guarda; la cierran, vuelve sin recibir otra vez y la reabren: no suena y queda por decidir | `supabase/tests/escalera_reabrir.sql` |
 | C301 | Un reloj anota algo en una alerta y después la toca, y en medio el administrador toca "Abrir caso": ningún error, el reloj termina y el administrador lee el número que quedó guardado | `supabase/tests/dos_conexiones/abrir_caso_a_la_vez.sh` |
 | C302 | Alguien está guardando una nota en la alerta (3 segundos) y el administrador toca "Abrir caso": el número sale en menos de 0,6 segundos y la nota queda | `supabase/tests/dos_conexiones/abrir_caso_a_la_vez.sh` |
 | C303 | Dos alertas de la misma empresa con el mismo número: la base no lo deja | `supabase/tests/numero_de_caso.sql` |
