@@ -53,6 +53,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _fromCache();
     _load();
+    unawaited(NativeAlarm.trackNow());
     _poll = Timer.periodic(const Duration(seconds: 60), (_) => _load());
     _clock = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() {});

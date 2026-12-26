@@ -42,6 +42,9 @@ class GuardBeat {
   /// Qué falta en el teléfono, sin contar la ubicación (tiene su propio aviso). Vacío = todo bien.
   List<String> missing = const [];
 
+  /// Versión del aviso de ubicación que este guarda tiene que ver antes de que se guarde su recorrido. 0 = ninguna.
+  int trackNotice = 0;
+
   /// Espera antes del latido de confirmación con el GPS apagado (el servidor tolera 30 s contra un GPS que parpadea).
   static const confirmAfter = Duration(seconds: 35);
   Timer? _confirm;
@@ -122,6 +125,7 @@ class GuardBeat {
       key: AppConfig.supabaseKey,
       phone: await PhoneId.get(),
       build: appRun.isEmpty ? null : appRun,
+      guard: uid,
     );
     _serviceTicket = ok ? ticket : null;
     if (ok) await NativeAlarm.beatNow(); // el primero sale enseguida, no a los 3 min
@@ -136,6 +140,7 @@ class GuardBeat {
   Future<void> _readService() async {
     final st = await NativeAlarm.beatStatus();
     if (st == null) return;
+    trackNotice = st['trackNotice'] as int? ?? 0;
     if (st['authBad'] == true) {
       await PanicTicket.refresh(session.profile.id, phoneKey: await PhoneId.get());
       _serviceTicket = null;

@@ -56,6 +56,9 @@ class DutyService : Service() {
     /** Lo que cambia en el teléfono avisa al momento, aunque la app esté cerrada: no espera a la vuelta de 3 min. */
     private val watch = PhoneWatch(this) { beatNow() }
 
+    /** El recorrido va por su propio carril: hilo, conexión y GPS aparte. Si se cuelga, el latido sigue. */
+    private val track = TrackLane(this) { refreshNotification() }
+
     /** Pidieron un latido inmediato que todavía no empieza. Se toca solo con [clock]. */
     private var again = false
     private val clock = Any()
@@ -148,10 +151,12 @@ class DutyService : Service() {
         thread = t
         handler = Handler(t.looper).also { it.post(tick) }
         watch.start()
+        track.start()
     }
 
     private fun stopLoop() {
         watch.stop()
+        track.stop()
         handler?.removeCallbacksAndMessages(null)
         handler = null
         thread?.quitSafely()
@@ -294,7 +299,7 @@ class DutyService : Service() {
                     SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.getDefault())
                         .format(Date(lastStoredAt)) + ". Toque para abrir."
                 else -> "SaaS-DAG está al pendiente. Toque para abrir."
-            }
+            } + if (TrackLane.following) " Guardando su recorrido." else ""
             return b.setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Turno activo en $site")
                 .setContentText(text)

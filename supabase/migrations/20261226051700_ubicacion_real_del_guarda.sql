@@ -204,11 +204,15 @@ declare
   v_until timestamptz;
   v_why text := 'latido';
   v_since timestamptz;
+  v_limits jsonb;
 begin
   select * into l from private.track_limits();
   select * into t from private.track_turn(p_guard, now());
-  if not found then return jsonb_build_object('modo', 'no'); end if;
-  if not private.module_on(t.company_id, 'ubicacion') then return jsonb_build_object('modo', 'apagado'); end if;
+  -- Los números van siempre: el teléfono no tiene ninguno escrito, y con el puesto recibido sin internet puede no llegar otra orden.
+  v_limits := jsonb_build_object('leer_s', l.read_s, 'mandar_s', l.send_s, 'quieto_s', l.still_s, 'sin_sensor_s', l.no_sensor_s,
+    'reintento_s', l.retry_s, 'bateria_min', l.battery_min, 'cola_max', l.queue_max, 'envio_max', l.batch_max, 'vive_s', l.max_age_s);
+  if t.reception_id is null then return v_limits || jsonb_build_object('modo', 'no', 'motivo', 'sin_turno'); end if;
+  if not private.module_on(t.company_id, 'ubicacion') then return v_limits || jsonb_build_object('modo', 'apagado'); end if;
 
   -- La última lectura que dice dónde está: ni falsa, ni con un margen con el que no se puede hablar de una salida, ni en la orilla.
   select g.happened_at, private.track_side(private.photo_distance(g.lat, g.lng, x.lat, x.lng), x.radius_m, g.accuracy_m, g.is_mocked) as side
@@ -245,8 +249,7 @@ begin
     end if;
   end if;
   return jsonb_build_object('modo', case when v_until is null then 'latido' else 'seguir' end, 'motivo', v_why, 'hasta', v_until,
-    'por_s', ceil(extract(epoch from v_until - now()))::int, 'leer_s', l.read_s, 'mandar_s', l.send_s, 'quieto_s', l.still_s,
-    'sin_sensor_s', l.no_sensor_s, 'reintento_s', l.retry_s, 'bateria_min', l.battery_min, 'cola_max', l.queue_max, 'envio_max', l.batch_max);
+    'por_s', ceil(extract(epoch from v_until - now()))::int) || v_limits;
 end $$;
 
 -- Qué se contesta de cada lectura y qué se guarda. 'todavia_no' no deja nada en la base: el teléfono la vuelve a mandar.
@@ -333,9 +336,9 @@ begin
     raise exception 'Demasiadas lecturas en un envío.' using errcode = '22023';
   end if;
   -- A quien cubre sin ser guarda no se le sigue.
-  if v_role <> 'guard' then return jsonb_build_object('orden', jsonb_build_object('modo', 'no'), 'lecturas', '{}'::jsonb); end if;
+  if v_role <> 'guard' then return jsonb_build_object('orden', jsonb_build_object('modo', 'no', 'motivo', 'rol', 'reintento_s', l.retry_s), 'lecturas', '{}'::jsonb); end if;
   if not private.module_on(v_company, 'ubicacion') then
-    return jsonb_build_object('orden', jsonb_build_object('modo', 'apagado'), 'lecturas',
+    return jsonb_build_object('orden', jsonb_build_object('modo', 'apagado', 'reintento_s', l.retry_s), 'lecturas',
       (select coalesce(jsonb_object_agg(x ->> 'id', 'descartada'), '{}'::jsonb) from jsonb_array_elements(p_reads) x where x ->> 'id' is not null));
   end if;
   insert into private.guard_track_notice as n (guard_id, version, accepted_at)

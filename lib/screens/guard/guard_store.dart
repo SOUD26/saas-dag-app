@@ -11,6 +11,7 @@ import '../../panic/panic_lane.dart' show PanicLane, panicRefusedForever;
 import '../../panic/panic_ticket.dart';
 import '../../phone_clock.dart';
 import '../../place.dart';
+import '../../push/native_alarm.dart';
 import '../../supabase.dart';
 import 'duty_phone.dart';
 import 'files.dart';
@@ -532,6 +533,7 @@ class GuardStore {
         try {
           results[op.id] = await _send(op);
           sentKinds.add(op.kind);
+          if (_patrolKinds.contains(op.kind)) unawaited(NativeAlarm.trackNow());
           if (op.kind == 'verification' || op.kind == 'handover') await _dropSuperseded(op);
           if (op.kind == 'handover' || op.kind == 'rotate') await _dropOldMoves(op);
           if (op.kind == 'panic') unawaited(PanicLane.markSent(op.id)); // su notificación deja de decir que falta

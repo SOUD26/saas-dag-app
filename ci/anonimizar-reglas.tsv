@@ -9,6 +9,8 @@ private.cron_failing	jobname	keep
 private.cron_failing	problem	keep
 private.door_attempts	door	keep
 private.door_attempts	ip	ip
+private.guard_track	carrier	keep
+private.guard_track	net	keep
 private.push_tickets	fn	keep
 private.push_tickets	kind	keep
 public.access_entries	destination	text

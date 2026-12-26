@@ -46,6 +46,7 @@ import 'guard_session.dart';
 import 'guard_store.dart';
 import '../../gps_status.dart';
 import 'guard_beat.dart';
+import 'track_notice.dart';
 import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
 import 'pending_report_banner.dart';
@@ -430,6 +431,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
     } catch (_) {}
     await _askBeatNotice();
+    unawaited(_askTrackNotice());
     unawaited(_openCaseNotice());
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
@@ -517,6 +519,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     beat.enabled = true;
   }
 
+  final _trackNotice = TrackNotice();
+  Future<void> _askTrackNotice() async {
+    final beat = _beat;
+    if (beat == null || !mounted || _voying) return;
+    if (await _trackNotice.ask(context, guard: widget.profile.id, asked: beat.trackNotice)) beat.trackNotice = 0;
+  }
+
   Future<void> _tick() async {
     final s = _s;
     if (s == null) return;
@@ -529,6 +538,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (mounted) await flushCoverArrivals(context);
     _freshContacts();
     await _beat?.tick();
+    unawaited(_askTrackNotice());
     await _refreshGps();
     _changed();
     if (_closing && s.pending == 0) await _signOut();

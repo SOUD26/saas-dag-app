@@ -31,7 +31,8 @@ El teléfono sí lee la posición cada 3 minutos. Se pierde al llegar.
 - Quién hace una ronda ahora: `private.patrol_people` (ya existe, no se toca)
 - Si la empresa lo tiene encendido: `private.module_on` (ya existe, no se toca)
 
-**Dos preguntas que se parecen y no son la misma.** Cada una queda cuidada en `supabase/tests/una_regla_un_dueno.sql`, para que ninguna conteste por la otra:
+## Dos preguntas que se parecen y no son la misma
+Cada una queda cuidada en `supabase/tests/una_regla_un_dueno.sql`, para que ninguna conteste por la otra:
 
 | Existe | Contesta | Por qué aquí no sirve |
 |---|---|---|

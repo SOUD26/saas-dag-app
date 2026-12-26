@@ -94,6 +94,8 @@ delete from public.member_invites; delete from public.app_errors;
 delete from private.shift_snapshots;
 -- Marcas y relojes en falla del vigilante: hablan de las corridas de la base real, no de las del staging.
 delete from private.cron_watch_marks; delete from private.cron_failing;
+-- Por dónde caminó cada guarda, el resumen por zonas (sus cuadros dicen el lugar real) y a quién se le avisó: nada de eso sale de la base real.
+delete from private.guard_track; delete from private.site_track_month; delete from private.guard_track_notice;
 
 -- ============ 3) valores originales sensibles, para la prueba de fuga del final ============
 create table anon.originales(v text);
