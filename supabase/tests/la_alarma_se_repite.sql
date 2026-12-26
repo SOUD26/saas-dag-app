@@ -53,7 +53,7 @@ declare
   ses_sup uuid; ses_web uuid := gen_random_uuid(); ses_adm uuid;
   a0 uuid; a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid;
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
-  r text := ''; n int; j jsonb; v text;
+  r text := ''; n int; k int; j jsonb; v text;
 begin
   insert into public.companies (id, name, alert_escalation_minutes) values (co, 'Empresa Repite', 10), (co2, 'Empresa Ajena', 10);
   adm := pg_temp.mk('company_admin', co, 'Admin');
@@ -65,17 +65,22 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
 
-  -- ══ 1. Nadie tiene dónde recibir: sube de inmediato y el caso lo dice ══
+  -- ══ 1. Nadie tiene dónde recibir: el caso lo dice una vez, y suena cuando alguien se conecta ══
   r := pg_temp.t(r, 'U1 sin teléfono ni página abierta, nadie "tiene dónde recibir"', not private.can_hear(sup) and not private.can_hear(adm));
   a0 := pg_temp.al(co, s, 'red', 'Roja sin nadie', p_kind => 'otro');
-  r := pg_temp.t(r, 'U2 la roja sube de inmediato al administrador', (select case_state = 'escalated' and escalated_auto from public.alerts where id = a0));
-  r := pg_temp.t(r, 'U3 el caso dice por qué subió',
-    exists (select 1 from public.alert_messages m where m.alert_id = a0 and m.body like 'Ningún supervisor de este sitio tiene dónde recibir%'));
-  r := pg_temp.t(r, 'U4 se puso aviso al supervisor, al administrador y a monitoreo', pg_temp.who(a0, 'true') = 'Admin,Admin,Monitoreo,Supervisor'
-    or pg_temp.who(a0, 'true') = 'Admin,Monitoreo,Supervisor');
   a5 := pg_temp.al(co, s_solo, 'orange', 'Naranja en sitio sin supervisor', p_kind => 'otro');
-  r := pg_temp.t(r, 'U5 sitio sin supervisor y administración sin dónde recibir: sube también a monitoreo',
-    (select case_state = 'escalated' from public.alerts where id = a5) and pg_temp.who(a5, 'true') like '%Monitoreo%');
+  perform private.alert_ladder_tick(); perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'U2 siguen abiertas y no se dice que le sonaron a alguien',
+    (select count(*) from public.alerts where id in (a0, a5) and case_state = 'open' and step is null) = 2 and pg_temp.who(a0, 'true') = '' and pg_temp.who(a5, 'true') = '');
+  r := pg_temp.t(r, 'U3 el caso dice que nadie puede recibirla, una sola vez',
+    (select count(*) from public.alert_messages m where m.alert_id = a0 and m.body like 'Nadie tiene dónde recibir esta alerta%') = 1);
+  ses_adm := pg_temp.phone(adm, co);
+  perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'U4 se conecta el administrador: le suena en esa vuelta, y queda con él',
+    pg_temp.who(a0, 'true') = 'Admin,Monitoreo,Supervisor' and (select step = 3 and case_state = 'escalated' from public.alerts where id = a0));
+  r := pg_temp.t(r, 'U5 también la del sitio sin supervisor', pg_temp.who(a5, 'true') = 'Admin,Monitoreo');
+  delete from public.device_tokens where session_id = ses_adm; delete from auth.sessions where id = ses_adm;
+  update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id in (a0, a5);
 
   -- ══ 2. Con teléfono: no sube sola, y la roja se repite cada 5 min ══
   ses_sup := pg_temp.phone(sup, co);
@@ -83,45 +88,51 @@ begin
   a1 := pg_temp.al(co, s, 'red', 'Roja que se repite', p_kind => 'otro');
   r := pg_temp.t(r, 'R2 nace abierta (no sube sola) y avisa solo al supervisor',
     (select case_state = 'open' from public.alerts where id = a1) and pg_temp.who(a1, 'true') = 'Supervisor');
-  n := private.alarm_repeat_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'R3 antes de 5 min no repite', pg_temp.who(a1, $q$o.dedupe_key like 'alert_ring:%'$q$) = '');
   perform pg_temp.ago(a1, 6);
-  n := private.alarm_repeat_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'R4 a los 5 min vuelve a sonar al supervisor (vez 1)',
-    pg_temp.who(a1, $q$o.dedupe_key like 'alert_ring:%' and o.data ->> 'ring' = '2' and o.title like '🔴 Sin atender hace%'$q$) = 'Supervisor');
-  n := private.alarm_repeat_tick();
+    pg_temp.who(a1, $q$o.dedupe_key like 'alert_ring:%' and o.data ->> 'ring' = '1' and o.title like '🔴 Sin atender hace%'$q$) = 'Supervisor');
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'R5 el reloj no repite dos veces seguidas', (select count(*) from public.push_outbox where subject_id = a1 and dedupe_key like 'alert_ring:%') = 1);
   perform pg_temp.ago(a1, 6);
-  n := private.alarm_repeat_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'R6 y otra vez a los 10 min (vez 2)', (select count(*) from public.push_outbox where subject_id = a1 and dedupe_key like 'alert_ring:%') = 2);
   r := pg_temp.t(r, 'R7 los avisos repetidos reemplazan al anterior en el teléfono (misma llave de aviso)',
     (select count(distinct o.data ->> 'notice_key') from public.push_outbox o where o.subject_id = a1) = 1);
 
-  -- Pasa al administrador por plazo: desde ahí la repetición también le suena a él y a monitoreo
-  update public.alerts set created_at = now() - interval '11 minutes' where id = a1;
-  n := private.case_escalate_tick();
-  r := pg_temp.t(r, 'R8 a su plazo pasa al administrador y a monitoreo (texto de siempre)',
-    (select case_state = 'escalated' from public.alerts where id = a1)
-    and exists (select 1 from public.alert_messages m where m.alert_id = a1 and m.body like 'Supervisor sin responder: nadie atendió en 5 minutos.%')
-    and pg_temp.who(a1, $q$o.dedupe_key like 'case_auto:%'$q$) = 'Admin,Monitoreo');
-  n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R9 subir cuenta como sonido: no repite en el mismo minuto', (select count(*) from public.push_outbox where subject_id = a1 and dedupe_key like 'alert_ring:%') = 2);
+  -- Sube por plazo: 8 minutos en el supervisor y 10 en monitoreo. Quien ya la oía la sigue oyendo.
+  perform pg_temp.phone(mon, co); ses_adm := pg_temp.phone(adm, co);
+  update public.alerts set step_since = now() - interval '8 minutes' where id = a1;
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R8 a los 8 min pasa a monitoreo, y el caso dice por qué; a la administración todavía no',
+    (select step = 2 and case_state = 'open' from public.alerts where id = a1)
+    and exists (select 1 from public.alert_messages m where m.alert_id = a1 and m.body = 'Nadie la atendió en 8 minutos. Le toca a monitoreo.')
+    and pg_temp.who(a1, $q$o.title like '⏱ Nadie la atendió: %'$q$) = 'Monitoreo,Supervisor');
+  select count(*) into k from public.push_outbox where subject_id = a1;
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R9 subir cuenta como sonido: no repite en el mismo minuto', (select count(*) from public.push_outbox where subject_id = a1) = k);
+  update public.alerts set step_since = now() - interval '10 minutes' where id = a1;
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R9b a los 10 min más pasa a la administración', (select step = 3 and case_state = 'escalated' and escalated_auto from public.alerts where id = a1));
   perform pg_temp.ago(a1, 6);
-  n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R10 ya subida, la repetición suena a supervisor, administrador y monitoreo',
-    pg_temp.who(a1, $q$o.dedupe_key like 'alert_ring:%' and o.data ->> 'ring' = '5'$q$) = 'Admin,Monitoreo,Supervisor');
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R10 ya arriba, la repetición suena a supervisor, administrador y monitoreo',
+    pg_temp.who(a1, $q$o.dedupe_key like 'alert_ring:%' and o.title like '🔴 Sin atender hace%' and o.data ->> 'ring' = '5'$q$) = 'Admin,Monitoreo,Supervisor');
 
-  -- Alguien la toma: deja de sonar. Si no llega a su hora, vuelve.
-  update public.alerts set attend_state = 'en_camino', attend_orig_sev = 'red', severity = 'yellow' where id = a1;
+  -- Alguien la toma con su hora: deja de sonar. Si no llega a su hora, vuelve.
+  update public.alerts set attend_state = 'en_camino', attend_how = 'va', attend_by = sup, attend_name = 'Supervisor', attend_eta = now() + interval '5 minutes' where id = a1;
   perform pg_temp.ago(a1, 6);
-  n := private.alarm_repeat_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'R11 con alguien en camino deja de repetir', n = 0);
-  update public.alerts set attend_state = 'tarde', attend_orig_sev = null, severity = 'red' where id = a1;
-  n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R12 no llegó a su hora: vuelve a sonar', n = 1);
+  update public.alerts set attend_eta = now() - interval '1 minute' where id = a1;
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R12 no llegó a su hora: vuelve a sonar', n = 1 and (select attend_state = 'tarde' from public.alerts where id = a1));
   update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = a1;
   perform pg_temp.ago(a1, 6);
-  r := pg_temp.t(r, 'R13 resuelta ya no suena', private.alarm_repeat_tick() = 0);
+  r := pg_temp.t(r, 'R13 resuelta ya no suena', private.alert_ladder_tick() = 0);
+  delete from public.device_tokens where user_id in (adm, mon); delete from auth.sessions where user_id in (adm, mon);
 
   -- Un caso naranja que SUBE a rojo (mismo hecho, un solo caso) suena como roja en ese momento, por el camino de siempre
   declare
@@ -145,33 +156,30 @@ begin
     values (co, s_solo, g, 'late_start', gen_random_uuid(), 'yellow', 'Aviso amarillo', 'x', 'viejo_inicio') returning id into m2;
     insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, kind)
     values (co, s_solo, g, 'late_start', gen_random_uuid(), 'red', 'El puesto sigue sin guarda (30 min)', 'x', 'puesto_sigue_sin_guarda');
-    r := pg_temp.t(r, 'M4 sube a roja sin nadie que reciba: pasa de inmediato a la administración',
-      (select severity = 'red' and case_state = 'escalated' and escalated_auto from public.alerts where id = m2));
+    r := pg_temp.t(r, 'M4 sube a roja sin nadie que reciba: sigue abierta, y el caso lo dice',
+      (select severity = 'red' and case_state = 'open' and step is null from public.alerts where id = m2)
+      and exists (select 1 from public.alert_messages m where m.alert_id = m2 and m.body like 'Nadie tiene dónde recibir esta alerta%'));
     update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = m2;
   end;
 
   a2 := pg_temp.al(co, s, 'orange', 'Naranja', p_kind => 'otro');
   perform pg_temp.ago(a2, 60);
-  r := pg_temp.t(r, 'R14 una naranja no se repite', private.alarm_repeat_tick() = 0);
+  r := pg_temp.t(r, 'R14 una naranja no se repite', private.alert_ladder_tick() = 0);
   a3 := pg_temp.al(co, s, 'red', 'Roja de ayer', p_kind => 'otro');
   update public.alerts set created_at = now() - interval '25 hours' where id = a3;
   perform pg_temp.ago(a3, 60);
-  r := pg_temp.t(r, 'R15 una roja de más de 24 h no se repite', private.alarm_repeat_tick() = 0);
+  r := pg_temp.t(r, 'R15 una roja de ayer que nadie lleva sigue sonando: no se calla sola', private.alert_ladder_tick() = 1);
+  update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id in (a2, a3);
 
-  -- El supervisor se queda sin teléfono con una roja abierta: en la siguiente repetición sube
+  -- El supervisor se queda sin teléfono con una roja abierta: no espera sus minutos, sube al siguiente que pueda oír
   a4 := pg_temp.al(co, s, 'red', 'Roja y el supervisor cierra sesión', p_kind => 'otro');
-  delete from auth.sessions where id = ses_sup;
-  perform pg_temp.ago(a4, 6);
-  n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R16 el escalón se quedó sin nadie: en la repetición sube y avisa UNA vez a administración y monitoreo',
-    (select case_state = 'escalated' from public.alerts where id = a4)
-    and pg_temp.who(a4, $q$o.dedupe_key like 'case_auto:%'$q$) = 'Admin,Monitoreo'
-    and pg_temp.who(a4, $q$o.dedupe_key like 'alert_ring:%'$q$) = '');
-  perform pg_temp.ago(a4, 6);
-  n := private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'R16b ya subida, la siguiente repetición suena a los tres',
-    pg_temp.who(a4, $q$o.dedupe_key like 'alert_ring:%'$q$) = 'Admin,Monitoreo,Supervisor');
-  update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id in (a0, a4, a5);
+  delete from auth.sessions where id = ses_sup; perform pg_temp.phone(mon, co);
+  n := private.alert_ladder_tick();
+  r := pg_temp.t(r, 'R16 el paso se quedó sin nadie: sube en esa vuelta, y el caso dice por qué',
+    (select step = 2 and case_state = 'open' from public.alerts where id = a4) and pg_temp.who(a4, $q$o.title like '⏱%'$q$) = 'Monitoreo,Supervisor'
+    and exists (select 1 from public.alert_messages m where m.alert_id = a4 and m.body = 'Quien debía atenderla no tiene dónde recibirla. Le toca a monitoreo.'));
+  update public.alerts set resolved_at = now(), resolved_name = 'Prueba' where id = a4;
+  delete from public.device_tokens where user_id = mon; delete from auth.sessions where user_id = mon;
 
   -- ══ 3. La web escucha ══
   insert into auth.sessions (id, user_id) values (ses_web, sup);

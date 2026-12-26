@@ -11,6 +11,7 @@ import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'cover_beat.dart';
 import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverChanged, flushCoverArrivals;
+import 'cover_off_card.dart';
 
 /// Franjas fijas del supervisor o administrador que cubre (contrato de turnos R17): "Va a cubrir…" mientras va en camino y
 /// "Está cubriendo…" desde que llega, cuando cuenta como el guarda del puesto hasta que llegue el relevo o toque "Me voy".
@@ -132,6 +133,7 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: StaleStrip.card(since: _state.at, what: 'puestos que usted cubre', onRetry: _load),
           ),
+        const CoverOffCard(),
         for (final it in _onWay) CoverPendingCard(item: it, onArrive: _busy ? null : () => _arrive(it)),
         for (final it in _items) CoverActiveCard(item: it, onLeave: _busy ? null : () => _leave(it)),
       ]);

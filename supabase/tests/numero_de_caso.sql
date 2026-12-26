@@ -1,8 +1,9 @@
 -- El número de caso se da al final de la acción y en un solo lugar (docs/disenos/numero-de-caso.md: C1 a C11, C13, C14, C16 a C21,
--- C24, C25, C28, C32 y C35). Lo que necesita dos conexiones está en dos_conexiones/numero_ocupado.sh.
+-- C24, C25, C28, C32 y C35) y no se repite en una empresa (docs/disenos/numero-de-caso-no-es-llave.md: C303 y C304). Lo que necesita dos conexiones está en dos_conexiones/numero_ocupado.sh.
 -- Se corre desde la raíz del repositorio, sobre una copia de la réplica. Se deshace sola (INFORME). Esperado: todo "ok".
 -- El sitio de prueba y las órdenes son los de hecho_antes_y_despues.sql: se leen de ahí, no se copian. Cada orden es una acción
 -- completa: al terminarla corre lo que la base deja para el final.
+\ir replica/con_telefono.sql
 \set ON_ERROR_STOP on
 \o /dev/null
 \ir dos_conexiones/comun/cupo_de_dos.sql
@@ -85,9 +86,12 @@ begin
     perform pg_temp.pasos('datos: update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = prueba.u(''garita'')',
       'reloj: select private.shift_rules_tick()', 'pasa: 11', 'reloj: select private.shift_rules_tick()',
       'sup: select public.site_cover_open(prueba.u(''garita-sitio''), null, now() + interval ''4 hours'', ''nota'', now() + interval ''10 minutes'', prueba.u(''garita''), false)',
-      'pasa: 45', 'reloj: select private.cover_arrival_tick()');
+      'pasa: 45', 'reloj: select private.alert_ladder_tick()');
     select * into a from public.alerts where kind = 'quien_cubria_no_llego';
-    r := pg_temp.t(r, 'C7 "Dijo que cubría y no ha llegado" nace ya con el administrador: nace con número', a.case_state = 'escalated' and a.case_no is not null, pg_temp.hay());
+    r := pg_temp.t(r, 'C7 "Dijo que cubría y no ha llegado" nace en monitoreo (el supervisor es quien no llegó): sin número', a.case_state = 'open' and a.step = 2 and a.case_no is null, pg_temp.hay());
+    perform pg_temp.pasos('pasa: 9', 'reloj: select private.alert_ladder_tick()', 'pasa: 11', 'reloj: select private.alert_ladder_tick()');
+    select * into a from public.alerts where id = a.id;
+    r := pg_temp.t(r, 'C7 y si nadie la atiende llega a la administración: ahí recibe número', a.case_state = 'escalated' and a.case_no is not null, pg_temp.hay());
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 
@@ -102,7 +106,7 @@ begin
       raise exception using errcode = 'P0F03';
     exception when sqlstate 'P0F03' then null; end;
     begin
-      perform pg_temp.pasos('pasa: 40', 'reloj: select private.case_escalate_tick()');
+      perform pg_temp.pasos('pasa: 40', 'reloj: select private.alert_ladder_tick()', 'reloj: select private.alert_ladder_tick()');
       r := pg_temp.t(r, 'C8 sube sola porque nadie la atiende: recibe número', pg_temp.hay() = 'sin_senales #1 escalated · va en 1', pg_temp.hay());
       raise exception using errcode = 'P0F03';
     exception when sqlstate 'P0F03' then null; end;
@@ -281,6 +285,29 @@ begin
     perform set_config('session_replication_role', 'origin', true);
     perform pg_temp.pasos('datos: update public.alerts set detail = detail || '' '' ', 'reloj: select private.alert_number_tick()');
     r := pg_temp.t(r, 'C35 alguien cambia una fila de un informe viejo cerrado sin número: sigue sin número', pg_temp.hay() = 'informe_del_guarda sin número closed · va en 0', pg_temp.hay());
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+
+  -- ═════ El mismo número ═════
+  begin
+    perform pg_temp.pasos(format(inf, 'f1', ''), format(inf, 'f2', ''));
+    perform pg_temp.pasos(variadic callado);
+    select * into a from public.alerts where case_no = 1;
+    begin
+      update public.alerts set case_no = 1 where case_no = 2;
+      v := 'lo aceptó';
+    exception when unique_violation then get stacked diagnostics v = constraint_name; end;
+    r := pg_temp.t(r, 'C303 dos alertas de una empresa con el mismo número: la base no lo deja', v = 'alerts_case_no_uidx', v);
+    begin
+      insert into public.companies (id, name) values (otra, 'Otra empresa');
+      perform set_config('session_replication_role', 'replica', true);
+      a.id := gen_random_uuid(); a.company_id := otra; a.source_id := gen_random_uuid();
+      insert into public.alerts select a.*;
+      for i in 1..2 loop a.id := gen_random_uuid(); a.source_id := gen_random_uuid(); a.case_no := null; insert into public.alerts select a.*; end loop;
+      perform set_config('session_replication_role', 'origin', true);
+      select string_agg(coalesce('#' || o.case_no, 'sin número'), ', ' order by o.case_no) into v from public.alerts o where o.company_id = otra;
+    exception when others then v := sqlerrm; end;
+    r := pg_temp.t(r, 'C304 el mismo número en otra empresa y varias alertas sin número: se aceptan', v = '#1, sin número, sin número', v);
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 

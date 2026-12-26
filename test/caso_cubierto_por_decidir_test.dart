@@ -23,7 +23,7 @@ void main() {
         {
           'id': 'a1', 'alert_view_role': 'admin', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
           'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': at, 'reopen_count': 0, 'alert_admin_only': false,
-          'review_pending': true, 'suggested_fault': 'off_site', 'cover_state': cover,
+          'review_pending': true, 'suggested_fault': 'off_site', 'attend_state': cover,
         },
       ],
     });
@@ -45,7 +45,7 @@ void main() {
   final hint = find.textContaining('Posible falta: Fuera del sitio');
 
   testWidgets('subido y cubierto: ofrece la falta sugerida', (t) async {
-    await open(t, 'cubierto');
+    await open(t, 'cumplido');
     expect(hint, findsOneWidget);
     await close(t);
   });

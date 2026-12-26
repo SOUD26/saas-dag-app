@@ -4,6 +4,7 @@
 --   · El sitio de prueba y las órdenes son los de hecho_antes_y_despues.sql: se leen de ahí, no se copian.
 --   · Las funciones de antes del cambio se leen de la migración vieja que las creó; nadie las escribe a mano.
 --   · El llenado de las alertas ya guardadas es el pedazo de la migración, tal cual, corrido sobre la tabla como estaba antes.
+\ir replica/con_telefono.sql
 \set ON_ERROR_STOP on
 \o /dev/null
 begin;
@@ -12,9 +13,17 @@ begin;
 \set llenado `sed -n '/^-- >>> LLENADO/,/^-- <<< LLENADO/p' supabase/migrations/*_que_hecho_es_una_alerta.sql`
 -- La columna vacía la agrega el paso 1 (*_el_hecho_se_escribe.sql); aquí se vuelve a poner antes de llenarla.
 select set_config('prueba.llenado', 'alter table public.alerts add column kind text;' || :'llenado', false);
--- Cómo contestaban antes las cinco funciones que miraban el título: la última definición anterior a este cambio.
+-- Cómo contestaban antes cuatro de las funciones que miraban el título: la última definición anterior a este cambio.
 \set antes `bash supabase/tests/dos_conexiones/comun/antes_del_hecho.sh private.entry_alert private.case_post_empty private.alert_kind private.alert_once private.case_needs_guard`
-select set_config('prueba.antes', :'antes', false);
+-- El llenado compara con la tabla de hechos como estaba ese día: se lee de su migración y se vuelve a poner. Lo que cambió después
+-- (con qué regla va cada una, cuáles avisan una sola vez) lo cuida escalera_de_alertas.sql.
+\set hechos `sed -n '/^insert into private.alert_kinds/,/;$/p' supabase/migrations/*_el_hecho_se_escribe.sql | sed 's/^insert into private.alert_kinds/insert into prueba.hechos_de_ese_dia/'`
+create table prueba.hechos_de_ese_dia (kind text primary key, rule text, post_empty boolean, needs_guard boolean, phone_grant boolean, once boolean, on_way boolean, saved_only boolean, title text)
+  with (autovacuum_enabled = false);
+:hechos
+select set_config('prueba.antes', :'antes' || $q$; alter table private.alert_kinds add column once boolean;
+  update private.alert_kinds k set rule = h.rule, post_empty = h.post_empty, needs_guard = h.needs_guard, phone_grant = h.phone_grant, once = h.once,
+         on_way = h.on_way, saved_only = h.saved_only from prueba.hechos_de_ese_dia h where h.kind = k.kind;$q$, false);
 -- Cada título que existe, con su procedencia y su hecho (la misma lista que usan las pruebas de la app).
 \set lista `cat test/fixtures/hecho_de_la_alerta_hechos.tsv`
 create table prueba.titulos with (autovacuum_enabled = false) as
@@ -100,14 +109,14 @@ begin
   exception when sqlstate 'P0F02' then null; end;
 
   begin
-    -- El turno del guarda terminó hace rato y el relevo no llega: él sigue ahí; después se va, y después vuelve.
+    -- El turno del guarda terminó hace rato y el relevo no llega: él sigue ahí; después se va (no queda nadie en el sitio), y después vuelve.
     perform pg_temp.pasos('datos: update public.shifts set ends_at = now() - interval ''1 minute'' where id = prueba.u(''turno1'')', 'pasa: 20',
       'g1: ' || prueba.late('b0'), 'reloj: select private.relief_tick()');
     select a2.id into id1 from public.alerts a2 where a2.source = 'relief' order by a2.created_at limit 1; v := pg_temp.dice(id1);
     perform pg_temp.pasos(variadic se_va); w := pg_temp.dice(id1);
     perform pg_temp.pasos('pasa: 1', 'g1: ' || prueba.late('b5'), 'pasa: 3', 'g1: ' || prueba.late('b6'), 'pasa: 3', 'g1: ' || prueba.late('b7'), 'reloj: select private.relief_tick()');
     r := pg_temp.t(r, 'C16 el guarda se queda, se va y vuelve: el hecho acompaña al título en los tres pasos de la misma alerta',
-      v like 'relevo_no_llego · El relevo no llegó · %' and w = 'puesto_sin_guarda · Puesto sin guarda · red' and pg_temp.dice(id1) like 'relevo_%lleg% · El relevo no llegó%',
+      v like 'relevo_no_llego · El relevo no llegó · %' and w = 'sitio_sin_guarda · Puesto sin guarda · red' and pg_temp.dice(id1) like 'relevo_%lleg% · El relevo no llegó%',
       concat_ws(' → ', v, w, pg_temp.dice(id1)));
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
@@ -154,7 +163,8 @@ begin
    where c.j is distinct from jsonb_build_object('kind', t.kind, 'needs_cover', t.cover, 'phone_grant', t.phone) or (c.sin ->> 'needs_cover')::boolean is distinct from t.cover_nosite;
   r := pg_temp.t(r, 'La lista con que se prueba la app dice lo que contesta la base (' || (select count(*) from prueba.titulos) || ' títulos)', v is null and (select count(*) from prueba.titulos) > 80, v);
   select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where not exists (select 1 from prueba.titulos t where t.kind = k2.kind);
-  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla', v is null, v);
+  -- "sitio_sin_guarda" lleva el mismo título que "puesto_sin_guarda" (lo decide private.site_unguarded): por el título no se distinguen.
+  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título', v = 'sitio_sin_guarda', v);
 
   select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where k2.saved_only;
   for k in select * from private.alert_kinds k2 where k2.saved_only loop
@@ -182,7 +192,7 @@ begin
     execute 'alter table public.alerts drop column kind cascade';
     execute current_setting('prueba.antes');
     execute 'insert into hoy (id, source, title, contesta, fila) select a.id, a.source, a.title, jsonb_build_object(''regla'', private.alert_kind(a), ''vacío'', private.case_post_empty(a),
-      ''falta'', private.case_needs_guard(a), ''una vez'', private.alert_once(a), ''llegada'', private.entry_alert(a)), to_jsonb(a) from public.alerts a';
+      ''falta'', private.case_needs_guard(a), ''llegada'', private.entry_alert(a)), to_jsonb(a) from public.alerts a';
     select count(*) into n from hoy;
     select sum(c) into m from (select count(*) c from public.push_outbox union all select count(*) from public.alert_messages union all select count(*) from public.audit_log
       union all select count(*) from public.alert_case_events union all select count(*) from private.alarm_rings union all select count(*) from public.alert_merged union all select count(*) from public.app_errors) y;
@@ -209,11 +219,11 @@ begin
   -- C24: lo mismo, contestado por las funciones de hoy (con el dato) y las de antes (con el título), puestas a la vez en otro lugar.
   begin
     create schema antes;
-    execute regexp_replace(current_setting('prueba.antes'), 'private\.(entry_alert|case_post_empty|alert_kind|alert_once|case_needs_guard)\M', 'antes.\1', 'g');
+    execute regexp_replace(current_setting('prueba.antes'), 'private\.(entry_alert|case_post_empty|alert_kind|case_needs_guard)\M', 'antes.\1', 'g');
     execute $q$create temp table difieren as select t.source, t.title, d.que, d.hoy, d.dato
       from prueba.titulos t cross join lateral (select jsonb_populate_record(null::public.alerts, jsonb_build_object('source', t.source, 'title', t.title, 'kind', t.kind)) as a) f
       cross join lateral (values ('regla', antes.alert_kind(f.a), private.alert_kind(f.a)), ('vacío', antes.case_post_empty(f.a)::text, private.case_post_empty(f.a)::text),
-        ('falta', antes.case_needs_guard(f.a)::text, private.case_needs_guard(f.a)::text), ('una vez', antes.alert_once(f.a)::text, private.alert_once(f.a)::text),
+        ('falta', antes.case_needs_guard(f.a)::text, private.case_needs_guard(f.a)::text),
         ('llegada', antes.entry_alert(f.a)::text, private.entry_alert(f.a)::text)) d(que, hoy, dato) where d.hoy is distinct from d.dato$q$;
     execute $q$select string_agg(source || ' · ' || title || ' · ' || que || ': ' || hoy || ' y con el dato ' || dato, E'\n   ' order by source, title, que) from difieren$q$ into v;
     execute $q$select count(*), count(*) filter (where que <> 'regla') from difieren$q$ into n, m;
@@ -249,7 +259,7 @@ begin
   -- Dos veces lo mismo con cada hecho: una con su título y otra con el título cambiado a mano apenas nace. Pasan los relojes tres veces,
   -- el supervisor dice "voy" y el administrador la cierra. Quitando el título, tiene que salir lo mismo.
   n := 0; w := '';
-  for x in select distinct on (t.kind) t.*, kk.once, kk.on_way from prueba.titulos t join private.alert_kinds kk on kk.kind = t.kind where not kk.saved_only and t.source <> 'panic' order by t.kind, t.n loop
+  for x in select distinct on (t.kind) t.*, kk.on_way from prueba.titulos t join private.alert_kinds kk on kk.kind = t.kind where not kk.saved_only and t.source <> 'panic' order by t.kind, t.n loop
     v := null; z := null;
     foreach q in array array[x.title, 'Zz cambiado a mano'] loop
       begin
@@ -260,7 +270,7 @@ begin
         for i in 1..3 loop
           perform prueba.haz('pasa: 9'); perform prueba.haz('g1: ' || prueba.late('t' || i));
           perform prueba.haz(o) from prueba.relojes() o;
-          if i = 2 then perform prueba.haz('sup: select public.alert_respond(''' || id1 || '''::uuid)'); end if;
+          if i = 2 then perform prueba.haz('sup: select public.alert_respond(''' || id1 || '''::uuid, ''on_way'')'); end if;
         end loop;
         z := z || E'\n' || pg_temp.contesta(id1)::text;
         perform prueba.haz('adm: select public.case_close(''' || id1 || '''::uuid, ''justified'', null, ''nota'')');
@@ -276,7 +286,7 @@ begin
         (select l, row_number() over (partition by l) i from regexp_split_to_table(v, E'\n') l) y1 full join (select l, row_number() over (partition by l) i from regexp_split_to_table(z, E'\n') l) y2 using (l, i) where y1.l is null or y2.l is null);
     end if;
   end loop;
-  r := pg_temp.t(r, 'C29 con el título cambiado a mano, cada uno de los ' || n || ' hechos sube, repite, avisa una vez, admite "voy", sugiere falta, se cierra y suena a los mismos', n > 50 and w = '', ltrim(w, ', '));
+  r := pg_temp.t(r, 'C29 con el título cambiado a mano, cada uno de los ' || n || ' hechos sube, repite, admite "voy", sugiere falta, se cierra y suena a los mismos', n > 50 and w = '', ltrim(w, ', '));
 
   -- ═════ Permisos ═════
   begin

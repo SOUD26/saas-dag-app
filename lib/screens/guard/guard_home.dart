@@ -54,6 +54,8 @@ import 'phone_gate.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
 import '../supervisor/cover_cant_arrive.dart' show CantArriveButton;
+import '../supervisor/cover_delay.dart' show CoverDelayButton;
+import '../supervisor/cover_off_card.dart' show CoverOffCard;
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor, flushCoverArrivals;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
@@ -1349,6 +1351,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ),
         _syncCard(s),
         if (duty != null && s.store.recoveredAt != null) _recoveredCard(s),
+        CoverOffCard(tick: s.store.contextAt, supervisorPhone: phone, onCall: _call, padding: const EdgeInsets.only(bottom: 14)),
         if (coverWaiting)
           GuardCard(
             color: const Color(0xFFFFF4E5),
@@ -1379,7 +1382,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   ),
                 ),
               ],
-              // No puede llegar: lo avisa aquí y la alerta del puesto vuelve a rojo al instante (sin señal, sale al volver).
+              // Se atrasa o no puede llegar: lo avisa aquí (sin señal, sale al volver).
+              CoverDelayButton(item: cov, guard: true, onDone: s.refresh),
               CantArriveButton(shiftId: '${cov['shift_id']}', siteName: cov['site_name'] as String?, onDone: s.refresh),
             ]),
           ),

@@ -60,7 +60,7 @@
 - De turno, solo el teléfono del puesto (`private.guard_duty_phone`) trabaja: otro teléfono no manda latidos válidos, no inicia turno ni recibe puesto, y ve "Está de turno en otro teléfono" (pánico sí). Aviso amarillo "Guarda en otro teléfono". Si el del puesto calla ≥ Sin señales (mín. 6 min) y el otro reporta dentro del sitio, lo toma (aviso amarillo).
 - Sin turno, `guard_phone_claim` cierra las otras sesiones del guarda. Si el teléfono del turno vuelve sin datos, aviso amarillo "Teléfono del guarda se reinició".
 - Las rondas no tienen el candado en el servidor (solo la pantalla); pendiente si se quiere.
-- NO incluido: registrar la ronda como tipo propio en el núcleo de alertas (PR 2; hoy cae en «otro» y escala con `case_escalate_tick` como cualquier naranja), foto de referencia del punto, monitoreo, condómino.
+- NO incluido: registrar la ronda como tipo propio en el núcleo de alertas (PR 2; hoy cae en «otro» y sube como cualquier naranja), foto de referencia del punto, monitoreo, condómino.
 
 ## Ronda vencida: el guarda la ve y le suena (2026-12-18)
 - Causa de la falla de Isaac: `patrol_guard_state` solo devolvía la ronda `pending`; al pasar a `missed` desaparecía del teléfono mientras el admin veía la alerta. Ahora devuelve también `missed` (`private.patrol_my_missed`): rondas no hechas del guarda (`guard_id`), últimas 12 h, con su alerta `round` abierta. Se van cuando supervisor/admin cierran la alerta.

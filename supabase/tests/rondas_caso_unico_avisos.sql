@@ -1,6 +1,7 @@
 -- Prueba: un solo caso por guarda y sitio para rondas no hechas, y avisos al guarda solo si le piden algo o lo
 -- afectan (Isaac 2026-12-18, tras #292–#298 y "Se cerró el caso #292" en el teléfono del guarda).
 -- Datos propios; termina con el INFORME.
+\ir replica/con_telefono.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$
@@ -61,7 +62,7 @@ begin
   r := pg_temp.t(r, 'U3 no se abre ninguna otra alerta de rondas (ni la roja aparte de antes)',
      (select count(*) from public.alerts where company_id = co and source = 'round') = 1);
   r := pg_temp.t(r, 'U4 el supervisor recibe aviso de la ronda que se sumó',
-     exists (select 1 from public.push_outbox where user_id = sup and dedupe_key = 'alert:' || al.id || ':ronda:' || x2.id || ':' || sup));
+     exists (select 1 from public.push_outbox where user_id = sup and data ->> 'alert_id' = al.id::text and title = '🔴 Rondas seguidas sin hacer (2)'));
   r := pg_temp.t(r, 'U5 el detalle lleva cada ronda', al.detail like '%Ronda de %|%Ronda de %');
 
   -- ===== Tercera: sigue siendo el mismo caso =====
@@ -81,8 +82,7 @@ begin
      (select detail from public.alerts where id = al.id) like '%el guarda vio el aviso%');
 
   -- ===== Al pasar al admin recibe UN número =====
-  update public.alerts set created_at = now() - interval '20 minutes' where id = al.id;
-  perform private.case_escalate_tick();
+  perform pg_temp.nadie_atiende(al.id);
   r := pg_temp.t(r, 'U9 sin respuesta pasa al admin: un solo caso escalado',
      (select count(*) from public.alerts where company_id = co and case_state = 'escalated') = 1);
 

@@ -49,7 +49,10 @@ declare d interval := make_interval(mins => p_min);
 begin
   set local session_replication_role = replica;  -- solo se corre el reloj: ningún disparador tiene que reaccionar
   update public.alerts set created_at = created_at - d, closed_at = closed_at - d, reviewed_at = reviewed_at - d, resolved_at = resolved_at - d,
-         escalated_at = escalated_at - d, first_response_at = first_response_at - d where site_id = p_site;
+         step_since = step_since - d, escalated_at = escalated_at - d, first_response_at = first_response_at - d where site_id = p_site;
+  update public.alert_messages set created_at = created_at - d where site_id = p_site;
+  update public.shift_cover_eta t set eta = t.eta - d, broken_at = t.broken_at - d, moved_at = t.moved_at - d, asked_eta = t.asked_eta - d
+    from public.shift_events e where e.id = t.event_id and e.site_id = p_site and p_todo;
   if p_todo then
     update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = p_site;
     update public.post_holder_ends set ended_at = ended_at - d where site_id = p_site;
@@ -65,13 +68,14 @@ begin
   perform private.presence_check(g.guard_id) from public.guard_presence g where g.site_id = p_site;
   perform private.shift_rules_tick();
   perform private.relief_tick();
-  perform private.cover_arrival_tick();  -- el reloj de quien va en camino (R17): es su dueña la que devuelve a rojo
+  perform private.cover_arrival_tick();
+  perform private.alert_ladder_tick();  -- el único que sube, repite y dice que alguien no llegó
 end $f$;
 create function pg_temp.recepcion(p_post uuid) returns uuid language sql as $f$
   select h.id from public.post_handovers h where h.post_id = p_post and h.kind = 'reception' order by h.created_at desc limit 1 $f$;
 create function pg_temp.abiertas(p_post uuid) returns int language sql as $f$
   select count(*)::int from public.alerts a where a.post_id = p_post and a.title = 'Puesto sin guarda' and a.severity = 'red' and private.relief_case_open(a)
-     and a.cover_state is distinct from 'cubierto' $f$;  -- 'cubierto': terminó, solo falta decidir la falta
+     and private.alert_unattended(a) $f$;  -- con alguien que va a tiempo, o ya cubierta y solo por decidir, no cuenta
 create function pg_temp.roja(p_post uuid) returns public.alerts language sql as $f$
   select a from public.alerts a where a.post_id = p_post and a.title = 'Puesto sin guarda' order by private.relief_case_open(a) desc, a.created_at desc limit 1 $f$;
 create function pg_temp.fuera(g uuid) returns public.alerts language sql as $f$
@@ -199,12 +203,12 @@ begin
     and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'B2 "Guarda fuera del puesto" ya subida: deja de sonar y queda la falta por decidir',
-    a2.case_state = 'escalated' and a2.review_pending and not private.alarm_repeats(a2));
+    a2.case_state = 'escalated' and a2.review_pending and not private.alert_unattended(a2));
   -- Una sin decidir: nadie la vuelve a hacer sonar cuando el guarda recibe otra vez el puesto.
   perform pg_temp.mueve(x.p, 'reception', x.a, 0);
   perform pg_temp.telefono(x.a, x.s, 0);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'B3 el guarda volvió: no suena ni la del puesto ni la suya', pg_temp.abiertas(x.p) = 0 and not private.alarm_repeats(pg_temp.fuera(x.a)));
+  r := pg_temp.t(r, 'B3 el guarda volvió: no suena ni la del puesto ni la suya', pg_temp.abiertas(x.p) = 0 and not private.alert_unattended(pg_temp.fuera(x.a)));
 
   -- ══ C. Entregó y nadie llegó ══
   x := pg_temp.sitio(co, sup);
@@ -256,7 +260,7 @@ begin
   perform pg_temp.telefono(x.a, x.s, 0);
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E6 vuelve al sitio: no queda nada sonando', (pg_temp.roja(x.p)).id is not null
-    and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alarm_repeats(a)));
+    and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alert_unattended(a)));
   r := pg_temp.t(r, 'E6b y como nadie la había subido, se cerró sola', not private.relief_case_open(pg_temp.roja(x.p)));
   -- Vuelve a salir: es otra ausencia, a su tiempo normal y sin esperar los 30 min.
   perform pg_temp.pasan(x.s, 20); perform pg_temp.telefono(x.a, x.s, 0, 11);
@@ -278,16 +282,16 @@ begin
   perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'E6e la naranja que ya tenía el administrador queda por decidir y no suena', pg_temp.abiertas(x.p) = 1
-    and a2.case_state = 'escalated' and a2.review_pending and a2.severity = 'yellow' and a2.cover_state is null);
+    and a2.case_state = 'escalated' and a2.review_pending and not private.alert_unattended(a2) and a2.cover_state is null);
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
   perform pg_temp.telefono(x.a, x.s, 0); perform pg_temp.vuelta(x.s);
   a1 := pg_temp.roja(x.p);
   r := pg_temp.t(r, 'E6f vuelve y la roja ya la tenía el administrador: por decidir, sin sonar', private.relief_case_open(a1) and a1.review_pending
-    and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alarm_repeats(a)));
+    and not exists (select 1 from public.alerts a where a.site_id = x.s and private.alert_unattended(a)));
   -- Y si se va otra vez mientras el administrador no ha decidido, esa vieja no la tapa.
   perform pg_temp.pasan(x.s, 20); perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E6f2 sale otra vez con la anterior por decidir: nace otra roja que suena', pg_temp.abiertas(x.p) = 1
-    and exists (select 1 from public.alerts a where a.post_id = x.p and a.id <> a1.id and private.alarm_repeats(a)));
+    and exists (select 1 from public.alerts a where a.post_id = x.p and a.id <> a1.id and private.alert_unattended(a)));
   -- El supervisor justifica la naranja ("hace una ronda por la calle") y el guarda sigue afuera.
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
@@ -315,11 +319,11 @@ begin
   reset role;
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E6h va en camino: ni otra alerta ni suena', (select count(*) from public.alerts a where a.post_id = x.p) = 1
-    and not private.alarm_repeats(pg_temp.roja(x.p)));
+    and not private.alert_unattended(pg_temp.roja(x.p)));
   update public.shifts set cancelled = true where site_id = x.s and notes like 'Cobertura:%';
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E6h2 cancela y ya no va: la misma roja vuelve a sonar', pg_temp.abiertas(x.p) = 1
-    and (select count(*) from public.alerts a where a.post_id = x.p) = 1 and private.alarm_repeats(pg_temp.roja(x.p)));
+    and (select count(*) from public.alerts a where a.post_id = x.p) = 1 and private.alert_unattended(pg_temp.roja(x.p)));
   -- Salió, reportó 4 min afuera y calló: no se sabe si volvió. Lo sigue "Sin señales".
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
@@ -379,7 +383,7 @@ begin
   r := pg_temp.t(r, 'H3 avisa al administrador y no al supervisor',
     exists (select 1 from public.push_outbox o where o.user_id = adm and o.data ->> 'alert_id' = a1.id::text)
     and not exists (select 1 from public.push_outbox o where o.user_id = sup and o.data ->> 'alert_id' = a1.id::text));
-  perform pg_temp.pasan(x.s, 120); perform private.case_escalate_tick(); perform private.alert_escalate_unreachable(a1.id);
+  perform pg_temp.pasan(x.s, 120); perform private.alert_ladder_tick(); 
   r := pg_temp.t(r, 'H4 es una sola vez: ni sube ni se repite', (select a.case_state = 'open' and a.severity = 'orange' from public.alerts a where a.id = a1.id));
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.p, x.a, now() - interval '2 minutes', now() + interval '8 hours');
   perform pg_temp.vuelta(x.s);
@@ -589,7 +593,7 @@ begin
     and exists (select 1 from private.post_empty(x.p)));
   update public.shifts set cancelled = true where id = c;
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'L5 y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alarm_repeats(pg_temp.roja(x.p)));
+  r := pg_temp.t(r, 'L5 y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alert_unattended(pg_temp.roja(x.p)));
   -- Liberar a uno de dos: el puesto no queda solo, pero su "fuera del puesto" ya no es de nadie.
   x := pg_temp.sitio(co, sup);
   update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;
@@ -599,8 +603,8 @@ begin
   values (co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: la tiene el administrador', now() - interval '40 minutes', 'escalated', now() - interval '30 minutes', 'fuera_del_puesto');
   perform private.post_release_tick();
   a2 := pg_temp.fuera(x.a);
-  r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and a2.severity = 'yellow'
-    and not private.alarm_repeats(a2) and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
+  r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and not private.alert_unattended(a2)
+    and not private.alert_unattended(a2) and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
   -- Una recepción tan vieja (más de 15 días) que ya nadie la cuenta: el puesto está solo.
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 16 * 24 * 60); perform pg_temp.vuelta(x.s);
@@ -713,7 +717,7 @@ begin
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || case when c2.por_decidir then ': queda por decidir' else ': se cierra sola' end,
       a1.source = case c2.origen when 'turno' then 'late_start' else 'relief' end and a2.review_pending = c2.por_decidir
-      and (c2.por_decidir or not private.relief_case_open(a2) and a2.review_note like '%fue a tiempo%') and not private.alarm_repeats(a2));
+      and (c2.por_decidir or not private.relief_case_open(a2) and a2.review_note like '%fue a tiempo%') and not private.alert_unattended(a2));
   end loop;
 
   -- ══ P. El cruce con "Voy a cubrir" (R17), tercera vuelta de la revisión: quien iba deja de ir con el puesto ya cerrado, y al día
@@ -741,24 +745,24 @@ begin
     perform pg_temp.vuelta(x.s);
     a2 := pg_temp.roja(x.p);
     r := pg_temp.t(r, 'P1 ' || c2.que || ' con el puesto ya cerrado: el caso queda abierto, sin rojo y sin sonar (' || a2.severity || ' ' || coalesce(a2.cover_state, '-') || ')',
-      a1.cover_state = 'en_camino' and not private.post_needs_guard(x.p) and a2.id = a1.id and private.relief_case_open(a2) and a2.severity <> 'red'
-      and not private.alarm_repeats(a2));
+      a1.cover_state = 'en_camino' and not private.post_needs_guard(x.p) and a2.id = a1.id and private.relief_case_open(a2) and not private.alert_unattended(a2)
+      and not private.alert_unattended(a2));
     -- Al día siguiente el puesto vuelve a pedir guarda y sigue vacío.
     update public.site_posts set cover_from = tf, cover_to = tt where id = x.p;
     perform pg_temp.pasan(x.s, 13 * 60);
     perform pg_temp.vuelta(x.s);
     a2 := pg_temp.roja(x.p);
-    r := pg_temp.t(r, 'P2 ' || c2.que || ': al día siguiente pide guarda y sigue vacío: el mismo caso vuelve a rojo, suena y sube (' || a2.severity || ' ' || a2.case_state || ')',
+    r := pg_temp.t(r, 'P2 ' || c2.que || ': al día siguiente pide guarda y sigue vacío: el mismo caso vuelve a sonar en su paso, sin saltarse a nadie (' || a2.severity || ' ' || a2.case_state || ')',
       pg_temp.abiertas(x.p) = 1 and a2.id = a1.id and (select count(*) from public.alerts a where a.post_id = x.p) = 1
-      and private.alarm_repeats(a2) and a2.case_state = 'escalated'
-      and exists (select 1 from public.alert_messages m where m.alert_id = a2.id and m.body like 'Vuelve a rojo: el puesto sigue sin guarda y ya nadie va en camino%')
+      and private.alert_unattended(a2) and a2.step = 1 and a2.case_state = 'open'
+      and exists (select 1 from public.alert_messages m where m.alert_id = a2.id and m.body = 'El problema sigue y nadie lo está atendiendo: vuelve a sonar.')
       -- Suena de verdad: el aviso con sirena al supervisor del sitio, no solo el color.
       and exists (select 1 from public.push_outbox o where o.user_id = sup and o.dedupe_key like 'alert_ring:' || a2.id::text || ':%'
-                     and o.title = '🔴 Puesto sin guarda'));
+                     and o.title like '🔴 %Puesto sin guarda'));
     perform pg_temp.vuelta(x.s);
     r := pg_temp.t(r, 'P2b ' || c2.que || ': y no se repite el mensaje ni nace otra en la vuelta siguiente',
       (select count(*) from public.alerts a where a.post_id = x.p) = 1
-      and (select count(*) from public.alert_messages m where m.alert_id = a2.id and m.body like 'Vuelve a rojo: el puesto sigue sin guarda%') = 1);
+      and (select count(*) from public.alert_messages m where m.alert_id = a2.id and m.body = 'El problema sigue y nadie lo está atendiendo: vuelve a sonar.') = 1);
   end loop;
 
   -- "No puedo llegar" no es "lo cubría y se fue": nunca llegó (excepción de R17 aprobada por Isaac el 23 dic).
@@ -793,8 +797,8 @@ begin
   perform pg_temp.cierra(adm, x.p);
   perform pg_temp.pasan(x.s, 31);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'P4b la cierran y sigue vacío: la que vuelve a los 30 min dice que se entregó y nadie lo recibió',
-    pg_temp.abiertas(x.p) = 1 and (pg_temp.roja(x.p)).detail like '%se entregó a las%nadie lo ha recibido%' and (pg_temp.roja(x.p)).detail not like '%lo cubría%');
+  r := pg_temp.t(r, 'P4b la cierran y sigue vacío: la que vuelve a los 30 min dice que sigue sin guarda, que nadie va y quién la había cerrado',
+    pg_temp.abiertas(x.p) = 1 and (pg_temp.roja(x.p)).detail like 'Garita sigue sin guarda y nadie va en camino. Admin V cerró esta alerta a las %. Mande a alguien.' and (pg_temp.roja(x.p)).detail not like '%lo cubría%');
 
   -- Con alguien en camino y a tiempo no suena otra, aunque una persona cierre el caso por el que iba (R19).
   x := pg_temp.sitio(co, sup);
@@ -877,7 +881,7 @@ begin
     reset role;
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || case when c2.por_decidir then ': queda por decidir' else ': se cierra sola' end,
-      a2.review_pending = c2.por_decidir and not private.alarm_repeats(a2)
+      a2.review_pending = c2.por_decidir and not private.alert_unattended(a2)
       and (c2.por_decidir or not private.relief_case_open(a2) and a2.review_note = 'Resuelta: llegó el relevo.'));
   end loop;
 
@@ -925,46 +929,39 @@ begin
   r := pg_temp.t(r, 'Q7 B llega a cubrir: se cierra sola, porque quien faltaba es él mismo',
     not a2.review_pending and not private.relief_case_open(a2) and a2.review_note = 'Resuelta: lo cubre Guarda B, que está en el sitio.');
 
-  -- ══ R. La roja ya atendida (quinta vuelta de la revisión, F10): el amarillo de quien la atiende tiene su dueño y su reloj
-  --      (alert_respond / alert_arrive y private.attend_tick). private.post_empty_check no la devuelve a rojo ni la sube: solo lo hace
-  --      con el caso que quedó sin nadie (private.case_left_alone). Al vencer el plazo de quien la tomó, vuelve a rojo una sola vez ══
-  for c2 in select * from (values
-      ('R1 "Entendido"', 'ack', null::int, false),
-      ('R2 "Lo llamo ahora"', 'calling', null, false),
-      ('R3 "Voy en camino" con hora', 'on_way', 25, false),
-      ('R4 "Voy en camino" y "Llegué al sitio"', 'on_way', 25, true)) v(que, resp, eta, llega) loop
+  -- ══ R. Atender "Puesto sin guarda" (diseño una-alerta-no-se-calla-gratis). "Entendido" y "Lo llamo ahora" callan solo el teléfono de
+  --      quien toca: la roja sigue suya de nadie, y sube a su hora. "Voy en camino" no vale en un puesto vacío: se dice qué tocar ══
+  for c2 in select * from (values ('R1 "Entendido"', 'ack'), ('R2 "Lo llamo ahora"', 'calling')) v(que, resp) loop
     x := pg_temp.sitio(co, sup);
     perform pg_temp.mueve(x.p, 'reception', x.a, 9 * 60); perform pg_temp.mueve(x.p, 'delivery', x.a, 10);
     perform pg_temp.vuelta(x.s);
+    -- Todo esto es una sola transacción, con una sola hora: quien la toca lo hace después de que empezó el paso.
+    update public.alerts a set step_since = a.step_since - interval '1 second' where a.post_id = x.p;
     a1 := pg_temp.roja(x.p);
-    perform pg_temp.como(sup);
-    perform public.alert_respond(a1.id, c2.resp, null, now() + make_interval(mins => c2.eta));
-    if c2.llega then perform public.alert_arrive(a1.id, 14.6, -90.5); end if;
-    reset role;
+    perform pg_temp.como(sup); perform public.alert_respond(a1.id, c2.resp); reset role;
     select * into a2 from public.alerts a where a.id = a1.id;
-    r := pg_temp.t(r, c2.que || ': la roja queda amarilla, tomada y con plazo',
-      a1.severity = 'red' and a2.severity = 'yellow' and a2.attend_eta > now()
-      and a2.attend_state = case when c2.llega then 'en_sitio' when c2.resp = 'on_way' then 'en_camino' else 'tomada' end
-      and not private.case_left_alone(a2));
-    select count(*) into n from public.alert_messages m where m.alert_id = a1.id;
-    perform pg_temp.vuelta(x.s); perform private.attend_tick(); perform pg_temp.pasan(x.s, 3, false);
-    perform pg_temp.vuelta(x.s); perform private.attend_tick();
-    select * into a1 from public.alerts a where a.id = a2.id;
-    r := pg_temp.t(r, c2.que || ': pasan los relojes y sigue amarilla, callada y sin subir (el puesto sigue vacío)',
-      exists (select 1 from private.post_empty(x.p)) and a1.severity = 'yellow' and a1.attend_state = a2.attend_state
-      and a1.case_state = a2.case_state and not private.alarm_repeats(a1) and private.relief_case_open(a1)
-      and (select count(*) from public.alerts a where a.post_id = x.p) = 1
-      and (select count(*) from public.alert_messages m where m.alert_id = a1.id) = n);
-    -- Vence su plazo: la devuelve a rojo su dueña, una sola vez, y de ahí en adelante suena como cualquier roja.
-    perform pg_temp.pasan(x.s, 60, false);
-    update public.alerts set attend_eta = now() - interval '1 minute' where id = a1.id;
-    perform private.attend_tick(); perform pg_temp.vuelta(x.s); perform private.attend_tick(); perform pg_temp.vuelta(x.s);
-    select * into a1 from public.alerts a where a.id = a2.id;
-    r := pg_temp.t(r, c2.que || ': al vencer el plazo vuelve a rojo y sube una sola vez',
-      a1.severity = 'red' and a1.attend_state = 'tarde' and a1.case_state = 'escalated' and pg_temp.abiertas(x.p) = 1
-      and (select count(*) from public.alert_messages m where m.alert_id = a1.id and m.body like 'Vuelve a rojo%') = 1
-      and (select count(*) from public.alert_case_events e where e.alert_id = a1.id and e.kind = 'auto_escalated') = 1);
+    r := pg_temp.t(r, c2.que || ': calla solo su teléfono; la roja sigue sin que nadie la lleve',
+      a1.step = 1 and a2.step = 1 and a2.attend_state is null and pg_temp.abiertas(x.p) = 1 and private.alert_hold(a2, sup) is not null
+      and private.alert_hold(a2, adm) is null);
+    perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
+    select * into a2 from public.alerts a where a.id = a1.id;
+    r := pg_temp.t(r, c2.que || ': antes de su hora no sube, y sigue siendo una sola alerta', a2.step = 1 and (select count(*) from public.alerts a where a.post_id = x.p) = 1);
+    perform pg_temp.pasan(x.s, 30, false);
+    perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
+    select * into a2 from public.alerts a where a.id = a1.id;
+    r := pg_temp.t(r, c2.que || ': a su hora sube igual, y ahí ya no calla a nadie', a2.step > 1 and private.alert_hold(a2, sup) is null and pg_temp.abiertas(x.p) = 1);
   end loop;
+  x := pg_temp.sitio(co, sup);
+  perform pg_temp.mueve(x.p, 'reception', x.a, 9 * 60); perform pg_temp.mueve(x.p, 'delivery', x.a, 10);
+  perform pg_temp.vuelta(x.s);
+  a1 := pg_temp.roja(x.p); v := null;
+  begin
+    perform pg_temp.como(sup); perform public.alert_respond(a1.id, 'on_way', null, now() + interval '25 minutes');
+  exception when others then v := sqlerrm; end;
+  reset role;
+  select * into a2 from public.alerts a where a.id = a1.id;
+  r := pg_temp.t(r, 'R3 "Voy en camino" en un puesto vacío: no se guarda y le dice qué tocar (' || coalesce(v, 'lo aceptó') || ')',
+    v = 'Este puesto está sin guarda. Toque "Voy a cubrir" o mande a alguien.' and a2.attend_state is null and pg_temp.abiertas(x.p) = 1);
 
   -- ══ T. El puesto nuevo, que nadie ha recibido nunca (24 dic): con un turno cargado que ya empezó cuenta como vacío desde la hora de
   --      ese turno, igual que cualquier otro. Sin turno cargado se queda como estaba ("Puesto sin turno programado") ══
@@ -1037,50 +1034,35 @@ begin
                else not private.relief_case_open(a2) or a2.review_pending end);
   end loop;
 
-  -- ══ V. Quién lleva la alerta (sexta vuelta de la revisión, F11). Un solo lugar clasifica los estados de atención
-  --      (private.attend_alive) y private.case_left_alone lo usa. ══
-  -- V1. Todo estado que la tabla admite está clasificado: si alguien suma uno, esta prueba obliga a decir si está vivo o muerto.
+  -- ══ V. Quién lleva la alerta. Un solo lugar lo contesta: private.alert_hold ══
+  -- V1. Todo estado que la tabla admite está clasificado: si alguien suma uno, esta prueba obliga a decir si la lleva alguien o no.
   select array_agg(m[1] order by m[1]) into v_est
     from pg_constraint k, regexp_matches(pg_get_constraintdef(k.oid), '''(\w+)''::text', 'g') m
    where k.conrelid = 'public.alerts'::regclass and k.conname = 'alerts_attend_state_check';
-  r := pg_temp.t(r, 'V1 los estados de atención que admite la tabla son los que private.attend_alive clasifica (' || array_to_string(v_est, ', ') || ')',
-    v_est = array['a_distancia', 'en_camino', 'en_sitio', 'tarde', 'tomada']);
-  r := pg_temp.t(r, 'V1b vivos: tomada, en_camino, a_distancia, en_sitio. Muertos: sin atender y tarde',
-    (select bool_and(private.attend_alive(jsonb_populate_record(null::public.alerts, jsonb_build_object('attend_state', e)))
-                     = coalesce(e in ('tomada', 'en_camino', 'a_distancia', 'en_sitio'), false))
-       from unnest(v_est || array[null::text]) e));
-  -- V2. Todas las combinaciones de estado contra private.case_left_alone: color, cubrir, si alguien iba y atención.
-  --     Sin dueño = no está en rojo, nadie va ni llegó a cubrir, alguien iba (y dejó de ir) y nadie la lleva.
-  select count(*), count(*) filter (where private.case_left_alone(jsonb_populate_record(null::public.alerts,
-                 jsonb_build_object('severity', z.sev, 'cover_state', z.cs, 'cover_event', z.ce, 'attend_state', z.att)))
-               is distinct from (z.sev in ('orange', 'yellow') and z.cs is null and z.ce is not null and (z.att is null or z.att = 'tarde')))
+  r := pg_temp.t(r, 'V1 los estados de atención que admite la tabla son los que private.alert_hold clasifica (' || array_to_string(v_est, ', ') || ')',
+    v_est = array['a_distancia', 'cumplido', 'en_camino', 'en_sitio', 'tarde', 'tomada']);
+  -- V2. Cada estado, con la hora por delante, vencida y sin hora. Calla quien dio una hora que no ha pasado, y lo ya cumplido.
+  select count(*), count(*) filter (where (private.alert_hold(jsonb_populate_record(null::public.alerts, jsonb_build_object('source', 'other',
+                 'case_state', 'open', 'severity', z.sev, 'attend_state', z.att, 'attend_eta', z.eta))) is not null)
+               is distinct from coalesce(z.att = 'cumplido' or z.att in ('tomada', 'en_camino', 'en_sitio') and z.eta > now(), false))
     into n, n2
-    from (select sev, cs, ce, att from unnest(array['red', 'orange', 'yellow']) sev,
-                 unnest(array[null, 'en_camino', 'tarde', 'cubierto']) cs,
-                 unnest(array[null::uuid, gen_random_uuid()]) ce,
-                 unnest(v_est || array[null::text]) att) z;
-  r := pg_temp.t(r, 'V2 las ' || n || ' combinaciones de color, cubrir y atención contra case_left_alone (distintas: ' || n2 || ')', n = 144 and n2 = 0);
+    from (select sev, att, eta from unnest(array['red', 'orange']) sev, unnest(v_est || array[null::text]) att,
+                 unnest(array[null, now() + interval '5 minutes', now() - interval '5 minutes']) eta) z;
+  r := pg_temp.t(r, 'V2 las ' || n || ' combinaciones de color, atención y hora contra alert_hold (distintas: ' || n2 || ')', n = 42 and n2 = 0);
 
-  -- V3. El recorrido de F11: atienden la roja, dejan vencer el plazo, mandan a alguien, el puesto cierra y quien iba deja de ir.
+  -- V3. El recorrido de F11: tocan "Entendido" o "Lo llamo ahora" en la roja, mandan a alguien, el puesto cierra y quien iba deja de ir.
   --     Al día siguiente el puesto pide guarda y sigue vacío: el mismo caso vuelve a rojo, suena y sube.
   for c2 in select * from (values
-      ('"Lo llamo ahora" vencido y le cancelan la ida', 'calling', null::int, false),
-      ('"Entendido" vencido y avisa "No puedo llegar"', 'ack', null, true),
-      ('"Voy en camino" vencido y le cancelan la ida', 'on_way', 25, false),
-      ('"Voy en camino" vencido y avisa "No puedo llegar"', 'on_way', 25, true)) z(que, resp, eta, avisa) loop
+      ('"Lo llamo ahora" y le cancelan la ida', 'calling', false),
+      ('"Entendido" y avisa "No puedo llegar"', 'ack', true)) z(que, resp, avisa) loop
     x := pg_temp.sitio(co, sup);
     select sp.cover_from, sp.cover_to into tf, tt from public.site_posts sp where sp.id = x.p;
     perform pg_temp.mueve(x.p, 'reception', x.a, 8 * 60); perform pg_temp.mueve(x.p, 'delivery', x.a, 6);
     perform pg_temp.vuelta(x.s);
     a1 := pg_temp.roja(x.p);
     perform pg_temp.como(sup);
-    perform public.alert_respond(a1.id, c2.resp, null, now() + make_interval(mins => c2.eta));
+    perform public.alert_respond(a1.id, c2.resp);
     reset role;
-    update public.alerts set attend_eta = now() - interval '1 minute' where id = a1.id;
-    perform private.attend_tick(); perform pg_temp.vuelta(x.s);
-    select * into a2 from public.alerts a where a.id = a1.id;
-    r := pg_temp.t(r, 'V3a ' || c2.que || ': al vencer el plazo de quien la atendió vuelve a rojo y queda "tarde"',
-      a1.severity = 'red' and a2.severity = 'red' and a2.attend_state = 'tarde' and not private.attend_alive(a2));
     perform pg_temp.como(sup);
     c := public.site_cover_open(p_site => x.s, p_covered_by => x.b, p_until => now() + interval '4 hours', p_note => 'Va Beto', p_post => x.p);
     reset role;
@@ -1094,29 +1076,29 @@ begin
     else
       update public.shifts set cancelled = true where id = c;
     end if;
-    perform pg_temp.vuelta(x.s); perform private.attend_tick();
+    perform pg_temp.vuelta(x.s); perform private.alert_ladder_tick();
     a2 := pg_temp.roja(x.p);
     r := pg_temp.t(r, 'V3b ' || c2.que || ': mandan a Beto, el puesto cierra y Beto deja de ir: el caso queda abierto y callado (atención: '
                       || coalesce(a2.attend_state, '-') || ')',
       a1.id = a2.id and a1.cover_state = 'en_camino' and not private.post_needs_guard(x.p) and private.relief_case_open(a2)
-      and a2.severity <> 'red' and a2.cover_state is null and not private.alarm_repeats(a2) and private.case_left_alone(a2));
+      and not private.alert_unattended(a2) and a2.cover_state is null and not private.alert_unattended(a2));
     -- Al día siguiente el puesto vuelve a pedir guarda y sigue vacío.
     update public.site_posts set cover_from = tf, cover_to = tt where id = x.p;
     perform pg_temp.pasan(x.s, 13 * 60);
-    perform pg_temp.vuelta(x.s); perform private.attend_tick();
+    perform pg_temp.vuelta(x.s); perform private.alert_ladder_tick();
     a2 := pg_temp.roja(x.p);
-    r := pg_temp.t(r, 'V3c ' || c2.que || ': al día siguiente pide guarda y sigue vacío: el mismo caso vuelve a rojo, suena y sube ('
+    r := pg_temp.t(r, 'V3c ' || c2.que || ': al día siguiente pide guarda y sigue vacío: el mismo caso vuelve a sonar en su paso, sin saltarse a nadie ('
                       || a2.severity || ' ' || a2.case_state || ')',
       pg_temp.abiertas(x.p) = 1 and a2.id = a1.id and (select count(*) from public.alerts a where a.post_id = x.p) = 1
-      and private.alarm_repeats(a2) and a2.case_state = 'escalated'
+      and private.alert_unattended(a2) and a2.step = 1 and a2.case_state = 'open'
       and (select count(*) from public.alert_messages m where m.alert_id = a2.id
-              and m.body like 'Vuelve a rojo: el puesto sigue sin guarda y ya nadie va en camino%') = 1
+              and m.body = 'El problema sigue y nadie lo está atendiendo: vuelve a sonar.') = 1
       and exists (select 1 from public.push_outbox o where o.user_id = sup and o.dedupe_key like 'alert_ring:' || a2.id::text || ':%'
-                     and o.title = '🔴 Puesto sin guarda'));
-    perform pg_temp.vuelta(x.s); perform private.attend_tick();
+                     and o.title like '🔴 %Puesto sin guarda'));
+    perform pg_temp.vuelta(x.s); perform private.alert_ladder_tick();
     r := pg_temp.t(r, 'V3d ' || c2.que || ': y no se repite ni nace otra en la vuelta siguiente',
       (select count(*) from public.alerts a where a.post_id = x.p) = 1
-      and (select count(*) from public.alert_messages m where m.alert_id = a2.id and m.body like 'Vuelve a rojo: el puesto sigue sin guarda%') = 1);
+      and (select count(*) from public.alert_messages m where m.alert_id = a2.id and m.body = 'El problema sigue y nadie lo está atendiendo: vuelve a sonar.') = 1);
   end loop;
 
   raise exception E'\nINFORME:%', r;

@@ -81,7 +81,7 @@ begin
   r := pg_temp.t(r, 'C2 apagar el pánico lo impide la base', ok);
   select count(*) into n from public.alert_rules where level is null;
   r := pg_temp.t(r, 'C3 todo tipo tiene su nivel de hoy', n = 0);
-  select count(*) into n from public.alert_rules r2 where r2.alarm and not exists (select 1 from public.alert_alarm_steps s where s.kind = r2.kind);
+  select count(*) into n from public.alert_rules r2 where r2.alarm and not exists (select 1 from public.alert_alarm_steps s where s.kind = private.alert_row(r2.kind, r2.level));
   r := pg_temp.t(r, 'C4 todo tipo con alarma tiene su escalera', n = 0);
   select count(*) into n from (values
       ('relief', 'Puesto sin guarda', 'puesto_sin_guarda', 'puesto_sin_guarda'), ('relief', 'El relevo no llegó (1 hora sin decisión)', 'relevo_sin_decision', 'relevo_no_llego'),
@@ -122,9 +122,9 @@ begin
   reset role;
 
   r := pg_temp.t(r, 'E1 alerta nueva roja: nueva y roja', pg_temp.st(n1) = 'nueva' and pg_temp.col(n1) = 'rojo');
-  r := pg_temp.t(r, 'E2 "Entendido" = Recibido: sigue nueva y naranja aunque hoy la app la pinte amarilla',
+  r := pg_temp.t(r, 'E2 "Entendido" = Recibido: sigue nueva y naranja, y nadie la lleva',
                  pg_temp.st(n2) = 'nueva' and pg_temp.col(n2) = 'naranja'
-                 and (select severity = 'yellow' and attend_state = 'tomada' from public.alerts where id = n2));
+                 and (select severity = 'orange' and attend_state is null from public.alerts where id = n2));
   r := pg_temp.t(r, 'E3 "Voy en camino" con hora: tomada y amarilla', pg_temp.st(n3) = 'tomada' and pg_temp.col(n3) = 'amarillo');
   r := pg_temp.t(r, 'E4 amarilla sin tomar: cuando_se_pueda', pg_temp.st(n4) = 'cuando_se_pueda' and pg_temp.col(n4) = 'amarillo');
   r := pg_temp.t(r, 'E5 escalada sigue sin tomar (estado nueva, dueño admin)',
@@ -133,12 +133,12 @@ begin
   r := pg_temp.t(r, 'E7 REGLA DE ORO: caso cerrado aunque no esté "revisado" = cerrada y gris', pg_temp.st(n7) = 'cerrada' and pg_temp.col(n7) = 'gris');
   r := pg_temp.t(r, 'E8 compromiso vencido: tomada_vencida y roja', pg_temp.st(n10) = 'tomada_vencida' and pg_temp.col(n10) = 'rojo');
   r := pg_temp.t(r, 'E9 llegada con GPS: en_sitio y amarilla', pg_temp.st(n11) = 'en_sitio' and pg_temp.col(n11) = 'amarillo');
-  update public.alerts set cover_state = 'cubierto' where id = n1;
-  r := pg_temp.t(r, 'E10 cover_state cubierto también es en_sitio', pg_temp.st(n1) = 'en_sitio');
-  update public.alerts set cover_state = null where id = n1;
+  update public.alerts set attend_state = 'cumplido' where id = n1;
+  r := pg_temp.t(r, 'E10 quien iba ya cumplió: también es en_sitio', pg_temp.st(n1) = 'en_sitio');
+  update public.alerts set attend_state = null where id = n1;
   update public.alerts set case_state = 'closed', attend_state = 'en_camino', review_pending = true, resolved_at = now() where id = n7;
   r := pg_temp.t(r, 'E11 REGLA DE ORO con todas las columnas en contra: sigue cerrada', pg_temp.st(n7) = 'cerrada');
-  r := pg_temp.t(r, 'E12 el nivel original de la alerta se conserva aunque la app la repinte', (select private.alert_level(a) from public.alerts a where a.id = n2) = 'orange');
+  r := pg_temp.t(r, 'E12 el nivel original de la alerta se conserva aunque la app la repinte', (select a.severity from public.alerts a where a.id = n2) = 'orange');
 
   -- ── Conteo por rol (decisiones de Isaac 2026-12-16; sin ventanas de tiempo) ──
   -- Sitio Casa N: por atender = n1, n2, n8 (30 días), n10 = 4 · con admin = n5 · en curso = n3, n11 · cuando se pueda = n4 · por decidir = n6
@@ -204,44 +204,30 @@ begin
   reset role;
   r := pg_temp.t(r, 'I5 el catálogo sigue cerrado a la app (se abre en el paso 2)', ok);
 
-  -- ── Paso 0: sombra del pánico con tiempos reales ──
+  -- ── La fila de cada tipo: quién sigue, cuántos minutos y quién tiene dónde recibir ──
   p1 := pg_temp.al(co, s1, g, 'panic', 'red', 'PÁNICO', p_kind => 'panic');
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
-  r := pg_temp.t(r, 'P1 pánico al instante: supervisor Y monitoreo a la vez', aud = 'supervisor,monitoreo');
-  r := pg_temp.t(r, 'P2 ... y pasan al admin a los 2 min',
-                 (select bool_and(due_at = (select created_at from public.alerts where id = p1) + interval '2 minutes') from private.alert_alarm_plan(p1)));
-  update public.alerts set created_at = now() - interval '150 seconds' where id = p1;
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
-  r := pg_temp.t(r, 'P3 a los 2,5 min sin atender suena al admin', aud = 'admin');
+  select string_agg(audience || ':' || grp || ':' || coalesce(minutes::text, '-'), ',' order by step) into aud from private.alert_alarm_plan(p1);
+  r := pg_temp.t(r, 'P1 pánico: supervisor y monitoreo en el mismo turno, y a los 2 min la administración', aud = 'supervisor:2:2,monitoreo:2:2,admin:3:-');
   p2 := pg_temp.al(co, s2, null, 'panic', 'red', 'PÁNICO', p_kind => 'panic');  -- Bodega: sin supervisor
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p2);
-  r := pg_temp.t(r, 'P4 sitio sin supervisor: monitoreo al instante y admin a los 2 min',
-                 aud = 'monitoreo' and (select due_at from private.alert_alarm_plan(p2)) = (select created_at from public.alerts where id = p2) + interval '2 minutes');
+  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p2) where cardinality(who) > 0;
+  r := pg_temp.t(r, 'P4 sitio sin supervisor: en la fila solo hay gente en monitoreo y administración', aud = 'monitoreo,admin');
   update public.profiles set active = false where id = mon;
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p2);
-  r := pg_temp.t(r, 'P5 sin supervisor ni monitoreo: admin al instante (como el motor real)', aud = 'admin');
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
-  update public.alerts set created_at = now() where id = p1;
-  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1);
-  r := pg_temp.t(r, 'P6 con supervisor y sin monitoreo: supervisor al instante, admin igual a los 2 min',
-                 aud = 'supervisor' and (select due_at from private.alert_alarm_plan(p1)) = (select created_at from public.alerts where id = p1) + interval '2 minutes');
+  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p2) where cardinality(who) > 0;
+  r := pg_temp.t(r, 'P5 sin supervisor ni monitoreo: solo la administración', aud = 'admin');
+  select string_agg(audience, ',' order by step) into aud from private.alert_alarm_plan(p1) where cardinality(who) > 0;
+  r := pg_temp.t(r, 'P6 con supervisor y sin monitoreo: supervisor y administración', aud = 'supervisor,admin');
   update public.profiles set active = true where id = mon;
-  perform private.alert_ladder_tick();
-  select string_agg(audience, ',' order by step) into aud from public.alert_ladder_shadow where alert_id = p1;
-  r := pg_temp.t(r, 'P7 el reloj de la sombra anota a los dos que suenan a la vez', aud = 'supervisor,monitoreo');
   p3 := pg_temp.al(co, s1, null, 'relief', 'red', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
-  select string_agg(audience || ':' || extract(epoch from due_at - (select created_at from public.alerts where id = p3))::int / 60, ',') into aud
-    from private.alert_alarm_plan(p3);
-  r := pg_temp.t(r, 'P8 la escalera de "Puesto sin guarda" no cambió (supervisor 15 min)', aud = 'supervisor:15');
+  select string_agg(audience || ':' || coalesce(minutes::text, '-'), ',' order by step) into aud from private.alert_alarm_plan(p3);
+  r := pg_temp.t(r, 'P8 "Puesto sin guarda" usa los minutos de una roja: 8 y 10', aud = 'supervisor:8,monitoreo:10,admin:-');
   -- Desde el paso 2 las PANTALLAS leen lo nuevo detrás del interruptor; los RELOJES todavía no (paso 4).
   r := pg_temp.t(r, 'P9 ningún reloj ni aviso lee lo nuevo (solo pantallas del paso 2 y el número del paso 3)',
                  not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
                               where s.nspname in ('public', 'private') and p.prokind = 'f'
-                                and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_level', 'alert_owner',
-                                                      'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado', 'alert_group', 'alert_card', 'alarm_repeats',
+                                and p.proname not in ('alert_counts', 'alert_status', 'alert_status_color', 'alert_owner',
+                                                      'supervisor_overview', 'sites_attention', 'my_alert_counts', 'alert_motor_estado', 'alert_group', 'alert_card',
                                                       'alert_engine_on', 'alert_born_case',
-                                                      'site_rounds', -- pantalla: si la alerta de una ronda sigue abierta (docs/disenos/vista-ver-su-ronda.md)
-                                                      'alarm_repeat_tick') -- PR 2 del plan: el reloj que repite las rojas usa el estado único
+                                                      'site_rounds') -- pantalla: si la alerta de una ronda sigue abierta (docs/disenos/vista-ver-su-ronda.md)
                                 and p.prosrc ~ '(alert_status\(|alert_counts\(|new_alert_engine\(|alert_status_color\()'));
 
   raise exception E'\nINFORME:%', r;

@@ -25,15 +25,15 @@ q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 
 # Las puertas. Una puerta nueva que tome el sitio o un puesto se agrega aquí, en cruces.hace (comun/montaje.sql) y en CUBRE. Si falta, la prueba lo
 # dice sola: saca de la propia base todas las que llegan a private.cover_lock o private.posts_lock y las compara con CUBRE.
-# Las cinco últimas (del caso) no toman ni el sitio ni el puesto: solo escriben sobre él. Están para vigilar que siga así.
-PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera libera desactiva_dos recibe_otro recorrido marcas"
+# Las del caso (cerrar, responder, escribir, subir, abrir) no toman ni el sitio ni el puesto: están para vigilar que siga así. Reabrir sí, y antes que la alerta.
+PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega atrasa cierra_aviso recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera libera desactiva_dos recibe_otro recorrido marcas"
 # Qué función de la base (o qué tabla que la app escribe directo) prueba cada puerta. Dos nombres en una puerta = entran por la misma.
 CUBRE="ficha=public.save_site apagar=tabla:sites desactiva=tabla:profiles guardas=public.set_site_guards supervisores=public.set_site_supervisors
 guarda_sitios=public.set_guard_sites supervisor_sitios=public.set_supervisor_sites manda=public.shift_cover abre=public.site_cover_open
-llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
-cierra_turno=public.duty_close_by_admin se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
+llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive atrasa=public.cover_delay cierra_aviso=public.my_cover_off_close recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
+cierra_turno=public.duty_close_by_admin reabre_caso=public.case_reopen se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
 latido=public.guard_beat latido=public.guard_beat_ticket relevo=public.relief_decide relojes=private.cover_arrival_tick relojes=private.relief_tick
-relojes=private.shift_rules_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
+relojes=private.shift_rules_tick relojes=private.alert_ladder_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota visto:visto visto:relevo visto:relojes desactiva_dos:recibe_otro desactiva_dos:recibe reloj_fuera:se_va reloj_fuera:recibe libera:cierra_turno latido_cubre:cambia_sitio"
 
@@ -99,6 +99,14 @@ create temp table arista as
   select e.f, d.f from escribe e join disp d on d.tab = e.tab and d.tipo & e.op > 0
    where not (e.op = 16 and cardinality(d.cols) > 0 and not exists (select 1 from unnest(d.cols) c where e.txt ~ ('\m' || c || '\s*=')))
      and not (d.f in (select f from apaga) and (e.op = 4 or e.op = 16 and (e.txt !~ '\mactive\s*=' or e.txt ~ '\mactive\s*=\s*true')));
+-- private.alert_commit sirve para una alerta sola ("Entendido", una llamada, soltar un "voy") y para quien va a un puesto. Solo lo
+-- segundo toma el sitio, y siempre dice con qué envío (p_event): quien la llama sin decirlo no llega al candado por ahí.
+create temp table sin_envio as
+  select f from fn a where s ~ '\mprivate\.alert_commit\s*\(' and f <> 'private.alert_commit'
+     and not exists (select 1 from regexp_matches(a.s, 'private\.alert_commit\s*\(([^;]*);', 'g') m where m[1] ~ '\mp_event\s*=>' or m[1] !~ '^\s*(''\w+''|case .* end)\s*,\s*[\w.]+\s*(,\s*p_\w+\s*=>|\))');
+insert into arista select f, 'sin envío' from sin_envio;
+insert into arista select 'sin envío', g from arista where f = 'private.alert_commit' and g not in ('private.cover_lock', 'private.post_empty_check', 'private.cover_failed_open');
+delete from arista where g = 'private.alert_commit' and f in (select f from sin_envio);
 create temp table llega as
   with recursive r(f, g) as (select distinct f, f from fn union select r.f, x.g from r join arista x on x.f = r.g)
   select distinct f from r where g in ('private.cover_lock', 'private.posts_lock');
