@@ -8,7 +8,9 @@ import '../theme.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart' show LoadState;
 import 'vista_datos.dart';
+import 'vista_edicion.dart';
 import 'vista_fotos.dart';
+import 'vista_mapa.dart' show enElMundo;
 import 'vista_modelo.dart' show FallaModelo;
 
 /// Último día de la vista de prueba (docs/disenos/vista-de-prueba.md, "Cómo se acaba"). Alargarlo pide cambiar el diseño.
@@ -187,6 +189,50 @@ class VistaEstado extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ─────────── Editar los recorridos ───────────
+
+  /// Con esto abierto, el mapa y la ficha son del recorrido. La ficha de donde se vino sigue debajo.
+  EdicionRecorridos? edicion;
+
+  /// Abre los recorridos del sitio, en los de ese puesto.
+  void editarRecorridos([String? puesto]) {
+    final datos = _datos;
+    if (sitio == null || datos == null || edicion != null) return;
+    _soltarRonda();
+    ciegos = false;
+    _hojaAntes = hoja;
+    edicion = EdicionRecorridos(
+      datos: datos,
+      sitio: () => sitio,
+      ficha: () => ficha,
+      alCambiar: notifyListeners,
+      ponerHoja: (v) => hoja = v,
+      alGuardar: _cargarFicha,
+      puesto: puesto,
+    );
+  }
+
+  /// Sale de editar. Con cambios sin guardar, o sin saber si se guardaron, pregunta.
+  void salirDeEditar() {
+    final x = edicion;
+    if (x == null || x.ocupada) return;
+    if (!x.porGuardar) return _cerrarEdicion();
+    x.preguntar(x.borrador.dudoso
+        ? Pregunta('No sabemos si se guardó lo último que mandó. Para confirmarlo, siga editando y toque Guardar.', 'Salir así', 'Seguir editando', _cerrarEdicion)
+        : Pregunta('Tiene cambios sin guardar.', 'Salir sin guardar', 'Seguir editando', _cerrarEdicion));
+  }
+
+  void _cerrarEdicion() {
+    _soltarEdicion();
+    hoja = _hojaAntes;
+    notifyListeners();
+  }
+
+  void _soltarEdicion() {
+    edicion?.cerrar();
+    edicion = null;
+  }
+
   int? _marca; // la entrada o la cámara abierta del modelo del sitio
   int? get marca => _marca;
   /// Qué parte de las calles tiene cámara, solo ronda, o nada, en porcentaje.
@@ -201,8 +247,8 @@ class VistaEstado extends ChangeNotifier {
   /// los sitios.
   String notaMapa = '';
 
-  /// Hay un guarda, una entrada o una cámara abierta.
-  bool get conDetalle => _guarda != null || _marca != null;
+  /// Hay un guarda, una entrada, una cámara o un recorrido abierto.
+  bool get conDetalle => _guarda != null || _marca != null || edicion != null;
 
   final Map<String, int> _tintes = {};
 
@@ -271,6 +317,7 @@ class VistaEstado extends ChangeNotifier {
     elegido = null;
     _guarda = _marca = null;
     _soltarRonda();
+    _soltarEdicion();
     ciegos = false;
     cargaFicha = LoadState();
     falloFicha = const {};
@@ -474,6 +521,7 @@ class VistaEstado extends ChangeNotifier {
 
   /// Lo que se toca en la escena (`vista_web/mapa.js`).
   void tocado(String que, Object? v) {
+    if (edicion case final x? when _deEditar(x, que, v)) return;
     switch (que) {
       case 'sitio':
         elegir(v as String?);
@@ -511,6 +559,22 @@ class VistaEstado extends ChangeNotifier {
     }
   }
 
+  /// Lo que se toca editando. Abrir otra cosa no lo cierra: para salir está su botón, que pregunta si hay cambios.
+  bool _deEditar(EdicionRecorridos x, String que, Object? v) {
+    (double, double) lugar(List l) => enElMundo(sitio!, (l[l.length - 2] as num).toDouble(), (l.last as num).toDouble());
+    switch (que) {
+      case 'ponerPunto': // metros al este y al sur del centro
+        x.tocarLugar(lugar(v! as List));
+      case 'moverPunto': // cuál, y a dónde
+        x.mover('${(v! as List).first}', lugar(v as List));
+      case 'punto':
+        x.elegir('$v');
+      case 'completo' || 'plano' || 'nota' || 'vigila' || 'sinModelo':
+        return false;
+    }
+    return true;
+  }
+
   /// Quien toca Reintentar espera también a las fotos; la actualización de cada minuto, no.
   Future<void> reintentarFicha() async {
     await _cargarFicha();
@@ -519,7 +583,7 @@ class VistaEstado extends ChangeNotifier {
 
   void ponerMapaCompleto(bool v) {
     mapaCompleto = v;
-    hoja = 0;
+    if (edicion == null) hoja = 0;
     notifyListeners();
   }
 
@@ -528,12 +592,22 @@ class VistaEstado extends ChangeNotifier {
   VoidCallback? get atras => switch (this) {
         _ when paso == PasoVista.rechazo => salir,
         _ when paso != PasoVista.tablero => null,
+        _ when edicion != null => _atrasDeEditar,
         _ when _ronda != null => () => elegirRonda(null),
         _ when conDetalle => () => elegirGuarda(null),
         _ when mapaCompleto => () => ponerMapaCompleto(false),
         _ when elegido != null => () => elegir(null),
         _ => null,
       };
+
+  void _atrasDeEditar() {
+    final x = edicion!;
+    if (x.pregunta != null) return x.responder(false);
+    if (x.conQr) return x.verQr(false);
+    if (x.poniendo && x.recorrido.isNotEmpty) return x.poner(false);
+    if (x.elegido != null) return x.elegir(null);
+    salirDeEditar();
+  }
 
   // ─────────── Cada cuánto ───────────
 
@@ -558,6 +632,7 @@ class VistaEstado extends ChangeNotifier {
   void dispose() {
     _vuelta++;
     _reloj.cancel();
+    _soltarEdicion();
     _pararRonda();
     fotos.limpiar();
     unawaited(_oye.cancel());

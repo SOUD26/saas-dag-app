@@ -172,7 +172,7 @@ void main() {
   });
 
   group('C14 sin ronda que ver', () {
-    const enciende = 'Se encienden en Rondas, en la ficha del sitio de la app.', pida = 'Pídale al administrador que las encienda.';
+    const enciende = 'Se encienden en Editar recorridos, en la ficha del sitio.', pida = 'Pídale al administrador que las encienda.';
     for (final (rol, estado, manages, si) in [
       ('company_admin', 'apagadas', true, 'Las rondas de este sitio están apagadas. $enciende'),
       ('supervisor', 'apagadas', true, 'Las rondas de este sitio están apagadas. $enciende'),

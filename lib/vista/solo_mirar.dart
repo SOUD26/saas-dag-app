@@ -8,12 +8,12 @@ import '../util/timed_http.dart';
 /// de fábrica de la app (`lib/config.dart`) son los de la base real.
 const kVistaServidor = 'https://vculwfdymwjfekrhwiwj.supabase.co';
 
-/// La vista intentó algo que no es mirar. Se corta aquí, sin salir a la red.
+/// La vista intentó algo que no está en su lista. Se corta aquí, sin salir a la red.
 class SalidaCortada implements Exception {
   const SalidaCortada(this.que);
   final String que;
   @override
-  String toString() => 'La vista de prueba es solo para mirar y no puede pedir: $que';
+  String toString() => 'La vista de prueba no puede pedir: $que';
 }
 
 /// Lo único que la vista pide del levantamiento de un sitio (`sites.survey`): su modelo 3D. Sale así, exacto, o no sale.
@@ -21,7 +21,8 @@ const kColumnasDelModelo = 'id,updated_at,modelo:survey->modelo';
 
 /// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 ///
-/// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale.
+/// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale. Escribe en una sola cosa: los
+/// recorridos de un sitio y sus ajustes (docs/disenos/vista-editar-recorridos.md).
 class SoloMirar extends http.BaseClient {
   SoloMirar({http.Client? red, this.tope = const Duration(seconds: 25)}) : _red = TimedClient(inner: red, limit: tope);
 
@@ -46,6 +47,9 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/relief_status',
     '/rest/v1/rpc/person_photos',
     '/rest/v1/rpc/site_rounds',
+    '/rest/v1/rpc/patrol_editor',
+    '/rest/v1/rpc/save_patrol_points', // escribe
+    '/rest/v1/rpc/save_patrol_settings', // escribe
   };
 
   /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.

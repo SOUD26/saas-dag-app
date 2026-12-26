@@ -150,4 +150,27 @@ function demoFalsa({ grande = residencial(), chico = bodegas(), nombres = ['Vill
   };
 }
 
-module.exports = { SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
+/** La misma empresa, con los recorridos del sitio grande que se pueden cambiar. `base.editor` es lo guardado, y `base.guardados`, cada envío. */
+function demoEditable(base = demoFalsa()) {
+  const s1 = { p_site: 's1' }, rondas = base['rpc/site_rounds'](null, s1), editor = base.editor = {
+    marca: 'm1',
+    ajustes: {
+      enabled: true, by_zone: true, method: 'qr', every_minutes: 120, window_minutes: 30, schedule_mode: 'fixed', min_rounds_per_shift: null, shift_hours: 12,
+      zones: base.sitios[0].on_duty.map((g) => ({ post_id: g.post_id, name: g.post, guard_name: g.name })),
+    },
+    puntos: rondas.puntos.map((p) => ({ ...p, instructions: null, active: true, code: `codigo-${p.id}`, confirmed: true, radius_m: 30 })),
+  };
+  base.guardados = [];
+  base['rpc/site_rounds'] = (u, { p_site }) => ({ ...SIN_RONDAS, puntos: p_site === 's1' ? editor.puntos.filter((p) => p.active).map(({ id, name, post_id, lat, lng }) => ({ id, name, post_id, lat, lng })) : [] });
+  base['rpc/patrol_editor'] = () => editor;
+  base['rpc/save_patrol_points'] = (u, { p_points }) => {
+    base.guardados.push(p_points);
+    const antes = Object.fromEntries(editor.puntos.map((p) => [p.id, p]));
+    editor.puntos = p_points.map(({ map_lat, map_lng, ...p }) => ({ code: `codigo-${p.id}`, radius_m: 30, confirmed: false, ...antes[p.id], ...p, ...(map_lat !== undefined && { lat: map_lat, lng: map_lng, confirmed: false }) }));
+    editor.marca += 'x';
+    return [];
+  };
+  return base;
+}
+
+module.exports = { demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };

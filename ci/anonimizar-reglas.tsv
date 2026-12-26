@@ -200,6 +200,8 @@ public.panic_responders	user_name	name
 public.patrol_points	code	code
 public.patrol_points	instructions	text
 public.patrol_points	name	org
+public.patrol_rounds	point_ids	keep
+public.patrol_rounds	point_spots	keep
 public.patrol_rounds	status	keep
 public.permissions	description	text
 public.permissions	grantable_to	keep

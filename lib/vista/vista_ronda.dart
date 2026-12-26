@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../models/profile.dart';
 import '../util/clock.dart';
 import '../widgets/load_state.dart';
 import 'vista_datos.dart';
@@ -8,6 +7,7 @@ import 'vista_estado.dart';
 import 'vista_ficha.dart';
 import 'vista_mapa.dart';
 import 'vista_piezas.dart';
+import 'vista_recorridos.dart' show sinModuloRondas;
 
 // La ronda de un guarda: qué se lee en su ficha, la ficha de la ronda y su reproductor (docs/disenos/vista-ver-su-ronda.md, "Mensajes").
 // Aquí no se decide qué lectura cuenta ni cómo terminó una ronda: eso lo contesta la base.
@@ -89,15 +89,11 @@ List<String> avisosDeRonda(VistaEstado e, GuardaVista g) {
   final q = e.ficha.rondas, rol = e.quien?.rol;
   if (q == null) return const [];
   final suyas = e.ficha.rondasDe(g.id, g.puestoId), nueva = suyas.firstOrNull;
-  final loEnciende = q.puedeEncender ? 'Se encienden en Rondas, en la ficha del sitio de la app.' : 'Pídale al administrador que las encienda.';
+  final loEnciende = q.puedeEncender ? 'Se encienden en Editar recorridos, en la ficha del sitio.' : 'Pídale al administrador que las encienda.';
   return switch (q.estado) {
     EstadoRondas.sinPermiso => const [kSinPermisoRondas],
     EstadoRondas.sinModulo => [
-        'Esta empresa no tiene el módulo Rondas. ${switch (rol) {
-          AppRole.superAdmin => 'Se enciende en Súper admin, en los módulos de la empresa.',
-          AppRole.companyAdmin => 'Pídalo a SaaS-DAG.',
-          _ => 'Pídaselo al administrador.',
-        }}',
+        sinModuloRondas(rol),
       ],
     _ => [
         if (q.estado == EstadoRondas.apagadas) 'Las rondas de este sitio están apagadas. $loEnciende',
@@ -214,6 +210,8 @@ class FichaRonda extends StatelessWidget {
           style: const TextStyle(color: kTinta, fontSize: 18, height: 1.3, fontWeight: FontWeight.w700)),
       const SizedBox(height: 14),
       for (final (i, p) in r.puntos.indexed) _Punto(i + 1, p, estadoDe(e, r, p), _detalle(e, r, p, quien, variosLeen)),
+      for (final p in r.puntos)
+        if (p.movido) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p.nombre} se movió después de esta ronda: en el mapa sale en su lugar de hoy.', style: kChico)),
       for (final t in noSalen(s, r.puntos)) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kChico)),
       const Padding(padding: EdgeInsets.only(top: 12), child: Text(kNoEsElCamino, style: kNota)),
       if (g != null && r.abierta && rep != null)

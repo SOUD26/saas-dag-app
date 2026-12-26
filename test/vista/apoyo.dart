@@ -73,8 +73,8 @@ class Nube {
     return dar(v ?? [], 200);
   }
 
-  static http.Response rechazo(int estado, String codigo, [String? mensaje]) =>
-      http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': mensaje ?? codigo, 'msg': codigo}), estado,
+  static http.Response rechazo(int estado, String codigo, [String? mensaje, String? detalle]) =>
+      http.Response(jsonEncode({'code': codigo, 'error_code': codigo, 'message': mensaje ?? codigo, 'msg': codigo, 'details': detalle}), estado,
           headers: {'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01'});
 
   /// Lo que contesta el servidor de fotos por un archivo: una imagen de verdad, el rechazo medido en staging, o lo que sea.

@@ -10,7 +10,7 @@ const bool qrPrintSupported = true;
 String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 /// QR como imagen vectorial (no depende de ninguna página externa).
-String _svg(String data) {
+String qrSvg(String data) {
   final img = QrImage(QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M));
   final n = img.moduleCount;
   final b = StringBuffer('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="crispEdges">')
@@ -28,7 +28,7 @@ String _svg(String data) {
 Future<bool> printQrSheet(String siteName, List<QrSheetItem> items, {String title = 'QR de rondas'}) async {
   final cards = StringBuffer();
   for (final it in items) {
-    cards.write('<div class="card">${_svg(it.payload)}<h2>${_esc(it.name)}</h2>'
+    cards.write('<div class="card">${qrSvg(it.payload)}<h2>${_esc(it.name)}</h2>'
         '<p>${_esc(siteName)}</p>${it.instructions == null ? '' : '<p class="i">${_esc(it.instructions!)}</p>'}</div>');
   }
   final html = '<!doctype html><html><head><meta charset="utf-8"><title>${_esc(title)} · ${_esc(siteName)}</title><style>'
