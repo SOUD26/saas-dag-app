@@ -246,18 +246,24 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
     aviso = null;
     _alCambiar();
     if (!hayQueRevisar) return _guardar();
+    final leida = _marca;
     final Pregunta? ojo;
     try {
       final hoy = await leer();
       if (!_viva) return;
       _alcanzar(hoy); // antes de decirle qué toca su cambio, que sea suyo
+      if (!borrador.porGuardar) return await _guardado(dondeQuedo); // lo que mandó antes ya había entrado
       ojo = await antesDeGuardar(hoy, () => unawaited(_guardar()));
     } on Rechazo catch (e) {
       return _noGuardo(e);
     } catch (_) {
       if (!_viva) return;
       ocupada = false;
-      final queda = borrador.dudoso ? 'Seguimos sin saber si se guardó lo que mandó antes.' : 'No se guardó nada.';
+      final queda = switch (null) {
+        _ when borrador.dudoso => 'Seguimos sin saber si se guardó lo que mandó antes.',
+        _ when _marca != leida => 'Lo que mandó antes sí se guardó; lo último, no.',
+        _ => 'No se guardó nada.',
+      };
       return preguntar(Pregunta('$noSePudoRevisar $queda', 'Reintentar', 'Volver', () => unawaited(guardar())));
     }
     if (!_viva) return;
@@ -276,8 +282,12 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
       return _noGuardo(e);
     }
     if (!_viva) return;
+    await _guardado(dice);
+  }
+
+  Future<void> _guardado(String dice) {
     unawaited(alGuardar());
-    await _releer(dice);
+    return _releer(dice);
   }
 
   Future<void> alGuardar() => _alGuardar();

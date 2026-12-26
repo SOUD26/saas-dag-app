@@ -287,6 +287,31 @@ void main() {
       await cerrarVista(t, e);
     });
 
+    testWidgets('atrás con el dibujo a medias pregunta antes de perderlo', (t) async {
+      base.esquinas = const [];
+      dar();
+      final e = await editar(t);
+      await pone(t, e, const [(0, 0), (90, 0)]);
+      e.atras!();
+      await asentar(t);
+      dice(t, ['Tiene cambios sin guardar.', 'Salir sin guardar']);
+      expect(e.suya.esquinas, hasLength(2));
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('con una pregunta abierta no se cambia la forma: se contesta sobre lo que se ve', (t) async {
+      dar(modelos: {'s': modeloInventado()});
+      final e = await editar(t);
+      await mapa(t, e, 'moverPunto', ['e2', 10.0, 10.0]);
+      base.fuera = const [{'que': 'puesto', 'id': 'Garita'}];
+      await toca(t, 'Guardar');
+      final antes = e.suya.esquinas.toList();
+      await mapa(t, e, 'moverPunto', ['e1', 50.0, 50.0]);
+      expect(e.suya.esquinas, antes);
+      dice(t, ['Guardar así']);
+      await cerrarVista(t, e);
+    });
+
     testWidgets('tocar la primera esquina también lo cierra; con dos, no', (t) async {
       base.esquinas = const [];
       dar();
@@ -540,10 +565,47 @@ void main() {
       Nube.respuestas['rpc/save_site_outline'] = base.guardar;
       while (e.suya.borrador.puedeDeshacer) {
         await toca(t, 'Deshacer');
+        expect(find.text('Guardar'), findsOneWidget, reason: 'con ${e.suya.esquinas.length} esquinas, lo mandado sigue en duda');
       }
       await toca(t, 'Guardar');
       dice(t, ['Contorno quitado.'], ['Otra persona']);
       expect([base.activo, base.esquinas.length], [false, 4]);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('en duda, y ahora no se puede leer: no dice que no se guardó nada', (t) async {
+      final e = await sinRespuesta(t);
+      Nube.caidas.add('rpc/site_outline_view');
+      await toca(t, 'Guardar');
+      dice(t, ['No se pudo revisar qué queda fuera. Seguimos sin saber si se guardó lo que mandó antes.'], ['No se guardó nada.']);
+      Nube.caidas.clear();
+      await toca(t, 'Reintentar');
+      dice(t, ['Contorno guardado.']);
+      iguales(e);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('lo mandado sí había entrado: no vuelve a revisar ni a mandar', (t) async {
+      final e = await sinRespuesta(t);
+      final antes = (base.revisados.length, base.guardados.length);
+      Nube.caidas.add('rpc/site_outline_outside');
+      await toca(t, 'Guardar');
+      dice(t, ['Contorno guardado.'], ['No se pudo revisar']);
+      expect((base.revisados.length, base.guardados.length), antes);
+      iguales(e);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('lo mandado había entrado, dibujó más y no se pudo revisar: dice qué se guardó y qué no', (t) async {
+      final e = await sinRespuesta(t);
+      await mapa(t, e, 'moverPunto', ['e1', 30.0, 30.0]);
+      Nube.caidas.add('rpc/site_outline_outside');
+      await toca(t, 'Guardar');
+      dice(t, ['No se pudo revisar qué queda fuera. Lo que mandó antes sí se guardó; lo último, no.'], ['No se guardó nada.']);
+      Nube.caidas.clear();
+      await toca(t, 'Reintentar');
+      dice(t, ['Contorno guardado.']);
+      iguales(e);
       await cerrarVista(t, e);
     });
 
