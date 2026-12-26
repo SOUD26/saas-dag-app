@@ -77,6 +77,9 @@
 --      minutos los dice private.alert_alarm_plan; sube solo private.alert_climb (al nacer, el paso heredado lo pone private.alert_problem);
 --      suena solo private.alert_ring; el único reloj es private.alert_ladder_tick. Las columnas cover_* de la alerta son un espejo para las
 --      apps viejas: se escriben con el compromiso y nadie decide con ellas. "Ya no vaya" lo escribe solo private.cover_off_text.
+--   R23 "¿Este puesto vacío ya no pide guarda a esta hora?" y "¿desde cuándo dice la alerta lo que dice?" (docs/disenos/avisos-de-las-pruebas-6-y-7.md,
+--      C28): lo primero lo junta solo private.post_off_hours; con ella callan alert_hold y alert_commit y lo cuenta la tarjeta. Lo segundo es
+--      alerts.fact_at, que escribe solo private.alert_fact, al empeorar.
 --   R21 "¿Quién está en este puesto, desde cuándo y hasta cuándo?", guardado (docs/disenos/estancias-en-el-puesto.md, C19): si una
 --      estancia ya terminó lo decide solo private.post_stay_over; la escriben solo private.post_stay_open y private.post_stay_close.
 --      Hasta el paso 2 de ese rumbo ninguna función decide con public.post_stays: la leen solo las que la mantienen y el candado.
@@ -746,7 +749,8 @@ begin
     and pg_temp.sobran('\mcover_gap_text\s*\(', array['private.alert_commit']) is null
     and (select pg_temp.limpio(p.prosrc) !~* 'sin guarda' from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'alert_commit'));
   r := pg_temp.t(r, 'R10 la dueña pregunta si el puesto todavía pide guarda (R19)',
-    pg_temp.sobran('\mpost_needs_guard\s*\(', array['private.alert_commit', 'private.alert_hold']) is null);
+    pg_temp.sobran('\mpost_off_hours\s*\(', array['private.alert_commit', 'private.alert_off_hours']) is null
+    and pg_temp.sobran('\malert_off_hours\s*\(', array['private.alert_hold', 'private.alert_card_who']) is null);
   v := pg_temp.sobran('\m(cover_lock|cover_arrive_lock|sites_lock)\s*\(', toman_candado);
   r := pg_temp.t(r, 'R10 todo lo que cambia quién va toma el candado' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('hashtextextended\s*\(\s*''cover:', array['private.cover_lock']);
@@ -926,6 +930,14 @@ begin
   v := (select string_agg(j.jobname, ', ') from cron.job j, pg_proc p join pg_namespace n on n.oid = p.pronamespace
          where j.command ~ ('\m' || n.nspname || '\.' || p.proname || '\s*\(') and pg_temp.limpio(p.prosrc) ~ '\malert_climb\s*\(');
   r := pg_temp.t(r, 'R20 un solo reloj sube y repite: ' || coalesce(v, 'ninguno'), v = 'alert-ladder');
+
+  -- R23: el puesto que a esa hora no pide guarda, y desde cuándo.
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mpost_needs_guard\s*\(' and pg_temp.limpio(p.prosrc) ~ '\mpost_empty\s*\(';
+  r := pg_temp.t(r, 'R23 C28 "está vacío y ya no pide guarda" lo junta una sola función: ' || coalesce(v, 'ninguna'), v = 'private.post_off_hours');
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mfact_at\s*(=|:=)\s*(now|case|coalesce|clock|p_|v_)';
+  r := pg_temp.t(r, 'R23 C28 la hora del hecho la escribe una sola función: ' || coalesce(v, 'ninguna'), v = 'private.alert_fact');
   create function private.zz_sube(p uuid) returns void language plpgsql as $f$ begin update public.alerts set severity = 'red', step = 3 where id = p; end $f$;
   create function private.zz_pasa(p uuid) returns void language plpgsql as $f$ begin update public.alerts x set case_state = case when x.step = 3 then 'escalated' else x.case_state end where id = p; end $f$;
   create function private.zz_va(p uuid) returns void language plpgsql as $f$ begin update public.alerts set detail = 'x', attend_state = 'en_camino' where id = p; end $f$;

@@ -90,7 +90,7 @@ void main() {
     expect(find.textContaining('Volvió sola · falta la respuesta del guarda (1)'), findsOneWidget);
     expect(find.textContaining('Todo atendido'), findsNothing);
     expect(find.textContaining('Atendidas en 48 h'), findsNothing);
-    expect(find.textContaining('por atender', skipOffstage: false), findsOneWidget); // "Nada por atender por ti, pero 1…"
+    expect(find.textContaining('por atender', skipOffstage: false), findsOneWidget); // "Nada por atender por usted, pero 1…"
   });
 
   testWidgets('Tarjeta abierta: veredicto antes del expediente, un solo botón Ubicación', (tester) async {

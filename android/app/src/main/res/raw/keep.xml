@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los sonidos de AlertSound.kt se piden por nombre: sin esto, la compilación que se publica los quitaría por "no usados". -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/alerta_roja,@raw/alerta_naranja" />
