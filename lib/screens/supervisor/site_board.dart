@@ -435,7 +435,6 @@ class SiteDetailsPanel extends StatelessWidget {
       {super.key,
       required this.site,
       required this.onOpen,
-      this.canMarkSeen = false,
       this.canMarkArrival = false,
       this.photos = const {},
       this.noveltyCount = 0,
@@ -443,7 +442,6 @@ class SiteDetailsPanel extends StatelessWidget {
       this.onChanged});
   final Map<String, dynamic> site;
   final void Function(String siteId) onOpen;
-  final bool canMarkSeen;
   final bool canMarkArrival;
   final Map<String, String> photos; // id del guarda → foto
   final int? noveltyCount; // novedades del guarda sin abrir (contador discreto, sin aviso); null = no se pudo contar
@@ -466,6 +464,8 @@ class SiteDetailsPanel extends StatelessWidget {
     final photo24 = site['photo_24h'] as Map?;
     final pDone = (photo24?['done'] as num?)?.toInt() ?? 0;
     final pMiss = (photo24?['missed'] as num?)?.toInt() ?? 0;
+    // Lo que solo decide el encargado del sitio (Visto, revisar la hora, qué novedad ve el cliente). Lo dice la base.
+    final mine = site['mine'] == true;
     final name = (site['name'] as String?) ?? 'Sitio';
     // Misma tarjeta que la lista de Sitios del admin: franja de color, nombre, estado con palabras
     // y, debajo, lo que el supervisor hace desde aquí (guardas con llamada, Visto, Llegué, Abrir).
@@ -593,7 +593,7 @@ class SiteDetailsPanel extends StatelessWidget {
                 ),
             if (punct != null)
               _Board._punctLine(punct,
-                  canMark: canMarkSeen,
+                  canMark: mine,
                   canArrive: canMarkArrival,
                   onChanged: onChanged),
             if (next != null)
@@ -629,7 +629,7 @@ class SiteDetailsPanel extends StatelessWidget {
               onTap: () => openNovelties(context,
                   siteId: site['id'] as String,
                   siteName: name,
-                  canManage: canMarkSeen,
+                  canManage: mine,
                   onChanged: onNoveltiesChanged),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
@@ -668,13 +668,11 @@ class SiteGrid extends StatefulWidget {
       required this.sites,
       required this.onOpen,
       this.photos = const {},
-      this.canMarkSeen = false,
       this.canMarkArrival = false,
       this.onChanged});
   final List<Map<String, dynamic>> sites; // ya ordenados
   final void Function(String siteId) onOpen;
   final Map<String, String> photos;
-  final bool canMarkSeen;
   final bool canMarkArrival;
   final Future<void> Function()? onChanged;
 
@@ -729,7 +727,6 @@ class _SiteGridState extends State<SiteGrid> {
                 site: s,
                 onOpen: widget.onOpen,
                 photos: widget.photos,
-                canMarkSeen: widget.canMarkSeen,
                 canMarkArrival: widget.canMarkArrival,
                 // Lo que ya se veía se conserva; un cero sin confirmar no se da por cierto.
                 noveltyCount: _novelties[s['id']] ?? (_noveltyState.failed ? null : 0),
@@ -796,7 +793,8 @@ class _PunctualityLineState extends State<PunctualityLine> {
     if (id == null) return;
     final done = await showCoverDialog(context,
         shiftId: '$id',
-        guardName: (widget.p['name'] as String?) ?? 'el guarda');
+        guardName: (widget.p['name'] as String?) ?? 'el guarda',
+        inPerson: widget.canMark); // el botón solo sale en los suyos
     if (done) await widget.onChanged?.call();
   }
 

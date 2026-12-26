@@ -41,6 +41,7 @@ begin
   u_guard2 := pg_temp.mk('guard', c2, 'Guarda T2', 'guardat2');
   u_sup := pg_temp.mk('supervisor', c1, 'Supervisor T1');
   u_sup2 := pg_temp.mk('supervisor', c1, 'Supervisor otro sitio');
+  insert into public.company_modules(company_id,module,enabled) values (c1,'monitoreo',true) on conflict (company_id,module) do update set enabled=true;
   u_mon := pg_temp.mk('monitoreo', c1, 'Monitoreo T1');
   u_cli := pg_temp.mk('client', c1, 'Cliente T1', null, cl1);
   u_cli2 := pg_temp.mk('client', c1, 'Cliente T2', null, cl2);

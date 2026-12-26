@@ -23,6 +23,8 @@ String _hm(DateTime d) {
 /// Con [shiftId] se cubre ese turno. Sin [shiftId] pero con [siteId] el sitio no tiene turno que cubrir:
 /// se crea un turno de cobertura (hasta la hora que se elija) para el puesto [postId]. Con [postName] se dice qué puesto
 /// se cubre. Devuelve true si se guardó.
+/// [inPerson] = el sitio es de los suyos y puede ir él mismo (se ofrece "Yo"). Lo dice la base: `sender` de
+/// `site_cover_options` o `mine` de la lista de sitios. Quien mira el sitio como monitoreo solo manda a un guarda.
 /// [replace] = "Cambiar a quien va": ya hay alguien en camino a ese puesto y quien lo abre confirmó que lo reemplaza.
 /// Si mientras la ventana está abierta otra persona mandó a alguien, el servidor lo dice al guardar (código CV001) y aquí
 /// se pregunta lo mismo, con el nombre: nadie reemplaza a otro sin enterarse.
@@ -34,20 +36,24 @@ Future<bool> showCoverDialog(BuildContext context,
     String? postId,
     String? postName,
     required String guardName,
+    required bool inPerson,
     bool replace = false,
     DateTime? fixedUntil}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
   List<Map<String, dynamic>> guards = const [];
-  String myRole = 'supervisor';
+  var canGo = inPerson;
   int arrivalMinutes = 45;
   try {
     final r = open
         ? await supabase.rpc('site_cover_candidates', params: {'p_site': siteId})
         : await supabase.rpc('shift_cover_candidates', params: {'p_shift': shiftId});
     guards = [for (final x in (r as List)) Map<String, dynamic>.from(x as Map)];
-    final me = await supabase.from('profiles').select('role').eq('id', supabase.auth.currentUser!.id).maybeSingle();
-    myRole = (me?['role'] as String?) ?? 'supervisor';
+    if (inPerson) {
+      // El súper administrador no es de ninguna empresa y no cubre en persona: es lo mismo que mira la base al guardar.
+      final me = await supabase.from('profiles').select('company_id').eq('id', supabase.auth.currentUser!.id).maybeSingle();
+      canGo = me?['company_id'] != null;
+    }
     final m = await supabase.rpc('cover_arrival_minutes');
     if (m is num) arrivalMinutes = m.toInt();
   } catch (e) {
@@ -55,10 +61,7 @@ Future<bool> showCoverDialog(BuildContext context,
     return false;
   }
   if (!context.mounted) return false;
-  final yo = myRole == 'company_admin' ? 'Yo (administrador)' : 'Yo (supervisor)';
-  // El súper administrador y monitoreo no cubren en persona: tienen que elegir a un guarda.
-  final isSuper = myRole == 'super_admin' || myRole == 'monitoreo';
-  String? who = isSuper && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
+  String? who = !canGo && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
   var from = DateTime.now();
   var until = DateTime.now().add(const Duration(hours: 8));
   // El motivo vive en una variable y no en un controlador: la ventana sigue dibujándose unos instantes mientras se cierra,
@@ -100,7 +103,7 @@ Future<bool> showCoverDialog(BuildContext context,
               Text(open ? '${postName == null ? 'El sitio' : 'El puesto'} no tiene turno que cubrir. ¿Quién lo cubre?' : 'Turno de $guardName. ¿Quién lo cubre?',
                   style: const TextStyle(color: AppColors.muted)),
               const SizedBox(height: 4),
-              if (!isSuper) option(null, yo),
+              if (canGo) option(null, 'Yo'),
               if (assigned.isNotEmpty) head('GUARDAS DE ESTE SITIO'),
               for (final g in assigned) option(g['id'] as String, g['name'] as String? ?? 'Guarda'),
               if (others.isNotEmpty) head('OTROS GUARDAS DE LA EMPRESA'),
@@ -189,7 +192,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   setS(() => error = 'Escriba el motivo (mínimo 3 letras).');
                   return;
                 }
-                if (isSuper && who == null) {
+                if (!canGo && who == null) {
                   setS(() => error = 'Elija a un guarda: usted no cubre en persona.');
                   return;
                 }
@@ -365,8 +368,9 @@ Future<bool> showClockReviewDialog(BuildContext context,
 Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? postId}) async {
   List<Map<String, dynamic>> shifts;
   List<Map<String, dynamic>> posts;
+  bool mine;
   try {
-    (:shifts, :posts) = await _coverOptions(siteId);
+    (:shifts, :posts, :mine) = await _coverOptions(siteId);
   } catch (e) {
     if (context.mounted) toast(context, _msg(e, 'No se pudo cargar los turnos. Revise su conexión.'));
     return false;
@@ -389,6 +393,7 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
         postId: post?['id'] as String? ?? postId,
         postName: post?['name'] as String?,
         guardName: 'el sitio',
+        inPerson: mine,
         replace: rep,
         fixedUntil: DateTime.tryParse(post?['covers_until'] as String? ?? '')?.toLocal());
   }
@@ -438,14 +443,16 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
       shiftId: '${pick['shift_id']}',
       postName: posts.isEmpty ? null : pick['post'] as String?,
       guardName: (pick['guard'] as String?) ?? 'el guarda',
+      inPerson: mine,
       replace: rep);
 }
 
-/// Qué se puede cubrir ahora en el sitio: turnos y puestos con una alerta de que les falta gente.
-Future<({List<Map<String, dynamic>> shifts, List<Map<String, dynamic>> posts})> _coverOptions(String siteId) async {
+/// Qué se puede cubrir ahora en el sitio: turnos y puestos con una alerta de que les falta gente. [mine]: el sitio es de
+/// los suyos (lo contesta la base); si no, lo mira como monitoreo.
+Future<({List<Map<String, dynamic>> shifts, List<Map<String, dynamic>> posts, bool mine})> _coverOptions(String siteId) async {
   final r = Map<String, dynamic>.from(await supabase.rpc('site_cover_options', params: {'p_site': siteId}) as Map);
   List<Map<String, dynamic>> list(String k) => [for (final x in (r[k] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
-  return (shifts: list('shifts'), posts: list('posts'));
+  return (shifts: list('shifts'), posts: list('posts'), mine: r['sender'] == 'manager');
 }
 
 /// Nombre de la acción secundaria que sale en vez de "cubrir" cuando ya va alguien en camino a ese puesto.

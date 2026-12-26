@@ -13,9 +13,8 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, kOk, toast;
 import '../sites/site_alerts_card.dart';
 import 'beep.dart';
-import '../sites/site_detail.dart' show openSiteDetail;
-import '../sites/photo_request.dart' show openPhotoRequest, openMyPhotoRequests;
-import '../../modules.dart';
+import 'monitor_relief.dart';
+import '../sites/site_open.dart';
 import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
@@ -50,6 +49,7 @@ class _MonitorHomeState extends State<MonitorHome> {
   DateTime? _since;
   bool _busy = false;
   bool _offline = false;
+  MonitorRelief? _over; // quien cubría con un código y ya no: por qué, dicho por la base
 
   // Presencia: si no hay actividad durante [presencia - 1] minutos se pide confirmar (60 s).
   bool _lost = false;
@@ -125,6 +125,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     final me = supabase.auth.currentUser?.id;
     if (me == null) return;
     try {
+      if (widget.covering && await _reliefOver()) return;
       // El estado de monitoreo y mi turno abierto se piden a la vez.
       final sF = runOnce(supabase.rpc('monitor_status'));
       final openF = runOnce(supabase
@@ -155,6 +156,25 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
+  /// Quien cubre con un código pregunta primero si su relevo sigue vigente. Si no, se detiene todo y se dice por qué.
+  /// Si la pregunta falla (sin conexión), falla la carga como siempre: no se da por terminado.
+  Future<bool> _reliefOver() async {
+    final r = await MonitorRelief.load();
+    if (r.active) {
+      // Volvió a cubrir con otro código mientras esta pantalla seguía abierta.
+      if (mounted && _over != null) setState(() => _over = null);
+      return false;
+    }
+    if (!mounted) return true;
+    _stopTimers();
+    setState(() {
+      _over = r;
+      _onDuty = false;
+      _offline = false;
+    });
+    return true;
+  }
+
   /// Estado de cada sitio (de turno, puntualidad, relevo, alertas). Sin datos de visitas.
   Future<void> _loadSites() async {
     try {
@@ -178,63 +198,8 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  void _openSite(String id) {
-    // El operador de monitoreo no ve la ficha completa (consignas, personal, visitas);
-    // el supervisor o el administrador que cubren sí.
-    if (widget.profile.role.name == 'monitoreo') {
-      _siteActions(id);
-      return;
-    }
-    openSiteDetail(context,
-        siteId: id, asAdmin: widget.asAdmin, reload: _loadSites);
-  }
-
-  /// Monitoreo no abre la ficha del sitio, pero sí pide fotos al guarda y ve las que pidió.
-  void _siteActions(String id) {
-    final name =
-        '${(_sites ?? const <Map<String, dynamic>>[]).firstWhere((x) => x['id'] == id, orElse: () => const {})['name'] ?? 'Sitio'}';
-    final fotos = AppModules.on('fotos');
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
-                child: Text(name,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-              ),
-              if (fotos) ...[
-                ListTile(
-                  leading: const Icon(Icons.add_a_photo_outlined),
-                  title: const Text('Pedir foto al guarda'),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    openPhotoRequest(context, siteId: id);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.photo_library_outlined),
-                  title: const Text('Fotos que pedí'),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    openMyPhotoRequests(context, siteId: id, siteName: name);
-                  },
-                ),
-              ],
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
-                child: Text(
-                    'La ficha del sitio la ven el supervisor y el administrador. Toque al guarda para ver su turno y llamarlo.',
-                    style: TextStyle(color: AppColors.muted)),
-              ),
-            ]),
-      ),
-    );
-  }
+  void _openSite(String id) => openSite(context,
+      siteId: id, known: _sites, asAdmin: widget.asAdmin, covering: widget.covering, reload: _loadSites);
 
   void _startTimers() {
     keepAwake();
@@ -320,18 +285,22 @@ class _MonitorHomeState extends State<MonitorHome> {
           params: {'p_present': present, 'p_missed': missed});
       if (!mounted) return;
       if (r is Map && r['on_duty'] == false) {
+        if (widget.covering && await _reliefOver()) return;
+        if (!mounted) return;
         _stopTimers();
         setState(() => _onDuty = false);
-        toast(
-            context,
-            r['reason'] == 'sin_permiso'
-                ? 'Su relevo terminó.'
-                : 'Su turno ya no está activo.');
+        toast(context, 'Su turno ya no está activo.');
         await _load();
         return;
       }
       if (_offline) setState(() => _offline = false);
     } catch (_) {
+      // La base también rechaza el latido de quien ya no cubre: eso no es falta de conexión.
+      if (widget.covering) {
+        // Si tampoco se pudo preguntar es la conexión, y se dice abajo.
+        final over = await loadPart(_reliefOver());
+        if (over.or(false)) return;
+      }
       if (mounted && !_offline) setState(() => _offline = true);
     }
   }
@@ -431,12 +400,7 @@ class _MonitorHomeState extends State<MonitorHome> {
   }
 
   Future<void> _endCover() async {
-    try {
-      await supabase.rpc('monitor_cover_end');
-    } catch (_) {
-      if (mounted) toast(context, 'No se pudo avisar que terminó el relevo: puede seguir contando como suyo.');
-    }
-    if (mounted) Navigator.of(context).pop();
+    if (await endMonitorRelief(context) && mounted) Navigator.of(context).pop();
   }
 
   Future<void> _makeCode() async {
@@ -637,18 +601,34 @@ class _MonitorHomeState extends State<MonitorHome> {
         ),
       );
 
+  Widget _overNotice(MonitorRelief r) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Panel(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.support_agent_rounded, size: 44, color: AppColors.muted),
+                const SizedBox(height: 12),
+                Text(r.overText, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
+                const SizedBox(height: 16),
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Volver a mis sitios'),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final body = _status == null
-        ? Column(children: [
-            if (widget.covering && _state.failed)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text('Su relevo terminó o no hay conexión.',
-                    textAlign: TextAlign.center),
-              ),
-            Expanded(child: FirstLoad(load: _state, onRetry: _load)),
-          ])
+    final body = _over != null
+        ? _overNotice(_over!)
+        : _status == null
+        ? FirstLoad(load: _state, onRetry: _load)
         : LayoutBuilder(
             builder: (context, c) {
               final side =
@@ -682,6 +662,12 @@ class _MonitorHomeState extends State<MonitorHome> {
                         style: const TextStyle(
                             fontWeight: FontWeight.w800, fontSize: 16)),
                     const SizedBox(height: 4),
+                    if (widget.covering) ...[
+                      const Text(
+                          'Mientras cubre ve todos los sitios de la empresa. Al terminar el relevo vuelve a ver solo los suyos.',
+                          style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                      const SizedBox(height: 4),
+                    ],
                     const Text(
                         'Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
                         style: TextStyle(color: AppColors.muted, fontSize: 13)),
@@ -694,8 +680,6 @@ class _MonitorHomeState extends State<MonitorHome> {
                         child: SiteGrid(
                             sites: _sites!,
                             onOpen: _openSite,
-                            // El operador de monitoreo la ve; el supervisor o admin que cubre la cierra.
-                            canMarkSeen: widget.profile.role.name != 'monitoreo',
                             canMarkArrival: true,
                             onChanged: _loadSites),
                       ),
@@ -712,17 +696,19 @@ class _MonitorHomeState extends State<MonitorHome> {
       onPointerSignal: (_) => _touch(),
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.covering || widget.asAdmin
-              ? 'Cubriendo monitoreo'
-              : 'Monitoreo'),
+          // En un teléfono angosto comparte la barra con "Terminar relevo": se achica en vez de cortarse.
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(widget.covering || widget.asAdmin ? 'Cubriendo monitoreo' : 'Monitoreo'),
+          ),
           actions: [
-            if (widget.covering)
+            if (widget.covering && _over == null)
               TextButton(
                 onPressed: _endCover,
                 child: const Text('Terminar relevo',
                     style: TextStyle(color: Colors.white)),
               )
-            else if (!widget.asAdmin)
+            else if (!widget.asAdmin && !widget.covering)
               IconButton(
                 tooltip: 'Cerrar sesión',
                 icon: const Icon(Icons.logout_rounded),
