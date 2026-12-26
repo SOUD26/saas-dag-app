@@ -171,7 +171,23 @@ void main() {
     expect(loEscrito(t), allOf(contains('En camino'), contains('Caro'), isNot(contains(franja))));
     Nube.caidas.add('rpc/relief_status');
     await asentarHasta(t, e.reintentarFicha());
-    expect(loEscrito(t), contains('$franja: quién va en camino'));
+    expect(loEscrito(t), allOf(contains('$franja: quién va en camino'), contains('Caro')));
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('C22 le quitan el sitio con su ficha abierta, mientras cubre: "En camino" ya no sale, porque nadie se lo va a actualizar', (t) async {
+    Map<String, dynamic> pinos(bool suyo) => Respuesta.sitio('s', 'Los Pinos', suyo: suyo);
+    contestar(rol: 'supervisor', sitios: [pinos(true)]);
+    Nube.respuestas['rpc/relief_status'] = [Respuesta.relevos('Garita', [Respuesta.va('Caro', tres)])];
+    final e = await entrarVista(t);
+    await asentarHasta(t, e.elegir('s'));
+    expect(loEscrito(t), contains('Caro'));
+    contestar(rol: 'supervisor', sitios: [pinos(false)]);
+    await t.pump(const Duration(seconds: 61));
+    await asentar(t);
+    expect(e.sitio?.ajeno, isTrue);
+    expect(Nube.veces('rpc/relief_status'), 1);
+    expect(loEscrito(t), allOf(contains('Los Pinos'), isNot(contains('En camino')), isNot(contains('Caro')), isNot(contains('No se pudo'))));
     await cerrarVista(t, e);
   });
 

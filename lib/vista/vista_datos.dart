@@ -763,15 +763,16 @@ class VistaDatos {
         reportes: reportes.ok
             ? {for (final f in reportes.or(const [])) '${f['guard_id']}': ReporteVista(f)}
             : ya.reportes,
-        enCamino: relevos == null || !relevos.ok
+        // Lo que ya no se pide, porque dejó de ser suyo con la ficha abierta, no se conserva: se quedaría viejo sin decirlo.
+        enCamino: relevos != null && !relevos.ok
             ? ya.enCamino
             : [
-                for (final p in relevos.or(const []))
+                for (final p in relevos?.or(const []) ?? const <Fila>[])
                   for (final g in _filas(p['going'])) EnCaminoVista((p['post_name'] as String?) ?? 'Puesto', g),
               ],
         rondas: rondas.ok ? rondas.or(RondasVista.sinPermiso()) : ya.rondas,
         incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
-        nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
+        nombres: nombres != null && !nombres.ok ? ya.nombres : nombres?.or(const {}) ?? const {},
         fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
         marcas: marcas.ok ? marcas.or(const MarcasVista.sinPermiso()) : ya.marcas,
       ),
