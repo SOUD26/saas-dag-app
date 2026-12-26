@@ -141,7 +141,7 @@ void contestar({
     Respuesta.persona(nombre: 'Persona', rol: rol, activo: activo, empresa: rol == 'super_admin' ? null : e, empresaActiva: empresaActiva),
   ];
   // Copias nuevas en cada vuelta, como las de un servidor.
-  Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s}];
+  Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s, if (rol == 'monitoreo') 'mine': false}]; // ninguno es suyo
   Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas();
   Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas(const [], puede: rol != 'monitoreo');
   Nube.respuestas['rpc/site_outline_view'] = Respuesta.contorno(puede: rol != 'monitoreo');

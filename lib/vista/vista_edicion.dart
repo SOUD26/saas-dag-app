@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import '../widgets/aviso_ronda_en_curso.dart';
 import 'vista_borrador.dart';
 import 'vista_datos.dart';
 import 'vista_edicion_base.dart';
@@ -29,7 +32,7 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   List<PuntoEditado> get recorrido => lista ? borrador.de(puesto) : const [];
   PuestoVista? get deQuien => lista ? ajustes.puestos.where((p) => p.id == puesto).firstOrNull : null;
 
-  /// Quien está haciendo ahora el recorrido en pantalla recibe lo que se guarde.
+  /// Alguien está haciendo ahora el recorrido en pantalla.
   bool get hayRonda => lista && (ficha.rondas?.rondas.any((r) => r.abierta && (!ajustes.porPuesto || r.puestoId == puesto)) ?? false);
 
   // ─────────── Lo suyo de editar ───────────
@@ -39,7 +42,10 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   @override
   Future<void> mandar(List<PuntoEditado> lista, String marca) => datos.guardarPuntos(id, lista, marca);
   @override
-  void tomarLoDemas(EditorVista l) => ajustes = l.ajustes;
+  void tomarLoDemas(EditorVista l) {
+    ajustes = l.ajustes;
+    _leidos = _dePuesto(l.puntos);
+  }
   @override
   Borrador borradorDe(EditorVista l) => Borrador(l.puntos, vivos: {for (final p in l.ajustes.puestos) p.id}, porPuesto: l.ajustes.porPuesto);
 
@@ -78,6 +84,23 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
 
   @override
   String? alMover(PuntoEditado antes) => antes.confirmado ? _kMovioConfirmado : null;
+
+  /// Si solo cambió un nombre, un lugar o el orden, no toca ninguna ronda. Con un envío en duda no se sabe qué hay en la base: se revisa.
+  @override
+  bool get hayQueRevisar => borrador.dudoso || !mapEquals(_dePuesto(borrador.activos), _leidos);
+
+  /// Alguien está haciendo una ronda que este cambio toca. Qué cambio la toca, y con qué palabras se dice, lo decide [avisoRondaEnCurso].
+  @override
+  Pregunta? antesDeGuardar(EditorVista hoy, void Function() seguir) {
+    final a = avisoRondaEnCurso(hoy.ajustes.enCurso, _dePuesto(hoy.puntos), _dePuesto(borrador.activos));
+    return a == null ? null : Pregunta(['${a.titulo}.', ...a.renglones].join('\n'), 'Guardar', 'Volver', seguir);
+  }
+
+  @override
+  String get noSePudoRevisar => 'No se pudo revisar si alguien está haciendo una ronda.';
+
+  Recorrido _leidos = const {}; // los puntos que había en la base la última vez que se leyó, y de qué puesto es cada uno
+  static Recorrido _dePuesto(List<PuntoEditado> l) => {for (final p in l) if (p.activo) p.id: p.puestoId};
 
   @override
   String get dondeQuedo {

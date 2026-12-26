@@ -5,6 +5,8 @@
 set -euo pipefail
 base="$1"; archivo="$2"; temp="$(mktemp -d)"; trap 'rm -rf "$temp"' EXIT
 ini='-- >>> RESULTADO DE HOY (lo escribe guardar_hecho.sh)'; fin='-- <<< RESULTADO DE HOY'
+# La prueba incluye archivos que están a su lado (\ir dos_conexiones/…): su copia temporal los tiene que encontrar igual.
+ln -s "$(cd "$(dirname "$archivo")" && pwd)/dos_conexiones" "$temp/dos_conexiones"
 sed "/^$ini\$/,\$d" "$archivo" > "$temp/antes.sql"
 sed -n "/^$fin\$/,\$p" "$archivo" > "$temp/despues.sql"
 [ -s "$temp/despues.sql" ] || { echo "El archivo no tiene las marcas del resultado"; exit 1; }
