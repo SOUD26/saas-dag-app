@@ -154,6 +154,10 @@ class MainActivity : FlutterActivity() {
                 }
                 // ---------- Carril propio del pánico (PanicLaneService) ----------
                 // La llave del teléfono y la dirección del servidor: con eso el carril manda sin sesión.
+                "panicServer" -> {
+                    PanicLaneStore.setServer(this, call.argument<String>("url") ?: "", call.argument<String>("key") ?: "")
+                    result.success(true)
+                }
                 "panicLaneConfig" -> {
                     val ticket = call.argument<String>("ticket")
                     val url = call.argument<String>("url")

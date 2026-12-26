@@ -27,6 +27,11 @@ object PanicLaneNet {
 
     class Reply(val code: Int, val body: String)
 
+    /** [left]: el envío llegó a salir del teléfono. Con [left] y sin [reply] no se sabe si el servidor lo recibió. */
+    class Call(val reply: Reply?, val left: Boolean)
+
+    private enum class Gate { WAITING, LEFT, CLOSED }
+
     /** El teléfono tiene internet que funciona (Wi-Fi o datos). Sin esto el SMS sale de una vez. */
     fun online(c: Context): Boolean = try {
         val cm = c.getSystemService(ConnectivityManager::class.java)
@@ -39,21 +44,32 @@ object PanicLaneNet {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
 
     /** Llama a una función del servidor como visitante (la llave del teléfono es el permiso). null = sin respuesta. */
-    fun rpc(c: Context, name: String, body: JSONObject): Reply? {
+    fun rpc(c: Context, name: String, body: JSONObject): Reply? =
+        send(c, name, body, limitMs = POST_LIMIT_MS, readMs = 6_000, lateToo = true).reply
+
+    /** Lo mismo, con otro límite. Lo que no salió dentro del límite ya no sale: quien llama va a decir que no se mandó. */
+    fun call(c: Context, name: String, body: JSONObject, limitMs: Long): Call =
+        send(c, name, body, limitMs, readMs = limitMs.toInt(), lateToo = false)
+
+    /** [lateToo]: si se conecta después del límite, sale igual (al SOS le conviene: tarde es mejor que nunca). */
+    private fun send(c: Context, name: String, body: JSONObject, limitMs: Long, readMs: Int, lateToo: Boolean): Call {
         val holder = AtomicReference<HttpURLConnection?>(null)
         val out = AtomicReference<Reply?>(null)
+        val gate = AtomicReference(Gate.WAITING)
         val t = Thread {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL("${PanicLaneStore.url(c)}/rest/v1/rpc/$name").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6_000
-                    readTimeout = 6_000
+                    readTimeout = readMs
                     requestMethod = "POST"
                     doOutput = true
                     setRequestProperty("apikey", PanicLaneStore.key(c))
                     setRequestProperty("Content-Type", "application/json")
                 }
                 holder.set(conn)
+                conn.connect()
+                if (!gate.compareAndSet(Gate.WAITING, Gate.LEFT)) return@Thread
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -64,9 +80,10 @@ object PanicLaneNet {
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
         }.apply { isDaemon = true; start() }
-        try { t.join(POST_LIMIT_MS) } catch (_: InterruptedException) {}
+        try { t.join(limitMs) } catch (_: InterruptedException) {}
+        if (!lateToo) gate.compareAndSet(Gate.WAITING, Gate.CLOSED)
         if (t.isAlive) try { holder.get()?.disconnect() } catch (_: Exception) {}
-        return out.get()
+        return Call(out.get(), gate.get() == Gate.LEFT)
     }
 
     // ---------- SMS con confirmación de la red ----------

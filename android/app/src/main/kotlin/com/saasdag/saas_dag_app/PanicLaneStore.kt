@@ -20,6 +20,9 @@ object PanicLaneStore {
 
     // ---------- Con qué se manda ----------
 
+    /** La dirección del servidor, con cualquier rol y aunque nadie haya entrado: con ella contesta la pantalla roja. */
+    fun setServer(c: Context, url: String, key: String) { p(c).edit().putString("url", url).putString("key", key).apply() }
+
     /** La app entrega la llave del teléfono y la dirección del servidor cuando el guarda entra. */
     fun configure(c: Context, url: String, key: String, ticket: String, owner: String) {
         p(c).edit().putString("url", url).putString("key", key).putString("ticket", ticket).putString("owner", owner).apply()
