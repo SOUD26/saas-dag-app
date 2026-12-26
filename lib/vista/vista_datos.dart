@@ -496,7 +496,6 @@ class AjustesRonda {
   AjustesRonda con(Fila cambiados) => AjustesRonda({..._f, for (final k in cambiados.keys) if (_f.containsKey(k)) k: cambiados[k]});
 }
 
-/// Lo que hace falta para editar los recorridos de un sitio (`patrol_editor`).
 /// Lo que hay guardado de una lista del sitio, para editarla.
 abstract interface class LecturaDeSitio {
   /// Cómo estaba al leerla. Al guardar se devuelve, y así la base sabe si alguien la cambió en medio.
@@ -546,6 +545,7 @@ class MarcasVista implements LecturaDeSitio {
   List<MarcaEditada> get puestas => [for (final m in todas) if (m.activo) m];
 }
 
+/// Lo que hace falta para editar los recorridos de un sitio (`patrol_editor`).
 class EditorVista implements LecturaDeSitio {
   EditorVista(Fila f)
       : ajustes = AjustesRonda(Fila.from(f['ajustes'] as Map)),

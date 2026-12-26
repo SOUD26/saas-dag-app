@@ -7,7 +7,8 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
-import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
+import 'vista_lugares.dart' show enMaqueta;
+import 'vista_mapa.dart' show sinLugar, textoPuntos;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
 import 'vista_panel.dart' show BotonMarcas, BotonPanel, BotonRecorridos;
@@ -281,7 +282,7 @@ class FichaSitio extends StatelessWidget {
       ]),
       Incidentes(e, key: ValueKey('incidentes-${s.id}')),
       _marcas(e),
-      if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && (e.vigilancia?.conCamaras ?? false))
+      if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && (e.vigilancia?.cuentaAlguna ?? false))
         _vigila(e, cam, ronda, ciego),
       if (modelo.medidas.isNotEmpty || modelo.nota != null)
         Parte('Medidas del sitio', [
@@ -301,7 +302,7 @@ class FichaSitio extends StatelessWidget {
     return Parte('Entradas y cámaras', etiqueta: 'nuevo', [
       if (v != null) ...[
         for (final c in v.marcas)
-          Renglon(antes: FichaMarca(c.tipo), nombre: c.nombre, detalle: c.esCamara ? v.enLista(c) : c.tipo.nombre, alTocar: () => e.elegirMarca(c.id)),
+          Renglon(antes: FichaMarca(c.tipo), nombre: c.nombre, detalle: v.enLista(c), alTocar: () => e.elegirMarca(c.id)),
         if (v.conCamaras ? v.aviso : textoSinCamaras(e) case final t?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kNota)),
       ] else if (e.ficha.marcas != null)
         const Text('Su usuario no puede verlas.', style: kChico)
@@ -331,6 +332,7 @@ class FichaSitio extends StatelessWidget {
           ),
         ),
         for (final (nombre, parte) in [('Con cámara', cam), ('Solo con ronda', ronda), ('Punto ciego', ciego)]) Dato(nombre, '$parte %'),
+        if (e.vigilancia?.sinContar case final t?) Padding(padding: const EdgeInsets.only(top: 6), child: Text(t, style: kNota)),
         Interruptor('Ver puntos ciegos', 'Oscurece la calle sin cámara ni ronda', valor: e.ciegos, alCambiar: e.ponerCiegos),
       ]);
 

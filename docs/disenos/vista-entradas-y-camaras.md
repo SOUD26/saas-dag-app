@@ -17,7 +17,8 @@ La base no tiene dónde guardar una entrada ni una cámara. Las de los sitios de
 - Que un modelo guardado nunca traiga marcas ni diga si hay cámaras: la restricción `sites_modelo_sin_marcas` en `public.sites` (nueva)
 - Quién puede cambiarlas: `private.photo_manages_site` (ya existe, no se toca)
 - Si cambiaron desde que alguien las leyó: `private.site_marks_stamp` (nueva)
-- Qué alcanza a ver una cámara, a qué puestos y a qué entradas, qué calles quedan sin nadie, y cuándo no se puede saber: `vista_web/modelo.js` (`abanico` y `vigilancia`, ya existen; ahora contestan también los puestos y las entradas)
+- Qué alcanza a ver una cámara, a qué puestos y a qué entradas, qué calles quedan sin nadie, y cuándo no se puede saber: `vista_web/modelo.js` (`abanico` y `vigilancia`, ya existen; ahora contestan también los puestos y las entradas); con qué palabras se dice: `lib/vista/vista_ven.dart` (nuevo)
+- Dónde cae una coordenada en la maqueta, y qué entradas y cámaras salen en ella: `lib/vista/vista_lugares.dart` (nuevo). La escena recibe solo esas y la ficha pregunta solo por esas: es la misma cuenta, no dos. Ahí mismo, una sola vez para los recorridos y para esto, qué se le dice a cada rol cuando el sitio no tiene ubicación o está mal: la corrige quien puede guardar la ficha del sitio (`public.save_site`, ya existe, no se toca)
 - Qué puede salir de la vista y hacia qué servidor: `lib/vista/solo_mirar.dart`
 
 ## Cómo decide
@@ -42,9 +43,12 @@ La base no tiene dónde guardar una entrada ni una cámara. Las de los sitios de
 **Lo que no se sabe, se dice.** La cuenta contesta tres cosas distintas: la ve, no la ve, o no se sabe por qué. Nunca "Ninguna" en lugar de "no se sabe".
 - El lugar de un puesto vive solo en el modelo 3D; la base no lo tiene. En un sitio sin modelo, o con un puesto que el modelo no trae, no se afirma nada de ese puesto. De las entradas sí: su lugar está en la tabla.
 - Sin modelo tampoco se cuentan los edificios que tapan: se dibuja el abanico entero y la ficha lo dice.
+- La maqueta llega hasta cinco veces el tamaño del sitio. Una marca que quedó más lejos (alguien corrigió la ubicación del sitio, o ya venía así) no se dibuja, y la escena no contesta por ella. Las demás se calculan igual. De la que quedó afuera se dice que no sale, a qué distancia está y qué hacer. En un sitio sin ubicación no sale ninguna, por eso mismo.
+- Mientras falte una cámara o una entrada en el mapa, "Ninguna" no se afirma del todo: se dice que es ninguna de las que salen.
+- No tener ubicación y no haberla podido leer se dicen distinto.
 - Si el equipo no pudo abrir el mapa, no hay respuesta y se dice. Mientras abre, se lee "Calculando…".
 
-**El guarda se toma en su puesto.** "Cámara que lo ve" sigue saliendo solo si el guarda está en su puesto: la base no da su posición exacta.
+**El guarda se toma en su puesto.** "Cámara que lo ve" nombra una cámara solo si el guarda está en su puesto: la base no da su posición exacta. Fuera de él no se sabe cuál lo ve, y así se lee.
 
 **Las de los sitios de muestra se mudan una sola vez, en la migración.** Lee las marcas de cada modelo ya cargado, las pone en la tabla con su lugar y su rumbo, pasa "no tiene cámaras" a su hoja, las quita de `sites.survey` y en ese mismo paso pone la restricción. Como una migración corre una vez, ninguna publicación posterior puede deshacer lo editado ni lo que alguien diga después en la hoja.
 - En la base real ningún sitio tiene modelo: no muda nada.
@@ -58,14 +62,14 @@ La base no tiene dónde guardar una entrada ni una cámara. Las de los sitios de
 - En `vista_web/modelo.js`: las marcas dentro del modelo; llegan aparte, con el sitio.
 
 ## Qué más cambia
-- `ci/anonimizar-reglas.tsv` y `ci/anonimizar.sql`: las columnas nuevas quedan clasificadas; en la copia de staging se corren con el sitio, como los puntos de ronda, y el nombre se cambia.
+- `ci/anonimizar-reglas.tsv`: las columnas nuevas quedan clasificadas y el nombre se cambia. `ci/anonimizar.sql` no se toca: ya corre con su sitio toda columna que se llame `lat` o `lng`, como la de los puntos de ronda.
 - `lib/vista/vista_recorridos.dart` y `lib/vista/vista_borrador.dart`: lo que sirve para las dos cosas (lo que se lleva cambiado, juntarlo con lo de otra persona, la barra de Guardar) se saca a un solo lugar en vez de copiarlo.
 - `lib/vista/vista_sitios.dart`, `lib/vista/vista_persona.dart`, `lib/vista/vista_estado.dart`, `lib/vista/vista_datos.dart`, `lib/vista/vista_mapa.dart` y `vista_web/mapa.js`: leen las marcas del sitio y las dejan editar.
 - `supabase/tests/una_regla_un_dueno.sql`: falla si alguien más escribe en `public.site_marks`, si otra función las entrega, o si la cuenta de la distancia al sitio aparece en otro lado.
 - `supabase/tests/dos_conexiones/comun/orden_de_candados.py` y `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh`: la puerta nueva, cruzada con todas las demás.
-- Documentos: `docs/disenos/vista-de-prueba.md`, `docs/disenos/vista-sitios-modelados.md`, `docs/admin-y-personal.md` y `docs/mapa-de-pantallas.md`.
+- Documentos: `docs/disenos/vista-de-prueba.md`, `docs/disenos/vista-sitios-modelados.md`, `docs/admin-y-personal.md` (quién ve y quién cambia las entradas y cámaras) y `docs/mapa-de-pantallas.md`.
 
-La migración llega también a la base real: dos tablas vacías, dos funciones que ninguna pantalla de allá usa y una restricción que ningún sitio de allá toca, porque ninguno tiene modelo. No cambia lo que suena, ni a quién.
+La migración llega también a la base real: dos tablas vacías (`public.site_marks` y `public.site_marks_sheets`), dos funciones que ninguna pantalla de allá usa y una restricción que ningún sitio de allá toca, porque ninguno tiene modelo. No cambia lo que suena, ni a quién.
 
 ## Cómo se ve
 Igual que en el artefacto. En la ficha del sitio, junto a **Editar recorridos**: **Entradas y cámaras**. Dentro del panel, dos pestañas: Entradas y cámaras, y Recorridos.
@@ -88,6 +92,18 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo la
 | Cámara que no ve ningún puesto ni entrada, con todos los puestos en el modelo | "No alcanza ningún puesto ni entrada." |
 | Lo mismo, y falta el lugar de algún puesto | "No alcanza ninguna entrada. El lugar de los puestos no está marcado: no se sabe si los ve." Si faltan solo algunos, con sus nombres |
 | "Cámara que lo ve", con el puesto del guarda sin lugar | "No se sabe: su puesto no está marcado en el mapa" |
+| "Cámara que lo ve", con el guarda fuera de su puesto, en un sitio con cámaras | "No se sabe: no está en su puesto" |
+| Una entrada o una cámara lejos del sitio, en la lista | "No sale en el mapa" |
+| La misma, abierta, al administrador y al súper admin | "Cámara 3 no sale en el mapa: está a 900 m del centro del sitio. Si la ubicación del sitio está mal, corríjala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio. Si está bien, quite Cámara 3 y póngala en su lugar." |
+| La misma, abierta, al supervisor | "Cámara 3 no sale en el mapa: está a 900 m del centro del sitio. Si la ubicación del sitio está mal, avise a la administración. Si está bien, quite Cámara 3 y póngala en su lugar." |
+| La misma, abierta, a monitoreo | "Cámara 3 no sale en el mapa: está a 900 m del centro del sitio. Avise a la administración." |
+| Una entrada o una cámara, en un sitio sin ubicación | En la lista: "No sale en el mapa". Abierta: "Este sitio no tiene ubicación guardada, por eso Cámara 3 no sale en el mapa." Al administrador y al súper admin: "Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio." Al supervisor y a monitoreo: "Avise a la administración." |
+| Lo mismo, pero lo que falló fue leer la ubicación | En la lista: "No sale en el mapa". Abierta: "No se pudo leer la ubicación de este sitio, por eso Cámara 3 no sale en el mapa." Nunca que no tiene, ni que la ponga |
+| Va a poner una, en un sitio sin ubicación | "Este sitio no tiene ubicación guardada, y sin ella una entrada o una cámara no tiene coordenada." Al administrador y al súper admin: "Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio." Al supervisor: "Avise a la administración." Si lo que falló fue leerla: "No se pudo leer la ubicación de este sitio." Sin los botones. Lo mismo en los recorridos, que hoy mandan al supervisor a una ficha que él no puede editar |
+| Entrada que no ve ninguna, y falta alguna cámara en el mapa | "Ninguna cámara de las que salen en el mapa la ve." En la ficha del guarda: "Ninguna de las que salen en el mapa" |
+| Cámara que no ve nada, y falta alguna entrada en el mapa | "No alcanza ningún puesto ni entrada de los que salen en el mapa." Si falta el lugar de algún puesto: "No alcanza ninguna entrada de las que salen en el mapa." y lo del puesto |
+| "Cámara que lo ve", y ninguna cámara del sitio sale en el mapa | "No se sabe: las cámaras no salen en el mapa" |
+| "Qué tanto se vigila de las calles", y falta alguna cámara en el mapa | Debajo de los porcentajes: "No cuenta Cámara 3: no sale en el mapa." Si no sale ninguna, no hay porcentajes |
 | El mapa está abriendo | "Calculando qué ven las cámaras…" |
 | El mapa no se pudo abrir | "No se pudo calcular qué ven las cámaras: este equipo no abrió el mapa." En la ficha del guarda: "No se pudo calcular" |
 | Entrada sin cámara, en un sitio con cámaras | "Ninguna cámara la ve." |
@@ -98,7 +114,7 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo la
 | Nadie las ha marcado | "Las cámaras de este sitio no están marcadas." A quien puede: "Márquelas en Entradas y cámaras." |
 | En la ficha de una cámara | "La app sabe dónde está la cámara y hacia dónde mira. No muestra su video." |
 | Guardado | "Guardado. 2 entradas y 4 cámaras." |
-| Nombre corto, muy lejos, 60, sin ubicación, sin permiso, otra persona cambió, no se sabe si se guardó, sale sin confirmarlo, guardó y no pudo volver a leer, sale con cambios | Los mismos de los recorridos, con "entradas y cámaras" en vez de "puntos" |
+| Nombre corto, muy lejos, 60, sin permiso, otra persona cambió, no se sabe si se guardó, sale sin confirmarlo, guardó y no pudo volver a leer, sale con cambios | Los mismos de los recorridos, con "entradas y cámaras" en vez de "puntos" |
 | Las marcas no cargaron | "No se pudieron leer las entradas y cámaras." Reintentar. Nunca "no tiene" |
 
 ## Orden de publicación
@@ -132,6 +148,9 @@ Migración y vista van en la misma publicación, en ese orden. En los minutos en
 | C223 | El mapa no abre, o todavía no abre: se lee que no se pudo calcular o que está calculando, nunca "Ninguna" | `test/vista/vista_marcas_test.dart` |
 | C224 | Entró y se perdió la respuesta, y después la persona quitó la que agregó, quitó la última, dejó un nombre como estaba o cambió "no tiene cámaras": Guardar sigue a la vista, salir pregunta, y al guardar la base queda como la pantalla sin culpar a otra persona. Si otra persona guardó en medio, se dice y no se guarda nada | `test/vista/vista_marcas_test.dart` |
 | C225 | Pasa un minuto editando: el borrador sigue igual. Cambiar de cuenta o de empresa lo borra. Guardó y no pudo volver a leer: lo dice, no deja editar hasta leer, y salir no pregunta | `test/vista/vista_marcas_test.dart` |
+| C226 | Una cámara lejos del sitio, una entrada lejos y un sitio sin ubicación: las demás contestan, ninguna se queda en "Calculando…", y de la que no sale se lee por qué y qué hacer, según quién mira: a nadie se le pide corregir una ubicación que no puede corregir. Si lo que falló fue leer la ubicación, se dice eso. Con una entrada afuera, la cámara que no ve nada habla solo de las que salen. La escena recibe justo las que la ficha espera, antes y después de corregir la ubicación del sitio | `test/vista/vista_marcas_test.dart`, `e2e/vista.js` |
+| C227 | El guarda está fuera de su puesto, en un sitio con cámaras: "No se sabe: no está en su puesto", nunca "Ninguna". Sin cámaras, se lee que no hay o que no están marcadas | `test/vista/vista_marcas_test.dart` |
+| C228 | Un envío sin respuesta, y se guarda otra vez: las marcas que nadie tocó salen con su rumbo y su alcance tal como están en la base, y `audit_log` no las cuenta | `test/vista/vista_marcas_test.dart`, `test/vista/vista_borrador_test.dart` |
 
 ## Decidido por Isaac
 **Quién ve las cámaras y los puntos ciegos:** "Administración, supervisor y monitoreo". El guarda y el cliente no las ven; las ponen y las mueven el administrador y el supervisor de ese sitio (2026-12-25, tarjeta `cmsg_01TX43QbsF339eUqDUfQV4WuG3QVZqxfQp1Yjd5BtWnBz8`).

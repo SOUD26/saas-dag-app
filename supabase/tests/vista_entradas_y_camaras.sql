@@ -103,6 +103,12 @@ begin
   select count(*) into n2 from public.audit_log where company_id = co;
   r := pg_temp.t(r, 'C202 el mismo envío otra vez contesta que sí, sin repetir ni anotar ' || e, e = '' and pg_temp.foto(s) = f and n = n2);
 
+  -- El orden es el de la lista, también el de las que ya estaban.
+  e := pg_temp.guarda(sup, s, (select jsonb_agg(x order by k desc) from jsonb_array_elements(pg_temp.lista(s)) with ordinality q(x, k)), pg_temp.ve(sup, s) ->> 'marca');
+  r := pg_temp.t(r, 'C201 al revés: quedan en el orden en que se mandaron ' || e,
+    e = '' and (select jsonb_agg(x -> 'id' order by k) from jsonb_array_elements(pg_temp.ve(sup, s) -> 'marcas') with ordinality q(x, k)) = jsonb_build_array(c1, a1, s1, e1));
+  e := pg_temp.guarda(sup, s, (select jsonb_agg(x order by k desc) from jsonb_array_elements(pg_temp.lista(s)) with ordinality q(x, k)), pg_temp.ve(sup, s) ->> 'marca');
+
   -- ===== C203: todo o nada =====
   r2 := '';
   for e, l in

@@ -38,8 +38,9 @@ class MarcaEditada extends Puesta<MarcaEditada> {
         'nombre' => con(nombre: otra.nombre),
         // El tipo decide si hay alcance: van juntos.
         'tipo' => _copia(tipo: otra.tipo, alcance: () => otra.esCamara ? otra.alcance ?? kAlcanceNuevo : null),
-        'rumbo' => con(rumbo: otra.rumbo),
-        _ => esCamara && otra.alcance != null ? con(alcance: otra.alcance) : this,
+        // Tal como están en la otra, con todos sus decimales: redondearlos aquí cambiaría una que nadie tocó.
+        'rumbo' => _copia(rumbo: otra.rumbo),
+        _ => esCamara && otra.alcance != null ? _copia(alcance: () => otra.alcance) : this,
       };
 
   @override

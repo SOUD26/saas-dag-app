@@ -355,6 +355,12 @@ begin
   -- Las rondas. La base solo sabe la hora de este momento: en vez de adelantar la hora, la ronda y sus lecturas se mueven 3 minutos atrás en
   -- cada vuelta. En la vuelta 5 todo puede haber estado parado un rato. `prendidos`: los demás relojes también corren, como en las pruebas
   -- de noche; si no, solo `demo-viva`, que es lo de siempre en staging.
+  -- A las 7:00 y a las 19:00 entra otro guarda, y nadie lee por el que se fue: con el relevo recién hecho, la ronda de antes se cancela, como
+  -- debe ser. Aquí el turno empezó hace rato: si el relevo fue hace menos de 6 horas, turnos y relevos del sitio se corren 6 horas atrás.
+  if exists (select 1 from public.post_handovers where site_id = residencial and kind = 'reception' and created_at > now() - interval '6 hours') then
+    update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where site_id = residencial;
+    update public.post_handovers set created_at = created_at - interval '6 hours', happened_at = happened_at - interval '6 hours' where site_id = residencial;
+  end if;
   mal := '';
   select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;
   for prendidos, parado in select * from unnest(array[false, false, false, true, true], array['3 minutes', '1 hour', '3 hours', '3 minutes', '1 hour']::interval[]) loop

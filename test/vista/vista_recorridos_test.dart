@@ -8,7 +8,7 @@ import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_edicion.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
-import 'package:saas_dag_app/vista/vista_mapa.dart';
+import 'package:saas_dag_app/vista/vista_lugares.dart';
 import 'package:saas_dag_app/vista/vista_pantalla.dart';
 import 'package:saas_dag_app/vista/vista_piezas.dart';
 

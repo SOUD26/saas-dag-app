@@ -8,7 +8,8 @@ import 'vista_borrador.dart';
 import 'vista_datos.dart';
 import 'vista_edicion.dart';
 import 'vista_imprimir.dart';
-import 'vista_mapa.dart' show enMaqueta, puntoDe, textoRecorrido;
+import 'vista_lugares.dart' show enMaqueta, kAppDePruebas, noSePuedePoner;
+import 'vista_mapa.dart' show puntoDe, textoRecorrido;
 import 'vista_panel.dart';
 import 'vista_piezas.dart';
 
@@ -117,7 +118,7 @@ class PartesRecorridos extends PartesPanel {
       if (s.enMapa)
         BotonPanel('Poner puntos', x.editable ? () => x.poner(true) : null, fuerte: true, alto: 62)
       else
-        const Text('Este sitio no tiene ubicación guardada, y sin ella un punto no tiene coordenada. $kPongaUbicacion', style: kApagadoEstilo),
+        Text(noSePuedePoner('un punto', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
       if (puntos.isNotEmpty)
         Parte('En este orden', [
           for (final (i, q) in puntos.indexed)

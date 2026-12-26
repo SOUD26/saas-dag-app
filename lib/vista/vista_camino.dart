@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'vista_lugares.dart' show largoDe;
 import 'vista_modelo.dart';
 
 /// Dueña de por dónde va la línea entre dos puntos de ronda: por las calles del sitio; donde no hay calles, rodeando los edificios; y sin
@@ -46,8 +47,7 @@ class Caminos {
     final cuantos = '$son punto${son == 1 ? '' : 's'}';
     if (puntos.length < 2) return cuantos;
     final m = metros(porTodos(puntos));
-    final largo = m < 995 ? '${(m / 10).round() * 10} m' : '${(m / 1000).toStringAsFixed(1)} km';
-    return '$cuantos, $largo, unos ${math.max(1, (m * 60 / 4000).ceil())} min caminando';
+    return '$cuantos, ${largoDe(m)}, unos ${math.max(1, (m * 60 / 4000).ceil())} min caminando';
   }
 }
 
