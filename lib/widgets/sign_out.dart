@@ -4,7 +4,8 @@ import '../supabase.dart';
 
 const kSignOutBody = 'Para volver a entrar necesitará internet, su usuario y su contraseña.';
 
-/// Cerrar sesión siempre se pregunta antes: un toque suelto no saca a nadie.
+/// Cerrar sesión desde un botón se pregunta antes: un toque suelto no saca a nadie. Las pantallas de Condominios
+/// (`lib/screens/condo/`) van en su propio PR.
 Future<void> confirmSignOut(BuildContext context) async {
   final ok = await showDialog<bool>(
     context: context,

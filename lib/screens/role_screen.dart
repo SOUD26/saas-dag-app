@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../models/profile.dart';
 import '../models/role_info.dart';
-import '../supabase.dart';
 import '../theme.dart';
 import 'admin/admin_home.dart';
 import 'supervisor/supervisor_home.dart';
+import '../widgets/sign_out.dart';
 
 /// Pantalla vacía por rol. Sirve para comprobar que cada login cae donde toca.
 /// Si [previewRole] viene lleno es una vista previa (solo el súper admin).
@@ -31,7 +31,7 @@ class RoleScreen extends StatelessWidget {
             IconButton(
               tooltip: 'Cerrar sesión',
               icon: const Icon(Icons.logout_rounded),
-              onPressed: () => supabase.auth.signOut(),
+              onPressed: () => confirmSignOut(context),
             ),
         ],
       ),

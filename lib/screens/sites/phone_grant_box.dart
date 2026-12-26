@@ -6,7 +6,6 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
-import '../../util/server_error.dart';
 
 /// Dentro del expediente de la alerta "Registro no aceptado: ... teléfono no registrado": el administrador (o el
 /// súper admin) decide ahí mismo si el guarda puede iniciar turno con ese teléfono: una sola vez, varias veces
@@ -64,9 +63,9 @@ class _PhoneGrantBoxState extends State<PhoneGrantBox> {
           });
       widget.onDone?.call();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
+      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

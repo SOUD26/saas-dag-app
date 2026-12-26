@@ -12,6 +12,7 @@ import '../guard/patrol_code.dart';
 import 'patrol_print.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/clock.dart';
+import '../../util/server_error.dart';
 
 // Rondas. Diseño: `plan-rondas-qr-y-sin-senal`, `rondas-por-zona` (2026-12-15) y contrato de rondas v1.2 (2026-12-18):
 // método por sitio (foto o QR), horario fijo o aleatorio con garantía, "Validar GPS" medido al punto marcado,
@@ -326,7 +327,7 @@ class _PatrolPageState extends State<PatrolPage> {
       await f();
       if (ok != null && mounted) toast(context, ok);
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) toast(context, 'No se pudo guardar. Revise la señal e intente otra vez.');
     } finally {

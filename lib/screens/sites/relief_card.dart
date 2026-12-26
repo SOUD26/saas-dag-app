@@ -83,7 +83,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
+      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -99,7 +99,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
         title: Text(mode == 'stay' ? '¿Que siga el mismo guarda?' : '¿Vas a cubrir el puesto?'),
         content: Text(mode == 'stay'
             ? 'El guarda sigue en el puesto hasta que llegue el relevo. El tiempo queda registrado a su nombre.'
-            : 'Queda en camino. Su llegada se marca sola al entrar al sitio: desde ahí cuenta como el guarda del puesto, hasta que llegue el relevo o toque "Me voy".'),
+            : 'Quedas en camino. Tu llegada se marca sola al entrar al sitio: desde ahí cuentas como el guarda del puesto, hasta que llegue el relevo o toques "Me voy".'),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancelar')),
           FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(0, 44)), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirmar')),
@@ -122,7 +122,7 @@ class _ReliefSiteCardState extends State<ReliefSiteCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
+      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

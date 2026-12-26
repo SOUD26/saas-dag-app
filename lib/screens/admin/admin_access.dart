@@ -307,7 +307,7 @@ class _AccessBodyState extends State<_AccessBody> {
       toast(context, res.isEmpty ? 'Ya no supervisa ningún sitio.' : 'Supervisa ${res.length} sitio${res.length == 1 ? '' : 's'}.');
       await widget.reload();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
@@ -567,7 +567,7 @@ class _AccessBodyState extends State<_AccessBody> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(
               _isSelf
-                  ? 'Esta es su propia cuenta: aquí no puede cambiar sus accesos. Pídalo a otro administrador.'
+                  ? 'Esta es su propia cuenta: aquí no puede cambiar sus accesos. Debe hacerlo otra persona con ese permiso.'
                   : 'Solo el súper administrador puede cambiar los accesos de un administrador.',
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),
@@ -633,7 +633,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
               autocorrect: false,
               decoration: InputDecoration(
                 labelText: 'Contraseña',
-                helperText: 'Mínimo 8 caracteres. Entrégasela a la persona.',
+                helperText: 'Mínimo 8 caracteres. Entréguela a la persona.',
                 errorText: _error,
               ),
             ),

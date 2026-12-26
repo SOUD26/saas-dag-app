@@ -2,7 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 /// Qué lee la persona cuando el servidor rechaza algo. Solo se muestra tal cual lo que las funciones escriben en
 /// español para la persona; lo que escribe la base por su cuenta (en inglés, con nombres de tablas) nunca.
-const kNoPermission = 'No tiene permiso para hacer esto. Pídaselo a su administrador.';
+const kNoPermission = 'Su cuenta no tiene permiso para hacer esto. Si lo necesita, pídalo a quien le creó la cuenta.';
 
 /// Códigos con los que las funciones de `supabase/migrations` responden con un mensaje para la persona.
 const _written = {'22023', '42501', 'P0001', 'CV001', 'PA001', 'PA002', 'PA003', 'RP001'};

@@ -9,7 +9,6 @@ import '../sites/alert_chat.dart' show openAlertChat;
 import '../supervisor/shift_cover.dart' show showCoverDialog;
 import 'admin_ui.dart' show Panel, toast;
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 
 /// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
 /// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
@@ -68,9 +67,9 @@ class _ReliefContactsState extends State<ReliefContacts> {
           title: widget.title, site: widget.site, onChanged: widget.onChanged);
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se pudo abrir la conversación. Intente de nuevo.'));
+      if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo abrir la conversación. Revise su conexión.');
+      if (mounted) toast(context, 'No se pudo abrir la conversación. Revisa tu conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -129,7 +128,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
         Text(
             covering
                 ? 'Ya hay alguien cubriendo el puesto. Estos contactos son por si algo cambia.'
-                : 'El guarda que entregó ya se fue. Llame a quien debía llegar y al supervisor, o cubra el turno.',
+                : 'El guarda que entregó ya se fue. Llama a quien debía llegar y al supervisor, o cubre el turno.',
             style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         const SizedBox(height: 6),
         if (!covering)
@@ -137,7 +136,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
         if (due.isEmpty && !covering && good)
           const Padding(
             padding: EdgeInsets.only(top: 4),
-            child: NoneText('No hay un guarda programado que deba llegar ahora. Llame al supervisor o mande a alguien.'),
+            child: NoneText('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.'),
           ),
         for (final g in (covering ? const <Map<String, dynamic>>[] : due))
           _person(g,

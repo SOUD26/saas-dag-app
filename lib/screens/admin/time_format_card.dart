@@ -64,7 +64,7 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
       toast(context, format == '24h' ? 'Las horas se verán en 24 horas' : 'Las horas se verán en 12 horas');
       widget.onChanged?.call();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

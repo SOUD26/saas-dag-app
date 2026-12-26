@@ -154,7 +154,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
       if (!mounted) return;
       toast(context, isNew ? 'Cliente creado. Ahora puede asignarle sus sitios.' : 'Cambios guardados.');
     } on PostgrestException catch (e) {
-      if (mounted) setState(() => _error = serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) setState(() => _error = serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) setState(() => _error = 'No se guardó. Revise su conexión.');
     } finally {
@@ -211,7 +211,7 @@ class _ClientFormPageState extends State<ClientFormPage> {
       toast(context, 'Sitios del cliente guardados.');
       await widget.reload();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

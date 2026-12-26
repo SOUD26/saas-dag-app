@@ -210,7 +210,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
       if (mounted) toast(context, 'Números guardados');
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a su administrador.'));
+      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
     } catch (_) {
       if (mounted) toast(context, 'No se guardó: revise su conexión.');
     }

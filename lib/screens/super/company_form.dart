@@ -301,7 +301,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
               ),
               FormCard(
                 title: 'Licencia de operación (DIGESSP)',
-                subtitle: 'Te avisamos antes de que venza.',
+                subtitle: 'Le avisamos antes de que venza.',
                 children: [
                   if (lic != null && !_licRenew)
                     Row(

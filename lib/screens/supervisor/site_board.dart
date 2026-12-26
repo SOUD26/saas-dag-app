@@ -339,6 +339,17 @@ class SiteLevels {
     return parts.join(' · ');
   }
 
+  /// Debajo del título, en un sitio sin nadie en turno: qué pasa y qué le toca hacer a quien lo lee. El título no
+  /// siempre lo dice (con una alerta roja solo cuenta las rojas), así que este renglón nunca se calla.
+  static String emptyPost(Map<String, dynamic> s) {
+    if (s[_kUnsure] == true) return 'No se pudo confirmar quién está de turno. Vuelva a actualizar.';
+    return switch ((s['punctuality'] as Map?)?['status']) {
+      'covered_way' => 'El sitio está sin guarda ahora. Alguien ya va en camino: si tarda, llámelo.',
+      'covered' => 'El puesto está cubierto, sin guarda de turno propio.',
+      _ => 'El sitio está sin guarda ahora. Revise sus turnos y llame a quien debía estar.',
+    };
+  }
+
   /// Para ordenar: los sitios con problemas primero.
   static int trouble(Map<String, dynamic> s) => _Board.trouble(s);
 
@@ -506,8 +517,8 @@ class SiteDetailsPanel extends StatelessWidget {
               const Text('Para asignar guardas, el administrador debe agregar un puesto en la ficha del sitio.',
                   style: TextStyle(color: AppColors.muted))
             else if (duty.isEmpty)
-              const Text('Llame al guarda que debía llegar o revise sus turnos.',
-                  style: TextStyle(color: kOrange, fontWeight: FontWeight.w700))
+              Text(SiteLevels.emptyPost(site),
+                  style: const TextStyle(color: kOrange, fontWeight: FontWeight.w700))
             else
               for (final g in duty)
                 Padding(

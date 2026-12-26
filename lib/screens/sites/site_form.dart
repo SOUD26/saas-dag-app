@@ -572,6 +572,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
             helperText: _regionBusy
                 ? 'Buscando en el mapa…'
                 : 'Se llena solo al marcar el punto. Corríjalo si no es el correcto.',
+            helperMaxLines: 3,
             counterText: '',
           ),
         ),

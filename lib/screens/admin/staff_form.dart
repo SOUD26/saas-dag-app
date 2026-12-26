@@ -685,13 +685,13 @@ class _StaffFormPageState extends State<StaffFormPage> {
           _role == 'guard' || _role == 'supervisor' || _role == 'monitoreo' ? 'Contraseña *' : 'Contraseña (opcional)',
           'pass',
           help: _role == 'guard' || _role == 'supervisor' || _role == 'monitoreo'
-              ? 'Mínimo 8 caracteres. Entrégasela a la persona.'
-              : 'Mínimo 8. Si la dejas vacía, entra con Google.',
+              ? 'Mínimo 8 caracteres. Entréguela a la persona.'
+              : 'Mínimo 8. Si la deja vacía, entra con Google.',
         ),
         if (needsClient)
           clients.isEmpty
               ? const Text(
-                  'Primero crea un cliente en la pestaña Clientes.',
+                  'Primero cree un cliente en la pestaña Clientes.',
                   style: TextStyle(color: AppColors.danger),
                 )
               : Padding(
@@ -713,7 +713,7 @@ class _StaffFormPageState extends State<StaffFormPage> {
   Widget _documentsCard() {
     return FormCard(
       title: 'Documentos y vencimientos',
-      subtitle: 'Te avisamos 30 días antes de que venza cualquiera.',
+      subtitle: 'Le avisamos 30 días antes de que venza cualquiera.',
       children: [
         if (_field) ...[
           _toggle('Porta arma', 'Exige licencia de portación de DIGECAM vigente.', _weapon,

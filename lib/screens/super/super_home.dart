@@ -66,7 +66,7 @@ class _SuperHomeState extends State<SuperHome> {
   Future<void> _newCompany() async {
     final id = await openCompanyForm(context);
     if (id == null || !mounted) return;
-    toast(context, 'Empresa creada. Ahora crea su administrador.');
+    toast(context, 'Empresa creada. Ahora cree su administrador.');
     await _open(id);
   }
 

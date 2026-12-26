@@ -355,15 +355,20 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  /// Cerrar sesión no termina el turno: la señal deja de salir y a los 5 minutos avisa "Sin monitoreo".
+  /// Cerrar sesión no termina el turno. El aviso "Sin monitoreo" sale si nadie más queda de turno, se termine o no
+  /// (`private.monitor_gap_tick`), y solo en las empresas que exigen monitoreo: el texto dice eso y nada más.
   Future<void> _signOut() async {
     if (!_onDuty) return confirmSignOut(context);
+    final alarm = _status?['required'] == true
+        ? ' De las dos formas, si nadie más queda de turno, la administración recibirá un aviso en unos minutos.'
+        : '';
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Su turno de monitoreo sigue abierto'),
-        content: const Text('Si cierra sesión sin terminarlo y nadie más está de turno, la administración recibirá '
-            'un aviso a los 5 minutos. Si ya terminó de trabajar, toque "Terminar turno y salir".\n\n$kSignOutBody'),
+        content: Text('"Terminar turno y salir" cierra su turno ahora. "Salir sin terminar" lo deja abierto en el '
+            'registro, aunque usted deja de contar como de turno en unos minutos.$alarm\n\n$kSignOutBody'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Seguir de turno')),
           TextButton(onPressed: () => Navigator.pop(ctx, 'out'), child: const Text('Salir sin terminar')),
@@ -478,8 +483,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  /// Con el día si no es de hoy: un turno abierto desde ayer no puede leerse como de hoy.
-  String _desde(DateTime? d) => d == null ? '' : fmtWhen(d);
+
 
   Widget _dutyCard() {
     final st = _status;
@@ -507,7 +511,7 @@ class _MonitorHomeState extends State<MonitorHome> {
               Expanded(
                 child: Text(
                   _onDuty
-                      ? 'Está de turno desde ${_desde(_since)}'
+                      ? _since == null ? 'Está de turno' : 'Está de turno ${fmtSince(_since!)}'
                       : 'No está de turno',
                   style: const TextStyle(
                       fontSize: 18, fontWeight: FontWeight.w800),
