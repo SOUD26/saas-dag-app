@@ -6,6 +6,8 @@ import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
+import '../../alerts/case_watch.dart' show kCaseLoadCap;
+import '../../alerts/coalesced_loader.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
@@ -114,7 +116,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       return;
     }
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(reload);
+    AlertLive.instance.tick.addListener(_loader.request);
     AlertLive.instance.unread.addListener(_onUnread);
     reload();
   }
@@ -122,10 +124,11 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   void dispose() {
     if (widget.testRows == null) {
-      AlertLive.instance.tick.removeListener(reload);
+      AlertLive.instance.tick.removeListener(_loader.request);
       AlertLive.instance.unread.removeListener(_onUnread);
       AlertLive.instance.stop();
     }
+    _loader.dispose();
     super.dispose();
   }
 
@@ -190,7 +193,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   int get pendingCount => _rows.where(_pending).length;
 
-  Future<void> reload() async {
+  late final CoalescedLoader _loader = CoalescedLoader.capped(_reload, cap: kCaseLoadCap, onCap: () {
+    if (mounted) setState(_load.fail);
+  });
+
+  /// Pide la lista ya; si una venía en camino, sale otra al terminar. Termina cuando se pintó.
+  Future<void> reload() => _loader.load();
+
+  Future<void> _reload(bool Function() current) async {
     try {
       final engine = await AlertEngine.load();
       final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
@@ -228,13 +238,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
             ? s
             : (b['created_at'] as String).compareTo(a['created_at'] as String);
       });
-      if (!mounted) return;
+      if (!mounted || !current()) return;
       setState(() {
         _rows = list;
         _load.ok();
       });
     } catch (_) {
-      if (mounted) setState(_load.fail);
+      if (mounted && current()) setState(_load.fail);
     }
   }
 

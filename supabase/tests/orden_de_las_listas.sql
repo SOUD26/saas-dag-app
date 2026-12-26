@@ -34,7 +34,6 @@ insert into orden_pedido values
   ('lib/screens/guard/guard_log.dart', 'site_log', 'primeroLoMasNuevo', 'happened_at', ''),
   ('lib/screens/guard/guard_session.dart', 'visitor_companies', 'ordenDeLaEmpresa', 'sort_order', 'name'),
   ('lib/screens/sites/alert_chat.dart', 'alert_messages', 'primeroLoMasNuevo', 'created_at', ''),
-  ('lib/screens/sites/alert_chat.dart', 'alert_messages', 'primeroLoMasNuevo', 'created_at', ''),
   ('lib/screens/sites/case_panel.dart', 'alert_case_events', 'primeroLoMasNuevo', 'created_at', ''),
   ('lib/screens/sites/case_panel.dart', 'case_consequence_events', 'primeroLoMasNuevo', 'created_at', ''),
   ('lib/screens/sites/close_duty.dart', 'shift_events', 'primeroLoMasNuevo', 'happened_at', ''),

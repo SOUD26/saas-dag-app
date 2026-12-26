@@ -1,0 +1,148 @@
+// modo: simular
+// Diseño docs/disenos/el-caso-abierto-no-se-pide-solo.md, casos C1, C2, C4, C5, C6, C7 y C24: un caso abierto en pantalla pide
+// solo cuando algo cambió, y lo que cambia se ve a tiempo. Administración, supervisor y monitoreo miran a la vez el mismo pánico.
+// Los pedidos se cuentan en el navegador, contra lo que pide el panel de esa misma persona sin nada abierto.
+module.exports = async (aud) => {
+  const { execFileSync } = require('child_process');
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { ui } = aud;
+  const MEDIR = 60; // segundos que se cuenta
+  const TOPE = 1.5; // veces lo que pide el panel solo
+  const ROJA = /VER CASO Y MÁS OPCIONES/;
+  const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
+  const ga = guarda(1), gb = guarda(2);
+  for (const g of [ga, gb]) await g.preparar(admin);
+  const yoSup = await supervisor.ya();
+  await monitoreo.ya();
+  const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id], [yoSup.id]);
+  const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
+  const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
+  const seg = (desde) => (Date.now() - desde) / 1000;
+
+  // Lo que pide cada pantalla a la base, sin contar los permisos previos del navegador (OPTIONS).
+  const cuenta = (p) => {
+    p.pedidos = [];
+    p.page.on('request', (q) => {
+      if (/\/rest\/v1\//.test(q.url()) && q.method() !== 'OPTIONS') p.pedidos.push(new URL(q.url()).pathname.replace('/rest/v1/', ''));
+    });
+  };
+  const contar = async (gente) => {
+    for (const p of gente) p.pedidos = [];
+    await dormir(MEDIR * 1000);
+    return Object.fromEntries(gente.map((p) => [p.role, [...p.pedidos]]));
+  };
+  const comparar = (panel, caso) => {
+    const lineas = [], pasados = [];
+    for (const rol of Object.keys(panel)) {
+      const a = panel[rol].length, b = caso[rol].length;
+      const veces = {};
+      for (const x of caso[rol]) veces[x] = (veces[x] || 0) + 1;
+      aud.anota(`  - ${rol}, con el caso abierto: ${Object.entries(veces).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+      if (!veces['rpc/alert_case_stamp']) pasados.push(`${rol} no preguntó por el caso: no lo tenía abierto`);
+      if (b > a * TOPE) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}`);
+      lineas.push(`${rol} ${b} contra ${a}`);
+    }
+    if (pasados.length) throw new Error(pasados.join(' · '));
+    return `en ${MEDIR} s: ${lineas.join(', ')}`;
+  };
+  // Todos lo ven dentro del plazo, contado desde que pasó. Devuelve cuánto tardó cada uno.
+  const venEn = async (gente, re, desde, plazo) => {
+    const r = await Promise.all(gente.map(async (p) => {
+      while (seg(desde) < plazo + 15) {
+        const t = await ui.text(p);
+        if (re.test(t)) return { rol: p.role, s: seg(desde) };
+        await dormir(200);
+      }
+      throw mal(`${p.role} no vio ${re}`, await ui.text(p));
+    }));
+    const texto = r.map((x) => `${x.rol} ${x.s.toFixed(1)} s`).join(', ');
+    if (r.some((x) => x.s > plazo)) throw new Error(`pasó de ${plazo} s: ${texto}`);
+    return texto;
+  };
+  const sos = async (g) => {
+    const id = uuid();
+    await g.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng });
+    return esperar('nace la alerta del pánico', async () => (await admin.get(`alerts?source=eq.panic&source_id=eq.${id}&select=id,case_no,source_id`))[0], { max: 30, cada: 1 });
+  };
+
+  try {
+    const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor'), mon = await aud.entrar('monitoreo');
+    const todos = [adm, sup, mon];
+    for (const p of todos) {
+      cuenta(p);
+      await p.page.setViewportSize({ width: 1280, height: 2600 }); // el expediente entero a la vista
+      await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
+    }
+    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
+    await gb.iniciar(S.id); await gb.puesto(S.puesto('Portón')); await gb.conSenal();
+    await dormir(15e3);
+    const panel = await contar(todos);
+
+    const al = await sos(ga);
+    // Al administrador la pantalla roja le sale a los 2 minutos; a los otros dos, de una vez.
+    for (const p of [sup, mon, adm]) await ui.see(p, ROJA, { timeout: 170e3 });
+    // Con un pánico sin atender el panel ya pide más por su cuenta: C2 se compara con eso, para medir solo lo que agrega el caso.
+    const panelConPanico = await contar(todos);
+    for (const p of [sup, mon, adm]) {
+      await ui.tap(p, ROJA, { wait: 3000 });
+      await ui.see(p, new RegExp(`#${al.case_no}\\b`), { timeout: 20e3 });
+    }
+    await dormir(10e3);
+
+    await paso('C2 Pánico sin cerrar, abierto en las tres pantallas y sin que nada cambie: casi los mismos pedidos que el panel con ese pánico', todos,
+      async () => comparar(panelConPanico, await contar(todos)));
+
+    await paso('C4 El guarda escribe: los tres lo ven en 3 s y queda leído', todos, async () => {
+      const texto = 'Ya estoy a salvo en la garita';
+      const desde = Date.now();
+      await ga.rpc('alert_reply', { p_alert_id: al.id, p_body: texto, p_id: uuid() });
+      const r = await venEn(todos, new RegExp(texto), desde, 3);
+      for (const [rol, quien] of [['administración', admin], ['supervisor', supervisor], ['monitoreo', monitoreo]]) {
+        await esperar(`queda leído para ${rol}`, async () => !(await quien.rpc('alert_unread')).some((x) => x.alert_id === al.id), { max: 15, cada: 1 });
+      }
+      return `${r}; leído por los tres`;
+    });
+
+    await paso('C6 Un aviso del pánico no se pudo entregar: se ve en 12 s', todos, async () => {
+      for (const p of todos) if (/\d+ sin recibir/.test(await ui.text(p))) throw mal('ya lo decía antes de la prueba', await ui.text(p));
+      const desde = Date.now();
+      // El aviso del supervisor queda como cuando Google no lo entrega en tres intentos y su página no lo oyó.
+      const n = sql(`with x as (update public.push_outbox set tries = 3, last_error = 'prueba', sent_at = null, web_heard_at = null, claimed_at = null where kind = 'panic' and subject_id in ('${al.id}', '${al.source_id}') and user_id = '${yoSup.id}' returning 1) select count(*) from x`);
+      if (n === '0') throw new Error('no había ningún aviso de este pánico para marcar');
+      return venEn(todos, /A quién se avisó[^\n]*\d+ sin recibir/, desde, 12);
+    });
+
+    await paso('C7 El teléfono manda la cuenta de SMS: se ve en 12 s', todos, async () => {
+      const desde = Date.now();
+      await ga.rpc('panic_sms_report', { p_id: al.source_id, p_confirmed: 2, p_total: 3, p_at: new Date().toISOString(), p_sending: 0, p_missing: 1, p_unknown: 0, p_rev: 1 });
+      return venEn(todos, /Mensaje de texto del teléfono/, desde, 12);
+    });
+
+    await paso('C24 Entra otro pánico con el caso abierto en pantalla: la pantalla roja sale encima', [sup, mon], async () => {
+      const desde = Date.now();
+      const otro = await sos(gb);
+      // El primer pánico sigue sin atender: se busca el nombre de quien pidió auxilio en el segundo.
+      const segundo = new RegExp(gb.nombre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const r = await venEn([sup, mon], segundo, desde, 10);
+      await admin.rpc('case_close', { p_alert_id: otro.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
+      for (const p of [sup, mon]) await esperar(`se va la roja del segundo en ${p.role}`, async () => !segundo.test(await ui.text(p)), { max: 60, cada: 1 });
+      return r;
+    });
+
+    await paso('C5 Otra persona cierra el caso que los tres miran: cambia en 3 s', todos, async () => {
+      const desde = Date.now();
+      await admin.rpc('case_close', { p_alert_id: al.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
+      return venEn(todos, /Cerrado · /, desde, 3);
+    });
+    await dormir(10e3);
+
+    await paso('C1 El caso ya cerrado sigue abierto en las tres pantallas: casi los mismos pedidos que el panel', todos,
+      async () => comparar(panel, await contar(todos)));
+  } finally {
+    await limpiar(admin, S, [ga, gb]).catch((e) => aud.anota(`  - limpieza: ${String(e.message).slice(0, 150)}`));
+    await soltarTelefonos(admin, [ga, gb]);
+  }
+  const malos = resultados.filter((r) => !r.bien).length;
+  aud.anota(`\n**${resultados.length - malos} bien, ${malos} mal.**`);
+  if (malos) process.exitCode = 1;
+};
