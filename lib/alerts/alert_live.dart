@@ -35,7 +35,9 @@ class UnreadChat {
 /// - Escucha en tiempo real `alerts` y `alert_messages` (la base filtra lo que cada persona puede ver).
 /// - Si no hay conexión en vivo, consulta cada 20 segundos y al volver a la app.
 /// - Con la app en segundo plano no consulta (la conexión en vivo la pausa la propia librería); el pánico va aparte.
-/// - [tick] sube cada vez que algo cambió: las pantallas lo escuchan para recargarse solas.
+/// - [tick] dice "algo cambió en la lista": sube con un cambio en vivo, con lo que hace la propia persona ([acted]), si cambió
+///   lo que está sin leer, o cada minuto. Marcar "leído" sin que nada cambie no lo sube. Un caso abierto en pantalla no se
+///   recarga con esto: lo lleva su vigilante (`case_watch.dart`).
 /// - [unread] son las conversaciones con mensajes nuevos del guarda; [total] su cantidad.
 class AlertLive with WidgetsBindingObserver {
   AlertLive._();
@@ -116,10 +118,9 @@ class AlertLive with WidgetsBindingObserver {
   /// Cada 20 s se mira si hay mensajes nuevos; las pantallas solo se recargan si algo cambió
   /// (o cada minuto, por si la conexión en vivo no funciona).
   Future<void> _pollTick() async {
-    final before = _signature();
-    await _refreshUnread();
     _polls++;
-    if (_signature() != before || _polls % 3 == 0) tick.value++;
+    final minute = _polls % 3 == 0;
+    await refresh(orElse: minute);
   }
 
   String _signature() => unread.value.map((u) => '${u.alertId}:${u.count}').join(',');
@@ -133,10 +134,17 @@ class AlertLive with WidgetsBindingObserver {
     });
   }
 
-  /// Para cuando la persona abre o contesta una conversación.
-  Future<void> refresh() async {
+  /// Vuelve a contar lo que está sin leer y avisa solo si cambió.
+  Future<void> refresh({bool orElse = false}) async {
+    final before = _signature();
     await _refreshUnread();
+    if (_signature() != before || orElse) tick.value++;
+  }
+
+  /// La persona hizo algo y el servidor lo aceptó: la lista se pone al día ya, sin esperar la conexión en vivo.
+  void acted() {
     tick.value++;
+    unawaited(refresh());
   }
 
   Future<void> _refreshUnread() async {

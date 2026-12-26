@@ -43,11 +43,19 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 
 - **"Se va a oír"** = timbre en normal, volumen de notificación mayor que cero y «No molestar» apagado. Si falta una, el aviso sale en el canal "Avisos sin sonido" y el teléfono vibra fuerte y repetido. Ese canal es de importancia alta, sin sonido ni vibración propios: asoma en pantalla y se ve completo en la bloqueada. Esa vibración no es de la notificación (en silencio Android no la dejaría): se pide directa, con uso de alarma, como en `PanicAlarmService`. Si el proceso muere a mitad, se corta; el aviso queda en la barra y `PanicTrackRule.mustWarn` lo repite cada 5 min, como hoy. En «No molestar» con silencio total puede no vibrar: es un límite del teléfono.
 - **Con el timbre encendido, "NO ha salido" suena** 10 s y se repite cada 5 min hasta que salga. Ya se repetía; ahora se oye más.
-- **SOS propio abierto** (`PanicTrackStore.id`, hasta que llegue la ayuda o se cierre): la roja y la naranja no suenan en ese teléfono: salen en "Avisos sin sonido" con la misma vibración directa de 10 s, que funciona también en silencio, para no delatar a quien está escondido. Se le pregunta a Isaac antes de fusionar. A un guarda no le llegan rojas ni naranjas: suenan a supervisor, monitoreo y administración.
-- **Quién corta a quién.** Orden: sirena, ronda, roja, naranja, corto. Un aviso suena solo si va igual o más arriba que lo que está sonando; si va más abajo, se muestra sin sonido y no corta nada. Así una naranja no corta una roja, y una roja no corta la ronda ni la sirena: el teléfono ya está sonando y la roja se repite cada 5 min. Una roja sí corta una naranja. "Está sonando" se lee de la barra: un aviso de ese canal puesto hace menos de lo que dura; ronda y sirena, mientras su aviso siga ahí.
+- **SOS propio abierto** (`PanicTrackStore.id`, hasta que llegue la ayuda o se cierre): la roja y la naranja no suenan en ese teléfono: salen en "Avisos sin sonido" con la misma vibración directa de 10 s, que funciona también en silencio, para no delatar a quien está escondido. Lo decidió Isaac. A un guarda no le llegan rojas ni naranjas: suenan a supervisor, monitoreo y administración.
+- **Quién corta a quién.** Orden: sirena, ronda, roja, naranja, corto. Un aviso suena solo si va igual o más arriba que lo que está sonando; si va más abajo, se muestra sin sonido y no corta nada, salvo la naranja durante una roja, que espera (abajo). Así una naranja no corta una roja, y una roja no corta la ronda ni la sirena: el teléfono ya está sonando y la roja se repite cada 5 min. Una roja sí corta una naranja. "Está sonando" se lee de la barra: un aviso de ese canal puesto hace menos de lo que dura; ronda y sirena, mientras su aviso siga ahí.
+- **La naranja espera a la roja** (Isaac, 26 de diciembre: "Suena al terminar la roja"). `AlertSoundRule.out` contesta "espera" solo para una naranja que llega mientras suena una roja. Sale de una vez en pantalla, sin sonido y con una marca en el propio aviso, y suena cuando la roja termina, sea porque se cumplió su minuto o porque la persona la calló. Una sola función, `AlertSound.release`, mira qué espera y qué suena, le vuelve a preguntar a `AlertSoundRule.out` y la hace sonar. La llaman el reloj de espera, abrir la app y abrir una alerta.
+  - Varias naranjas en espera: suena una vez, por la última; todas quedan a la vista.
+  - Llega otra roja: tampoco se corta; la naranja espera a que termine esa. Es el único caso en que pasa del minuto, con tope de 170 segundos. Pasado el tope queda en pantalla sin sonar y suena cuando el servidor la repita, como hoy.
+  - Está sonando un pánico (o la ronda) cuando le toca: no suena ni sigue esperando; queda en pantalla y el servidor la repite.
+  - Quien tiene su SOS abierto: le vibra 10 segundos, sin sonido, como cualquier naranja.
+  - La abrió en este teléfono, o la quitó de la barra: ya no suena. Si la atendió o cerró otra persona, el teléfono no se entera y suena: es el mismo límite de abajo.
+  - Abrir la app calla la roja y entonces suena la naranja, que nadie ha oído. Una naranja que ya estaba sonando se calla al abrir, como las demás.
+  - **Quién espera:** `AlertWaitService`, un servicio corto de Android (`shortService`, menos de 3 minutos, sin permiso nuevo), porque con la pantalla apagada Android congela la app y un reloj suelto no se cumple. Mientras espera muestra "Otra alerta sonará al terminar la roja.", en un canal mudo que también es de la dueña. Si Android no deja arrancarlo, la naranja queda en pantalla sin sonar, como sin este cambio, y suena si abre la app antes del tope.
 - **Hasta que la vea.** La roja y la naranja son un sonido que dura eso y suena una sola vez, sin relojes. Lo cortan:
   1. tocar el aviso o bajar la barra (lo hace Android);
-  2. abrir la app o volver a ella, en cualquier rol: `MainActivity.onResume` pasa lo que suena al canal sin sonido y el aviso se queda en la barra;
+  2. abrir la app o volver a ella, en cualquier rol: `MainActivity.onResume` pasa lo que suena al canal sin sonido y el aviso se queda en la barra (si una naranja esperaba, suena ahí);
   3. abrir esa alerta desde la lista o el caso, también con la app ya abierta: se quita su aviso (`NativeAlarm.seen`).
   Con la app abierta y sin tocar nada, suena completo. Pasado el tiempo, el aviso se queda callado.
 - **Límite:** si otra persona atiende o cierra la alerta mientras suena, termina su minuto, y el aviso callado sigue en la barra hasta tocarlo, como hoy. Al tocarlo se ve el caso como está.
@@ -122,12 +130,13 @@ El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de c
 - `private.alert_kind_card`: agrega `since` (la hora del hecho).
 - `private.alert_card_who`: agrega `off_hours` (no suena por el horario) y deja de repetir "nadie la atendió a tiempo" cuando no hay nota guardada.
 - `GuardNotice.kt`, `MainActivity.kt`, `PanicTrackService.kt` y `PanicTrackRule.kt`: preguntan el sonido a su dueña.
+- `AlertWaitService.kt` (nuevo) y su línea en `AndroidManifest.xml`: el reloj de la naranja que espera. No decide nada: pregunta a `AlertSound.release`.
 - `BeatStore.kt`, `DutyService.kt` y `MainActivity.kt`: guardan y cuentan a qué hora el servidor apagó el servicio por no haber turno.
 - `guard_session.dart`: `refresh` compara el turno apenas llega y responde si lo comparó.
 - `guard_home.dart`: `_syncDutyService` le pide a `GuardBeat` que encienda.
 - Pantallas `case_rings.dart`, `case_panel.dart`, `alert_chat.dart`, `site_alerts_card.dart`, `alert_views.dart`, `admin_data.dart`, `alert_card.dart`, `close_duty.dart` y `native_alarm.dart`: textos, hora, orden y quitar el aviso al abrir la alerta.
 
-**Publicación con gente adentro.** Una sola migración: agrega una columna vacía y reescribe funciones con la misma firma. Una función vieja que siga corriendo no lee la columna; una nueva la lee vacía y usa `created_at`. Lo ya abierto no se toca: su hora y su nota quedan como están, y desde ahí se escribe lo nuevo. Una alerta abierta que nadie puede oír puede recibir la nota nueva una vez, porque su texto cambió.
+**Publicación con gente adentro.** Una sola migración: reescribe funciones con la misma firma y, al final, agrega una columna vacía. Para agregarla toma la tabla de alertas en intentos de menos de un segundo, que se sueltan y se repiten: así nadie se queda formado detrás. Agregada al principio y sin tope, la prueba midió un pánico esperando 3.9 segundos; así, 0.7. Una función vieja que siga corriendo no lee la columna; una nueva la lee vacía y usa `created_at`. Lo ya abierto no se toca: su hora y su nota quedan como están, y desde ahí se escribe lo nuevo. Una alerta abierta que nadie puede oír puede recibir la nota nueva una vez, porque su texto cambió.
 
 ## Qué no entra
 - Que la naranja deje de repetirse cada hora a la administración: es `private.alert_repeats`, cambia cuándo suena y las reglas base (punto 18) dicen que se queda igual hasta que Isaac conteste.
@@ -156,7 +165,7 @@ Se le muestra a Isaac antes de fusionar.
 | C4 | Ronda no hecha: sigue siendo el despertador | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C5 | Los archivos de sonido y la vibración duran lo que dice la dueña | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C6 | Cambiar la duración crea otro canal y borra el viejo; el corto y los de pánico y ronda no se tocan. Actualizar sin cambiarla conserva el canal, y su sonido va por nombre de archivo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
-| C7 | Naranja o corto mientras suena una roja: se muestran sin sonido y la roja sigue; pasados los 60 s, suenan. Roja mientras suena una naranja: suena. Roja durante la ronda o la sirena: se muestra sin sonido | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
+| C7 | Corto mientras suena una roja: se muestra sin sonido. Naranja: también, y espera (C48). La roja sigue; pasados los 60 s, suenan. Roja mientras suena una naranja: suena. Roja durante la ronda o la sirena: se muestra sin sonido | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C8 | Volver a la app corta lo que suena y deja el aviso en la barra; abrir esa alerta quita solo su aviso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C9 | SOS sin salir: suena si se va a oír; en silencio, vibración, «No molestar» o volumen cero, solo vibra con uso de alarma, en un canal de importancia alta sin sonido ni vibración. El canal viejo se borra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C10 | `private.alert_ring` manda el color, también en las repeticiones | `supabase/tests/avisos_pruebas_6_y_7.sql` |
@@ -197,5 +206,14 @@ Se le muestra a Isaac antes de fusionar.
 | C45 | Solo `guard_beat.dart` (guarda) y `cover_beat.dart` (quien cubre) llaman a encender el servicio | `test/turno_cerrado_no_vuelve_test.dart` |
 | C46 | Una vuelta del latido termina después de que apagaron el turno: no vuelve a poner la notificación | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 | C47 | Quedó una notificación fija suelta, sin servicio: al apagar se quita | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
+| C48 | Naranja durante una roja: sale sin sonido, la roja sigue, y al terminar la roja suena 10 s, una vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C49 | La persona abre la app mientras timbra la roja: la roja se calla y la naranja que esperaba suena. Abre esa roja desde la lista: igual | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C50 | La naranja se abre o se quita de la barra mientras espera: no suena | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C51 | Dos naranjas durante la misma roja: suena una vez y las dos siguen a la vista | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C52 | Llega otra roja: la naranja espera a esa. Si pasa de 170 s, queda a la vista sin sonar | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C53 | Suena un pánico cuando le toca: no suena ni sigue esperando | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C54 | Pide auxilio mientras la naranja espera: solo le vibra 10 s | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C55 | La naranja en espera se vuelve roja: suena como roja y no queda nada esperando | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
+| C56 | El servicio de espera se apaga solo al terminar; Android no lo deja arrancar: la naranja sigue a la vista y nada falla | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertWaitTest.kt` |
 
-Falta ver en el Redmi: los sonidos, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.
+Falta ver en el Redmi: los sonidos, que la naranja suene al terminar la roja con la pantalla apagada, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.

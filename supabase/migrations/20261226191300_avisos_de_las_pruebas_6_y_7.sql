@@ -10,9 +10,6 @@
 -- barrera: quita líneas de private.alert_fact: la condición de "empeoró" pasa a una variable, para usarla también al anotar la hora.
 -- barrera: quita líneas de public.case_escalate: el dato del aviso, que ahora lleva el color si la alerta sigue sin atender.
 
--- Desde cuándo la alerta dice lo que dice. Vacía: desde que nació. La escribe solo private.alert_fact.
-alter table public.alerts add column fact_at timestamptz;
-
 -- ¿A esta hora el puesto ya no pide guarda (R19)? No hay a quién mandar.
 create function private.post_off_hours(p_post uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -389,14 +386,6 @@ begin
   return cardinality(v_who);
 end $$;
 
-create or replace function private.alert_kind_card(a public.alerts)
-returns jsonb language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('kind', case a.kind when 'sitio_sin_guarda' then 'puesto_sin_guarda' else a.kind end,
-    'needs_cover', a.site_id is not null and (a.source = 'late_start' or a.source = 'relief' and k.needs_guard),
-    'phone_grant', k.phone_grant, 'since', coalesce(a.fact_at, a.created_at))
-    from private.alert_kinds k where k.kind = a.kind
-$$;
-
 create or replace function private.alert_card_who(a public.alerts)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('unattended', private.alert_unattended(a), 'off_hours', private.alert_off_hours(a), 'step', a.step, 'next', private.alert_next(a.id),
@@ -605,3 +594,36 @@ begin
     raise warning 'case_escalate push: %', sqlerrm;
   end;
 end $function$;
+
+-- ---------------------------------------------------------------- La columna, al final y lo menos posible
+-- Agregarla necesita la tabla de alertas sola. Sin tope, quien la pide se queda formado y detrás se forma el pánico. Cada intento espera
+-- menos de un segundo, suelta y vuelve. Lo de arriba no la toma: hasta guardar, todos siguen con el texto de antes.
+do $$
+declare
+  v_antes text := current_setting('lock_timeout');
+begin
+  perform set_config('lock_timeout', '800ms', true);
+  for i in 1..10 loop
+    begin
+      lock table public.alerts in access exclusive mode;
+      perform set_config('lock_timeout', v_antes, true);
+      return;
+    exception when lock_not_available then
+      raise notice 'La tabla de alertas está ocupada: intento % de 10', i;
+    end;
+    if i < 10 then perform pg_sleep(3); end if;
+  end loop;
+  raise exception 'La tabla de alertas siguió ocupada después de 10 intentos: no se cambió nada. Vuelva a publicar.' using errcode = '55P03';
+end $$;
+
+-- Desde cuándo la alerta dice lo que dice. Vacía: desde que nació. La escribe solo private.alert_fact.
+alter table public.alerts add column fact_at timestamptz;
+
+-- La única que nombra la columna al crearse: por eso va después.
+create or replace function private.alert_kind_card(a public.alerts)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('kind', case a.kind when 'sitio_sin_guarda' then 'puesto_sin_guarda' else a.kind end,
+    'needs_cover', a.site_id is not null and (a.source = 'late_start' or a.source = 'relief' and k.needs_guard),
+    'phone_grant', k.phone_grant, 'since', coalesce(a.fact_at, a.created_at))
+    from private.alert_kinds k where k.kind = a.kind
+$$;

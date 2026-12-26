@@ -8,6 +8,7 @@ import '../../alerts/alert_about.dart';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
+import '../../alerts/case_watch.dart';
 import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
 import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../supabase.dart';
@@ -141,29 +142,66 @@ class PhotoLink {
 /// Busca la foto de un pedido de foto (alerta con source = 'photo'). La foto vive en el depósito
 /// `photo_reports` y su ruta está en photo_tasks (no en alerts.photo_path, que es de las fotos de
 /// incidente): por eso antes el expediente decía "Foto enviada" y no la mostraba.
-Future<PhotoLink?> loadRequestPhoto(Map<String, dynamic>? a) async {
-  if (a == null || a['source'] != 'photo' || a['source_id'] == null) return null;
+///
+/// Si el depósito no contesta, lanza: es una parte del caso ([CasePart]) y se vuelve a pedir sola.
+Future<PartAnswer> _askRequestPhoto(Map<String, dynamic> a, void Function(PhotoLink) show) async {
   final id = a['source_id'] as String;
   // Ruta con la que el guarda la sube (empresa/sitio/pedido.jpg). Monitoreo y cliente no leen photo_tasks,
   // pero el depósito sí les deja ver la foto que ellos pidieron.
   var path = '${a['company_id']}/${a['site_id']}/$id.jpg';
-  try {
-    final t = await supabase.from('photo_tasks').select('photo_path, photo_deleted_at').eq('id', id).maybeSingle();
-    if (t != null) {
-      if (t['photo_deleted_at'] != null) return const PhotoLink(note: 'La foto ya se borró por el tiempo de guardado.');
-      final pp = t['photo_path'] as String?;
-      if (pp == null) return const PhotoLink(note: 'La foto todavía no llega al servidor.');
-      path = pp;
+  final t = await supabase.from('photo_tasks').select('photo_path, photo_deleted_at').eq('id', id).maybeSingle();
+  if (t != null) {
+    if (t['photo_deleted_at'] != null) {
+      return PartAnswer(() => show(const PhotoLink(note: 'La foto ya se borró por el tiempo de guardado.')));
     }
-  } catch (_) {
-    // Sin esa consulta se prueba con la ruta de siempre: si tampoco abre, abajo se dice.
+    final pp = t['photo_path'] as String?;
+    if (pp == null) return PartAnswer.notYet(() => show(const PhotoLink(note: 'La foto todavía no llega al servidor.')));
+    path = pp;
   }
-  try {
-    final url = await supabase.storage.from('photo_reports').createSignedUrl(path, 3600);
-    return PhotoLink(url: url);
-  } catch (_) {
-    return const PhotoLink(note: 'No se pudo cargar la foto ahora. Vuelva a abrir el caso.');
-  }
+  final url = await supabase.storage
+      .from('photo_reports')
+      .createSignedUrl(path, kPhotoLinkLife.inSeconds)
+      .timeout(kPhotoLinkWait);
+  return PartAnswer(() => show(PhotoLink(url: url)));
+}
+
+/// La foto que se le pidió al guarda, como parte de un caso: se pide cuando el guarda dice que la mandó.
+CasePart _requestPhotoPart(
+        {required Map<String, dynamic>? Function() alert,
+        required List<Map<String, dynamic>> Function() messages,
+        required void Function(PhotoLink) show}) =>
+    CasePart(
+      about: () {
+        final a = alert();
+        if (a == null || a['source'] != 'photo' || a['source_id'] == null) return null;
+        final sent = messages().where((m) => m['kind'] == 'photo_done');
+        return sent.isEmpty ? null : sent.last['created_at'] ?? 'enviada';
+      },
+      renew: kPhotoLinkRenew,
+      ask: () => _askRequestPhoto(alert()!, show),
+    );
+
+/// Lo que se ve de esa foto: ella misma o, si no se ha podido traer, por qué falta.
+PhotoLink? _photoShown(PhotoLink? photo, CasePart part) =>
+    photo ?? (part.state.failed ? const PhotoLink(note: 'No se pudo cargar la foto. Se vuelve a intentar solo.') : null);
+
+/// Lo principal de una conversación: la alerta y sus mensajes, del más viejo al más nuevo. Una sola consulta para la pantalla
+/// completa y la vista corta.
+Future<(Map<String, dynamic>?, List<Map<String, dynamic>>)> _loadTalk(String alertId) async {
+  final aF = runOnce(supabase
+      .from('alerts')
+      .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
+      .eq('id', alertId)
+      .maybeSingle());
+  final rowsF = runOnce(supabase
+      .from('alert_messages')
+      .select('author_id, author_name, author_role, kind, body, created_at')
+      .eq('alert_id', alertId)
+      .primeroLoMasNuevo('created_at')
+      .limit(kHistoryRows));
+  await Future.wait<Object?>([aF, rowsF]);
+  final a = await aF;
+  return (a == null ? null : Map<String, dynamic>.from(a), [for (final r in (await rowsF).reversed) Map<String, dynamic>.from(r)]);
 }
 
 Widget _photoThumb(BuildContext context, PhotoLink p) {
@@ -264,59 +302,39 @@ class AlertChat extends StatefulWidget {
 }
 
 class _AlertChatState extends State<AlertChat> {
-
-  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
-  bool _photoAsked = false;
-
-  void _askPhoto() {
-    if (_photoAsked || !_msgs.any((m) => m['kind'] == 'photo_done')) return;
-    _photoAsked = true;
-    loadRequestPhoto(_alert).then((p) {
-      if (!mounted) return;
-      // Sin enlace (sin señal o aún subiendo): se vuelve a intentar en la próxima recarga.
-      if (p?.url == null) _photoAsked = false;
-      setState(() => _photo = p);
-    });
-  }
   Map<String, dynamic>? _alert;
   List<Map<String, dynamic>> _msgs = [];
-  final LoadState _state = LoadState();
+  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
+
+  late final CasePart _photoPart = _requestPhotoPart(alert: () => _alert, messages: () => _msgs, show: (p) => _photo = p);
+  late final CaseView _case = CaseView(widget.alertId, load: _load, parts: [_photoPart], setState: (paint) {
+    if (mounted) setState(paint);
+  });
 
   @override
   void initState() {
     super.initState();
     NativeAlarm.seen(widget.alertId);
-    _load();
+    _case.open();
   }
 
-  Future<void> _load() async {
-    try {
-      final a = await supabase
-          .from('alerts')
-          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, alert_card')
-          .eq('id', widget.alertId)
-          .maybeSingle();
-      final rows = await supabase
-          .from('alert_messages')
-          .select('author_id, author_name, author_role, kind, body, created_at')
-          .eq('alert_id', widget.alertId)
-          .primeroLoMasNuevo('created_at')
-          .limit(kHistoryRows);
-      if (!mounted) return;
-      setState(() {
-        _alert = a == null ? null : Map<String, dynamic>.from(a);
-        _msgs = [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
-        _state.ok();
-      });
-      _askPhoto();
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+  @override
+  void dispose() {
+    _case.close();
+    super.dispose();
+  }
+
+  Future<Paint> _load() async {
+    final (a, msgs) = await _loadTalk(widget.alertId);
+    return () {
+      _alert = a;
+      _msgs = msgs;
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    return LoadGate.card(load: _state, what: 'conversación', onRetry: _load, builder: _body);
+    return LoadGate.card(load: _case.state, what: 'conversación', onRetry: _case.reload, builder: _body);
   }
 
   Widget _body(BuildContext context) {
@@ -341,16 +359,14 @@ class _AlertChatState extends State<AlertChat> {
           ),
         for (var i = 0; i < _msgs.length; i++)
           alertChatBubble(context, _msgs[i],
-              last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me, photo: _photo),
+              last: i == _msgs.length - 1, isNew: false, mine: me != null && _msgs[i]['author_id'] == me, photo: _photoShown(_photo, _photoPart)),
         if (widget.canAct && _aboutPerson(_alert)) ...[
           const SizedBox(height: 10),
           FilledButton.icon(
             style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 50), backgroundColor: unread > 0 ? AppColors.danger : null),
-            onPressed: () async {
-              await openAlertChat(context, widget.alertId, title: widget.title, site: widget.site, onChanged: widget.onChanged);
-              if (mounted) _load();
-            },
+            onPressed: () =>
+                openAlertChat(context, widget.alertId, title: widget.title, site: widget.site, onChanged: widget.onChanged),
             icon: Icon(resolved ? Icons.forum_rounded : Icons.reply_rounded),
             label: Text(unread > 0
                 ? 'Abrir y responder ($unread nuevo${unread == 1 ? '' : 's'})'
@@ -375,154 +391,102 @@ class AlertChatPage extends StatefulWidget {
 }
 
 class _AlertChatPageState extends State<AlertChatPage> {
-
-  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
-  bool _photoAsked = false;
-
-  void _askPhoto() {
-    if (_photoAsked || !_msgs.any((m) => m['kind'] == 'photo_done')) return;
-    _photoAsked = true;
-    loadRequestPhoto(_alert).then((p) {
-      if (!mounted) return;
-      // Sin enlace (sin señal o aún subiendo): se vuelve a intentar en la próxima recarga.
-      if (p?.url == null) _photoAsked = false;
-      setState(() => _photo = p);
-    });
-  }
   Map<String, dynamic>? _alert;
+  List<Map<String, dynamic>> _msgs = [];
+  PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
-  bool _locAsked = false;
-  final LoadState _locState = LoadState();
-  final LoadState _senderState = LoadState();
   bool? _ownPanic; // ¿este pánico lo envió quien mira? null = todavía no se sabe (no se ofrecen respuestas rápidas)
   AlertReturn? _return; // la causa terminó sola: duración y respuesta (lo carga el expediente)
-  List<Map<String, dynamic>> _msgs = [];
-  final LoadState _state = LoadState();
   bool _busy = false;
   DateTime? _cut; // lo leído antes de abrir: lo posterior de otros se marca NUEVO
   bool _cutSet = false;
-  RealtimeChannel? _channel;
-  Timer? _poll;
   final _text = TextEditingController();
   final _scroll = ScrollController();
   String _role = 'other';
+
+  late final CasePart _photoPart = _requestPhotoPart(alert: () => _alert, messages: () => _msgs, show: (p) => _photo = p);
+
+  /// Teléfono y última ubicación del guarda.
+  late final CasePart _locPart = CasePart(about: () => _alert?['guard_id'], ask: _askGuardLocation);
+
+  /// Quien pide auxilio no es su propia ayuda: el servidor le rechaza "Entendido" y demás, así que no se le ofrecen.
+  late final CasePart _senderPart = CasePart(
+      about: () => _alert?['source'] == 'panic' && _alert?['guard_id'] == null ? _alert!['source_id'] : null, ask: _askPanicSender);
+
+  /// "Leído": la conversación está abierta. Se marca al abrir y con cada mensaje nuevo de otra persona.
+  late final CasePart _seenPart = CasePart(
+    about: () => _alert == null ? null : _lastOther(),
+    ask: () async {
+      await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
+      return PartAnswer(() {});
+    },
+    onDone: () {
+      unawaited(AlertLive.instance.refresh());
+      // Pedido de foto: verla cierra el caso ("Foto recibida y vista"). Se muestra al momento, sin esperar la
+      // próxima vuelta, para no dejar botones ni "En atención" en un caso ya cerrado (#39/#40).
+      if (_alert?['source'] == 'photo' && _alert?['case_state'] != 'closed') unawaited(_case.reload());
+    },
+  );
+
+  late final CaseView _case = CaseView(widget.alertId, load: _load, parts: [_seenPart, _photoPart, _locPart, _senderPart], setState: (paint) {
+    if (mounted) setState(paint);
+  });
 
   @override
   void initState() {
     super.initState();
     NativeAlarm.seen(widget.alertId);
-    _load();
-    _poll = Timer.periodic(const Duration(seconds: 10), (_) => _load());
-    try {
-      _channel = supabase
-          .channel('alert-chat-${widget.alertId}-${DateTime.now().microsecondsSinceEpoch}')
-          .onPostgresChanges(
-            event: PostgresChangeEvent.all,
-            schema: 'public',
-            table: 'alert_messages',
-            filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'alert_id', value: widget.alertId),
-            callback: (_) => _load(),
-          )
-          .subscribe();
-    } catch (_) {
-      // El sondeo cada 10 segundos lo cubre.
-    }
+    _case.open();
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
-    try {
-      final c = _channel;
-      if (c != null) supabase.removeChannel(c);
-    } catch (_) {}
+    _case.close();
     _text.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    try {
-      final me = supabase.auth.currentUser?.id;
-      // Hasta dónde leí, la alerta y sus mensajes se piden a la vez (antes, uno tras otro).
-      final readF = _cutSet || me == null
-          ? null
-          : runOnce(supabase
-              .from('alert_staff_reads')
-              .select('read_at')
-              .eq('alert_id', widget.alertId)
-              .eq('user_id', me)
-              .maybeSingle());
-      final aF = runOnce(supabase
-          .from('alerts')
-          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
-          .eq('id', widget.alertId)
-          .maybeSingle());
-      final rowsF = runOnce(supabase
-          .from('alert_messages')
-          .select('author_id, author_name, author_role, kind, body, created_at')
-          .eq('alert_id', widget.alertId)
-          .primeroLoMasNuevo('created_at')
-          .limit(kHistoryRows));
-      await Future.wait<Object?>([if (readF != null) readF, aF, rowsF]);
+  Future<Paint> _load() async {
+    final me = supabase.auth.currentUser?.id;
+    // Hasta dónde leí se pide una vez, a la par de la alerta y sus mensajes.
+    final readF = _cutSet || me == null
+        ? null
+        : runOnce(supabase.from('alert_staff_reads').select('read_at').eq('alert_id', widget.alertId).eq('user_id', me).maybeSingle());
+    final talkF = _loadTalk(widget.alertId);
+    await Future.wait<Object?>([if (readF != null) readF, talkF]);
+    final read = await readF;
+    final (a, msgs) = await talkF;
+    return () {
       if (readF != null) {
-        _cut = DateTime.tryParse(((await readF)?['read_at'] as String?) ?? '');
+        _cut = DateTime.tryParse((read?['read_at'] as String?) ?? '');
         _cutSet = true;
       }
-      final a = await aF;
-      final rows = await rowsF;
-      if (!mounted) return;
-      if (!_locAsked && a?['guard_id'] != null) {
-        _locAsked = true;
-        unawaited(_loadGuardLocation());
-      }
-      if (_ownPanic == null && a?['source'] == 'panic' && a?['guard_id'] == null) unawaited(_loadPanicSender(a!['source_id']));
-      final grew = rows.length != _msgs.length;
-      setState(() {
-        _role = alertRole(a);
-        _alert = a == null ? null : Map<String, dynamic>.from(a);
-        _msgs = [for (final r in rows.reversed) Map<String, dynamic>.from(r)];
-        _state.ok();
-      });
-      _askPhoto();
-      if (grew) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
-        });
-      }
-      // La conversación está abierta: queda leída para esta persona.
-      try {
-        await supabase.rpc('alert_mark_seen', params: {'p_alert_id': widget.alertId});
-        AlertLive.instance.refresh();
-        // Pedido de foto: verla cierra el caso ("Foto recibida y vista"). Se muestra al momento, sin
-        // esperar la próxima recarga, para no dejar botones ni "En atención" en un caso ya cerrado (#39/#40).
-        if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
-          final again = await supabase
-              .from('alerts')
-              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
-              .eq('id', widget.alertId)
-              .maybeSingle();
-          if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
-        }
-      } catch (_) {}
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+      if (msgs.length != _msgs.length) _scrollToEnd();
+      _role = alertRole(a);
+      _alert = a;
+      _msgs = msgs;
+    };
   }
 
-  /// Quien pide auxilio no es su propia ayuda: el servidor le rechaza "Entendido" y demás, así que no se le ofrecen.
-  Future<void> _loadPanicSender(Object? eventId) async {
-    if (eventId == null) return;
-    try {
-      final e = await supabase.from('panic_events').select('sender_id').eq('id', eventId).maybeSingle();
-      if (!mounted) return;
-      setState(() {
-        if (e != null) _ownPanic = panicIsOwn(e, supabase.auth.currentUser?.id);
-        _senderState.ok();
+  void _scrollToEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       });
-    } catch (_) {
-      if (mounted) setState(_senderState.fail); // la próxima recarga vuelve a preguntar; escribir sí se puede
+
+  /// El último mensaje de otra persona: es lo que queda por leer.
+  Object _lastOther() {
+    final me = supabase.auth.currentUser?.id;
+    for (final m in _msgs.reversed) {
+      if (m['author_id'] == null || m['author_id'] != me) return m['created_at'] ?? _msgs.length;
     }
+    return 'al abrir';
+  }
+
+  Future<PartAnswer> _askPanicSender() async {
+    final e = await supabase.from('panic_events').select('sender_id').eq('id', _alert!['source_id'] as Object).maybeSingle();
+    return PartAnswer(() {
+      if (e != null) _ownPanic = panicIsOwn(e, supabase.auth.currentUser?.id);
+    });
   }
 
   /// Respuestas rápidas que se ofrecen. El SOS sin guarda solo lleva "Entendido": las demás prometen algo que por aquí
@@ -532,20 +496,17 @@ class _AlertChatPageState extends State<AlertChatPage> {
     return _ownPanic == false ? _quick.entries.where((e) => e.key == 'ack') : const [];
   }
 
-  Future<void> _loadGuardLocation() async {
-    try {
-      final r = await supabase.rpc('alert_guard_location', params: {'p_alert_id': widget.alertId});
-      if (!mounted) return;
-      setState(() {
-        if (r is List && r.isNotEmpty) _loc = Map<String, dynamic>.from(r.first as Map);
-        _locState.ok();
-      });
-    } on PostgrestException catch (e) {
-      // Quien no atiende esta alerta no ve la ubicación: no le falta nada.
-      if (mounted && e.code != '42501') setState(_locState.fail);
-    } catch (_) {
-      if (mounted) setState(_locState.fail);
-    }
+  Future<PartAnswer> _askGuardLocation() async {
+    final r = await supabase.rpc('alert_guard_location', params: {'p_alert_id': widget.alertId});
+    return PartAnswer(() {
+      if (r is List && r.isNotEmpty) _loc = Map<String, dynamic>.from(r.first as Map);
+    });
+  }
+
+  /// El servidor aceptó lo que se hizo: la conversación, el expediente y la lista se ponen al día ya.
+  Future<void> _acted() async {
+    await CaseView.acted(widget.alertId);
+    widget.onChanged?.call();
   }
 
   Future<void> _callGuard(String phone) async {
@@ -558,13 +519,13 @@ class _AlertChatPageState extends State<AlertChatPage> {
 
   Future<void> _alertArrive() async {
     setState(() => _busy = true);
+    var ok = false;
     try {
-      await alertArrive(context, widget.alertId);
+      ok = await alertArrive(context, widget.alertId);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    await _load();
-    widget.onChanged?.call();
+    if (ok) await _acted();
   }
 
   /// Quien puede marcar "Llegué al sitio" en esta alerta: quien va a cubrir, o quien va a ver una que se resuelve yendo.
@@ -583,7 +544,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         shiftId: a['cover_shift'] as String, userId: w!.id!, name: w.name, until: w.until, asked: w.asked, moved: w.moved, deciding: true);
     if (!mounted) return;
     if (r == CoverWait.other) return _cover();
-    if (r == CoverWait.saved) _changed();
+    if (r == CoverWait.saved) await _acted();
   }
 
   Future<void> _confirmCall() async {
@@ -610,8 +571,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
       final said = r is Map ? r['message'] as String? : null;
       if (said != null && mounted) toast(context, said);
       if (kind == 'text') _text.clear();
-      await _load();
-      widget.onChanged?.call();
+      await _acted();
     } catch (e) {
       if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
     } finally {
@@ -621,13 +581,13 @@ class _AlertChatPageState extends State<AlertChatPage> {
 
   Future<void> _arrive(String shiftId) async {
     setState(() => _busy = true);
+    var ok = false;
     try {
-      await coverArrive(context, shiftId, siteId: _alert?['site_id'] as String?);
+      ok = await coverArrive(context, shiftId, siteId: _alert?['site_id'] as String?);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    await _load();
-    widget.onChanged?.call();
+    if (ok) await _acted();
   }
 
   /// "Voy a cubrir": el mismo flujo de cubrir turno (en camino, hora estimada y llegada que se marca sola).
@@ -637,18 +597,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
     setState(() => _busy = true);
     try {
       final ok = await coverFromAlert(context, a);
-      if (ok) {
-        await _load();
-        widget.onChanged?.call();
-      }
+      if (ok) await _acted();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  void _changed() {
-    _load();
-    widget.onChanged?.call();
   }
 
   /// Lo que se escribió al cerrar, con un solo punto al final aunque la persona ya lo haya puesto.
@@ -686,14 +638,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
           // Lo primero que se lee: si lo que dijo el guarda coincide con lo que registró el teléfono.
           if (_return != null) AlertReturnCard(info: _return!),
           const SizedBox(height: 12),
-          if (_senderState.failed) ...[
-            StaleStrip.card(since: _senderState.at, what: 'quién envió este SOS', onRetry: () => _loadPanicSender(a?['source_id'])),
-            const SizedBox(height: 8),
-          ],
-          if (_locState.failed) ...[
-            StaleStrip.card(since: _locState.at, what: 'teléfono y ubicación del guarda', onRetry: _loadGuardLocation),
-            const SizedBox(height: 8),
-          ],
+          for (final (part, what) in [(_senderPart, 'quién envió este SOS'), (_locPart, 'teléfono y ubicación del guarda')])
+            if (part.state.failed) ...[
+              StaleStrip.card(since: part.state.at, what: what, onRetry: () => _case.retry([part])),
+              const SizedBox(height: 8),
+            ],
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
@@ -717,13 +666,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
           const SizedBox(height: 8),
           attendCard(a, busy: _busy, onArrive: _arriveAction(a), onWait: _wait),
           CasePanel(
-              // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
-              key: ValueKey('${widget.alertId}:${a?['case_state']}'),
               alertId: widget.alertId,
               onReturn: (r, _, __) {
                 if (mounted) setState(() => _return = r);
               },
-              onChanged: _changed),
+              onChanged: widget.onChanged),
           if (_msgs.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -744,7 +691,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
                 ]),
               ),
             alertChatBubble(context, _msgs[i],
-                last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me, photo: _photo),
+                last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me, photo: _photoShown(_photo, _photoPart)),
           ],
           if (resolved)
             Padding(
@@ -759,16 +706,16 @@ class _AlertChatPageState extends State<AlertChatPage> {
         ],
       );
     }
-    final canWrite = _state.at != null && _aboutPerson(a) && !resolved;
+    final canWrite = _case.state.at != null && _aboutPerson(a) && !resolved;
     // "Voy a cubrir" sale según la alerta, tenga o no guarda con quien conversar.
-    final canCover = _state.at != null && alertOffersCover(a, _role);
+    final canCover = _case.state.at != null && alertOffersCover(a, _role);
     // Con alguien en camino no se ofrece cubrir: solo cambiar a quien va (pide confirmar con el nombre).
-    final canReplace = _state.at != null && alertOffersReplace(a, _role);
+    final canReplace = _case.state.at != null && alertOffersReplace(a, _role);
     return Scaffold(
       appBar: AppBar(title: Text(site ?? (a?['source'] == 'panic' && a?['site_id'] == null ? 'En ruta' : 'Conversación'))),
       body: SafeArea(
         child: Column(children: [
-          Expanded(child: LoadGate(load: _state, onRetry: _load, builder: body)),
+          Expanded(child: LoadGate(load: _case.state, onRetry: _case.reload, builder: body)),
           if ((canCover || canReplace) && !canWrite)
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
