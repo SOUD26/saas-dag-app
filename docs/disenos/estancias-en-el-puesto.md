@@ -8,16 +8,13 @@ Personas de los ejemplos: Ana, Beto, Eva, Juan y Leo son guardas; Sahir es el su
 
 ## Causa raíz
 
-Nace en la base. **Quién está en un puesto nunca se guardó: se deduce cada vez** de tres lugares: las actas de recibir y entregar (`post_handovers`), los cierres del sistema (`post_holder_ends`) y las llegadas y salidas de quien cubre (`shift_events`). Cada función lo deduce a su manera y contestan distinto. Por eso la alarma puede decir "Puesto sin guarda" mientras la tarjeta nombra a alguien.
+Nace en la base. **Quién está en un puesto nunca se guardó: se deduce cada vez** de tres lugares: las actas de recibir y entregar (`post_handovers`), los cierres (`post_holder_ends`) y las llegadas y salidas de quien cubre (`shift_events`). Cada función lo deduce a su manera y contestan distinto. Por eso la alarma puede decir "Puesto sin guarda" mientras la tarjeta nombra a alguien.
 
 Los arreglos de los PR 216, 218 y 221 corrigieron cada uno su deducción. Mientras no haya un dato guardado, el siguiente caso vuelve a salir en otra función. Esta parte crea ese dato y lo llena con uso de verdad, antes de que una alarma dependa de él.
 
 ## Función dueña de la regla
 
-- Entrar a un puesto, y que una persona tenga uno solo y cubra uno solo: `private.post_enter`
-- Salir de un puesto: `private.post_leave`
-- Qué hecho es una entrada y cuál una salida: `private.post_stay_fact`
-- Cuándo quien cubría deja de cubrir porque ya recibió un puesto: `private.post_cover_over`
+- Si una estancia ya terminó, a qué hora y por qué: `private.post_stay_over`
 - Que los hechos de una misma persona entren de uno en uno: `private.post_person_lock`
 - Qué puestos se toman antes de mover a alguien: `private.post_move_lock`
 
@@ -28,23 +25,62 @@ Una **estancia** es una persona en un puesto, desde una hora hasta otra, con el 
 - **Lo tiene:** lo recibió con su acta. Responde por él y por sus implementos.
 - **Lo cubre:** llegó a cubrirlo, sin acta.
 
-Una persona tiene un solo puesto y cubre uno solo. **Cubrir otro puesto no le quita el suyo:** si Eva tiene Portón y va a cubrir Garita, tiene Portón y cubre Garita. Cuando Leo recibe Garita, Eva deja de cubrir y sigue teniendo Portón, sin ningún paso aparte. Solo lo pierde si alguien lo recibió mientras tanto.
+Una persona tiene un solo puesto. **Cubrir otro puesto no le quita el suyo:** si Eva tiene Portón y va a cubrir Garita, tiene Portón y cubre Garita. Cuando Leo recibe Garita, Eva deja de cubrir y sigue teniendo Portón, sin ningún paso aparte. Solo lo pierde si alguien lo recibió mientras tanto.
 
-La estancia se escribe sola cuando se anota uno de estos hechos, y de ninguna otra forma:
+Cada acta de recibir y cada llegada a cubrir dan **una** estancia. Termina con el primero de estos hechos:
 
-| Hecho que ya existe | Lo que tiene | Lo que cubre |
+| | Termina cuando |
+|---|---|
+| **Lo tiene** | se lo cierran (`post_holder_ends`: lo relevan, la administración, cuenta desactivada, el sistema libera el puesto) · entrega en ese sitio ("entregó") · recibe otro puesto, de cualquier sitio ("se movió") · vuelve a recibir el mismo ("renovó": empieza la estancia de la nueva acta) |
+| **Lo cubre** | se va o lo relevan (`cover_ended`) · **después de tocar "Llegué"** recibe cualquier puesto ("recibió") o entrega ese ("entregó") · pasan 12 horas de la hora que cubría ("abandonó") |
+
+Con cada hecho que entra, se vuelve a preguntar por todo lo abierto de esa persona; y si el hecho es una recepción o una llegada, se anota la suya. Así la escritura y la carga inicial son la misma pregunta.
+
+`private.post_stay_over` es la única que decide. **Mira solo los hechos anotados, nunca lo que ya esté guardado.** Las demás no deciden nada: `private.post_stay_open` anota una estancia con lo que ella conteste, `private.post_stay_close` le vuelve a preguntar por una abierta y anota el final, y `private.post_stay_write` dice de quién es el hecho que acaba de entrar.
+
+### Lo que entra tarde
+
+Un hecho entra tarde cuando el teléfono no tenía señal. Las dos versiones anteriores de este diseño fallaron aquí por la misma causa: decidían mirando cómo estaba la persona **en el momento de entrar el aviso**, y eso depende del orden. Ahora la estancia nace con lo que ya le pasó: si terminó antes de entrar, nace terminada.
+
+| Hecho | Cuándo entra tarde | Qué manda |
 |---|---|---|
-| Recibe un puesto | Empieza. Si tenía otro, ese termina ("se movió") | Termina ("recibió"), sea cual sea el puesto |
-| Entrega | Termina ("entregó") | Termina solo si es ese mismo puesto |
-| Otro lo releva, la administración lo cierra, lo desactivan o el sistema libera el puesto | Termina con ese motivo, el mismo de `post_holder_ends` | No cambia |
-| Quien va a cubrir llega | No cambia | Empieza, en el puesto que decía el turno en ese momento. Si cubría otro, ese termina |
-| Quien cubre se va o lo relevan | No cambia | Termina |
+| Recibir, entregar, cambiar de puesto | Sí, por la cola del teléfono | La hora de entrada, como hoy. Ningún acta queda "antes" de otra ya escrita |
+| "Llegué" | Sí | Contra las actas, la hora en que lo **tocó**, como hoy. La estancia empieza a la hora en que entró |
+| Irse de una cobertura, o que lo releven o lo cambien | Sí | Si entra antes que el "Llegué", `private.cover_arrive_do` ya no acepta la llegada, como hoy |
+| Cierre de la administración, cuenta desactivada, puesto liberado, 12 horas | No: nacen en la base | Su hora |
+
+Juan toca "Llegué" en Garita a las 12:25 sin señal y el aviso entra a las 12:45. Según lo que pasó en medio:
+
+| En medio | Queda |
+|---|---|
+| Nada, o algo que no es suyo (Beto recibe Portón) | Cubre Garita |
+| Recibe Portón o un puesto de otro sitio | Tiene ese. No cubre Garita |
+| Lo recibe y lo entrega | En ninguno |
+| Lo recibe y Beto lo releva | Beto tiene ese. Juan, en ninguno |
+| Lo recibe y la administración le cierra el turno, o desactivan su cuenta | En ninguno |
+| Lo recibe y recibe otro más | Tiene el último |
+| Entrega Portón, que ya tenía | Cubre Garita |
+| Desactivan su cuenta, sin haber recibido nada | Cubre Garita, como hoy: la llegada no mira si la cuenta sigue activa. Queda anotado para el paso 2 |
+| Recibe Garita | La tiene. La llegada ya quedó marcada al recibir |
+| Beto recibe Garita, o cambian a Juan por otro | El envío terminó: el aviso ya no se acepta |
+| Pasan más de 12 horas del turno | En ninguno |
 
 - **Ir en camino no es estar:** no abre estancia.
-- **Una sola hora: la de entrada a la base.** Recibir y entregar ya se ordenan así hoy. La llegada de quien cubre trae la hora en que tocó "Llegué", que sin señal puede ser de antes; esa hora se queda en su registro y la estancia usa la de entrada. Los hechos de una persona entran de uno en uno, así que ninguno llega "antes" de lo que ya está escrito.
-- **Tocó "Llegué" sin señal y después recibió otro puesto.** Si el "Llegué" entra de último, no la mueve: tiene el puesto que recibió. Es lo que se deduce hoy.
-- **Quien cubría y se fue callado** no deja ningún hecho. Hoy `private.post_cover` deja de contarlo 12 horas después de la hora que cubría; la estancia termina con esa misma hora, corra cuando corra el reloj (`private.post_stay_expire`, dentro del que ya libera puestos). El plazo está en dos lugares hasta el paso 2, que borra el de `private.post_cover`; mientras tanto C12 mira los dos a la vez y falla si uno cambia solo.
+- **Una sola hora: la de entrada a la base.** Recibir y entregar ya se ordenan así hoy. La llegada de quien cubre trae la hora en que tocó "Llegué", que sin señal puede ser de antes; esa hora se queda en su registro y la estancia usa la de entrada. Los hechos de una persona entran de uno en uno: dos que llegan en el mismo segundo no se verían entre sí, y quedaría abierta una estancia que ya terminó.
+- **Un guarda al que mandan a dos sitios y llega a los dos** cuenta hoy en los dos, y así se guarda. A un supervisor la app le termina la primera cobertura al llegar a la segunda. Cuál de los dos vale para un guarda cambia a quién le suena: se decide en el paso 2.
+- **Quien cubría y se fue callado** no deja ningún hecho: lo dice la hora. Hoy `private.post_cover` deja de contarlo 12 horas después de la hora que cubría. El reloj que ya libera puestos llama a `private.post_stay_expire`, que solo le vuelve a preguntar a la dueña; la estancia termina con la hora exacta, corra cuando corra. El plazo está en dos lugares hasta el paso 2, que borra el de `private.post_cover`; mientras tanto C12 mira los dos a la vez y falla si uno cambia solo.
 - **Dos guardas que se cruzan.** Anotar la salida toca el puesto que se deja. Si Ana pasa a Portón mientras Beto pasa a Garita, cada uno esperaría al otro y a uno le daría error. Por eso recibir y cambiar de puesto toman primero a la persona y después, de una vez, los dos puestos, en el orden que ya usa `private.posts_lock`.
+
+## El candado por persona, en el orden único
+
+Es un candado nuevo, así que entra al orden único del contrato (R17, "Un solo orden de candados") y a `docs/disenos/candado-del-puesto.md` como **paso 0, antes que todos**:
+
+- **Dueña:** `private.post_person_lock(persona)`. Nadie más lo pide a mano.
+- **Quién lo toma:** recibir, entregar y cambiar de puesto (`private.post_move_lock`), y "Llegué" y el latido que marca la llegada (`private.cover_arrive_lock`). Siempre, sin condición: con una condición, la puerta podía pedirlo otra vez con el sitio ya tomado.
+- **Una sola persona por acción.** Quien releva a otro no toma a la persona relevada: solo termina su estancia. Así dos personas nunca se esperan por este candado.
+- **A quién hace esperar:** solo a otra acción de la misma persona. No toca al SOS, a los relojes ni al panel.
+
+El lector de candados (`supabase/tests/dos_conexiones/orden_de_candados.sh`) aprende este paso: lo reconoce como dueña, el espía lo anota al ejecutarse y dos cambios malos nuevos tienen que salir en rojo con su nombre: tomar a la persona con el puesto ya en la mano, y tomar a dos personas en la misma acción. En `comun/candados_lista.txt` entra la dueña, y el camino de cambiar de puesto que se medía por el puesto pasa a medirse por la persona, porque ahora toma los dos puestos de una vez. `docs/modulos-y-turnos.md`, que cuenta lo que ya está publicado, se corrige con el código.
 
 ## Qué se borra
 
@@ -53,13 +89,14 @@ La estancia se escribe sola cuando se anota uno de estos hechos, y de ninguna ot
 ## Qué más cambia
 
 Nuevo:
-- Tabla `public.post_stays`, con sus índices `post_stays_one_held` (una persona tiene un puesto), `post_stays_one_cover` (y cubre uno), `post_stays_guard`, `post_stays_post`, `post_stays_reception` y `post_stays_cover`. Con medio millón de estancias, recibir tarda lo mismo que con la tabla vacía. Con RLS y sin permiso para nadie: solo la escriben las funciones de arriba, que tampoco puede llamar ningún rol por su cuenta. No guarda ubicación, motivo escrito ni nombres.
-- `private.post_stay_write`: el disparador `a_post_stay`, en `public.post_handovers`, `public.post_holder_ends` y `public.shift_events`. Solo llama a `private.post_stay_fact`.
-- `private.post_stay_expire`: el caso de quien se fue callado.
+- Tabla `public.post_stays`, con sus índices `post_stays_one_held` (una persona tiene un puesto), `post_stays_reception` (un acta, una estancia), `post_stays_cover` (una llegada, una estancia), `post_stays_guard` y `post_stays_post`. Con RLS y sin permiso para nadie: solo la escriben las funciones de aquí, que tampoco puede llamar ningún rol por su cuenta. No guarda ubicación, motivo escrito ni nombres.
+- `private.post_stay_write`: el disparador `a_post_stay`, en `public.post_handovers`, `public.post_holder_ends` y `public.shift_events`.
+- `private.post_stay_open`, `private.post_stay_close` y `private.post_stay_expire`: escriben lo que la dueña conteste.
+- `private.post_stay_load`: la carga del día de la publicación. La segunda migración la usa y la borra.
 
 Funciones de hoy que cambian, un renglón cada una y ninguna en lo que contestan:
 - `private.submit_handover_do` y `public.rotate_post`: piden los puestos con `private.post_move_lock` en vez de `private.posts_lock`.
-- `private.cover_arrive_lock`: antes de los sitios toma a la persona con `private.post_person_lock`, y solo si va en camino a cubrir.
+- `private.cover_arrive_lock`: antes de los sitios toma a la persona con `private.post_person_lock`.
 - `private.post_release_tick`: al final llama a `private.post_stay_expire`.
 
 La app no cambia. No hay APK nuevo ni mensajes nuevos para ningún rol.
@@ -81,7 +118,7 @@ Nadie las ve en esta parte, porque nadie lee la estancia. Se escriben porque son
 Van dos migraciones seguidas en el mismo PR (`docs/contrato-y-revision.md` §10):
 
 1. **Agrega** la tabla y las funciones. Nada las usa.
-2. **Enciende:** toma las tres tablas de hechos, crea los disparadores, cambia las cuatro funciones y carga **quién está en cada puesto en ese momento**: pasa cada hecho, en orden de hora, por la misma `private.post_stay_fact` (y `private.post_stay_expire` antes de cada uno, como haría el reloj) y se queda solo con lo que sigue abierto. No hay una segunda manera de cargar.
+2. **Enciende:** toma las tres tablas de hechos, crea los disparadores, cambia las cuatro funciones y carga **quién está en cada puesto en ese momento**. Le pregunta a `private.post_stay_over` por cada acta de recibir y cada llegada, y anota las que siguen abiertas. No hay una segunda manera de cargar.
 
 Las dos se forman en la fila de esas tablas 0,15 s por tabla. Son seis en la primera y tres en la segunda, así que ni esperando por todas pasan de 0,9 s. La base busca choques al segundo: por eso no le pueden dar error a un guarda. Si no les toca, sueltan, dejan pasar a los demás un segundo y vuelven a intentar, hasta 40 veces. Si no lo logran, no cambia nada y se vuelve a publicar. En la prueba, con seis guardas recibiendo sin parar, cada una tardó menos de 0,2 s y ninguno vio un error.
 
@@ -114,22 +151,38 @@ Después de publicar se corre en la base real, solo lectura, la misma comparaci�
 | C15 | Sahir toca "Llegué" en Garita a las 12:25 sin señal, llega a otro sitio a las 12:30 y el primero entra a las 12:31: cuenta en Garita, igual que hoy, y no queda en ninguno de más ni de menos | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15b | Juan toca "Llegué" sin señal, después recibe Portón, y el "Llegué" entra de último: está en Portón, igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15c | Eva entrega Portón y llega a Garita, todo sin señal; entra junto: salió de Portón porque entregó, y cubre Garita | `supabase/tests/estancias_en_el_puesto.sql` |
+| C15d | Juan toca "Llegué" sin señal, recibe en otro sitio y, antes de que el aviso entre: lo entrega, lo relevan, la administración le cierra el turno o desactivan su cuenta. No queda cubriendo Garita, igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
+| C15e | **Todos los órdenes:** cada combinación de los hechos de una persona, con el "Llegué" tocado y entrando en cada posición. Después de cada hecho, lo guardado es lo que hoy se deduce, y volver a cargar da lo mismo con las mismas horas | `supabase/tests/estancias_en_cualquier_orden.sql` |
 | C16 | El teléfono repite el mismo registro: una sola estancia | `supabase/tests/estancias_en_el_puesto.sql` |
 | C16b | Ana pasa 15 días sin volver a recibir: hoy deja de contar y la estancia sigue (D5) | `supabase/tests/estancias_en_el_puesto.sql` |
+| C16c | Ana vuelve a recibir Garita, que ya tiene: la anterior termina como "renovó" y empieza la de la nueva acta | `supabase/tests/estancias_en_el_puesto.sql` |
 | C17 | Borrar todo y volver a cargar deja a las mismas personas en los mismos puestos, desde la misma hora | `supabase/tests/estancias_en_el_puesto.sql` |
 | C18 | Ningún rol puede leer ni escribir `post_stays`, ni llamar a las funciones que la escriben, tampoco la administración ni otra empresa | `supabase/tests/estancias_en_el_puesto.sql` |
-| C19 | Solo `private.post_enter` y `private.post_leave` escriben la estancia, y ninguna función que decide algo la lee | `supabase/tests/una_regla_un_dueno.sql` |
+| C19 | Solo `private.post_stay_open` y `private.post_stay_close` escriben la estancia, solo `private.post_stay_over` decide si terminó, y ninguna función que decide algo la lee | `supabase/tests/una_regla_un_dueno.sql` |
 | C20 | Los 408 casos de alertas salen iguales, renglón por renglón, sin tocar la prueba | `supabase/tests/hecho_antes_y_despues.sql` |
 | C21 | Ana y Beto se cruzan de puesto en el mismo segundo: los dos quedan bien y nadie ve un error | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
 | C22 | Ana recibe dos puestos desde dos teléfonos a la vez: queda en uno solo | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
 | C22b | Juan llega a cubrir y en el mismo segundo recibe ese puesto u otro: tiene el que recibió y ya no cubre | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
 | C23 | Eva llega a cubrir mientras otro recibe ese puesto o el que ella deja, y corre el reloj: sin choques | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
 | C24 | Alguien recibe mientras se publica, también con dos transacciones lentas a la vez: su estancia queda, y él no ve un error | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
-| C25 | El orden de candados sigue siendo uno solo | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
+| C25 | El orden de candados sigue siendo uno solo, con la persona como paso 0, y los dos cambios malos nuevos salen en rojo | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
+
+## Cómo se recorren todos los órdenes (C15e)
+
+La lista de casos a mano no alcanzó: la falla de la segunda revisión no estaba en ella. Esta prueba la arma un guion.
+
+- **Hechos:** Juan recibe Garita, Portón o un puesto de otro sitio; entrega cada uno; Beto recibe cada uno; la administración le cierra el turno; desactivan su cuenta; termina el envío; pasan 16 horas.
+- **Órdenes:** hasta tres de esos hechos, en cualquier orden y repetidos, con el toque de "Llegué" y su entrada en cada posición. Todo, empezando sin puesto, con Portón, con Garita y con el del otro sitio.
+- **Dos envíos a la vez,** a dos sitios, con los dos "Llegué" cruzados de todas las formas; para un guarda y para un supervisor. Con dos hechos más; para el supervisor sin puesto previo, tres.
+- **Qué se compara, después de cada hecho:** lo guardado contra lo que hoy se deduce, hora incluida, con las cinco diferencias de arriba y ninguna más. Al final pasan 16 horas y se vuelve a cargar.
+- **La prueba se prueba:** con la versión anterior de este diseño sale en rojo, y nombra sola los dos casos del revisor.
+
+Con el prototipo: 243,700 órdenes, ninguno fuera de las cinco diferencias (salieron D1 y D4). En 175,915 llega un paso que la base no acepta, como entregar un puesto que no tiene: esos se comparan hasta ese paso. Los otros 67,785 se recorren completos. En el CI corren los de dos hechos, que son los que atrapan la falla de la versión anterior; los de tres se corren antes de publicar.
 
 ## Límites
 
 - **No arregla ninguna falla visible.** La roja falsa de quien cubre otro sitio durante su turno, y la tarjeta que contradice a la alarma, siguen igual hasta el paso 2.
+- **Un acta sin señal cuenta por la hora en que entró, no por la que se hizo.** Si Juan recibe Portón sin señal, después toca "Llegué" en Garita y todo entra junto, hoy no cuenta en Garita, y lo guardado dice lo mismo. Es una falla de hoy: se corrige en el paso 2, con la regla de quién está.
 - La estancia dice **a quién se le anotó** en el puesto, no si está ahí en este momento. Eso depende del teléfono y lo contesta el paso 2.
 - La hora de la estancia es la de entrada a la base. La hora en que se hizo de verdad está en el acta o en el registro de llegada; quien necesite esa (rondas, planilla) la lee ahí.
 - **La historia empieza el día que se publica.** Lo anterior no se carga: el puesto de una cobertura vieja solo se sabría por lo que su turno dice hoy, y pudo cambiar. Sigue completo en las actas y en los registros de cobertura.
