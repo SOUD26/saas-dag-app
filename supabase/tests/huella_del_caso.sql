@@ -69,6 +69,8 @@ begin
   end loop;
 
   foreach q in array array[
+    -- La fila de la alerta sola: ni las funciones de la huella ni las otras tablas traen este dato, así que nada más lo delata.
+    'datos: update public.alerts set cover_eta = now() + interval ''25 minutes'' where source = ''panic''|solo cambia la hora de llegada de quien cubre',
     'datos: update public.push_outbox set tries = 3, last_error = ''sin señal'' where kind = ''panic'' and user_id = prueba.u(''sup'')|un aviso no se pudo entregar',
     'g1: select public.panic_sms_report(prueba.u(''sos''), 1, 2, now(), 1, 0, 0, 1)|la cuenta de SMS que manda el teléfono',
     'datos: update public.panic_events set sms_told_at = now() + interval ''1 minute''|la hora de esa cuenta',

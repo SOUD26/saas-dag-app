@@ -148,6 +148,7 @@ create function pg_temp.huella_mal(src text) returns text language sql as $f$
   select nullif(concat_ws('; ',
     'no pregunta: ' || (select string_agg(f, ', ' order by f) from unnest(array['alert_card', 'alert_view_role', 'alert_admin_only', 'alert_own_panic', 'alert_rings', 'alert_return_info']) f
                          where pg_temp.limpio(src) !~ ('\mpublic\.' || f || '\(')),
+    case when pg_temp.limpio(src) !~ '\mto_jsonb\s*\(\s*a\s*\)' then 'no mira la fila de la alerta' end,
     'lee de más: ' || (select string_agg(x[1], ', ') from regexp_matches(pg_temp.limpio(src), '\m(pos_\w+|push_outbox|alert_returns|to_jsonb\(p\))', 'g') x),
     'otra huella: ' || (select string_agg(n.nspname || '.' || p.proname, ', ' order by 1) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                          where n.nspname in ('public', 'private') and p.proname <> 'alert_case_stamp'
@@ -920,6 +921,7 @@ begin
   v := pg_temp.huella_mal(replace(replace(w, 'public.alert_rings(a.id)', '(select count(*) from public.push_outbox)'), 'p.sms_total', 'p.pos_at'));
   r := pg_temp.t(r, 'S19 C25 detecta a quien deja de preguntar, mira la posición o arma otra huella  [' || coalesce(v, 'nada') || ']',
     v = 'no pregunta: alert_rings; lee de más: push_outbox, pos_at; otra huella: private.zz_huella');
+  r := pg_temp.t(r, 'S19 C25 detecta que la huella deje de mirar la fila de la alerta', pg_temp.huella_mal(replace(w, 'to_jsonb(a)', 'null')) like 'no mira la fila de la alerta%');
   drop function private.zz_huella(uuid);
 
   raise exception E'\nINFORME:%', r;

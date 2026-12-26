@@ -9,6 +9,8 @@ import 'package:saas_dag_app/alerts/case_watch.dart';
 import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
+import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope, Supabase;
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show down, notUpdated;
@@ -157,6 +159,29 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('C11: vale la pregunta que salió más tarde: una vieja que contesta después no recarga ni dice que falló', (t) async {
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    for (final tarde in <void Function(Completer<Object?>)>[
+      (vieja) => vieja.complete('h1'),
+      (vieja) => vieja.completeError(http.ClientException('sin internet')),
+    ]) {
+      final vieja = Completer<Object?>();
+      var n = 0;
+      FakeSupabase.answers[_stamp] = (Uri _) => ++n == 1 ? vieja.future : 'h2';
+      for (var i = 0; i < 25 && n < 2; i++) {
+        await pasan(t, 1); // una vuelta sale y se queda colgada; la siguiente contesta
+      }
+      expect(n, 2);
+      await pasan(t, 2);
+      FakeSupabase.asked.clear();
+      tarde(vieja);
+      await pasan(t, 2);
+      expect(cargas(), 0);
+      expect(find.textContaining(notUpdated), findsNothing);
+    }
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('C12: la huella cambió y la recarga falló: la vuelta siguiente la repite', (t) async {
     await abrir(t, const AlertChatPage(alertId: 'a1'));
     FakeSupabase.answers.addAll({_stamp: 'h2', 'alert_messages': [mensaje('A la segunda', '2026-12-24T10:01:00Z')]});
@@ -184,6 +209,33 @@ void main() {
     });
     await pasan(t, 12);
     expect(find.textContaining('· Cerrado'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C14 y C15 en la tarjeta del sitio: a los 90 s lo dice, y lo que conteste después no pinta encima', (t) async {
+    Map<String, dynamic> fila(String title) => alerta({'title': title, 'site_id': 's1', 'source': 'sitio', 'severity': 'orange'});
+    FakeSupabase.answers['alerts'] = [fila('Primera')];
+    await abrir(t, const SiteAlertsCard(siteId: 's1'), page: false);
+    expect(find.textContaining('Primera'), findsWidgets);
+    final colgadas = <Completer<Object?>>[];
+    FakeSupabase.answers['alerts'] = (Uri _) => (colgadas..add(Completer())).last.future;
+    AlertLive.instance.tick.value++;
+    await pasan(t, 5);
+    AlertLive.instance.tick.value++; // otro aviso mientras la primera sigue colgada: sale otra carga cuando esa suelte el turno
+    await pasan(t, 83);
+    expect(colgadas, hasLength(1));
+    expect(find.textContaining(notUpdated), findsNothing);
+    await pasan(t, 3);
+    expect(colgadas, hasLength(2));
+    expect(find.textContaining(notUpdated), findsWidgets);
+    colgadas.last.complete([fila('Nueva')]);
+    await pasan(t, 2);
+    expect(find.textContaining('Nueva'), findsWidgets);
+    expect(find.textContaining(notUpdated), findsNothing);
+    colgadas.first.complete([fila('Vieja')]);
+    await pasan(t, 2);
+    expect(find.textContaining('Vieja'), findsNothing);
+    expect(find.textContaining('Nueva'), findsWidgets);
     await FakeSupabase.closeScreen(t);
   });
 
@@ -293,6 +345,27 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('C22: también se renueva el enlace de la foto que se le pidió al guarda', (t) async {
+    var n = 0;
+    FakeSupabase.answers.addAll({
+      'alerts': [pedido()],
+      'alert_messages': [mensaje('Foto enviada', '2026-12-24T10:01:00Z', kind: 'photo_done')],
+      'photo_tasks': [{'photo_path': 'c1/s1/t1.jpg', 'photo_deleted_at': null}],
+      _asked: (Uri _) => {'signedURL': '/object/sign/v${++n}'},
+    });
+    final inicio = DateTime.now();
+    CaseView.now = () => inicio;
+    await abrir(t, const AlertChat(alertId: 'a1'), page: false);
+    CaseView.now = () => inicio.add(const Duration(minutes: 49));
+    await pasan(t, 11);
+    expect(n, 1);
+    CaseView.now = () => inicio.add(const Duration(minutes: 51));
+    await pasan(t, 30);
+    expect(n, 2);
+    expect((t.widget<Image>(find.byType(Image)).image as NetworkImage).url, contains('v2'));
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('C23: oculta o en pausa no pregunta, al volver pregunta de una vez, y sin el foco sigue al día', (t) async {
     void pasa(AppLifecycleState s) => t.binding.handleAppLifecycleStateChanged(s);
     addTearDown(() => pasa(AppLifecycleState.resumed));
@@ -301,12 +374,14 @@ void main() {
     FakeSupabase.asked.clear();
     await pasan(t, 31);
     expect(veces(_stamp), greaterThanOrEqualTo(3), reason: 'a la vista sin el foco');
-    pasa(AppLifecycleState.hidden);
-    pasa(AppLifecycleState.paused);
-    await pasan(t, 1);
-    FakeSupabase.asked.clear();
-    await pasan(t, 60);
-    expect(veces(_stamp), 0);
+    // La web avisa `hidden` y se queda ahí; el teléfono sigue hasta `paused`. Cada una se prueba sola.
+    for (final s in [AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      pasa(s);
+      await pasan(t, 1);
+      FakeSupabase.asked.clear();
+      await pasan(t, 60);
+      expect(veces(_stamp), 0, reason: '$s');
+    }
     pasa(AppLifecycleState.hidden);
     pasa(AppLifecycleState.inactive);
     pasa(AppLifecycleState.resumed);
@@ -422,6 +497,22 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('C30: el guarda dice que mandó la foto y todavía no sube: se dice, y aparece sola cuando llega', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [pedido()],
+      'alert_messages': [mensaje('Foto enviada', '2026-12-24T10:01:00Z', kind: 'photo_done')],
+      'photo_tasks': [{'photo_path': null, 'photo_deleted_at': null}],
+      _asked: {'signedURL': '/object/sign/x'},
+    });
+    await abrir(t, const AlertChat(alertId: 'a1'), page: false);
+    await pasan(t, 20);
+    expect(find.text('La foto todavía no llega al servidor.'), findsOneWidget);
+    FakeSupabase.answers['photo_tasks'] = [{'photo_path': 'c1/s1/t1.jpg', 'photo_deleted_at': null}];
+    await pasan(t, 11);
+    expect(find.text('Toque la foto para verla grande'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('C31: la foto ya se borró, o una parte no le toca a esta persona: no se pide más', (t) async {
     FakeSupabase.answers.addAll({
       'alerts': [pedido()],
@@ -448,6 +539,283 @@ void main() {
     await pasan(t, 600);
     expect(veces('rpc/alert_rings'), inInclusiveRange(59, 61));
     expect(FakeSupabase.asked.toSet().difference({'rpc/alert_rings', _stamp, 'rpc/alert_unread'}), isEmpty);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  // ─── Las reglas del vigilante, una por una, sin pantalla de por medio ───
+
+  /// Abre una pieza de mentira que mira el caso `a1`.
+  Future<CaseView> mirar(WidgetTester t, Future<Paint> Function() load, {List<CasePart> parts = const []}) async {
+    final v = CaseView('a1', load: load, parts: parts, setState: (paint) => paint());
+    v.open();
+    addTearDown(v.close);
+    await pasan(t, 1);
+    return v;
+  }
+
+  testWidgets('huella igual: lo que se ve vale a esta hora, y se quita el aviso de fallo sin volver a cargar', (t) async {
+    var n = 0;
+    final parte = CasePart(stamped: true, about: () => 'x', ask: () async => PartAnswer(() {}));
+    final v = await mirar(t, () async {
+      n++;
+      return () {};
+    }, parts: [parte]);
+    await pasan(t, 2);
+    final (antes, deLaParte, cargadas) = (v.state.at!, parte.state.at!, n);
+    await pasan(t, 10);
+    expect(v.state.at!.isAfter(antes), isTrue);
+    expect(parte.state.at!.isAfter(deLaParte), isTrue);
+    FakeSupabase.answers[_stamp] = _sinInternet;
+    await pasan(t, 10);
+    expect(v.state.failed, isTrue);
+    FakeSupabase.answers[_stamp] = 'h1';
+    await pasan(t, 10);
+    expect(v.state.failed, isFalse);
+    expect(n, cargadas);
+    v.close();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C14 y C15 en una pieza del caso: a los 90 s falla, y la carga vieja ya no pinta ni dice que falló', (t) async {
+    for (final tarde in <void Function(Completer<Paint>, Paint)>[
+      (vieja, pinta) => vieja.complete(pinta),
+      (vieja, _) => vieja.completeError(http.ClientException('sin internet')),
+    ]) {
+      final cargas = <Completer<Paint>>[];
+      final visto = <String>[];
+      final v = await mirar(t, () => (cargas..add(Completer())).last.future);
+      await pasan(t, 87);
+      expect((cargas.length, v.state.failed), (1, false));
+      await pasan(t, 4);
+      expect((cargas.length, v.state.failed), (2, true));
+      cargas.last.complete(() => visto.add('nueva'));
+      await pasan(t, 1);
+      tarde(cargas.first, () => visto.add('vieja'));
+      await pasan(t, 1);
+      expect(visto, ['nueva']);
+      expect(v.state.failed, isFalse);
+      v.close();
+      await FakeSupabase.closeScreen(t);
+    }
+  });
+
+  testWidgets('lo que hice se vuelve a cargar aunque la huella no cambie, y si esa carga falla se repite', (t) async {
+    var n = 0, cae = false;
+    final v = await mirar(t, () async {
+      n++;
+      if (cae) throw http.ClientException('sin internet');
+      return () {};
+    });
+    await pasan(t, 2);
+    final antes = n;
+    cae = true;
+    unawaited(CaseView.acted('a1'));
+    await pasan(t, 1);
+    expect(n, greaterThan(antes));
+    expect(v.state.failed, isTrue);
+    final fallidas = n;
+    cae = false;
+    await pasan(t, 10);
+    expect((n, v.state.failed), (fallidas + 1, false));
+    await pasan(t, 20);
+    expect(n, fallidas + 1);
+    v.close();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('"Reintentar" pide ya la parte que falló, y si una venía en camino sale otra al terminar', (t) async {
+    var n = 0;
+    var contesta = () => Future<PartAnswer>.error(http.ClientException('sin internet'));
+    final parte = CasePart(about: () => 'x', ask: () {
+      n++;
+      return contesta();
+    });
+    final v = await mirar(t, () async => () {}, parts: [parte]);
+    expect((n, parte.state.failed), (1, true));
+    unawaited(v.retry([parte]));
+    await pasan(t, 1);
+    expect(n, 2, reason: '"Reintentar" de esa parte');
+    unawaited(v.reload());
+    await pasan(t, 1);
+    expect(n, 3, reason: '"Reintentar" de toda la pieza');
+    final enCamino = Completer<PartAnswer>();
+    contesta = () => enCamino.future;
+    unawaited(v.retry([parte]));
+    await pasan(t, 1);
+    unawaited(v.retry([parte]));
+    await pasan(t, 1);
+    expect(n, 4);
+    contesta = () async => PartAnswer(() {});
+    enCamino.completeError(http.ClientException('sin internet'));
+    await pasan(t, 1);
+    expect((n, parte.state.failed), (5, false));
+    v.close();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('un aviso que llega con las dos preguntas colgadas no se pierde: se pregunta apenas contesta una', (t) async {
+    final colgadas = <Completer<Object?>>[];
+    FakeSupabase.answers[_stamp] = (Uri _) => (colgadas..add(Completer())).last.future;
+    final v = await mirar(t, () async => () {});
+    await pasan(t, 11);
+    expect(colgadas, hasLength(2));
+    AlertLive.instance.tick.value++;
+    await pasan(t, 1);
+    expect(colgadas, hasLength(2));
+    colgadas.last.complete('h1');
+    await pasan(t, 1);
+    expect(colgadas, hasLength(3));
+    for (final c in colgadas.where((c) => !c.isCompleted)) {
+      c.complete('h1');
+    }
+    v.close();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('la lista avisa si cambió lo que falta por leer, al hacer algo, y cada minuto; si no, calla', (t) async {
+    final live = AlertLive.instance..start();
+    addTearDown(live.stop);
+    await pasan(t, 1);
+    var antes = live.tick.value;
+    await live.refresh();
+    expect(live.tick.value, antes);
+    FakeSupabase.answers['rpc/alert_unread'] = [{'alert_id': 'a1', 'unread': 1, 'last_at': DateTime.now().toUtc().toIso8601String()}];
+    await live.refresh();
+    expect(live.tick.value, antes + 1);
+    antes = live.tick.value;
+    FakeSupabase.asked.clear();
+    live.acted();
+    expect(live.tick.value, antes + 1, reason: 'lo que hizo la persona, sin esperar');
+    await pasan(t, 1);
+    expect(veces('rpc/alert_unread'), 1, reason: 'y se vuelve a contar lo que falta por leer');
+    antes = live.tick.value;
+    await pasan(t, 61);
+    expect(live.tick.value, antes + 1, reason: 'una vez por minuto');
+    live.stop();
+    await FakeSupabase.closeScreen(t);
+  });
+
+  // ─── Lo que pide cada pantalla ───
+
+  testWidgets('una huella nueva vuelve a pedir la cuenta de SMS, la consecuencia y "¿Qué pasó?"', (t) async {
+    FakeSupabase.answers['alerts'] = [alerta({'case_state': 'closed', 'case_outcome': 'fault', 'closed_role': 'admin'})];
+    await abrir(t, const CasePanel(alertId: 'a1'), page: false);
+    FakeSupabase.asked.clear();
+    FakeSupabase.answers[_stamp] = 'h2';
+    await pasan(t, 11);
+    expect((veces('panic_events'), veces('case_consequences'), veces('case_consequence_events')), (1, 1, 1));
+    await FakeSupabase.closeScreen(t);
+    FakeSupabase.answers['alerts'] = [alerta({'source': 'presence'})];
+    await abrir(t, const CasePanel(key: ValueKey(2), alertId: 'a1'), page: false);
+    FakeSupabase.asked.clear();
+    FakeSupabase.answers[_stamp] = 'h3';
+    await pasan(t, 11);
+    expect(veces('rpc/alert_return_info'), 1);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('alerta de presencia: el expediente espera a saber "¿Qué pasó?" antes de ofrecer botones', (t) async {
+    final paso = Completer<Object?>();
+    FakeSupabase.answers.addAll({'alerts': [alerta({'source': 'presence'})], 'rpc/alert_return_info': (Uri _) => paso.future});
+    await abrir(t, const CasePanel(alertId: 'a1'), page: false);
+    expect(find.text('Detalle'), findsNothing);
+    paso.complete(null);
+    await pasan(t, 1);
+    expect(find.text('Detalle'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('el expediente dice qué parte falló: el detalle del aviso, la consecuencia o todo', (t) async {
+    FakeSupabase.answers['alerts'] = [alerta({'case_state': 'closed', 'case_outcome': 'fault', 'closed_role': 'admin', 'guard_id': 'g1'})];
+    FakeSupabase.failures.addAll({'panic_events': down, 'case_consequences': down});
+    await abrir(t, const CasePanel(alertId: 'a1'), page: false);
+    expect(find.textContaining('$notUpdated: detalle del aviso'), findsOneWidget);
+    expect(find.textContaining('$notUpdated: consecuencia'), findsOneWidget);
+    expect(find.textContaining('Por decidir'), findsNothing);
+    expect(find.text('Registrar la consecuencia'), findsNothing);
+    FakeSupabase.failures.clear();
+    await pasan(t, 11);
+    expect(find.textContaining(notUpdated), findsNothing);
+    expect(find.text('Registrar la consecuencia'), findsOneWidget);
+    FakeSupabase.failures[_stamp] = down;
+    await pasan(t, 11);
+    expect(find.textContaining('$notUpdated. Lo que ve es de las'), findsOneWidget);
+    expect(find.text('Registrar la consecuencia'), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C17: lo que se hace en el expediente también recarga la conversación y la lista ya', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'case_no': null, 'source': 'relief'})],
+      'rpc/alert_case_open': {'case_no': 12, 'already': false, 'message': 'Se abrió el caso #12.'},
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    final antes = AlertLive.instance.tick.value;
+    FakeSupabase.asked.clear();
+    await t.tap(find.text('Abrir caso (darle número)'));
+    await pasan(t, 1);
+    expect(veces('rpc/alert_case_open'), 1);
+    expect(veces('alerts'), 2);
+    expect(AlertLive.instance.tick.value, greaterThan(antes));
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('teléfono y ubicación del guarda: si fallan se dice, y aparecen solos', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'source': 'relief', 'guard_id': 'g1'})],
+      'rpc/alert_guard_location': [{'phone': '55550000', 'guard_name': 'Beto'}],
+    });
+    FakeSupabase.failures['rpc/alert_guard_location'] = down;
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    expect(find.textContaining('$notUpdated: teléfono y ubicación del guarda'), findsOneWidget);
+    FakeSupabase.failures.clear();
+    await pasan(t, 11);
+    expect(find.text('Llamar al guarda · Beto'), findsOneWidget);
+    expect(find.textContaining(notUpdated), findsNothing);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('si la conversación nunca cargó, no se ofrece escribir ni cubrir', (t) async {
+    FakeSupabase.failures['alerts'] = down;
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    expect(find.textContaining(notUpdated), findsWidgets);
+    expect(find.byType(TextField), findsNothing);
+    FakeSupabase.failures.clear();
+    await pasan(t, 11);
+    expect(find.byType(TextField), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C13: el enlace de la foto pedida al guarda no contesta nunca: a los 10 s se dice', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [pedido()],
+      'alert_messages': [mensaje('Foto enviada', '2026-12-24T10:01:00Z', kind: 'photo_done')],
+      'photo_tasks': [{'photo_path': 'c1/s1/t1.jpg', 'photo_deleted_at': null}],
+      _asked: (Uri _) => Completer<Object?>().future,
+    });
+    await abrir(t, const AlertChat(alertId: 'a1'), page: false);
+    await pasan(t, 9);
+    expect(find.text('No se pudo cargar la foto. Se vuelve a intentar solo.'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C4: "leído" se marca otra vez con un mensaje de otra persona, y no con uno mío', (t) async {
+    await t.runAsync(FakeSupabase.signIn);
+    addTearDown(() => t.runAsync(() => Supabase.instance.client.auth.signOut(scope: SignOutScope.local)));
+    final uno = mensaje('Hola', '2026-12-24T10:01:00Z');
+    final mio = {...mensaje('Voy', '2026-12-24T10:02:00Z'), 'author_id': FakeSupabase.uid};
+    final otro = mensaje('Gracias', '2026-12-24T10:03:00Z');
+    FakeSupabase.answers['alert_messages'] = [uno]; // el servidor los da del más nuevo al más viejo
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    expect(veces('rpc/alert_mark_seen'), 1);
+    FakeSupabase.answers.addAll({_stamp: 'h2', 'alert_messages': [mio, uno]});
+    await pasan(t, 11);
+    expect(find.text('Voy'), findsOneWidget);
+    expect(veces('rpc/alert_mark_seen'), 1);
+    FakeSupabase.answers.addAll({_stamp: 'h3', 'alert_messages': [otro, mio, uno]});
+    await pasan(t, 11);
+    expect(find.text('Gracias'), findsOneWidget);
+    expect(veces('rpc/alert_mark_seen'), 2);
     await FakeSupabase.closeScreen(t);
   });
 }

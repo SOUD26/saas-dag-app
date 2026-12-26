@@ -96,6 +96,21 @@ void main() {
     expect((runs, painted.length), (3, 1));
   });
 
+  testWidgets('C15: desde el tope esa carga ya no es la de turno, aunque nadie haya pedido otra', (t) async {
+    final gate = Completer<void>();
+    var painted = false;
+    final l = CoalescedLoader.capped((current) async {
+      await gate.future;
+      painted = current();
+    }, cap: const Duration(seconds: 90), onCap: () {});
+    l.request();
+    await t.pump(const Duration(seconds: 90));
+    gate.complete();
+    await t.pump();
+    expect(painted, isFalse);
+    l.dispose();
+  });
+
   testWidgets('C16: diez avisos durante una carga hacen una sola más, y quien la espera la ve terminar', (t) async {
     var runs = 0, running = 0, most = 0;
     final l = CoalescedLoader.capped((_) async {

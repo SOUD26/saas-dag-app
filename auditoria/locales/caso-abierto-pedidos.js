@@ -81,16 +81,14 @@ module.exports = async (aud) => {
     const al = await sos(ga);
     // Al administrador la pantalla roja le sale a los 2 minutos; a los otros dos, de una vez.
     for (const p of [sup, mon, adm]) await ui.see(p, ROJA, { timeout: 170e3 });
-    // Con un pánico sin atender el panel ya pide más por su cuenta: C2 se compara con eso, para medir solo lo que agrega el caso.
-    const panelConPanico = await contar(todos);
     for (const p of [sup, mon, adm]) {
       await ui.tap(p, ROJA, { wait: 3000 });
       await ui.see(p, new RegExp(`#${al.case_no}\\b`), { timeout: 20e3 });
     }
     await dormir(10e3);
 
-    await paso('C2 Pánico sin cerrar, abierto en las tres pantallas y sin que nada cambie: casi los mismos pedidos que el panel con ese pánico', todos,
-      async () => comparar(panelConPanico, await contar(todos)));
+    await paso('C2 Pánico sin cerrar, abierto en las tres pantallas y sin que nada cambie: casi los mismos pedidos que el panel solo', todos,
+      async () => comparar(panel, await contar(todos)));
 
     await paso('C4 El guarda escribe: los tres lo ven en 3 s y queda leído', todos, async () => {
       const texto = 'Ya estoy a salvo en la garita';
@@ -136,7 +134,7 @@ module.exports = async (aud) => {
     });
     await dormir(10e3);
 
-    await paso('C1 El caso ya cerrado sigue abierto en las tres pantallas: casi los mismos pedidos que el panel', todos,
+    await paso('C1 El caso ya cerrado sigue abierto en las tres pantallas: casi los mismos pedidos que el panel solo', todos,
       async () => comparar(panel, await contar(todos)));
   } finally {
     await limpiar(admin, S, [ga, gb]).catch((e) => aud.anota(`  - limpieza: ${String(e.message).slice(0, 150)}`));
