@@ -46,7 +46,8 @@ Un hecho entra tarde cuando el teléfono no tenía señal. Las dos versiones ant
 |---|---|---|
 | Recibir, entregar, cambiar de puesto | Sí, por la cola del teléfono | La hora de entrada, como hoy. Ningún acta queda "antes" de otra ya escrita |
 | "Llegué" | Sí | Contra las actas, la hora en que lo **tocó**, como hoy. La estancia empieza a la hora en que entró |
-| Irse de una cobertura, o que lo releven o lo cambien | Sí | Si entra antes que el "Llegué", `private.cover_arrive_do` ya no acepta la llegada, como hoy |
+| Irse de una cobertura, avisar "No puedo llegar" o que lo releven | Sí | La hora de entrada. Si entra antes que el "Llegué", `private.cover_arrive_do` ya no acepta la llegada, como hoy |
+| Que lo cambien por otro, que lo vuelvan a mandar o que cancelen el turno | No: nacen en la base | Contra el "Llegué", la hora en que lo **tocó**, como hoy: ver "Lo cambian por otro" |
 | Cierre de la administración, cuenta desactivada, puesto liberado, 12 horas | No: nacen en la base | Su hora |
 
 Juan toca "Llegué" en Garita a las 12:25 sin señal y el aviso entra a las 12:45. Según lo que pasó en medio:
@@ -62,8 +63,25 @@ Juan toca "Llegué" en Garita a las 12:25 sin señal y el aviso entra a las 12:4
 | Entrega Portón, que ya tenía | Cubre Garita |
 | Desactivan su cuenta, sin haber recibido nada | Cubre Garita, como hoy: la llegada no mira si la cuenta sigue activa. Queda anotado para el paso 2 |
 | Recibe Garita | La tiene. La llegada ya quedó marcada al recibir |
-| Beto recibe Garita, o cambian a Juan por otro | El envío terminó: el aviso ya no se acepta |
+| Beto recibe Garita | La tiene Beto. El aviso de Juan ya no se acepta |
+| Avisa "No puedo llegar", o lo quitan del sitio | En ninguno: el envío terminó y el aviso ya no se acepta |
+| Cancelan el turno que iba a cubrir | En ninguno: la llegada queda anotada con su hora, pero no cuenta (R17) |
 | Pasan más de 12 horas del turno | En ninguno |
+
+**Lo cambian por otro.** A las 12:35 Sahir cambia a Juan por Eva. No es lo mismo que terminar el envío: el cambio solo anota el envío de Eva, y la llegada de Juan se decide por cuál fue primero (R17 y R18: "si ya estaba ahí antes, sigue cubriendo"). Lo deciden hoy `private.cover_was_first` y `private.cover_keep`, y esta parte no las toca:
+
+| Qué pasó | Queda |
+|---|---|
+| Juan tocó antes del cambio y Eva va en camino | Juan cubre Garita y Eva queda libre. Su envío se vuelve a anotar al entrar el aviso |
+| Juan tocó después del cambio | En ninguno: su llegada no cuenta. Sigue yendo Eva |
+| Juan tocó antes, pero Eva ya llegó | Cubre Eva. La llegada de Juan no cuenta |
+| Juan tocó antes, pero alguien ya recibió Garita | La tiene quien la recibió. La llegada de Juan no cuenta |
+| Juan tocó antes, y Eva avisó que no puede llegar | En ninguno, como hoy. Queda anotado para los pasos que siguen: Juan sí está ahí |
+| Juan tocó antes, y después del cambio recibió Portón | Tiene Portón. No cubre Garita |
+| Lo cambian por Eva y después lo vuelven a mandar | Juan cubre, desde que entra el aviso |
+| Cancelan el turno después del cambio | En ninguno |
+
+La hora del toque solo cuenta donde se puede comprobar: con el QR de la entrada, en un sitio sin GPS (R18). En un sitio con GPS la llegada entra con la hora en que llega el aviso, así que después de un cambio no se acepta.
 
 - **Ir en camino no es estar:** no abre estancia.
 - **Una sola hora: la de entrada a la base.** Recibir y entregar ya se ordenan así hoy. La llegada de quien cubre trae la hora en que tocó "Llegué", que sin señal puede ser de antes; esa hora se queda en su registro y la estancia usa la de entrada. Los hechos de una persona entran de uno en uno: dos que llegan en el mismo segundo no se verían entre sí, y quedaría abierta una estancia que ya terminó.
@@ -103,15 +121,18 @@ La app no cambia. No hay APK nuevo ni mensajes nuevos para ningún rol.
 
 ## Diferencias entre lo guardado y lo que hoy se deduce
 
-Nadie las ve en esta parte, porque nadie lee la estancia. Se escriben porque son los casos que pueden cambiar en el paso 2, y a Isaac se le muestran antes de ese paso. La prueba acepta solo estas cinco, y cada una **solo si encuentra su causa en los datos**; cualquier otra es falla.
+Nadie las ve en esta parte, porque nadie lee la estancia. Se escriben porque son los casos que pueden cambiar en el paso 2, y a Isaac se le muestran antes de ese paso. La prueba acepta solo estas seis, y cada una **solo si encuentra su causa en los datos**; cualquier otra es falla.
 
 | | Hoy | Guardado |
 |---|---|---|
 | D1. Ana tiene Garita y recibe en otro sitio sin entregar | `private.post_occupants` la deja en los dos; la alarma ya la cuenta solo en el nuevo | Solo en el nuevo |
 | D2. Leo tiene un turno sin puesto en un sitio de dos puestos, y Sahir lo llegó a cubrir. Después le ponen puesto fijo a Leo | Sahir empieza a contar en ese puesto | No hay estancia: al llegar no se sabía a cuál |
-| D3. Cambian de puesto o de sitio, o cancelan, el turno que Sahir ya está cubriendo | Sahir "se muda" o deja de contar sin moverse | Sigue donde está |
+| D3. Cambian de puesto o de sitio el turno que Sahir ya está cubriendo | Sahir "se muda" o deja de contar sin moverse | Sigue donde está |
 | D4. A Eva la mandan a cubrir Portón, que es el puesto que ya tiene. Lo entrega y después marca que llegó | Eva no cuenta, aunque llegó | Cubre Portón |
 | D5. Ana lleva 15 días en Garita sin volver a recibir y sin que nadie la releve | Deja de contar, aunque siga ahí | Sigue en Garita |
+| D6. A Juan lo mandan a cubrir Garita, que es el puesto que ya tiene. Toca "Llegué" sin señal, lo cambian por Eva, entrega Garita y entonces entra el aviso | Cubre Garita, aunque la entregó después de llegar: su envío se volvió a anotar al entrar el aviso, y `private.post_cover` solo mira las actas de ahí en adelante | En ninguno: entregó |
+
+D4 y D6 tienen la misma causa: hoy el acta se compara con la hora del envío y no con la de la llegada.
 
 ## Publicación con gente adentro
 
@@ -124,9 +145,11 @@ Las dos se forman en la fila de esas tablas 0,15 s por tabla. Son seis en la pri
 
 **Lo que ya había empezado** con el texto viejo termina bien. Su acta o su llegada entra después de que se sueltan las tablas y ya encuentra el disparador. Lo único que le falta es tomar también a la persona y el puesto que deja; si justo en ese segundo se cruza con otra persona, la base rechaza a una de las dos y el teléfono repite ese registro solo (`failedOnlyThis`, en `guard_store.dart`).
 
+**Lo que no se repite solo:** si la misma persona recibe dos puestos desde dos teléfonos en ese mismo segundo, y las dos actas habían empezado con el texto viejo, la segunda choca con `post_stays_one_held` (error 23505). El teléfono no lo repite: lo da por no aceptado y lo avisa (`_isInvalid` y `_reject`, en `guard_store.dart`). La persona queda en el primer puesto y tendría que volver a recibir el segundo. Después de publicar ya no puede pasar: las dos actas hacen fila (C22). No se cambia ese error por uno que se repita: sería tapar un caso que dura un segundo, una sola vez.
+
 La base real es chica para esto: 424 actas, 6 cierres y 152 llegadas o salidas de cobertura, sin horas repetidas (contado el 26 de diciembre, solo lectura).
 
-Después de publicar se corre en la base real, solo lectura, la misma comparación de la prueba. El paso 2 no se publica si aparece una diferencia que no sea una de esas cinco.
+Después de publicar se corre en la base real, solo lectura, la misma comparación de la prueba. El paso 2 no se publica si aparece una diferencia que no sea una de esas seis.
 
 ## Casos
 
@@ -146,12 +169,14 @@ Después de publicar se corre en la base real, solo lectura, la misma comparaci�
 | C10 | Ana recibe en otro sitio sin entregar: queda solo en el nuevo (D1) | `supabase/tests/estancias_en_el_puesto.sql` |
 | C11 | La administración cierra el turno, desactivan la cuenta o el sistema libera el puesto: termina con ese motivo | `supabase/tests/estancias_en_el_puesto.sql` |
 | C12 | Sahir cubría y se fue callado: a las 11 h 59 min sigue, a las 12 h 1 min ya no, y `private.post_cover` dice lo mismo las dos veces | `supabase/tests/estancias_en_el_puesto.sql` |
-| C13 | Cambian de puesto o cancelan el turno que Sahir cubre: Sahir sigue en Garita (D3) | `supabase/tests/estancias_en_el_puesto.sql` |
+| C13 | Cambian de puesto el turno que Sahir cubre: Sahir sigue en Garita (D3). Lo cancelan: también sigue, igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
 | C14 | El turno no dice puesto y el sitio tiene dos: "Llegué" funciona igual y no se anota estancia (D2) | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15 | Sahir toca "Llegué" en Garita a las 12:25 sin señal, llega a otro sitio a las 12:30 y el primero entra a las 12:31: cuenta en Garita, igual que hoy, y no queda en ninguno de más ni de menos | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15b | Juan toca "Llegué" sin señal, después recibe Portón, y el "Llegué" entra de último: está en Portón, igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15c | Eva entrega Portón y llega a Garita, todo sin señal; entra junto: salió de Portón porque entregó, y cubre Garita | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15d | Juan toca "Llegué" sin señal, recibe en otro sitio y, antes de que el aviso entre: lo entrega, lo relevan, la administración le cierra el turno o desactivan su cuenta. No queda cubriendo Garita, igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
+| C15f | Lo cambian por Eva, y el "Llegué" de Juan entra después. Tocó antes: Juan cubre y Eva queda libre. Tocó después, o Eva ya llegó, o alguien recibió, o cancelaron el turno: no cuenta. Igual que hoy | `supabase/tests/estancias_en_el_puesto.sql` |
+| C15g | Juan tiene Garita, lo mandan a cubrirla, toca "Llegué", lo cambian por Eva, entrega y entra el aviso: no queda en ninguno (D6) | `supabase/tests/estancias_en_el_puesto.sql` |
 | C15e | **Todos los órdenes:** cada combinación de los hechos de una persona, con el "Llegué" tocado y entrando en cada posición. Después de cada hecho, lo guardado es lo que hoy se deduce, y volver a cargar da lo mismo con las mismas horas | `supabase/tests/estancias_en_cualquier_orden.sql` |
 | C16 | El teléfono repite el mismo registro: una sola estancia | `supabase/tests/estancias_en_el_puesto.sql` |
 | C16b | Ana pasa 15 días sin volver a recibir: hoy deja de contar y la estancia sigue (D5) | `supabase/tests/estancias_en_el_puesto.sql` |
@@ -169,15 +194,16 @@ Después de publicar se corre en la base real, solo lectura, la misma comparaci�
 
 ## Cómo se recorren todos los órdenes (C15e)
 
-La lista de casos a mano no alcanzó: la falla de la segunda revisión no estaba en ella. Esta prueba la arma un guion.
+La lista de casos a mano no alcanzó: la falla de la segunda revisión no estaba en ella. Esta prueba la arma un guion. Tampoco basta con mezclar órdenes: la tercera revisión encontró que el guion anotaba "lo cambian por otro" como si terminara el envío, y por eso no veía ese camino.
 
-- **Hechos:** Juan recibe Garita, Portón o un puesto de otro sitio; entrega cada uno; Beto recibe cada uno; la administración le cierra el turno; desactivan su cuenta; termina el envío; pasan 16 horas.
+- **Hechos:** Juan recibe Garita, Portón o un puesto de otro sitio; entrega cada uno; Beto recibe cada uno; la administración le cierra el turno; desactivan su cuenta; termina su envío; lo cambian por Eva, o a Eva por él; llega Eva; termina el envío de Eva; cancelan el turno; pasan 16 horas. Cada uno se anota como lo deja su puerta: el cambio escribe el envío nuevo y **no** un `cover_ended`, y la llegada de quien ya habían cambiado pasa por `private.cover_was_first` y `private.cover_keep`, las de verdad.
 - **Órdenes:** hasta tres de esos hechos, en cualquier orden y repetidos, con el toque de "Llegué" y su entrada en cada posición. Todo, empezando sin puesto, con Portón, con Garita y con el del otro sitio.
-- **Dos envíos a la vez,** a dos sitios, con los dos "Llegué" cruzados de todas las formas; para un guarda y para un supervisor. Con dos hechos más; para el supervisor sin puesto previo, tres.
-- **Qué se compara, después de cada hecho:** lo guardado contra lo que hoy se deduce, hora incluida, con las cinco diferencias de arriba y ninguna más. Al final pasan 16 horas y se vuelve a cargar.
+- **Dos envíos a la vez,** a dos sitios, con los dos "Llegué" cruzados de todas las formas; para un guarda y para un supervisor. Con dos hechos más. Para el supervisor también tres, sin los de Eva ni la cancelación.
+- **Las dos formas de mandar a alguien:** por el turno de un guarda y por el puesto (turno "Cobertura", que cambia de nombre con cada envío). La segunda, con dos hechos.
+- **Qué se compara, después de cada hecho:** lo guardado contra lo que hoy se deduce, hora incluida, con las seis diferencias de arriba y ninguna más. Al final pasan 16 horas y se vuelve a cargar.
 - **La prueba se prueba:** con la versión anterior de este diseño sale en rojo, y nombra sola los dos casos del revisor.
 
-Con el prototipo: 243,700 órdenes, ninguno fuera de las cinco diferencias (salieron D1 y D4). En 175,915 llega un paso que la base no acepta, como entregar un puesto que no tiene: esos se comparan hasta ese paso. Los otros 67,785 se recorren completos. En el CI corren los de dos hechos, que son los que atrapan la falla de la versión anterior; los de tres se corren antes de publicar.
+Con el prototipo: 460,832 órdenes, ninguno fuera de las seis diferencias (salieron D1, D4 y D6). En 373,655 llega un paso que la base no acepta, como entregar un puesto que no tiene: esos se comparan hasta ese paso. Los otros 87,177 se recorren completos. En el CI corren los de dos hechos, que atrapan la falla de la versión anterior y D6; los de tres se corren antes de publicar.
 
 ## Límites
 
