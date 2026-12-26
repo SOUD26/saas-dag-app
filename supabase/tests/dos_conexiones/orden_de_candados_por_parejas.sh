@@ -14,26 +14,29 @@
 # ESTRICTAS se cruzan otra vez con el inicio de turno estricto encendido: ahí mandar a un guarda escribe además su permiso
 # temporal en guard_sites, y el reloj lo encuentra vencido y lo quita.
 # La matriz completa se reparte en 10 copias de la base, a la vez: el contador de choques es por base, así que cada una cuenta
-# los suyos. De corrido, tantas parejas no caben en el tope de 20 minutos por prueba.
+# los suyos. De corrido, tantas parejas no caben en el tope de 20 minutos por prueba; por eso además va en dos mitades: este archivo
+# cruza las parejas pares y orden_de_candados_por_parejas_2.sh las impares. Entre las dos, todas, una vez cada una.
+#   MITAD=1|2     cuál de las dos mitades (por defecto 1)
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
 set -u
 DB="${1:?falta la url de la base}"
 CRUCES="${CRUCES:-6}"
+MITAD="${MITAD:-1}"; [[ "$MITAD" = [12] ]] || { echo "INFORME: FALLA MITAD es 1 o 2, no $MITAD"; exit 1; }
 COMUN="$(cd "$(dirname "$0")" && pwd)/comun"; RAIZ="$(cd "$COMUN/../../../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 
 # Las puertas. Una puerta nueva que tome el sitio o un puesto se agrega aquí, en cruces.hace (comun/montaje.sql) y en CUBRE. Si falta, la prueba lo
 # dice sola: saca de la propia base todas las que llegan a private.cover_lock o private.posts_lock y las compara con CUBRE.
-# Las cinco últimas (del caso) no toman ni el sitio ni el puesto: solo escriben sobre él. Están para vigilar que siga así.
-PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera libera desactiva_dos recibe_otro recorrido marcas"
+# Las del caso (cerrar, responder, escribir, subir, abrir) no toman ni el sitio ni el puesto: están para vigilar que siga así. Reabrir sí, y antes que la alerta.
+PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega atrasa cierra_aviso recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera libera desactiva_dos recibe_otro recorrido marcas"
 # Qué función de la base (o qué tabla que la app escribe directo) prueba cada puerta. Dos nombres en una puerta = entran por la misma.
 CUBRE="ficha=public.save_site apagar=tabla:sites desactiva=tabla:profiles guardas=public.set_site_guards supervisores=public.set_site_supervisors
 guarda_sitios=public.set_guard_sites supervisor_sitios=public.set_supervisor_sites manda=public.shift_cover abre=public.site_cover_open
-llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
-cierra_turno=public.duty_close_by_admin se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
+llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive atrasa=public.cover_delay cierra_aviso=public.my_cover_off_close recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
+cierra_turno=public.duty_close_by_admin reabre_caso=public.case_reopen se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
 latido=public.guard_beat latido=public.guard_beat_ticket relevo=public.relief_decide relojes=private.cover_arrival_tick relojes=private.relief_tick
-relojes=private.shift_rules_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
+relojes=private.shift_rules_tick relojes=private.alert_ladder_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota visto:visto visto:relevo visto:relojes desactiva_dos:recibe_otro desactiva_dos:recibe reloj_fuera:se_va reloj_fuera:recibe libera:cierra_turno latido_cubre:cambia_sitio"
 
@@ -99,6 +102,14 @@ create temp table arista as
   select e.f, d.f from escribe e join disp d on d.tab = e.tab and d.tipo & e.op > 0
    where not (e.op = 16 and cardinality(d.cols) > 0 and not exists (select 1 from unnest(d.cols) c where e.txt ~ ('\m' || c || '\s*=')))
      and not (d.f in (select f from apaga) and (e.op = 4 or e.op = 16 and (e.txt !~ '\mactive\s*=' or e.txt ~ '\mactive\s*=\s*true')));
+-- private.alert_commit sirve para una alerta sola ("Entendido", una llamada, soltar un "voy") y para quien va a un puesto. Solo lo
+-- segundo toma el sitio, y siempre dice con qué envío (p_event): quien la llama sin decirlo no llega al candado por ahí.
+create temp table sin_envio as
+  select f from fn a where s ~ '\mprivate\.alert_commit\s*\(' and f <> 'private.alert_commit'
+     and not exists (select 1 from regexp_matches(a.s, 'private\.alert_commit\s*\(([^;]*);', 'g') m where m[1] ~ '\mp_event\s*=>' or m[1] !~ '^\s*(''\w+''|case .* end)\s*,\s*[\w.]+\s*(,\s*p_\w+\s*=>|\))');
+insert into arista select f, 'sin envío' from sin_envio;
+insert into arista select 'sin envío', g from arista where f = 'private.alert_commit' and g not in ('private.cover_lock', 'private.post_empty_check', 'private.cover_failed_open');
+delete from arista where g = 'private.alert_commit' and f in (select f from sin_envio);
 create temp table llega as
   with recursive r(f, g) as (select distinct f, f from fn union select r.f, x.g from r join arista x on x.f = r.g)
   select distinct f from r where g in ('private.cover_lock', 'private.posts_lock');
@@ -171,17 +182,20 @@ pareja() {  # a, b, cruces, estricto (vacío = apagado)
 if [ -n "${SOLO:-}" ]; then
   for x in $SOLO; do IFS=: read -r a b n e <<<"$x"; pareja "$a" "$b" "${n:-$CRUCES}" "${e:-}"; done
 else
-  L=($PUERTAS); k=0; lista=("" "" "" "" "" "" "" "" "" "")
+  L=($PUERTAS); k=0; todas=0; lista=("" "" "" "" "" "" "" "" "" "")
+  # Cada pareja de la matriz completa pasa por aquí: la mitad que no toca la cruza el otro archivo.
+  pon() { if [ $((todas % 2 + 1)) = "$MITAD" ]; then lista[k % 10]+=" $1"; k=$((k+1)); fi; todas=$((todas+1)); }
   for ((a = 0; a < ${#L[@]}; a++)); do for ((b = a; b < ${#L[@]}; b++)); do
     n="$CRUCES"
     case " $SENALADAS " in *" ${L[a]}:${L[b]} "*|*" ${L[b]}:${L[a]} "*) [ "$n" -lt 40 ] && n=40;; esac
-    lista[k % 10]+=" ${L[a]}:${L[b]}:$n"; k=$((k+1))
+    pon "${L[a]}:${L[b]}:$n"
   done; done
-  for a in $ESTRICTAS; do for b in "${L[@]}"; do lista[k % 10]+=" $a:$b:$CRUCES:estricto"; k=$((k+1)); done; done
+  for a in $ESTRICTAS; do for b in "${L[@]}"; do pon "$a:$b:$CRUCES:estricto"; done; done
   # Dos supervisores que se cambian de sitio en el mismo instante: cada llegada termina la cobertura del otro sitio.
-  for a in $NUMERAN; do lista[k % 10]+=" $a:40:numera"; k=$((k+1)); done
-  for a in $DEL_NUMERO; do lista[k % 10]+=" $a"; k=$((k+1)); done
-  lista[k % 10]+=" cambia_sitio:cruza:40"; k=$((k+1))
+  for a in $NUMERAN; do pon "$a:40:numera"; done
+  for a in $DEL_NUMERO; do pon "$a"; done
+  pon "cambia_sitio:cruza:40"
+  [ -n "${SOLO_REPARTO:-}" ] && { printf '%s\n' ${lista[*]}; exit 0; }
   ADM="${DB%/*}/postgres"; pids=()
   for j in 0 1 2 3 4 5 6 7 8 9; do
     psql "$ADM" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists cruces_$j with (force)" -c "create database cruces_$j template \"${DB##*/}\"" >/dev/null 2>&1 || { echo "INFORME: FALLA no se pudo copiar la base"; exit 1; }
@@ -216,6 +230,7 @@ fijo() {  # primera, segunda
   else malas=$((malas+1)); r="$r"$'\n'"orden fijo, primero $1 y después $2: FALLA $d choques en 3 cruces"; fi
 }
 if [ -z "${SOLO:-}" ] || [ -n "${FIJO:-}" ]; then fijo ficha apagar; fijo apagar ficha; fi
+[ -n "${SOLO:-}" ] || r="$r"$'\n'"mitad $MITAD de 2: $k de las $todas parejas de la matriz"
 echo "INFORME:$r"
 [ -n "${YA_PREPARADA:-}" ] && echo "HECHAS $hechas $cruces_total $malas"
 [ "$malas" = 0 ] && echo "$hechas parejas de puertas a la vez, $cruces_total cruces, ningún choque de candados: ok" || echo "$malas de $hechas parejas chocan: FALLA"

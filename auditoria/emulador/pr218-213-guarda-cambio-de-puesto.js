@@ -85,7 +85,7 @@ module.exports = async (aud) => {
       t.ver('(Avisado|Guardado, sin señal|no se registró)', 40); t.foto('213-g2-avisado');
       const s = t.texto(); if (!/Avisado/.test(s)) throw mal('no dijo "Avisado"', s);
       listo(); await respira();
-      const a = await esperar('vuelve a rojo', async () => { const x = await sinGuarda(); return x && x.severity === 'red' && x.cover_state !== 'en_camino' && x; }, { max: 60 });
+      const a = await esperar('vuelve a rojo', async () => { const x = await sinGuarda(); return x && x.color === 'rojo' && x.cover_state !== 'en_camino' && x; }, { max: 60 });
       if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) { await dormir(30e3); if (/Va a cubrir PRUEBA Pendientes/.test(t.texto())) throw mal('la tarjeta "Va a cubrir" sigue en el teléfono después de avisar', t.texto()); }
       return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
     });
@@ -106,7 +106,7 @@ module.exports = async (aud) => {
       const antes = await sinGuarda();
       if (!antes || antes.cover_state !== 'en_camino') throw new Error('sin señal, el servidor ya no lo tenía en camino');
       await t.red.normal(); await respira();
-      const a = await esperar('el aviso sale solo', async () => { const x = await sinGuarda(); return x && x.cover_state !== 'en_camino' && x.severity === 'red' && x; }, { max: 240, cada: 5 });
+      const a = await esperar('el aviso sale solo', async () => { const x = await sinGuarda(); return x && x.cover_state !== 'en_camino' && x.color === 'rojo' && x; }, { max: 240, cada: 5 });
       return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
     });
     await paso('213-G4 Lo reemplazan: el administrador lo manda y luego cambia a Guarda Tres. Al del teléfono le sale el aviso "Ya no vaya" y se le quita "Va a cubrir"', [], async () => {

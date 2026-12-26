@@ -122,8 +122,8 @@ begin
   -- así que la app del admin deja de contarla (antes 9).
   r := pg_temp.t(r, 'H1 app admin cuenta 8: la cerrada ya no cuenta (cerrado = completo); sí la amarilla, la de por decidir y las tomadas', l1 = 8);
   r := pg_temp.t(r, 'H2 tarjeta del sitio: admin 4 / supervisor 3 (pierde la de 10 días y la de "Entendido"; cuenta pánico y "Voy en camino")', l2a = 4 and l2s = 3);
-  r := pg_temp.t(r, 'H3 supervisor_overview: 2 para los dos (no cuenta la escalada ni para el admin; la de "Voy en camino" ya quedó pintada amarilla)', l3a = 2 and l3s = 2);
-  r := pg_temp.t(r, 'H4 sites_attention: 2 sin respuesta (solo 48 h, sin pánico; "Entendido" ya cuenta como respuesta)', l4 = 2);
+  r := pg_temp.t(r, 'H3 supervisor_overview: 2 para los dos (no cuenta la escalada ni para el admin; la de "Voy en camino" se muestra amarilla)', l3a = 2 and l3s = 2);
+  r := pg_temp.t(r, 'H4 sites_attention: 3 sin respuesta (solo 48 h, sin pánico; "Entendido" calla solo su teléfono, no es respuesta)', l4 = 3);
   r := pg_temp.t(r, 'H5 alert_unread: 7 vivas', l5 = 7);
   r := pg_temp.t(r, 'H6 alert_state: 7 abiertas (cuenta la amarilla y las tomadas)', l6 = 7);
   -- Motor nuevo (contrato v2 §9 + decisiones de Isaac):

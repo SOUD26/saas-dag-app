@@ -10,8 +10,9 @@ create function pg_temp.t(r text, nombre text, cond boolean) returns text langua
 create function pg_temp.corte(g uuid, co uuid, s uuid, p_min int default 20) returns uuid language plpgsql as $f$
 declare v uuid;
 begin
-  update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
-  update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+  update public.alerts set case_state = 'closed', closed_at = now() where guard_id = g and source = 'presence' and case_state <> 'closed';
+  update public.alerts set created_at = now() - interval '2 hours', closed_at = closed_at - interval '2 hours', reviewed_at = reviewed_at - interval '2 hours',
+    resolved_at = resolved_at - interval '2 hours', cause_ended_at = cause_ended_at - interval '2 hours' where guard_id = g and source = 'presence';
   update public.guard_beats set received_at = received_at - interval '3 hours' where guard_id = g;
   insert into public.guard_beats (id, guard_id, company_id, site_id, received_at, happened_at)
   values (gen_random_uuid(), g, co, s, now() - make_interval(mins => p_min), now() - make_interval(mins => p_min));
@@ -20,8 +21,8 @@ begin
   select a.id into v from public.alerts a
    where a.guard_id = g and a.source = 'presence' and a.title = 'Sin señales del guarda' and a.case_state <> 'closed'
    order by a.created_at desc limit 1;
-  -- La alerta salió hace 16 minutos y nadie la atendió: a la escalera (15 min) ya le toca subirla.
-  update public.alerts set created_at = now() - interval '16 minutes' where id = v;
+  -- La alerta salió hace 16 minutos y nadie la atendió: a la escalera (16 min la naranja) ya le toca subirla.
+  update public.alerts set created_at = now() - interval '16 minutes', step_since = now() - interval '16 minutes' where id = v;
   return v;
 end $f$;
 
@@ -93,7 +94,7 @@ begin
   r := pg_temp.t(r, 'A0 sale "Sin señales", abierta y sin número (la alerta no está mal)',
     al is not null and (select private.alert_status(a) = 'nueva' and a.case_state = 'open' and a.case_no is null from public.alerts a where a.id = al));
   j := pg_temp.vuelve(g, sin_bat);
-  n := private.case_escalate_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'A1 [falla #324] el teléfono volvió: la escalera NO la pasa al administrador',
     (select a.case_state = 'open' and a.escalated_at is null from public.alerts a where a.id = al));
   r := pg_temp.t(r, 'A2 [falla #324] no recibe número de caso', (select a.case_no is null from public.alerts a where a.id = al));
@@ -124,7 +125,7 @@ begin
   -- la alarma que se repite tampoco la toca (aunque fuera roja)
   update public.alerts set severity = 'red', created_at = now() - interval '40 minutes' where id = al;
   delete from public.push_outbox where company_id = co and kind = 'alert';
-  n := private.alarm_repeat_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'A9 congelada no vuelve a sonar aunque sea roja',
     not exists (select 1 from public.push_outbox o where o.company_id = co and o.kind = 'alert'));
   update public.alerts set severity = 'orange', created_at = now() - interval '16 minutes' where id = al;
@@ -186,7 +187,7 @@ begin
   n := private.alert_return_tick();
   r := pg_temp.t(r, 'D3 no vuelve a sonar por lo mismo en la siguiente vuelta',
     (select count(*) = 1 from public.push_outbox o where o.user_id = sup and o.kind = 'alert' and o.title like '%El guarda no responde%'));
-  n := private.case_escalate_tick();
+  n := private.alert_ladder_tick();
   set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'D4 y la escalera sigue: pasa al administrador con número',
     (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al));
@@ -202,7 +203,7 @@ begin
   delete from public.push_outbox where company_id = co;
   -- corte() cierra lo anterior: aquí el caso "se repite" tiene que seguir abierto (de otro día, con su dueño).
   al := pg_temp.corte(g, co, s, 23);
-  update public.alerts set case_state = 'escalated', reviewed_at = null, review_outcome = null, closed_at = null where id = c1;
+  update public.alerts set case_state = 'escalated', step = 3, step_since = now(), reviewed_at = null, review_outcome = null, closed_at = null, resolved_at = null where id = c1;
   j := pg_temp.vuelve(g, sin_bat || jsonb_build_object('from', now() - interval '22 minutes'));
   j := pg_temp.responde(g, al, 'sin_bateria');
   r := pg_temp.t(r, 'E1 la cuarta, con el caso "se repite" abierto: se suma a ese caso (contador, nota y aviso) y no abre otro',
@@ -259,7 +260,7 @@ begin
   update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
   n := private.presence_tick();
   r := pg_temp.t(r, 'F8 y al vencer el plazo sube igual como "el guarda no responde"',
-    exists (select 1 from public.push_outbox o where o.user_id = sup and o.title like '%El guarda no responde%' and o.dedupe_key like 'alert_ring:' || al || '%'));
+    exists (select 1 from public.push_outbox o where o.user_id = sup and o.title ilike '%El guarda no responde%' and o.dedupe_key like 'alert_ring:' || al || '%'));
   delete from public.post_handovers where actor_id = g and kind = 'delivery';
   delete from public.guard_beats where guard_id = g and power is not null;   -- G: nunca mandó el dato
 
@@ -267,12 +268,13 @@ begin
   al := pg_temp.corte(g, co, s, 25);
   delete from public.push_outbox where company_id = co and kind = 'que_paso';
   j := pg_temp.vuelve(g, null);
-  n := private.case_escalate_tick();
+  n := private.alert_ladder_tick();
   r := pg_temp.t(r, 'G1 app anterior: también se congela, pero no se le pregunta',
     (select private.alert_cause_over(a) and a.case_state = 'open' from public.alerts a where a.id = al)
     and not exists (select 1 from public.push_outbox o where o.user_id = g and o.kind = 'que_paso')
     and (select x.asked_at is null from public.alert_returns x where x.alert_id = al));
   -- G2: la señal se pierde otra vez antes de cerrarse
+  update public.alerts set step_since = now() where id = al;   -- a la escalera todavía no le toca
   update public.guard_presence set last_beat_at = now() - interval '30 minutes' where guard_id = g;
   n := private.presence_tick();
   r := pg_temp.t(r, 'G2 si la señal se pierde otra vez, deja de estar congelada y es la misma alerta',
@@ -289,8 +291,9 @@ begin
             and a.review_note like 'Resuelta sola: sin señal de %' from public.alerts a where a.id = al));
 
   -- ===== H. Guarda sin ubicación: se cierra sola por el mismo camino, con su duración =====
-  update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
-  update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+  update public.alerts set case_state = 'closed', closed_at = now() where guard_id = g and source = 'presence' and case_state <> 'closed';
+  update public.alerts set created_at = now() - interval '2 hours', closed_at = closed_at - interval '2 hours', reviewed_at = reviewed_at - interval '2 hours',
+    resolved_at = resolved_at - interval '2 hours', cause_ended_at = cause_ended_at - interval '2 hours' where guard_id = g and source = 'presence';
   update public.guard_presence set no_gps_since = now() - interval '5 minutes', last_beat_at = now() where guard_id = g;
   n := private.presence_tick();
   select a.id into al from public.alerts a where a.guard_id = g and a.title = 'Guarda sin ubicación' and a.case_state <> 'closed';
@@ -342,8 +345,9 @@ begin
   -- ===== K. La causa que vuelve reactiva la alerta, aunque la tenga el administrador (las tres causas) =====
   insert into auth.sessions (id, user_id) select gen_random_uuid(), adm;
   foreach k in array array['silent', 'outside', 'gps'] loop
-    update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
-    update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+    update public.alerts set case_state = 'closed', closed_at = now() where guard_id = g and source = 'presence' and case_state <> 'closed';
+    update public.alerts set created_at = now() - interval '2 hours', closed_at = closed_at - interval '2 hours', reviewed_at = reviewed_at - interval '2 hours',
+    resolved_at = resolved_at - interval '2 hours', cause_ended_at = cause_ended_at - interval '2 hours' where guard_id = g and source = 'presence';
     delete from public.alert_returns where guard_id = g;
     if k = 'silent' then al := pg_temp.corte(g, co, s, 30);
     else
@@ -353,7 +357,7 @@ begin
     end if;
     select t.title into ti from private.presence_rule(k, s) t;
     select a.id into al from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed';
-    update public.alerts set case_state = 'escalated', escalated_auto = false, escalated_at = now(), escalated_name = 'Sup Causa' where id = al;
+    update public.alerts set case_state = 'escalated', step = 3, step_since = now(), escalated_auto = false, escalated_at = now(), escalated_name = 'Sup Causa' where id = al;
     if k = 'silent' then
       j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '29 minutes'));
       j := pg_temp.responde(g, al, 'apagado');
@@ -382,9 +386,10 @@ begin
 
   -- K4: había subido sola, el teléfono estuvo de vuelta 2 latidos (la vieron en gris) y se volvió a ir sin que el guarda
   -- contestara. No queda otro escalón que avise: suena. (Un solo latido suelto no suena: despertar_guarda.sql W5b y W6.)
-  update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+  update public.alerts set created_at = now() - interval '2 hours', closed_at = closed_at - interval '2 hours', reviewed_at = reviewed_at - interval '2 hours',
+    resolved_at = resolved_at - interval '2 hours', cause_ended_at = cause_ended_at - interval '2 hours' where guard_id = g and source = 'presence';
   al := pg_temp.corte(g, co, s, 33);
-  update public.alerts set case_state = 'escalated', escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
+  update public.alerts set case_state = 'escalated', step = 3, step_since = now(), escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
   j := pg_temp.vuelve(g, apagado);
   j := pg_temp.vuelve(g, '{"v": 1}');
   delete from public.push_outbox where company_id = co;
@@ -398,8 +403,9 @@ begin
 
   -- ===== M. La subió el RELOJ y ya la tiene el administrador: la señal que vuelve y la respuesta del guarda no la cierran =====
   foreach k in array array['silent', 'outside', 'gps'] loop
-    update public.alerts set case_state = 'closed' where guard_id = g and source = 'presence' and case_state <> 'closed';
-    update public.alerts set created_at = now() - interval '2 hours' where guard_id = g and source = 'presence';
+    update public.alerts set case_state = 'closed', closed_at = now() where guard_id = g and source = 'presence' and case_state <> 'closed';
+    update public.alerts set created_at = now() - interval '2 hours', closed_at = closed_at - interval '2 hours', reviewed_at = reviewed_at - interval '2 hours',
+    resolved_at = resolved_at - interval '2 hours', cause_ended_at = cause_ended_at - interval '2 hours' where guard_id = g and source = 'presence';
     delete from public.alert_returns where guard_id = g;
     if k = 'silent' then al := pg_temp.corte(g, co, s, 54);
     else
@@ -409,8 +415,8 @@ begin
     end if;
     select t.title into ti from private.presence_rule(k, s) t;
     select a.id into al from public.alerts a where a.guard_id = g and a.title = ti and a.case_state <> 'closed';
-    update public.alerts set created_at = now() - interval '16 minutes' where id = al;
-    n := private.case_escalate_tick();
+    update public.alerts set created_at = now() - interval '16 minutes', step_since = now() - interval '16 minutes' where id = al;
+    n := private.alert_ladder_tick();
   set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
     r := pg_temp.t(r, 'M0 ' || k || ': nadie la atendió: el reloj la sube con número',
       (select a.case_state = 'escalated' and a.escalated_auto and a.case_no is not null from public.alerts a where a.id = al));
@@ -438,18 +444,18 @@ begin
   -- ===== L. El supervisor sí respondió ("Lo llamo ahora", "Voy en camino"): al volver la señal, su plazo no la sube =====
   foreach k in array array['tomada', 'en_camino', 'en_sitio'] loop
     al := pg_temp.corte(g, co, s, 6 + length(k));
-    update public.alerts set attend_state = k, attend_by = sup, attend_name = 'Sup Causa', attend_since = now() - interval '12 minutes',
+    update public.alerts set attend_state = k, attend_how = 'va', attend_by = sup, attend_name = 'Sup Causa', attend_since = now() - interval '12 minutes',
       attend_eta = now() + interval '1 minute', first_response_at = now() - interval '12 minutes' where id = al;
     j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - make_interval(mins => 5 + length(k))));
     update public.alerts set attend_eta = now() - interval '1 second' where id = al;
     delete from public.push_outbox where company_id = co;
-    n := private.attend_tick();
+    n := private.alert_ladder_tick();
     r := pg_temp.t(r, 'L1 ' || k || ': vence el plazo con la causa terminada: no pasa a rojo, ni al administrador, ni recibe número',
       (select a.case_state = 'open' and a.case_no is null and a.severity = 'orange' and a.attend_state = k from public.alerts a where a.id = al)
       and not exists (select 1 from public.push_outbox o where o.company_id = co));
     if k = 'tomada' then
       update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
-      n := private.alert_return_tick(); n := private.attend_tick();
+      n := private.alert_return_tick(); n := private.alert_ladder_tick();
       r := pg_temp.t(r, 'L2 si el guarda no contesta, el plazo vencido vuelve a contar y sube',
         (select a.case_state = 'escalated' and a.attend_state = 'tarde' from public.alerts a where a.id = al));
     end if;
@@ -458,7 +464,7 @@ begin
   al := pg_temp.corte(g, co, s, 50);
   j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '49 minutes'));
   r := pg_temp.t(r, 'L3 la dueña de subir se niega con la causa terminada, la llame quien la llame',
-    private.alert_auto_escalate(al, 'x', 'x', 'x') = false and (select a.case_state = 'open' from public.alerts a where a.id = al));
+    private.alert_climb(al, 'tiempo') = false and (select a.case_state = 'open' from public.alerts a where a.id = al));
 
   -- ===== N. Apagado A MANO en turno (Isaac, 2026-12-22): nunca se cierra sola, lo decide el administrador =====
   delete from public.alert_returns where guard_id = g;
@@ -480,7 +486,7 @@ begin
   -- No contesta
   delete from public.alert_returns where guard_id = g;
   al := pg_temp.corte(g, co, s, 19);
-  update public.alerts set created_at = now() where id = al;   -- a la escalera todavía no le toca
+  update public.alerts set created_at = now(), step_since = now() where id = al;   -- a la escalera todavía no le toca
   j := pg_temp.vuelve(g, apagado || jsonb_build_object('from', now() - interval '18 minutes'));
   update public.alert_returns set ask_until = now() - interval '1 second' where alert_id = al;
   delete from public.push_outbox where company_id = co;
@@ -488,7 +494,7 @@ begin
   set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := pg_temp.t(r, 'N3 no contesta: le suena al supervisor para que lo llame y pasa de una vez al administrador con número',
     (select a.case_state = 'escalated' and a.case_no is not null from public.alerts a where a.id = al)
-    and exists (select 1 from public.push_outbox o where o.user_id = sup and o.title like '%El guarda no responde%')
+    and exists (select 1 from public.push_outbox o where o.user_id = sup and o.title ilike '%El guarda no responde%')
     and (select count(*) = 1 from public.push_outbox o where o.user_id = adm and o.kind = 'alert'));
   j := pg_temp.responde(g, al, 'apagado');
   r := pg_temp.t(r, 'N4 y si contesta tarde "se apagó", sigue siendo del administrador',
@@ -554,7 +560,7 @@ begin
       end;
       reset role;
       r := pg_temp.t(r, 'P1 ' || k || ', ' || ti || ': ' || case when quien = adm then 'la cierra' else 'rechazado, y la pantalla lo sabe' end || '  [' || cod || ']',
-        cod = case when quien = adm then 'cerrada' else '42501 este caso solo lo cierra el administrador' end and solo
+        cod = case when quien = adm then 'cerrada' else '42501 Este caso solo lo cierra el administrador.' end and solo
         and (select (a.case_state = 'closed') = (quien = adm) from public.alerts a where a.id = al));
     end loop;
   end loop;
@@ -562,7 +568,7 @@ begin
   delete from public.alert_returns where guard_id = g;
   update public.alerts set closed_at = now() - interval '2 hours', reviewed_at = now() - interval '2 hours' where guard_id = g and closed_at is not null;
   al := pg_temp.corte(g, co, s, 36);
-  update public.alerts set case_state = 'escalated', escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
+  update public.alerts set case_state = 'escalated', step = 3, step_since = now(), escalated_auto = true, escalated_at = now(), escalated_name = 'Sistema' where id = al;
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
   select x.alert_admin_only into solo from public.alerts x where x.id = al;
@@ -591,11 +597,11 @@ begin
         not exists (select 1 from public.alerts a where a.related_alert_id = al)
         and not exists (select 1 from public.push_outbox o where o.company_id = co and o.kind = 'alert'));
     else
-      r := pg_temp.t(r, 'Q1 la cerró ' || ti || ' y el teléfono volvió con modo avión: UN caso ligado, con número, del administrador, y le avisa una vez',
+      r := pg_temp.t(r, 'Q1 la cerró ' || ti || ' y el teléfono volvió con modo avión: UN caso ligado, con número, del administrador, y les avisa una vez a él y a quien la había visto',
         (select count(*) = 1 and bool_and(a.case_state = 'escalated' and a.case_no is not null and a.alert_admin_only and a.severity = 'orange'
                                           and a.detail like '%ya la había cerrado%') from public.alerts a where a.related_alert_id = al)
         and (select count(*) = 1 from public.push_outbox o where o.user_id = adm and o.title like '%Cortado a mano%')
-        and not exists (select 1 from public.push_outbox o where o.user_id = sup and o.kind = 'alert'));
+        and (select count(*) = 1 from public.push_outbox o where o.user_id = sup and o.kind = 'alert'));
       r := pg_temp.t(r, 'Q2 ' || ti || ': la vieja sigue cerrada como la dejó, con una nota, y el caso trae lo que registró el teléfono',
         (select a.case_state = 'closed' and a.closed_by = quien from public.alerts a where a.id = al)
         and exists (select 1 from public.alert_messages m where m.alert_id = al and m.body like 'El teléfono volvió después de cerrarla%')

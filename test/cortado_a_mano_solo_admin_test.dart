@@ -54,7 +54,7 @@ void main() {
     await t.tap(find.text('Resolverla sin esperar al guarda'));
     await t.pump();
     expect(closeButton, findsNothing);
-    expect(find.textContaining('solo el administrador la cierra'), findsOneWidget);
+    expect(find.textContaining('solo lo cierra el administrador'), findsOneWidget);
     expect(find.text('Pasar al administrador'), findsOneWidget);
     await close(t);
   });
@@ -62,7 +62,7 @@ void main() {
   testWidgets('ya subida y el guarda no contestó: no la cierra, y no dice que nadie la atendió', (t) async {
     await open(t, adminOnly: true, state: 'escalated', ret: 'sin_respuesta');
     expect(closeButton, findsNothing);
-    expect(find.textContaining('Solo el administrador la cierra'), findsOneWidget);
+    expect(find.textContaining('solo lo cierra el administrador'), findsOneWidget);
     expect(find.textContaining('Nadie la atendió'), findsNothing);
     expect(find.textContaining('sin atender'), findsNothing);
     await close(t);

@@ -22,6 +22,7 @@ import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
 import 'novelties.dart';
+import 'site_alert_steps_card.dart';
 import 'site_entry_qr_card.dart';
 import 'site_phones_card.dart';
 import 'alert_history.dart';
@@ -1287,6 +1288,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales, alerta cerrada' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+        ),
+      if (s.id != null && widget.asAdmin)
+        _hubRow(
+          icon: Icons.stairs_outlined,
+          title: siteAlertStepsTitle,
+          small: 'Minutos para el supervisor, monitoreo y la administración',
+          onTap: () => _sub(siteAlertStepsTitle, (s) => [SiteAlertStepsCard(siteId: s.id!)]),
         ),
       if (s.approved && s.id != null && widget.asAdmin && _withoutGps)
         _hubRow(

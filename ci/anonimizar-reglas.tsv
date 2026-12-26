@@ -1,5 +1,6 @@
 # tabla	columna	accion  (acciones: keep name username org phone email digits last4 addr plate text path code secret ip json arr_empty)
 private.alert_kinds	kind	keep
+private.alert_kinds	problem_of	keep
 private.alert_kinds	rule	keep
 private.alert_kinds	title	keep
 private.alert_number_todo	last_code	keep
