@@ -84,3 +84,13 @@
 - **Versión de la app del guarda:** `guard_presence.app_build` (viene en el latido); se lee en la ficha del guarda con `guard_app_info`. Con ella viajan la marca y modelo del teléfono y su versión de Android (`phone_model`, `android`, en `guard_beats` y `guard_presence`): telemetría del aparato para medir intervalos y cierres de la app por modelo (`guard_beats.slept_s`); se ve en la misma ficha.
 - **Permiso nuevo:** ubicación "todo el tiempo" (`ACCESS_BACKGROUND_LOCATION`), solo guarda: sin él, un servicio que Android revive solo no recibe GPS. No bloquea la entrada ni el turno; sí el registro del teléfono.
 - **No incluido:** leer o cambiar el ajuste de Xiaomi "Limpiar la caché al bloquear" (no hay forma confiable de leerlo; va como paso en el aviso al supervisor). Prueba `supabase/tests/latido_del_servicio.sql`.
+
+## Dónde está el guarda y por dónde caminó (2026-12-26, PR 265; módulo `ubicacion`, apagado para todas las empresas)
+Diseño y casos: `docs/disenos/ubicacion-real-del-guarda.md`. Es una ayuda para decidir: no abre, no calla y no cambia ninguna alerta, y ninguna función de alertas la lee.
+- **Tiempos y límites:** solo en `private.track_limits`. El teléfono los recibe en cada respuesta; no tiene ninguno escrito. Lo cuida `supabase/tests/una_regla_un_dueno.sql` (R19).
+- **Qué hace el teléfono** lo decide `private.track_mode`: seguir (una lectura cada 20 s; en ronda o al salir del sitio), latido (la posición que ya leyó el latido, cada 3 min) o nada. `TrackRule.kt` tiene las reglas sin Android, `TrackLane.kt` lee, `TrackStore.kt` es la cola y `TrackJob.kt` manda lo pendiente con la app cerrada, sin leer el GPS.
+- **Carril propio:** el recorrido tiene sus hilos y su envío. Si se cuelga, el latido y el pánico siguen a su hora (`TrackLaneServiceTest`, C512).
+- **Puerta única:** `guard_track_send`, con la llave del latido. Qué lectura entra lo decide `private.track_store`: solo del turno (`private.track_turn`), del teléfono del turno (`private.track_phone_ok`) y con hora comprobada (`private.entry_at`). Terminado el horario, solo lo de dentro del sitio.
+- **Aviso al guarda:** sin "Entendido" no se guarda nada, y el turno y el latido siguen igual. El texto está en `track_notice.dart`; si cambia, se sube `notice_version` y todos lo ven otra vez.
+- **Se borra a los 90 días** (Isaac, 2026-12-25), o al cerrar el caso de ese turno si sigue abierto: `private.track_cleanup_tick`, cada hora. Queda un resumen por cuadros de 10 m, sin nombre (`private.site_track_month`). Es la única excepción a "el historial no se borra".
+- **Quién la ve:** quien puede ver las rondas de ese sitio, por `guard_place` y `round_path`. Nadie lee las tablas directo.

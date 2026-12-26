@@ -580,8 +580,6 @@ end $$;
 create function private.track_cleanup_tick() returns void
 language plpgsql security definer set search_path to '' as $$
 begin
-  if not pg_try_advisory_xact_lock(hashtextextended('track_cleanup', 0)) then return; end if;  -- la vuelta anterior sigue: esta sobra
-
   -- Lo leído después de dejar el puesto, cuando el relevo se supo tarde. No va al resumen: nunca debió guardarse.
   delete from private.guard_track g
    using (select x.reception_id, t.until

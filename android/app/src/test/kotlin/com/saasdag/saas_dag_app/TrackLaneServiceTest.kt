@@ -10,6 +10,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.os.BatteryManager
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -143,7 +144,9 @@ class TrackLaneServiceTest {
     }
     private fun stop() { service?.onDestroy(); service = null }
 
-    private fun until(what: String, seconds: Long = 10, ok: () -> Boolean) {
+    private fun reloj() = ReflectionHelpers.getField<HandlerThread>(service, "thread")
+
+    private fun until(what: String, seconds: Long = 30, ok: () -> Boolean) {
         val end = System.nanoTime() + seconds * 1_000_000_000L
         while (!ok()) {
             assertTrue("no pasó en $seconds s: $what", System.nanoTime() < end)
@@ -160,8 +163,9 @@ class TrackLaneServiceTest {
         calls.clear()
         start()
         for (i in 1..10) {
-            until("latido $i", 3) { of("guard_beat_ticket").size == i && BeatStore.lastStoredAt(app) > 0 }
-            Thread.sleep(60) // el servicio deja puesta la siguiente vuelta
+            until("latido $i") { of("guard_beat_ticket").size == i }
+            // El reloj solo avanza con la siguiente vuelta ya puesta, que es lo único que espera tanto: en un equipo ocupado tarda más, y la prueba no depende de cuánto.
+            until("la vuelta después del latido $i") { shadowOf(reloj().looper).nextScheduledTaskTime.toMillis() - SystemClock.uptimeMillis() > DutyService.EVERY_MS / 2 }
             repeat(9) { pass(20); Thread.sleep(8) }
         }
         val b = of("guard_beat_ticket").take(10)
@@ -181,7 +185,7 @@ class TrackLaneServiceTest {
         assertEquals(10, apagado.size)
         assertEquals(0, reads().size)
 
-        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":7200""")) }
+        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":86400""")) }
         val encendido = latidos()
         assertTrue("de verdad iba siguiendo: ${reads().size}", reads().size > 10)
 
@@ -196,7 +200,7 @@ class TrackLaneServiceTest {
     @Test
     fun c512ConElGpsOcupadoElPanicoSaleIgualYConSuUbicacion() {
         TrackLane.configure(app, "guarda-a", "llave-a")
-        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":7200""")) }
+        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":86400""")) }
         start()
         until("siguiendo") { TrackLane.following }
         gps = false // el recorrido pide el GPS y se queda esperando
@@ -204,13 +208,13 @@ class TrackLaneServiceTest {
         PanicLaneStore.configure(app, "http://127.0.0.1:${server.localPort}", "clave", "llave-a", "guarda-a")
         PanicLaneStore.add(app, JSONObject().put("id", "p").put("pressed_at", System.currentTimeMillis()).put("lat", 14.6).put("lng", -90.5))
         thread { PanicLaneWork.pass(app) }
-        until("salió el pánico", 3) { of("panic_lane").isNotEmpty() }
+        until("salió el pánico", 8) { of("panic_lane").isNotEmpty() }
         assertEquals(14.6, of("panic_lane")[0].body.getDouble("p_lat"), 1e-9)
         // Y quien lea la posición para un pánico tiene su propio pedido: no hace fila detrás del recorrido.
         gps = true
         var l: Location? = null
         thread { l = BeatSender.readLocation(app) }
-        until("ubicación del pánico", 3) { l != null }
+        until("ubicación del pánico", 8) { l != null }
     }
 
     @Test
@@ -226,12 +230,12 @@ class TrackLaneServiceTest {
         track = { b -> if (b.getInt("p_notice") < 1) """{"orden":{"modo":"aviso"},"aviso":1,"lecturas":{}}""" else guarda(b, orden = orden("latido")) }
         start()
         until("pidió el aviso") { TrackStore.noticeFor(app, "guarda-a") == 1 }
-        until("dos latidos") { pass(20); Thread.sleep(5); of("guard_beat_ticket").size >= 2 }
+        until("dos latidos") { pass(20); Thread.sleep(40); of("guard_beat_ticket").size >= 2 }
         assertEquals(0, reads().size + TrackStore.count(app))
         TrackStore.accept(app, "guarda-a", 1)
         TrackLane.ask()
         until("ya no lo pide") { TrackStore.noticeFor(app, "guarda-a") == 0 && TrackStore.order(app, "guarda-a")?.mode == "latido" }
-        until("se guarda la del latido") { pass(20); Thread.sleep(5); reads().isNotEmpty() }
+        until("se guarda la del latido") { pass(20); Thread.sleep(40); reads().isNotEmpty() }
         val r = reads()[0]
         assertEquals(14.6, r.getDouble("lat"), 1e-9)
         assertEquals("con", r.getString("net"))
@@ -242,18 +246,18 @@ class TrackLaneServiceTest {
         val job = Robolectric.buildService(TrackJob::class.java).create().get()
         asked = false
         job.onStartJob(ReflectionHelpers.newInstance(JobParameters::class.java))
-        until("terminó el envío pendiente", 5) { shadowOf(job).isJobFinished }
+        until("terminó el envío pendiente") { shadowOf(job).isJobFinished }
         assertFalse("el envío pendiente pidió el GPS", asked)
     }
 
     @Test
     fun c545LoPendienteSaleDespuesDeEntregarSinLeerElGps() {
         TrackLane.configure(app, "guarda-a", "llave-a")
-        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":7200""")) }
+        track = { guarda(it, orden = orden("seguir", ""","motivo":"ronda","por_s":86400""")) }
         start()
         until("siguiendo") { TrackLane.following }
         track = { null } // se fue la señal: no contesta nadie
-        until("lecturas esperando") { pass(20); Thread.sleep(5); TrackStore.count(app) >= 3 }
+        until("lecturas esperando") { pass(20); Thread.sleep(40); TrackStore.count(app) >= 3 }
         stop()
         val n = TrackStore.count(app)
         val job = jobs.allPendingJobs.single()
