@@ -489,7 +489,13 @@ class AjustesRonda {
 }
 
 /// Lo que hace falta para editar los recorridos de un sitio (`patrol_editor`).
-class EditorVista {
+/// Lo que hay guardado de una lista del sitio, para editarla.
+abstract interface class LecturaDeSitio {
+  /// Cómo estaba al leerla. Al guardar se devuelve, y así la base sabe si alguien la cambió en medio.
+  String get marca;
+}
+
+class EditorVista implements LecturaDeSitio {
   EditorVista(Fila f)
       : ajustes = AjustesRonda(Fila.from(f['ajustes'] as Map)),
         marca = '${f['marca']}',
@@ -509,8 +515,7 @@ class EditorVista {
             ),
         ];
   final AjustesRonda ajustes;
-
-  /// Cómo estaban los puntos al leerlos. Al guardar se devuelve, y así la base sabe si alguien los cambió en medio.
+  @override
   final String marca;
 
   /// Todos, también los quitados, en su orden.
