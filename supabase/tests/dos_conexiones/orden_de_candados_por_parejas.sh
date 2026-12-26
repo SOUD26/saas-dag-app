@@ -6,7 +6,8 @@
 # Cuenta dos cosas: lo que recibió cada persona y el contador de la propia base (pg_stat_database.deadlocks), que ve
 # también los choques que un disparador atrapa y solo anota.
 # Casos de docs/disenos/candado-del-puesto.md: C117 (la matriz), C118 (una puerta nueva que falte), C132 y C137 (el latido que marca una
-# llegada, con su resultado) y C141; y C22 de docs/disenos/numero-de-caso.md (las que chocaban por el número de caso).
+# llegada, con su resultado) y C141; C22 de docs/disenos/numero-de-caso.md (las que chocaban por el número de caso); y C16 de
+# docs/disenos/el-latido-se-guarda-primero.md (el latido contra recibir, entregar, "Llegué" y el reloj que termina los pendientes).
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
 #   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto;
@@ -82,7 +83,7 @@ cat > "$TMP/puertas.sql" <<'SQL'
 create temp table fn as
   select n.nspname || '.' || p.proname f, n.nspname ns, p.proname nm, p.prorettype = 'trigger'::regtype trg,
          has_function_privilege('authenticated', p.oid, 'execute') app, lower(regexp_replace(p.prosrc, '--[^\n]*', '', 'g')) s
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind = 'f';
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind in ('f', 'p');
 create temp table escribe as
   select f, m[2] tab, case left(m[1], 3) when 'ins' then 4 when 'del' then 8 else 16 end op, m[3] txt
     from fn, lateral regexp_matches(s, '(insert into|update|delete from)\s+(?:only\s+)?((?:public|private)\.\w+)([^;]*)', 'g') m
@@ -165,13 +166,14 @@ pareja() {  # a, b, cruces, estricto (vacío = apagado)
   [ -n "${DETALLE:-}" ] && { echo "-- $p: choques $d"; sort "$TMP/a" | uniq -c | sed "s/^/   $1: /"; sort "$TMP/b" | uniq -c | sed "s/^/   $2: /"; }
   if [ "$d" != 0 ] || [ "$s" != 0 ]; then malas=$((malas+1)); r="$r"$'\n'"$p: FALLA $d choques en $n cruces ($s los recibió una persona)"; fi
   # C132 y C137: además de no chocar, el resultado. Quien reporta su ubicación queda en un solo puesto o en ninguno, y el latido se guardó.
-  local caso=""; case "$1:$2:${4:-}" in cambia_sitio:latido_cubre:|se_va:latido_cubre:) caso=C132;; recibe:latido:|manda:latido:|apagar:latido:) caso=C137;; esac
+  local caso=""; case "$1:$2:${4:-}" in cambia_sitio:latido_cubre:|se_va:latido_cubre:) caso=C132;; manda:latido:|apagar:latido:) caso=C137;; recibe:latido:|entrega:latido:|llega:latido:|relojes:latido:) caso="C16 C137";; esac
   if [ -n "$caso" ]; then
     local dobles sin=0
     dobles="$(q -c "select count(*) from (select c.i, g.guard_id from cruces.caso c join public.site_posts sp on sp.site_id in (c.s, c.s2) cross join lateral private.post_guards(sp.id) g where c.pareja = '$p' and g.counts and g.guard_id in (c.sup, c.beto) group by 1, 2 having count(*) > 1) x")"
-    [ $caso = C137 ] && sin="$(q -c "select count(*) from cruces.caso c where c.pareja = '$p' and not exists (select 1 from public.guard_presence g where g.guard_id = c.beto and g.last_beat_at > now() - interval '5 minutes')")"
-    if [ "$dobles$sin" = 00 ]; then r="$r"$'\n'"$caso $p: nadie queda en dos puestos$([ $caso = C137 ] && echo " y los $n latidos quedan guardados"): ok"
-    else malas=$((malas+1)); r="$r"$'\n'"$caso $p: en dos puestos $dobles, latidos perdidos $sin: FALLA"; fi
+    [ "$caso" = C132 ] || sin="$(q -c "select count(*) from cruces.caso c where c.pareja = '$p' and (not exists (select 1 from public.guard_presence g where g.guard_id = c.beto and g.last_beat_at > now() - interval '5 minutes')
+        or exists (select 1 from public.guard_beats b where b.guard_id = c.beto and not b.settled))")"
+    if [ "$dobles$sin" = 00 ]; then r="$r"$'\n'"$caso $p: nadie queda en dos puestos$([ "$caso" = C132 ] || echo " y los $n latidos quedan guardados y terminados"): ok"
+    else malas=$((malas+1)); r="$r"$'\n'"$caso $p: en dos puestos $dobles, latidos perdidos o a medias $sin: FALLA"; fi
   fi
   # Los casos usados se apagan, para que los relojes de la pareja siguiente no los recorran.
   q -c "set session_replication_role = replica" -c "update public.sites set active = false where company_id in (select co from cruces.caso where pareja = '$p')" \

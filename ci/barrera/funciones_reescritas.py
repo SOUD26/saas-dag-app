@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 DIR = "supabase/migrations"
-INICIO = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+((?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))?)\s*\(", re.I)
+INICIO = re.compile(r"create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+((?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))?)\s*\(", re.I)
 DOLAR = re.compile(r"\$[A-Za-z_]*\$")
 RECONOCE = re.compile(r"--\s*barrera:\s*quita l[ií]neas de\s+([\w.\"$]+)\s*:\s*(.+)", re.I)
 
