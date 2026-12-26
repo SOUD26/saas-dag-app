@@ -343,10 +343,19 @@ class SiteLevels {
   /// siempre lo dice (con una alerta roja solo cuenta las rojas), así que este renglón nunca se calla.
   static String emptyPost(Map<String, dynamic> s) {
     if (s[_kUnsure] == true) return 'No se pudo confirmar quién está de turno. Vuelva a actualizar.';
-    return switch ((s['punctuality'] as Map?)?['status']) {
-      'covered_way' => 'El sitio está sin guarda ahora. Alguien ya va en camino: si tarda, llámelo.',
+    // `punctuality` habla de UN turno (el último que empezó): con varios puestos no dice nada de los demás.
+    final status = (s['punctuality'] as Map?)?['status'];
+    final several = (((s['posts'] as num?) ?? 0).toInt()) > 1;
+    final red = (((s['pending_red'] as num?) ?? 0).toInt()) > 0;
+    const empty = 'El sitio está sin guarda ahora.';
+    return switch (status) {
+      'covered_way' when several => '$empty Alguien va en camino a un puesto: abra el sitio y revise los demás.',
+      'covered_way' => '$empty Alguien ya va en camino: si tarda, llámelo.',
+      'covered' when several => 'Un puesto figura cubierto, sin guarda de turno propio: abra el sitio y revise los demás.',
+      'covered' when red => 'El puesto figura cubierto, pero hay alertas rojas: abra el sitio y revíselas.',
       'covered' => 'El puesto está cubierto, sin guarda de turno propio.',
-      _ => 'El sitio está sin guarda ahora. Revise sus turnos y llame a quien debía estar.',
+      _ when several => '$empty Abra el sitio, revise cada puesto y llame a quien debía estar.',
+      _ => '$empty Revise sus turnos y llame a quien debía estar.',
     };
   }
 

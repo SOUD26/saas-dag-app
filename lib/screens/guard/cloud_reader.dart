@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 
 import '../../supabase.dart';
+import '../../util/server_error.dart';
 
 /// Resultado del lector en la nube (función `ocr-reader` en Supabase, que usa Gemini).
 /// La foto viaja al servidor y a Google para leerse; el servidor no la guarda.
@@ -44,8 +45,7 @@ Future<CloudRead> cloudRead(XFile file, String kind) async {
       isLicense: d['is_license'] == true,
     );
   } on FunctionException catch (e) {
-    final det = e.details;
-    return CloudRead(error: det is Map && det['error'] is String ? det['error'] as String : 'El lector no respondió.');
+    return CloudRead(error: functionText(e, 'El lector no respondió.'));
   } on TimeoutException {
     return const CloudRead(error: 'El lector tardó demasiado.');
   } catch (_) {

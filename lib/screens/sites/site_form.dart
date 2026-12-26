@@ -173,7 +173,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         return 'La fecha de capacitación no puede ser futura.';
       }
     }
-    if (_s.roundsRequired && _s.roundsEvery < 15) return 'Indica cada cuánto se hacen las rondas.';
+    if (_s.roundsRequired && _s.roundsEvery < 15) return 'Indique cada cuánto se hacen las rondas.';
     return null;
   }
 

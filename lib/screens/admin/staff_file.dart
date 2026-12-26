@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException;
 
 import '../../supabase.dart';
+import '../../util/server_error.dart';
 
 // ───────────────────────── Fechas (sin hora) ─────────────────────────
 
@@ -233,21 +234,19 @@ class StaffFileError implements Exception {
 }
 
 String friendlyDbError(PostgrestException e) {
-  final m = e.message;
   if (e.code == '23505') {
-    if (m.contains('dpi')) return 'Ese DPI ya está registrado en la empresa.';
-    if (m.contains('code')) return 'Ese código de empleado ya existe en la empresa.';
+    if (e.message.contains('dpi')) return 'Ese DPI ya está registrado en la empresa.';
+    if (e.message.contains('code')) return 'Ese código de empleado ya existe en la empresa.';
     return 'Ese dato ya existe en la empresa.';
   }
   if (e.code == '23514') {
-    if (m.contains('dpi')) return 'El DPI debe tener 13 dígitos.';
-    if (m.contains('phone')) return 'Revise los teléfonos: mínimo 8 dígitos.';
-    if (m.contains('dates')) return 'Revise las fechas: el vencimiento no puede ser antes de la emisión.';
+    if (e.message.contains('dpi')) return 'El DPI debe tener 13 dígitos.';
+    if (e.message.contains('phone')) return 'Revise los teléfonos: mínimo 8 dígitos.';
+    if (e.message.contains('dates')) return 'Revise las fechas: el vencimiento no puede ser antes de la emisión.';
     return 'Hay un dato con formato inválido.';
   }
   if (e.code == '22007' || e.code == '22008') return 'Hay una fecha inválida.';
-  if (e.code == '22023' || e.code == '42501') return m; // mensajes en español del servidor
-  return 'No se pudo guardar la ficha.';
+  return serverText(e, 'No se pudo guardar la ficha. Revise los datos e intente de nuevo.');
 }
 
 /// Guarda teléfono + ficha + documentos en un solo paso (todo o nada).

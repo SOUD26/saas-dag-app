@@ -13,6 +13,7 @@ import 'guard_progress.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
+import '../../util/server_error.dart';
 import 'readers.dart' show newId;
 
 /// Avisos de "reporte de punto con foto" en la pantalla de inicio del guarda.
@@ -382,7 +383,7 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
         _postponesLeft = (_postponesLeft - 1).clamp(0, 99);
       });
     } on PostgrestException catch (e) {
-      if (mounted) await showDone(context, title: e.message, color: gOrange, icon: Icons.info_rounded);
+      if (mounted) await showDone(context, title: serverText(e, 'No se pudo posponer. Revise su conexión e intente de nuevo.'), color: gOrange, icon: Icons.info_rounded);
     } catch (_) {
       if (mounted) {
         await showDone(context,

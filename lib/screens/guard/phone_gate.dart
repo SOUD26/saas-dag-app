@@ -13,6 +13,7 @@ import '../../push/native_alarm.dart';
 import '../../push/push.dart' show reopenPhoneSetup;
 import '../../supabase.dart';
 import 'guard_ui.dart';
+import '../../util/server_error.dart';
 import 'readers.dart' show newId;
 
 /// Identidad de ESTE teléfono. En Android sale de ANDROID_ID pasado por un hash: Android la mantiene aunque se
@@ -173,7 +174,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
           ctx,
           AlertDialog(
             title: const Text('Primero hay que preparar este teléfono'),
-            content: Text('${e.message}.\n\nSon permisos del teléfono: cada uno tiene un botón que abre la pantalla exacta '
+            content: Text('${serverText(e, 'Falta preparar este teléfono')}.\n\nSon permisos del teléfono: cada uno tiene un botón que abre la pantalla exacta '
                 'y se marca solo al volver. Cuando estén todos, pida el registro otra vez.'),
             actions: [
               TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ahora no')),
@@ -187,7 +188,7 @@ Future<bool> ensurePhoneAllowed(BuildContext context, {String? siteId}) async {
     }
     await showDone(context,
         title: 'No se pudo enviar el pedido',
-        sub: e.code == '42501' ? 'Su cuenta no puede pedir el registro. Avise a su administrador.' : e.message,
+        sub: serverText(e, 'Revise su conexión e intente de nuevo.'),
         color: gOrange,
         icon: Icons.error_outline_rounded);
   } catch (_) {
