@@ -37,7 +37,7 @@ guarda_sitios=public.set_guard_sites supervisor_sitios=public.set_supervisor_sit
 llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive atrasa=public.cover_delay cierra_aviso=public.my_cover_off_close recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
 cierra_turno=public.duty_close_by_admin reabre_caso=public.case_reopen se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
 latido=public.guard_beat latido=public.guard_beat_ticket relevo=public.relief_decide relojes=private.cover_arrival_tick relojes=private.relief_tick
-relojes=private.shift_rules_tick relojes=private.alert_ladder_tick visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
+relojes=private.shift_rules_tick relojes=private.alert_ladder_tick relojes=private.beat_finish visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota visto:visto visto:relevo visto:relojes desactiva_dos:recibe_otro desactiva_dos:recibe reloj_fuera:se_va reloj_fuera:recibe libera:cierra_turno latido_cubre:cambia_sitio"
 
