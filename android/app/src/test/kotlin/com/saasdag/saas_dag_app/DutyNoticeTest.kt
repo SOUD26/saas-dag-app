@@ -21,7 +21,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** La notificación fija dice lo que pasa ahora. Casos C12 a C15, C33, C40 y C44 de docs/disenos/avisos-de-las-pruebas-6-y-7.md. */
+/** La notificación fija dice lo que pasa ahora. Casos C12 a C15, C33, C40, C44, C46 y C47 de docs/disenos/avisos-de-las-pruebas-6-y-7.md. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class DutyNoticeTest {
@@ -154,5 +154,27 @@ class DutyNoticeTest {
         BeatStore.refused(app)
         DutyService.endedByServer(app)
         assertEquals(0L, BeatStore.endedAt(app))
+    }
+
+    private fun enLaBarra() = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(DutyService.NOTIF_ID)
+
+    // C46
+    @Test
+    fun c46UnaVueltaQueTerminaDespuesDelApagadoNoDejaElLetrero() {
+        val s = Robolectric.buildService(DutyService::class.java, Intent()).create().startCommand(0, 1)
+        // La vuelta estaba leyendo el GPS (hasta 25 s) cuando apagaron el turno, y al terminar vuelve a pintar.
+        BeatStore.clearDuty(app)
+        s.get().onStartCommand(Intent(app, DutyService::class.java).setAction(DutyService.ACTION_STOP), 0, 2)
+        DutyService::class.java.getDeclaredMethod("refreshNotification").apply { isAccessible = true }.invoke(s.get())
+        assertEquals(null, enLaBarra())
+        s.destroy()
+    }
+
+    // C47
+    @Test
+    fun c47ApagarQuitaUnLetreroPegadoSinServicio() {
+        app.getSystemService(NotificationManager::class.java).notify(DutyService.NOTIF_ID, DutyNotice.build(app, "Casa", at))
+        DutyService.stop(app)
+        assertEquals(null, enLaBarra())
     }
 }

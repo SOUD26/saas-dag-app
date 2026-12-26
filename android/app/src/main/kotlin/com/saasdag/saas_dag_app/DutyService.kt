@@ -35,7 +35,8 @@ import android.os.SystemClock
  * Se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS con la pantalla apagada.
  */
 class DutyService : Service() {
-    private var thread: HandlerThread? = null
+    @Volatile private var thread: HandlerThread? = null
+    private val life = Any()
     private var handler: Handler? = null
     private var wake: PowerManager.WakeLock? = null
     private val tick = Runnable { runTick() }
@@ -90,6 +91,7 @@ class DutyService : Service() {
             stopLoop()
             cancelWatchdog(this)
             stopForegroundCompat()
+            clearNotice(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -155,7 +157,7 @@ class DutyService : Service() {
         handler?.removeCallbacksAndMessages(null)
         handler = null
         thread?.quitSafely()
-        thread = null
+        synchronized(life) { thread = null } // desde aquí ya nadie vuelve a pintar la notificación
         try { if (wake?.isHeld == true) wake?.release() } catch (_: Exception) {}
         wake = null
     }
@@ -230,7 +232,12 @@ class DutyService : Service() {
         return ref > 0L && System.currentTimeMillis() - ref > 24 * 3600_000L
     }
 
-    private fun refreshNotification() {
+    /**
+     * Vuelve a pintar la notificación fija. La llama una vuelta del latido que pudo tardar 25 s leyendo el GPS: si en ese
+     * rato apagaron el turno, no pinta. Sin el servicio detrás, Android no la quitaría nunca. [life] = no a la vez que se apaga.
+     */
+    private fun refreshNotification() = synchronized(life) {
+        if (thread == null || !BeatStore.active(this)) return@synchronized
         try {
             getSystemService(NotificationManager::class.java)
                 ?.notify(NOTIF_ID, DutyNotice.build(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
@@ -298,6 +305,15 @@ class DutyService : Service() {
             } catch (_: Exception) {
                 context.stopService(Intent(context, DutyService::class.java))
             }
+            clearNotice(context)
+        }
+
+        /**
+         * Quita la notificación fija que quedó suelta, sin servicio detrás (la dejaba una versión anterior). Android no hace
+         * caso mientras el servicio está en primer plano: por eso también se llama después de que él se retira.
+         */
+        private fun clearNotice(context: Context) {
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
         }
 
         /**
