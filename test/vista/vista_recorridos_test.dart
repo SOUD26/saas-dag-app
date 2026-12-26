@@ -23,7 +23,8 @@ extension on VistaEstado {
 /// Los puntos y ajustes de un sitio, como los guarda la base: guardar suma códigos y cambia la marca.
 class Base {
   List<Fila> puntos = [];
-  Map<String, String?> puestos = {'Garita': 'Juan', 'Patio': null};
+  /// Los puestos del sitio, con quien hizo la última ronda de cada uno: no es quien está hoy.
+  Map<String, String?> puestos = {'Garita': null, 'Patio': 'Beto'};
   bool encendidas = true, porPuesto = true;
   String? metodo = 'qr';
   int version = 1;
