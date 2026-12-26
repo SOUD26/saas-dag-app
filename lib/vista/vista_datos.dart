@@ -48,8 +48,6 @@ class Quien {
 
   bool get esSuper => rol == AppRole.superAdmin;
 
-  /// A monitoreo la base no le da quién va en camino ni la ficha de los guardas.
-  bool get esMonitoreo => rol == AppRole.monitoreo;
   bool get puedeMirar =>
       const {AppRole.superAdmin, AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(rol);
 
@@ -154,8 +152,12 @@ class SitioVista {
   String get nombre => (_f['name'] as String?) ?? 'Sitio';
   String? get direccion => _f['address'] as String?;
 
-  /// Un supervisor lo ve solo porque cubre monitoreo: lo dice la base (`mine`, docs/disenos/sitios-al-cubrir-monitoreo.md).
+  /// Quien mira lo ve haciendo de monitoreo: el operador, y el supervisor que cubre, en los que no lleva. Lo dice la base (`mine`,
+  /// docs/disenos/sitios-al-cubrir-monitoreo.md), no la cuenta. De un sitio así no le da quién va en camino ni la ficha de los guardas.
   bool get ajeno => _f['mine'] == false;
+
+  /// Con qué papel lo mira una cuenta de [rol].
+  AppRole? papel(AppRole? rol) => ajeno ? AppRole.monitoreo : rol;
   bool get enMapa => lat != null && lng != null;
 
   /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos puestos tienen
@@ -743,19 +745,16 @@ class VistaDatos {
   }
 
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
-  /// [deTurno]: quiénes están de turno en el sitio.
-  Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
-      {Iterable<String> deTurno = const [], FichaVista? antes}) async {
-    final ya = antes ?? FichaVista();
-    final mon = quien.esMonitoreo;
+  Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(SitioVista s, {FichaVista? antes}) async {
+    final ya = antes ?? FichaVista(), sitio = s.id, deTurno = {for (final g in s.guardas) g.id};
     final reportesF = loadPart(fuente.reportes(sitio));
-    final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
+    final relevosF = s.ajeno ? null : loadPart(fuente.relevos(sitio));
     final rondasF = loadPart(_rondas(sitio));
     final marcasF = loadPart(_marcas(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
-    final fotosF = loadPart(_fotos({...deTurno}));
-    // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
-    final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
+    final fotosF = loadPart(_fotos(deTurno));
+    // Sin la ficha de los guardas, sus nombres siempre volverían vacíos.
+    final nombresF = s.ajeno ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
     final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
     final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF, marcas = await marcasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;

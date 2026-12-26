@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:saas_dag_app/screens/supervisor/site_board.dart' show SiteLevel, SiteLevels;
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
@@ -133,6 +134,58 @@ void main() {
     await escribirClave(t);
     expect(find.text('No tiene sitios asignados en la base de pruebas.'), findsOneWidget);
     expect(find.text('Ve los sitios que supervisa. Mientras cubre monitoreo salen todos los de la empresa.'), findsOneWidget);
+    await cerrarVista(t, e);
+  });
+
+  for (final rol in ['company_admin', 'monitoreo', 'super_admin']) {
+    testWidgets('C22 la frase de los sitios que supervisa es del supervisor: $rol no la ve', (t) async {
+      contestar(rol: rol, sitios: [Respuesta.sitio('s', 'Los Pinos')]);
+      if (rol == 'super_admin') Nube.respuestas['companies'] = [empresaUno];
+      final e = await entrarVista(t);
+      expect(find.text('Toque uno para ver su ficha.'), findsOneWidget);
+      expect(loEscrito(t), allOf(isNot(contains('supervisa')), isNot(contains('ubre monitoreo'))));
+      await cerrarVista(t, e);
+    });
+  }
+
+  testWidgets('C22 la ficha pregunta por el sitio y no por la cuenta: en uno ajeno no pide lo que la base no da a monitoreo; en uno suyo sí, y si falla lo dice', (t) async {
+    final mio = Respuesta.sitio('mio', 'Los Pinos', deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', DateTime.now())]);
+    final otro = Respuesta.sitio('otro', 'El Roble', deTurno: [Respuesta.guarda('b', 'Beto', 'Portón', DateTime.now())], suyo: false);
+    const franja = 'No se pudo actualizar';
+    contestar(rol: 'supervisor', sitios: [mio, otro]);
+    // Como la base: a quien cubre, en un sitio que no lleva, le contesta igual que al operador.
+    Nube.respuestas['rpc/relief_status'] = (http.Request q) =>
+        q.body.contains('otro') ? Nube.rechazo(403, '42501', 'no autorizado') : [Respuesta.relevos('Garita', [Respuesta.va('Caro', tres)])];
+    final e = await entrarVista(t);
+    final fichas = Nube.veces('profiles');
+
+    await asentarHasta(t, e.elegir('otro'));
+    expect((Nube.veces('rpc/relief_status'), Nube.veces('profiles') - fichas), (0, 0));
+    expect(loEscrito(t), allOf(contains('Beto'), isNot(contains(franja)), isNot(contains('En camino'))));
+    e.elegirGuarda('b');
+    await asentar(t);
+    expect(loEscrito(t), allOf(contains('a monitoreo se le muestra solo la de los guardas activos'), isNot(contains('asignado a sus sitios'))));
+
+    await asentarHasta(t, e.elegir('mio'));
+    expect((Nube.veces('rpc/relief_status'), Nube.veces('profiles') - fichas), (1, 1));
+    expect(loEscrito(t), allOf(contains('En camino'), contains('Caro'), isNot(contains(franja))));
+    Nube.caidas.add('rpc/relief_status');
+    await asentarHasta(t, e.reintentarFicha());
+    expect(loEscrito(t), contains('$franja: quién va en camino'));
+    await cerrarVista(t, e);
+  });
+
+  testWidgets('C22 se acaba el relevo con la ficha de un sitio ajeno abierta: vuelve a la lista, con los suyos y sin ningún error', (t) async {
+    final mio = Respuesta.sitio('mio', 'Los Pinos');
+    contestar(rol: 'supervisor', sitios: [mio, Respuesta.sitio('otro', 'El Roble', suyo: false)]);
+    final e = await entrarVista(t);
+    await asentarHasta(t, e.elegir('otro'));
+    expect(loEscrito(t), contains('El Roble'));
+    contestar(rol: 'supervisor', sitios: [mio]);
+    await t.pump(const Duration(seconds: 61));
+    await asentar(t);
+    expect(e.sitio, isNull);
+    expect(loEscrito(t), allOf(contains('Ve los sitios que supervisa.'), contains('Los Pinos'), isNot(contains('El Roble')), isNot(contains('No se pudo'))));
     await cerrarVista(t, e);
   });
 
