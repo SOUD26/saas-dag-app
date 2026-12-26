@@ -9,8 +9,6 @@ const _exceptions = <String, String>{
   'lib/screens/admin/alert_views.dart': 'alertas',
   'lib/screens/admin/escalation_card.dart': 'alertas',
   'lib/screens/sites/alert_timings_card.dart': 'alertas',
-  'lib/screens/sites/case_panel.dart': 'alertas',
-  'lib/screens/sites/site_alerts_card.dart': 'alertas',
   'lib/screens/sites/phone_grant_box.dart': 'alertas (permiso desde el expediente)',
   'lib/screens/sites/relief_card.dart': 'cubrir',
   'lib/screens/admin/relief_contacts.dart': 'cubrir',
@@ -20,7 +18,7 @@ final _tu = RegExp(r'\b([Tt]ienes|[Pp]uedes|[Qq]uieres|[Dd]ebes|[Ee]stás|[Ee]re
 
 /// Órdenes de "tú". Con dos puntos o nada detrás no se confunden con un nombre ("Prueba de alarma", "Activa").
 final _order = RegExp(r'(^|[.!?¿¡] *|\\n)(Indica|Escribe|Elige|Revisa|Agrega|Selecciona|Pídele|Pide al|Intenta|Ingresa|Corrige|Verifica|Llama al|Toca (el|los|las|"))[ .,]');
-final _enclitic = RegExp(r'\b(bloqu[eé]a|ll[aá]ma|av[ií]sa|t[oó]ca|p[ií]de|esp[eé]ra)(lo|la|le|te)\b', caseSensitive: false);
+final _enclitic = RegExp(r'\b(bloqu[eé]a|ll[aá]ma|av[ií]sa|t[oó]ca|p[ií]de|esp[eé]ra|conf[ií]rma|justif[ií]ca)(lo|la|le|te)\b', caseSensitive: false);
 final _literal = RegExp(r''''((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)\"''');
 
 bool isTu(String text) {
@@ -54,8 +52,10 @@ void main() {
     expect(unused, isEmpty, reason: 'ya no hablan de tú: quítelos de las excepciones');
   });
 
+  // C18: "Confírmala como falta o justifícala" se escapó en el caso.
   test('la guardiana reconoce los casos que se habían escapado', () {
-    for (final s in ['Indica cada cuánto se hacen las rondas.', 'Listo. Revisa tu conexión.', 'bloquéalo en esos 10 segundos']) {
+    for (final s in ['Indica cada cuánto se hacen las rondas.', 'Listo. Revisa tu conexión.', 'bloquéalo en esos 10 segundos',
+      'Confírmala como falta o justifícala.', 'Justifícala.']) {
       expect(isTu(s), isTrue, reason: s);
     }
     for (final s in ['Indique cada cuánto.', 'Si tarda, llámelo.', 'Prueba de alarma', 'Avisa de inmediato al supervisor', 'Toca reporte con foto', 'Toca la ronda', 'Pide registro', 'ver estas fotos']) {

@@ -1,3 +1,5 @@
+import '../util/clock.dart';
+
 /// Lo que el servidor dice de una alerta para pintar su fila (`public.alert_card`): en qué grupo va, de qué color y de qué
 /// puesto habla. Es la única respuesta a "¿todavía urge?" para administrador, supervisor y monitoreo: las pantallas la leen,
 /// no la vuelven a calcular con `severity` (ese es el nivel con que nació).
@@ -59,6 +61,7 @@ class AlertCard {
   const AlertCard({
     this.serverGroup, this.serverLevel, this.post, this.rings = false, this.kind, this.needsCover, this.phoneGrant,
     this.who, this.unattended, this.step, this.next, this.adminOnly, this.closeWarning, this.callMax, this.canWait = false, this.decides, this.passed,
+    this.since, this.offHours = false,
   });
 
   factory AlertCard.parse(Object? json) {
@@ -81,6 +84,8 @@ class AlertCard {
       canWait: json['wait'] == true,
       decides: json['decides'] as String?,
       passed: json['passed'] as String?,
+      since: AlertWho._at(json['since']),
+      offHours: json['off_hours'] == true,
     );
   }
 
@@ -125,6 +130,21 @@ class AlertCard {
   /// Por qué la tiene la administración, si la pasó el sistema: nadie la atendió, sigue a otra que ya la tenía o el puesto ya está cubierto.
   /// Vacío = no está con administración, o la pasó una persona.
   final String? passed;
+
+  /// Desde cuándo la alerta dice lo que dice: si empeoró, desde entonces; si no, desde que nació. Lo decide la base (`private.alert_fact`).
+  final DateTime? since;
+
+  /// No le suena a nadie porque a esta hora el puesto no pide guarda (`private.alert_off_hours`).
+  final bool offHours;
+
+  /// Por qué la ve y no la oye. Vacío = suena como siempre.
+  String? get quiet => offHours ? 'No suena: a esta hora el puesto no pide guarda.' : null;
+
+  /// "Alerta desde hoy 10:06 AM". [createdAt] vale mientras el servidor no mande la hora.
+  String sinceText(DateTime? createdAt) {
+    final at = since ?? createdAt?.toLocal();
+    return at == null ? '' : 'Alerta desde ${fmtNear(at)}';
+  }
 
   /// "a monitoreo", "a la administración", "al supervisor".
   String get toNext => alertToNext(next);

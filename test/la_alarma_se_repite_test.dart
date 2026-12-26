@@ -67,8 +67,10 @@ void main() {
       ring(2, 'Operador de Monitoreo', 'monitoreo', 'pending'),
     ];
     await checkLayout(tester, () => CaseRings(rings: rings), label: 'A quién se avisó');
-    // Con alguien sin recibir, la lista abre sola y lo dice arriba.
-    expect(find.textContaining('sonó 3 veces · 2 sin recibir'), findsOneWidget);
+    // Sale cerrada: que alguien no la recibió lo dice el título.
+    expect(find.textContaining('Primer aviso'), findsNothing);
+    await tester.tap(find.textContaining('sonó 3 veces · 2 sin recibir'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Primer aviso'), findsOneWidget);
     expect(find.textContaining('Aviso 3'), findsOneWidget);
     expect(find.textContaining('SIN dónde recibir avisos'), findsOneWidget);

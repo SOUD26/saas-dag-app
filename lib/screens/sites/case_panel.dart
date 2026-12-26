@@ -98,10 +98,10 @@ String roleLabel(String? r) {
 /// No se deduce del rol de la cuenta: quien cubre monitoreo es supervisor en sus sitios y monitoreo en los demás.
 String alertRole(Map<String, dynamic>? a) => (a?['alert_view_role'] as String?) ?? 'other';
 
-String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
+String _err(Object e) => e is PostgrestException ? e.message : 'revise su conexión';
 
 /// Por qué no se abrió el caso. 22023 lo escribe el servidor para la persona: qué pasó y qué hacer. Lo demás es un texto técnico.
-String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intenta de nuevo.';
+String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intente de nuevo.';
 
 /// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
 class _CloseResult {
@@ -136,7 +136,7 @@ Future<_CloseResult?> _closeDialog(BuildContext context,
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(10)),
-                child: Text('Posible falta: ${faultLabel(suggested)}. Confírmala como falta o justifícala.',
+                child: Text('Posible falta: ${faultLabel(suggested)}. Confírmela como falta o justifíquela.',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
             RadioListTile<String>(
@@ -162,6 +162,7 @@ Future<_CloseResult?> _closeDialog(BuildContext context,
                 padding: const EdgeInsets.only(top: 6, bottom: 4),
                 child: DropdownButtonFormField<String>(
                   initialValue: fault,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Tipo de falta'),
                   items: [for (final e in faultTypes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
                   onChanged: (v) => setS(() => fault = v),
@@ -182,9 +183,9 @@ Future<_CloseResult?> _closeDialog(BuildContext context,
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () {
-              if (outcome == null) return setS(() => error = 'Elige un resultado.');
-              if (outcome == 'fault' && fault == null) return setS(() => error = 'Elige el tipo de falta.');
-              if (note.text.trim().length < 3) return setS(() => error = 'Escribe la nota.');
+              if (outcome == null) return setS(() => error = 'Elija un resultado.');
+              if (outcome == 'fault' && fault == null) return setS(() => error = 'Elija el tipo de falta.');
+              if (note.text.trim().length < 3) return setS(() => error = 'Escriba la nota.');
               Navigator.pop(ctx, _CloseResult(outcome!, outcome == 'fault' ? fault : null, note.text.trim()));
             },
             child: const Text('Guardar'),
@@ -218,7 +219,7 @@ Future<String?> _reasonDialog(BuildContext context, String title, String label) 
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () {
-              if (c.text.trim().length < 3) return setS(() => error = 'Escribe el motivo.');
+              if (c.text.trim().length < 3) return setS(() => error = 'Escriba el motivo.');
               Navigator.pop(ctx, c.text.trim());
             },
             child: const Text('Guardar'),
@@ -258,7 +259,7 @@ Future<bool> escalateCaseFlow(BuildContext context, String alertId) async {
 }
 
 Future<bool> reopenCaseFlow(BuildContext context, String alertId) async {
-  final reason = await _reasonDialog(context, 'Reabrir el caso', 'Por qué lo reabres (queda registrado)');
+  final reason = await _reasonDialog(context, 'Reabrir el caso', 'Por qué lo reabre (queda registrado)');
   if (reason == null || !context.mounted) return false;
   return _call(context, 'case_reopen', {'p_alert_id': alertId, 'p_reason': reason}, 'Caso reabierto. Queda registrado.');
 }
@@ -267,7 +268,7 @@ Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool
   final r = await _closeDialog(context,
       hasGuard: hasGuard,
       title: 'Cambiar el resultado',
-      reasonLabel: 'Por qué lo cambias (obligatorio, queda registrado)',
+      reasonLabel: 'Por qué lo cambia (obligatorio, queda registrado)',
       initialOutcome: outcome,
       initialFault: fault);
   if (r == null || !context.mounted) return false;
@@ -354,13 +355,13 @@ Future<_ConsResult?> _consDialog(BuildContext context, {String? initialKind, Str
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () {
-              if (kind == null) return setS(() => error = 'Elige la consecuencia.');
-              if (note.text.trim().length < 3) return setS(() => error = 'Escribe la nota.');
+              if (kind == null) return setS(() => error = 'Elija la consecuencia.');
+              if (note.text.trim().length < 3) return setS(() => error = 'Escriba la nota.');
               num? amt;
               if (kind == 'damage') {
-                if (desc.text.trim().length < 3) return setS(() => error = 'Describe el equipo y el daño.');
+                if (desc.text.trim().length < 3) return setS(() => error = 'Describa el equipo y el daño.');
                 amt = num.tryParse(amount.text.trim().replaceAll(',', '.'));
-                if (amt == null || amt < 0) return setS(() => error = 'Escribe el monto estimado.');
+                if (amt == null || amt < 0) return setS(() => error = 'Escriba el monto estimado.');
               }
               final mins = minutes.text.trim().isEmpty ? null : int.tryParse(minutes.text.trim());
               if (minutes.text.trim().isNotEmpty && (mins == null || mins < 0)) {
@@ -672,7 +673,7 @@ class _CasePanelState extends State<CasePanel> {
                 style: const TextStyle(color: AppColors.muted)),
         ],
         const SizedBox(height: 4),
-        Text(chatTime(a['created_at'] as String?), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+        Text(AlertCard.parse(a['alert_card']).sinceText(DateTime.tryParse('${a['created_at']}')), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
       ]),
     );
   }
@@ -808,6 +809,10 @@ class _CasePanelState extends State<CasePanel> {
           const SizedBox(width: 8),
           Expanded(child: Text('Expediente${a['case_no'] != null ? ' #${a['case_no']}' : ''} · ${st.$1}', style: TextStyle(color: st.$2, fontWeight: FontWeight.w700, fontSize: 16))),
         ]),
+        if (state != 'closed' && card.quiet != null) ...[
+          const SizedBox(height: 4),
+          Text(card.quiet!, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
         if (pending && suggested != null && hasGuard) ...[
           const SizedBox(height: 6),
           Text('Posible falta: ${faultLabel(suggested)}. Falta confirmarla o justificarla.',
@@ -848,31 +853,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
         ],
         if (state == 'closed' && fault && hasGuard && (isAdmin || _role == 'supervisor')) _consequence(a),
-        CaseRings(rings: _rings),
         CasePanicSms(panic: _sms),
-        if (_events.isNotEmpty)
-          Material(
-            type: MaterialType.transparency,
-            child: Theme(
-            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-            child: ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text('Registro del caso (${_events.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              children: [
-                for (final e in _events)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('${chatTime(e['created_at'] as String?)} · ${_eventText(e)}', style: const TextStyle(fontSize: 13)),
-                    ),
-                  ),
-              ],
-            ),
-            ),
-          ),
         if (isAdmin && state != 'closed' && card.phoneGrant == true)
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         // En pausa: se espera al guarda. Quien quiera resolverla ya, abre las acciones.
@@ -939,6 +920,31 @@ class _CasePanelState extends State<CasePanel> {
             ),
           ]),
         ],
+        // Primero lo que hay que hacer; después, a quién le sonó y qué ha pasado.
+        Material(type: MaterialType.transparency, child: CaseRings(rings: _rings)),
+        if (_events.isNotEmpty)
+          Material(
+            type: MaterialType.transparency,
+            child: Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text('Registro del caso (${_events.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              children: [
+                for (final e in _events)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('${chatTime(e['created_at'] as String?)} · ${_eventText(e)}', style: const TextStyle(fontSize: 13)),
+                    ),
+                  ),
+              ],
+            ),
+            ),
+          ),
         if ((a['reopen_count'] as num? ?? 0) > 0)
           Padding(
             padding: const EdgeInsets.only(top: 6),

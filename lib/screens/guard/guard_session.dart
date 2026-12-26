@@ -318,7 +318,10 @@ class GuardSession extends ChangeNotifier {
   }
 
   /// Baja todo lo necesario para trabajar sin señal y envía lo pendiente.
-  Future<void> refresh() async {
+  /// Responde si el turno de este teléfono quedó comparado con el del servidor: no, si falló antes de llegar, o si el
+  /// servidor no tiene turno y no se pudo leer por qué (la copia se queda sin decidir). Lo que falle después no lo cambia.
+  Future<bool> refresh() async {
+    var compared = false;
     try {
       unawaited(EntryQr.load());
       final t0 = DateTime.now();
@@ -338,9 +341,11 @@ class GuardSession extends ChangeNotifier {
       await store.markContextFresh(DateTime.now());
       online = true;
       lastRefresh = DateTime.now();
+      final s = site;
+      if (s != null) _adoptServerDuty(s); // apenas llega: una lista que falle abajo no deja el turno sin comparar
+      compared = fresh['duty_ended_unknown'] != true;
       await _loadThreads();
       await _loadFaults();
-      final s = site;
       if (s != null) {
         // La lista del relevo de cada puesto del sitio.
         for (final p in postsOf(s)) {
@@ -349,7 +354,6 @@ class GuardSession extends ChangeNotifier {
             for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map),
           ]);
         }
-        _adoptServerDuty(s);
         if (visitorControl) {
           final vc = await supabase.from('visitor_companies').select('id, name, sort_order').eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
           await store.setVisitorCompanies(vc);
@@ -360,6 +364,7 @@ class GuardSession extends ChangeNotifier {
       online = false;
     }
     await sync();
+    return compared;
   }
 
   /// Reloj: compara la hora del servidor con la del teléfono. Si la diferencia cambió de golpe (más de 3 min),

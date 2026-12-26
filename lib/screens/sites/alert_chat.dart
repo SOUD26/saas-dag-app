@@ -10,6 +10,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/case_watch.dart';
 import '../../panic/panic_alarm_rows.dart' show panicIsOwn;
+import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
@@ -313,6 +314,7 @@ class _AlertChatState extends State<AlertChat> {
   @override
   void initState() {
     super.initState();
+    NativeAlarm.seen(widget.alertId);
     _case.open();
   }
 
@@ -433,6 +435,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
   @override
   void initState() {
     super.initState();
+    NativeAlarm.seen(widget.alertId);
     _case.open();
   }
 
@@ -600,8 +603,11 @@ class _AlertChatPageState extends State<AlertChatPage> {
     }
   }
 
-  static String _closeNote(Map<String, dynamic>? a) =>
-      ((a?['case_note'] as String?) ?? (a?['resolved_note'] as String?) ?? '').trim();
+  /// Lo que se escribió al cerrar, con un solo punto al final aunque la persona ya lo haya puesto.
+  static String _closeNote(Map<String, dynamic>? a) {
+    final note = ((a?['case_note'] as String?) ?? (a?['resolved_note'] as String?) ?? '').trim();
+    return note.isEmpty || RegExp(r'[.!?…]$').hasMatch(note) ? note : '$note.';
+  }
 
   bool _isNew(Map<String, dynamic> m, String? me) {
     if (m['author_id'] == me) return false;
@@ -693,7 +699,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               child: Text(
                   'Este caso está cerrado'
                   '${a?['resolved_name'] is String ? ' por ${a!['resolved_name']}' : ''}'
-                  '${_closeNote(a).isEmpty ? '' : ': ${_closeNote(a)}'}. '
+                  '${_closeNote(a).isEmpty ? '.' : ': ${_closeNote(a)}'} '
                   'Un caso cerrado solo se cambia reabriéndolo desde administración.',
                   style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
             ),

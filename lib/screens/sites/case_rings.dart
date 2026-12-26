@@ -6,6 +6,7 @@ import 'alert_chat.dart' show chatTime;
 
 /// "A quién se avisó": cada vez que la alarma sonó, a quién le tocó y si de verdad tenía dónde recibirla.
 ///
+/// Sale cerrada: si alguien no recibió, el título lo dice en rojo.
 /// Los datos los da el servidor (`alert_rings`): una fila por persona y por vez que sonó. Aquí solo se muestran.
 class CaseRings extends StatelessWidget {
   const CaseRings({super.key, required this.rings});
@@ -53,7 +54,6 @@ class CaseRings extends StatelessWidget {
           tilePadding: EdgeInsets.zero,
           childrenPadding: EdgeInsets.zero,
           dense: true,
-          initiallyExpanded: deaf > 0,
           title: Text(
               'A quién se avisó · sonó ${order.length} ${order.length == 1 ? 'vez' : 'veces'}'
               '${deaf > 0 ? ' · $deaf sin recibir' : ''}',

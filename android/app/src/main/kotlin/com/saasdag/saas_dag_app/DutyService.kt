@@ -17,9 +17,6 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Servicio de turno activo. Mientras el guarda está de turno muestra la notificación fija "Turno activo en Sitio X"
@@ -38,7 +35,8 @@ import java.util.Locale
  * Se declara de tipo "ubicación": sin eso Android 11+ le quita el GPS con la pantalla apagada.
  */
 class DutyService : Service() {
-    private var thread: HandlerThread? = null
+    @Volatile private var thread: HandlerThread? = null
+    private val life = Any()
     private var handler: Handler? = null
     private var wake: PowerManager.WakeLock? = null
     private val tick = Runnable { runTick() }
@@ -54,7 +52,10 @@ class DutyService : Service() {
     private var shutdownOn = false
 
     /** Lo que cambia en el teléfono avisa al momento, aunque la app esté cerrada: no espera a la vuelta de 3 min. */
-    private val watch = PhoneWatch(this) { beatNow() }
+    private val watch = PhoneWatch(this) {
+        refreshNotification() // la notificación fija lo dice ya, sin esperar a que salga el latido
+        beatNow()
+    }
 
     /** Pidieron un latido inmediato que todavía no empieza. Se toca solo con [clock]. */
     private var again = false
@@ -90,6 +91,7 @@ class DutyService : Service() {
             stopLoop()
             cancelWatchdog(this)
             stopForegroundCompat()
+            clearNotice(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -101,7 +103,7 @@ class DutyService : Service() {
         wanted = true
         val site = intent?.getStringExtra(EXTRA_SITE) ?: BeatStore.site(this)
         ensureChannel(this)
-        if (!enterForeground(buildNotification(this, site, BeatStore.lastStoredAt(this)))) {
+        if (!enterForeground(DutyNotice.build(this, site, BeatStore.lastStoredAt(this)))) {
             // Android no deja arrancarlo ahora (por ejemplo, sin permiso de notificaciones). La alarma de guardia
             // lo vuelve a intentar y, mientras tanto, manda ella el latido.
             armWatchdog(this)
@@ -155,7 +157,7 @@ class DutyService : Service() {
         handler?.removeCallbacksAndMessages(null)
         handler = null
         thread?.quitSafely()
-        thread = null
+        synchronized(life) { thread = null } // desde aquí ya nadie vuelve a pintar la notificación
         try { if (wake?.isHeld == true) wake?.release() } catch (_: Exception) {}
         wake = null
     }
@@ -230,10 +232,15 @@ class DutyService : Service() {
         return ref > 0L && System.currentTimeMillis() - ref > 24 * 3600_000L
     }
 
-    private fun refreshNotification() {
+    /**
+     * Vuelve a pintar la notificación fija. La llama una vuelta del latido que pudo tardar 25 s leyendo el GPS: si en ese
+     * rato apagaron el turno, no pinta. Sin el servicio detrás, Android no la quitaría nunca. [life] = no a la vez que se apaga.
+     */
+    private fun refreshNotification() = synchronized(life) {
+        if (thread == null || !BeatStore.active(this)) return@synchronized
         try {
             getSystemService(NotificationManager::class.java)
-                ?.notify(NOTIF_ID, buildNotification(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
+                ?.notify(NOTIF_ID, DutyNotice.build(this, BeatStore.site(this), BeatStore.lastStoredAt(this)))
         } catch (_: Exception) {
         }
     }
@@ -274,38 +281,6 @@ class DutyService : Service() {
             )
         }
 
-        fun buildNotification(context: Context, site: String, lastStoredAt: Long): Notification {
-            val open = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            val pi = PendingIntent.getActivity(
-                context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
-            }
-            // Dice la verdad: cuándo fue el último reporte que el servidor recibió, no un "todo bien" fijo.
-            val text = when {
-                BeatStore.authBad(context) -> "Abra la app: hay que volver a entrar para seguir reportando."
-                lastStoredAt > 0 -> "Último reporte: " +
-                    SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.getDefault())
-                        .format(Date(lastStoredAt)) + ". Toque para abrir."
-                else -> "SaaS-DAG está al pendiente. Toque para abrir."
-            }
-            return b.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Turno activo en $site")
-                .setContentText(text)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(pi)
-                .build()
-        }
-
         /** Enciende (o deja encendido) el servicio. false = Android no dejó arrancarlo ahora. */
         fun start(context: Context, site: String? = null, beatNow: Boolean = false): Boolean {
             wanted = true
@@ -330,6 +305,15 @@ class DutyService : Service() {
             } catch (_: Exception) {
                 context.stopService(Intent(context, DutyService::class.java))
             }
+            clearNotice(context)
+        }
+
+        /**
+         * Quita la notificación fija que quedó suelta, sin servicio detrás (la dejaba una versión anterior). Android no hace
+         * caso mientras el servicio está en primer plano: por eso también se llama después de que él se retira.
+         */
+        private fun clearNotice(context: Context) {
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
         }
 
         /**
@@ -339,7 +323,9 @@ class DutyService : Service() {
          */
         fun endedByServer(context: Context) {
             val reopen = BeatStore.authBad(context)
+            val noDuty = BeatStore.saidNoDuty(context) // antes de stop: él olvida la última respuesta
             stop(context)
+            if (noDuty) BeatStore.markEnded(context)
             if (!reopen) return
             try {
                 ensureChannel(context)

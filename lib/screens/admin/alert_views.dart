@@ -6,6 +6,7 @@ import '../../alerts/alert_return.dart';
 import '../../alerts/alert_live.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/time_text.dart';
@@ -117,10 +118,11 @@ class AlertTile extends StatelessWidget {
                         [
                           if (a.guardId != null || a.relatedGuardId != null) d.guardName(a.guardId ?? a.relatedGuardId),
                           if (a.siteId != null) d.siteName(a.siteId),
-                          fmtWhen(a.createdAt),
+                          a.card.sinceText(a.createdAt),
                         ].join(' · '),
                         style: const TextStyle(color: AppColors.muted, fontSize: 13),
                       ),
+                      if (a.pending && a.card.quiet != null) Text(a.card.quiet!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                       if (a.take != null)
                         Text(a.take!.line, style: const TextStyle(color: AppColors.ink, fontSize: 13, fontWeight: FontWeight.w700)),
                       if (a.repeatCount > 0)
@@ -242,11 +244,16 @@ class _AlertRow extends StatelessWidget {
                           maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
                       if (a.ret != null) ReturnVerdictLine(a.ret!),
                       Text(
-                        [_ago(a.createdAt), if (a.siteId != null) d.siteName(a.siteId), if (who != null) who].join(' · '),
+                        [_ago(a.since), if (a.siteId != null) d.siteName(a.siteId), if (who != null) who].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                       ),
+                      if (a.card.quiet != null)
+                        Text(a.card.quiet!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: AppColors.ink, fontSize: 12.5, fontWeight: FontWeight.w700)),
                       if (a.take != null)
                         Text(a.take!.line,
                             maxLines: 2,
@@ -680,6 +687,12 @@ class _AlertSheetState extends State<_AlertSheet> {
   late String _state = widget.a.caseState;
   late AlertCard _card = widget.a.card;
 
+  @override
+  void initState() {
+    super.initState();
+    NativeAlarm.seen(widget.a.id);
+  }
+
   Widget _row(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -753,7 +766,7 @@ class _AlertSheetState extends State<_AlertSheet> {
               _row(a.source == 'handover' ? 'Turno anterior' : (isCoverLate ? 'Turno de' : 'Relacionado'), d.guardName(a.relatedGuardId)),
           ],
           if (a.siteId != null) _row('Sitio', d.siteName(a.siteId)),
-          _row('Cuándo', fmtWhen(a.createdAt)),
+          _row('Cuándo', _card.sinceText(a.createdAt)),
           if (a.repeatCount > 0)
             _row('Repeticiones', 'Se repitió ${a.repeatCount} ${a.repeatCount == 1 ? 'vez' : 'veces'} (no se abrió otro número de caso)'),
           if (related != null)
