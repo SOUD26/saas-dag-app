@@ -118,9 +118,13 @@ Con un SOS sin sitio, "llame al sitio" dice "llame a la persona". Para Carlos, "
 | C31 | Base lenta, pantalla roja: contesta error 500 a los pocos segundos. Se reintenta solo con la sirena sonando; si el segundo entra, queda registrado sin tocar otra vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
 | C32 | Lo mismo dentro de la app y en la web. Si a los 25 s no entró: mensaje en español con REINTENTAR, sin el texto en inglés, y la sirena sigue | `test/atender_avisa_antes_test.dart` |
 
+## Decidido por Isaac
+
+- Tocar ATENDER con el teléfono bloqueado no pide huella, aunque quien tenga ese teléfono en la mano pueda decir "voy" a nombre de su dueño. Marcar "Llegué" sí pide desbloquear. Eligió "Sí, sin huella" el 26 de diciembre; la tarjeta ponía de ejemplo a un supervisor.
+
 ## Decidido por Claude
 
-- Con el teléfono bloqueado, tocar ATENDER ya no pide huella: quien tenga el teléfono en la mano puede decir "voy" a nombre de su dueño. Es lo que hace falta para que el aviso salga en segundos. Marcar llegada y ver el caso sí piden desbloquear.
+- Lo mismo vale para monitoreo, administrador y "VOY" del compañero, que tienen la misma pantalla.
 - "ABRIR LA APP" deja de callar la sirena.
 - 25 segundos de espera como mucho, igual que el PR 282.
 - "VOY" del compañero entra aquí, porque es la misma causa y la misma puerta.
