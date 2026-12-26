@@ -47,7 +47,8 @@ Un hecho entra tarde cuando el teléfono no tenía señal. Las dos versiones ant
 | Recibir, entregar, cambiar de puesto | Sí, por la cola del teléfono | La hora de entrada, como hoy. Ningún acta queda "antes" de otra ya escrita |
 | "Llegué" | Sí | Contra las actas, la hora en que lo **tocó**, como hoy. La estancia empieza a la hora en que entró |
 | Irse de una cobertura, avisar "No puedo llegar" o que lo releven | Sí | La hora de entrada. Si entra antes que el "Llegué", `private.cover_arrive_do` ya no acepta la llegada, como hoy |
-| Que lo cambien por otro, que lo vuelvan a mandar o que cancelen el turno | No: nacen en la base | Contra el "Llegué", la hora en que lo **tocó**, como hoy: ver "Lo cambian por otro" |
+| Que lo cambien por otro, o que lo vuelvan a mandar | No: nacen en la base | Contra el "Llegué", la hora en que lo **tocó**, como hoy: ver "Lo cambian por otro" |
+| Que cancelen el turno que iba a cubrir | No: nace en la base | Un "Llegué" que entra después no cuenta, aunque lo haya tocado antes (R17) |
 | Cierre de la administración, cuenta desactivada, puesto liberado, 12 horas | No: nacen en la base | Su hora |
 
 Juan toca "Llegué" en Garita a las 12:25 sin señal y el aviso entra a las 12:45. Según lo que pasó en medio:
