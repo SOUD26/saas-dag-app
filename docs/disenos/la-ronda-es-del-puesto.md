@@ -16,9 +16,9 @@ Hoy hay **dos clases de ronda**: la del puesto y una única para todo el sitio. 
 El diseño anterior conservaba las dos clases y les buscaba dueño. De la única salían las preguntas que se le hicieron a Isaac sobre a quién le pasaba y a quién le tocaba.
 
 ## Función dueña de la regla
-- Quién tenía o cubría un puesto a una hora, y quién de ellos responde: `private.post_people_at`
+- Quién tenía o cubría un puesto a una hora: `private.post_people_at`
 
-Devuelve a lo sumo a quien cubre y a quien lo tiene, en ese orden. **Responde el primero.** Es la única que lee `public.post_stays`, y el paso 2 del PR 224 la reutiliza. Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina su estancia.
+Devuelve a lo sumo a quien cubre y a quien lo tiene, en ese orden. De cada quien dice si lo tiene o lo cubre y desde qué hora. **De la ronda responde el primero**; el orden no decide quién responde por el puesto en lo demás, que es del PR 224. Es la única que lee `public.post_stays`, y el paso 2 del PR 224 la reutiliza. Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina su estancia.
 
 ## Lo que decidió Isaac y sigue igual
 El 26 de diciembre, en tarjetas:
@@ -49,7 +49,7 @@ Medido en la base real el 26 de diciembre, solo lectura: **ningún sitio tiene r
 | Situación | Qué pasa |
 |---|---|
 | Sitio con un solo puesto | Sus puntos sin puesto pasan a ese puesto, al publicar y cada vez que se guarden. El guarda hace la misma ronda de siempre |
-| Sitio con varios puestos y puntos sin puesto | No se adivina: quedan "Sin puesto", a la vista, y no salen en ninguna ronda. Con uno así no se pueden encender las rondas |
+| Sitio con varios puestos y puntos sin puesto | No se adivina: quedan "Sin puesto" (`post_id` vacío, como hoy), a la vista, y no salen en ninguna ronda. Con uno así no se pueden encender las rondas |
 | Quitan un puesto | Sus puntos quedan "Sin puesto", con el mismo aviso. Hoy pasaban a "Todo el sitio" |
 | Sitio sin puestos | No se pueden encender: primero se crea el puesto |
 | App o APK viejos | El guarda no nota nada: recibe la ronda de su puesto con los mismos datos. A la administración, el interruptor "Rondas por zona" le queda encendido aunque lo apague |
@@ -96,7 +96,7 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 - `public.patrol_rounds`: columna `method`, que anota al nacer `private.trg_patrol_round_points`. `guard_id` se anota al cerrar con quien respondía al vencer.
 - `public.patrol_settings`: columnas `disabled_at` y `disabled_by`, que escribe `public.save_patrol_settings`.
 - `private.patrol_can_scan`, `public.patrol_status` y `public.site_rounds`: le preguntan a la dueña. Las llaves que leen las apps viejas siguen y dicen siempre "por puesto".
-- `public.save_patrol_points`: en un sitio de un solo puesto, el punto es de ese.
+- `public.save_patrol_points`: en un sitio de un solo puesto, el punto es de ese. Con varios, una app vieja que mande "Todo el sitio" no recibe error: el punto queda "Sin puesto".
 - `by_zone` y `zoned` quedan escritas en `true` para las apps viejas y el historial. Ninguna función decide con ellas.
 - `lib/widgets/aviso_ronda_en_curso.dart`: el aviso al apagar o cambiar.
 - `supabase/staging/demo-viva.sql`, las pruebas de rondas, `supabase/tests/una_regla_un_dueno.sql` (la dueña, y R20 del PR 224), `docs/guarda-y-rondas.md`, `docs/mapa-de-pantallas.md` y `docs/disenos/vista-editar-recorridos.md`.
