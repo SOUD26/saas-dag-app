@@ -51,7 +51,7 @@ Ahí `beat_settle` hace solo lo que es de ese latido: corte a mano, ubicación r
 **No cambia** a quién le suena, ni los minutos fijados, ni quién puede. La única demora posible, de 1 a 3 min y solo con un latido pendiente, está en "Decidido por Claude". Un guarda mudo de verdad sale "Sin señales" igual que hoy.
 
 ## Qué se borra
-- Disparador `trg_presence_on_beat` y su función `private.presence_on_beat`: metían las alertas dentro de la escritura del latido. `beat_settle` llama a `private.presence_check` en el mismo latido.
+- Disparador `trg_presence_on_beat`, sobre `public.guard_presence`, y su función `private.presence_on_beat`: metían las alertas dentro de la escritura del latido. `beat_settle` llama a `private.presence_check` en el mismo latido.
 - `private.duty_phone_check` deja de decidir por su cuenta de quién es el turno: con el candado tomado le pregunta a `private.duty_phone_says` y solo anota el turno o avisa. Sus respuestas no cambian, así que `private.duty_phone_guard` y `public.guard_phone_claim` quedan igual.
 
 ## Qué más cambia
@@ -62,6 +62,7 @@ Ahí `beat_settle` hace solo lo que es de ese latido: corte a mano, ubicación r
 - La migración espera poco por cada tabla (`lock_timeout`) y reintenta, para no detener a un guarda reportando.
 - Cinco pruebas que apagaban el disparador borrado; la que lo encendía pasa a mandar un latido de verdad.
 - `docs/alertas-y-panico.md` (dice "disparador en cada latido") y `docs/guarda-y-rondas.md`, sección del latido.
+- `ci/barrera/descripcion_pr.py` y `ci/barrera/funciones_reescritas.py`: solo reconocían funciones. Un procedimiento también puede ser dueña de una regla y también se compara si se reescribe.
 - `supabase/tests/dos_conexiones/comun/candados_lista.txt`: el candado nuevo y los caminos por `beat_settle`.
 
 ## Fuera de este cambio
