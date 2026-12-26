@@ -894,6 +894,45 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
     await quieto(p);
     exigir((await p.locator('.vm-camara').count()) === 4 && base.marcados.length === 0, 'al salir sin guardar no volvió la cámara, o se guardó');
     exigir((await dice()) === antes, `se vigilaba ${antes} y al salir sin guardar dice ${await dice()}`);
+
+    // Mientras se edita, el panel tapa los porcentajes: se leen de lo que la escena avisa, que es de donde los toma la ficha.
+    const q = await abre(PC), nada = casiVacio();
+    const modelo = { ...nada, vista: { ...nada.vista, cabe: [45, 45] }, calles: [[6, [[-35, 15], [35, 15]]]] };
+    const con = (en, rumbo) => ({ ...VACIA, elegido: 'a', sitios: [deSitio('a', { modelo: true, nota: '', ...LUGAR })],
+      editando: { de: 'edita marcas', marcas: true, mueve: true, poniendo: false, elegido: 'c', alcance: [3, 150] },
+      marcas: [{ id: 'c', tipo: 'camara', nombre: 'c', en, rumbo, alcance: 25 }] });
+    await escena(q, VACIA);
+    await q.evaluate(([m, d]) => { window.escena.modelo('a', m); window.escena.datos(JSON.stringify(d)); }, [JSON.stringify(modelo), con([0, 35], 0)]);
+    await quieto(q);
+    const partes = () => q.evaluate(() => window.avisos.filter(([k]) => k === 'vigila').at(-1)[1].slice(1));
+    const uno = await partes();
+    await cambiar(q, con([33, 35], 0));
+    const orilla = await partes();
+    await cambiar(q, con([0, 35], 180));
+    exigir(uno[0] > orilla[0] && orilla[0] > 0 && (await partes())[0] === 0, `editando se vigila ${uno} al centro, ${orilla} en la orilla y ${await partes()} de espaldas`);
+  });
+
+  caso('C226 una cámara y una entrada a 9 km: las demás contestan, y de esas se lee que no salen', async (abre) => {
+    const base = demoMarcable(), p = await abre(PC, { base }), hoja = p.locator('flt-semantics-host');
+    const alla = (id, kind, name) => ({ id, kind, name, ...lejos(LUGAR, 0, -9000), heading: 0, range_m: kind === 'camara' ? 25 : null, active: true });
+    base.puestas.s1.marcas.push(alla('vieja', 'camara', 'Vieja'), alla('afuera', 'entrada', 'Portón viejo'));
+    await entrar(p);
+    await p.locator('.vm-sitio[data-k=ss1]').click();
+    await quieto(p);
+    exigir((await p.locator('.vm-camara').count()) === 4, 'la que quedó lejos se dibujó, o falta alguna');
+    const vieja = p.getByRole('button', { name: /Vieja/ });
+    await bajarA(p, vieja);
+    exigir(/Vieja[^]*No sale en el mapa/.test(await vieja.innerText()), `la lista dice: ${await vieja.innerText()}`);
+    exigir(!(await hoja.innerText()).includes('Calculando'), 'las demás se quedaron calculando');
+    await bajarA(p, p.getByRole('img', { name: /^Con cámara \d+ %/ }));
+    exigir((await leido(p)).includes('No cuenta Vieja: no sale en el mapa.'), 'los porcentajes callan que falta una');
+    await p.mouse.wheel(0, -4000);
+    await quieto(p);
+    await bajarA(p, vieja);
+    await vieja.click();
+    await quieto(p);
+    const dice = await hoja.innerText();
+    exigir(dice.includes('Vieja no sale en el mapa: está a 9.0 km del centro del sitio.') && !dice.includes('Alcanza a ver'), `la ficha dice: ${dice}`);
   });
 
   // Lo que se lee en la ficha y en la lista, entero aunque haya que bajar.

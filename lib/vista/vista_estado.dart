@@ -11,7 +11,7 @@ import 'vista_datos.dart';
 import 'vista_edicion.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_fotos.dart';
-import 'vista_mapa.dart' show enElMundo;
+import 'vista_lugares.dart' show enElMundo;
 import 'vista_modelo.dart' show FallaModelo;
 import 'vista_ven.dart';
 
@@ -269,7 +269,7 @@ class VistaEstado extends ChangeNotifier {
   /// Qué ve cada cámara. Nulo si no se sabe cuáles hay.
   Vigilancia? get vigilancia {
     final s = sitio, l = marcas;
-    return s == null || l == null ? null : Vigilancia(sitio: s, marcas: l, cuenta: _ven?.$1 == s.id ? _ven!.$2 : null, sinMapa: sinMapa);
+    return s == null || l == null ? null : Vigilancia(sitio: s, marcas: l, puede: ficha.marcas?.puede ?? false, rol: quien?.rol, leido: conLugares, cuenta: _ven?.$1 == s.id ? _ven!.$2 : null, sinMapa: sinMapa);
   }
 
   (String, Map<String, LoQueVe>)? _ven;

@@ -12,8 +12,6 @@ import 'vista_recorridos.dart';
 // El panel de editar: las dos pestañas, en qué va y la barra de Guardar. Es uno solo para los recorridos (`PartesRecorridos`) y para las entradas y
 // cámaras (`PartesMarcas`), que ponen su contenido y sus palabras. Qué pasa después de cada toque lo decide `Edicion`.
 
-const kAppDePruebas = 'la app de pruebas (saas-dag-staging.pages.dev)';
-const kPongaUbicacion = 'Póngala en $kAppDePruebas, en la ficha del sitio.';
 const kEspacio = SizedBox(height: 10);
 
 /// Los botones con que se entra a editar. Solo le salen a quien puede.

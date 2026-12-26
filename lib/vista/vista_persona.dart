@@ -103,7 +103,7 @@ class FichaGuarda extends StatelessWidget {
             !v.conCamaras
                 ? (e.ficha.marcas!.sinCamaras ? 'Ninguna' : 'Sin marcar')
                 : a != null || e.estaFuera(g)
-                    ? 'Ninguna' // no está en su puesto
+                    ? 'No se sabe: no está en su puesto'
                     : v.dePuesto(g.puesto),
             etiqueta: 'nuevo'),
       if (m != null) ...[
@@ -204,15 +204,16 @@ class FichaDeMarca extends StatelessWidget {
           const Padding(padding: EdgeInsets.only(top: 10), child: Text('Ya no está puesta en este sitio.', style: kApagadoEstilo))
         else ...[
           _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
+          if (v.noSale(m) case final t?) Text(t, style: kFuerte),
           if (m.esCamara) ...[
-            Dato('Alcanza a ver', v.alcanza(m), etiqueta: 'nuevo'),
+            if (v.sale(m)) Dato('Alcanza a ver', v.alcanza(m), etiqueta: 'nuevo'),
             Dato('Mira', m.haciaDonde, etiqueta: 'nuevo'),
             const Dato('Video', 'No conectado'),
-            for (final t in [v.salvo(m), v.aviso, 'La app sabe dónde está la cámara y hacia dónde mira. No muestra su video.'].nonNulls)
+            for (final t in [if (v.sale(m)) v.salvo(m), v.aviso, 'La app sabe dónde está la cámara y hacia dónde mira. No muestra su video.'].nonNulls)
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kNota)),
-          ] else if (v.conCamaras)
-            Dato('Cámara que la ve', v.deEntrada(m), etiqueta: 'nuevo')
-          else
+          ] else if (v.conCamaras) ...[
+            if (v.sale(m)) Dato('Cámara que la ve', v.deEntrada(m), etiqueta: 'nuevo'),
+          ] else
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(textoSinCamaras(e), style: kApagadoEstilo)),
         ],
       ],

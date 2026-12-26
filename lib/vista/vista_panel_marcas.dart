@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'vista_datos.dart';
 import 'vista_edicion_marcas.dart';
+import 'vista_lugares.dart' show noSePuedePoner;
 import 'vista_marcas.dart';
 import 'vista_modelo.dart' show TipoMarca;
 import 'vista_panel.dart';
@@ -50,14 +51,14 @@ class PartesMarcas extends PartesPanel {
     final m = x.punto, puestas = x.puestas, b = x.borrador, v = estado.vigilancia!;
     return [
       if (m != null && m.activo)
-        _Marca(x, m, v.falta ?? (m.esCamara ? v.deCamara(m) : v.conCamaras ? v.deEntrada(m) : null), key: ValueKey(m.id))
+        _Marca(x, m, v.noSale(m) ?? v.falta ?? (m.esCamara ? v.deCamara(m) : v.conCamaras ? v.deEntrada(m) : null), key: ValueKey(m.id))
       else
         const Text('Elija qué va a marcar.', style: kFuerte),
       const SizedBox(height: 12),
       if (s.enMapa)
         _botones
       else
-        const Text('Este sitio no tiene ubicación guardada, y sin ella una entrada o una cámara no tiene coordenada. $kPongaUbicacion', style: kApagadoEstilo),
+        Text(noSePuedePoner('una entrada o una cámara', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
       if (puestas.isNotEmpty)
         Parte('En este sitio', [
           for (final q in puestas)
@@ -68,7 +69,7 @@ class PartesMarcas extends PartesPanel {
                 alto: 52,
                 antes: FichaMarca(q.tipo),
                 nombre: q.nombre.trim().isEmpty ? 'Sin nombre' : q.nombre,
-                detalle: q.esCamara ? v.enLista(q) : q.tipo.nombre,
+                detalle: v.enLista(q),
                 alTocar: () => x.elegir(q.id),
               ),
             ),

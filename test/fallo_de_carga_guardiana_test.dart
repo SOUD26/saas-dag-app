@@ -90,7 +90,7 @@ void main() {
         'lib/screens/admin/sites_view.dart': (1, 'motivo del nivel "Sin actualizar" en la tarjeta del sitio'),
         'lib/screens/sites/site_detail.dart': (1, 'título del nivel "Sin actualizar"; la franja va arriba'),
         'lib/screens/sites/photo_reports.dart': (1, 'renglón de la tarjeta; la franja va al lado'),
-        'lib/vista/vista_mapa.dart': (1, 'letrero dentro de la escena 3D, por qué su maqueta está vacía; la franja va en la ficha'),
+        'lib/vista/vista_lugares.dart': (1, 'por qué la maqueta de un sitio está vacía o no deja poner puntos ni cámaras; lo dicen la escena y la ficha, y la franja va en la ficha'),
         'lib/vista/vista_sitios.dart': (1, 'el renglón de entradas y cámaras: por qué está vacío; la franja va arriba, en la misma ficha'),
         'lib/vista/vista_modelo.dart': (1, 'por qué ese sitio sale con el mapa público mientras tanto; la lista y la ficha sí cargaron'),
         'lib/screens/sites/alert_chat.dart': (2, 'una foto que no abre, dentro de un caso que sí cargó'),

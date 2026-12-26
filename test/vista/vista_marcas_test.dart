@@ -8,6 +8,7 @@ import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
 import 'package:saas_dag_app/vista/vista_edicion_marcas.dart';
 import 'package:saas_dag_app/vista/vista_estado.dart';
+import 'package:saas_dag_app/vista/vista_lugares.dart';
 import 'package:saas_dag_app/vista/vista_mapa.dart';
 import 'package:saas_dag_app/vista/vista_marcas.dart';
 import 'package:saas_dag_app/vista/vista_modelo.dart' show TipoMarca;
@@ -119,6 +120,20 @@ void main() {
       final sin = mio.juntar(BorradorMarcas([marca('p', 'Portón', TipoMarca.ambas), marca('c', 'Patio').con(activo: false)], sinCamaras: true));
       expect(sin.perdidos, ['Patio']);
       expect(sin.borrador.sinCamaras, isTrue);
+    });
+
+    test('juntar: que no tiene cámaras vale lo que dijo quien lo cambió; y si alguna puso una, ya no está dicho', () {
+      BorradorMarcas solo({bool dicho = false}) => BorradorMarcas([marca('p', 'Portón', TipoMarca.ambas)], sinCamaras: dicho);
+      expect((solo()..sinCamaras = true).juntar(solo()).borrador.sinCamaras, isTrue, reason: 'lo dije yo');
+      expect(solo().juntar(solo(dicho: true)).borrador.sinCamaras, isTrue, reason: 'lo dijo la otra');
+      expect((solo(dicho: true)..sinCamaras = false).juntar(solo(dicho: true)).borrador.sinCamaras, isFalse, reason: 'lo quité yo');
+      expect((solo()..sinCamaras = true).juntar(nuevo()).borrador.sinCamaras, isFalse, reason: 'la otra puso una cámara');
+    });
+
+    test('entró lo mío solo si la base también dice lo mismo de "no tiene cámaras"', () {
+      final b = BorradorMarcas([marca('p', 'Portón', TipoMarca.ambas)], sinCamaras: false)..sinCamaras = true;
+      b.mandar();
+      expect([b.esLoMandado(b.activos, dice: true), b.esLoMandado(b.activos, dice: false)], [true, false]);
     });
   });
 
@@ -240,6 +255,16 @@ void main() {
       await cerrarVista(t, e);
     });
 
+    testWidgets('le quitaron el permiso antes de abrir el editor: no lo abre a medias', (t) async {
+      dar();
+      final e = await ficha(t);
+      darBase(puede: false);
+      e.editarMarcas();
+      await asentar(t);
+      dice(t, ['Ya no tiene permiso para editar las entradas y cámaras de este sitio.'], ['Elija qué va a marcar.']);
+      await cerrarVista(t, e);
+    });
+
     testWidgets('le quitaron el permiso mientras editaba', (t) async {
       dar();
       final e = await editar(t);
@@ -253,11 +278,27 @@ void main() {
       await cerrarVista(t, e);
     });
 
-    testWidgets('sin ubicación no se puede poner ninguna, y se dice dónde ponerla', (t) async {
+    for (final (rol, que) in [
+      ('company_admin', 'Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio.'),
+      ('super_admin', 'Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio.'),
+      ('supervisor', 'Avise a la administración.'),
+    ]) {
+      testWidgets('sin ubicación no se puede poner ninguna, y a $rol se le dice qué le toca', (t) async {
+        base.marcas = [];
+        dar(rol: rol, lugares: [Respuesta.lugar('s', 'e1', null, null)]);
+        final e = await editar(t);
+        dice(t, ['Este sitio no tiene ubicación guardada, y sin ella una entrada o una cámara no tiene coordenada. $que'],
+            ['Ambas', if (rol == 'supervisor') 'app de pruebas']);
+        await cerrarVista(t, e);
+      });
+    }
+
+    testWidgets('no se pudo leer la ubicación: no se dice que no tiene, ni se manda a ponerla', (t) async {
       base.marcas = [];
-      dar(lugares: [Respuesta.lugar('s', 'e1', null, null)]);
+      dar();
+      Nube.caidas.add('sites');
       final e = await editar(t);
-      dice(t, ['Este sitio no tiene ubicación guardada, y sin ella una entrada o una cámara no tiene coordenada.'], ['Ambas']);
+      dice(t, ['No se pudo leer la ubicación de este sitio.'], ['no tiene ubicación', 'Póngala', 'Ambas']);
       await cerrarVista(t, e);
     });
   });
@@ -285,6 +326,43 @@ void main() {
       final va = base.una(id);
       expect((va['kind'], va['name'], va['heading'], va['range_m'], va['active']), ('camara', 'Fondo', 165, 47.5, true));
       expect(((va['lat'] as num) - lat).abs() + ((va['lng'] as num) - lng).abs(), lessThan(1e-7));
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('mover una que ya estaba manda su lugar; las que no se movieron van sin él, y el orden es el de la lista', (t) async {
+      dar();
+      final e = await editar(t);
+      await mapa(t, e, 'moverPunto', ['c', 30, -20]);
+      await mapa(t, e, 'girarMarca', ['p', 180, 0]);
+      await toca(t, 'Guardar');
+      final van = {for (final m in (base.guardados.last['p_marks'] as List).cast<Fila>()) m['id']: m};
+      final (lat, lng) = enElMundo(e.sitio!, 30, -20);
+      expect(van.keys, ['p', 'c']);
+      expect((van['p']!['lat'], van['p']!['lng'], van['p']!['heading']), (null, null, 180));
+      expect(((van['c']!['lat'] as num) - lat).abs() + ((van['c']!['lng'] as num) - lng).abs(), lessThan(1e-7));
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('lo que se gira con el dedo se manda con dos decimales de rumbo y uno de alcance: vuelve de la base igual a como salió', (t) async {
+      dar();
+      final e = await editar(t);
+      await mapa(t, e, 'girarMarca', ['c', 90.12678, 30.2678]);
+      await toca(t, 'Guardar');
+      expect((base.una('c')['heading'], base.una('c')['range_m']), (90.13, 30.3));
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('C204 las quitadas solo se ven entre las quitadas, al editar', (t) async {
+      base.marcas = [marca('p', 'Portón', tipo: 'ambas'), marca('c', 'Patio'), {...marca('v', 'Vieja'), 'active': false}];
+      dar();
+      final e = await ficha(t);
+      List<Object?> dibujadas() => [for (final m in datosDelMapa(e)['marcas']! as List) (m as Map)['id']];
+      dice(t, ['Portón', 'Patio'], ['Vieja']);
+      expect(dibujadas(), ['p', 'c']);
+      e.editarMarcas();
+      await asentar(t);
+      expect(dibujadas(), ['p', 'c']);
+      dice(t, ['Vieja', 'Volver a poner']);
       await cerrarVista(t, e);
     });
 
@@ -429,6 +507,178 @@ void main() {
       dice(t, ['No alcanza ninguna entrada. El lugar de Garita no está marcado: no se sabe si lo ve.']);
       await cerrarVista(t, e);
     });
+
+    testWidgets('con más puestos de los que el modelo marca, y ninguno con guarda para nombrarlo: se dice que faltan algunos', (t) async {
+      dar(puestos: 9, modelos: {'s': modeloInventado(muestra: false)});
+      final e = await ficha(t);
+      await ven(t, e, {'c': (const [], const [])});
+      e.elegirMarca('c');
+      await asentar(t);
+      dice(t, ['No alcanza ninguna entrada. El lugar de algunos puestos no está marcado: no se sabe si los ve.']);
+      await ven(t, e, {'c': (['Garita'], const [])});
+      dice(t, ['Garita', 'El lugar de algunos puestos no está marcado: no se sabe si los ve.'], ['No alcanza']);
+      await cerrarVista(t, e);
+    });
+  });
+
+  group('C226 una que no sale en el mapa', () {
+    // Lo mismo que hace la escena: contesta por las cámaras que recibió, y por ninguna más.
+    List<Object?> recibe(VistaEstado e) => [for (final m in datosDelMapa(e)['marcas']! as List) (m as Map)['id']];
+    Future<void> escena(WidgetTester t, VistaEstado e, [Map<String, (List<String>, List<String>)> que = const {}]) => ven(t, e, {
+          for (final m in (datosDelMapa(e)['marcas']! as List).cast<Map>())
+            if (m['tipo'] == 'camara') '${m['id']}': que[m['id']] ?? const (<String>[], <String>[]),
+        });
+    Fila lejos(String id, String nombre, {String tipo = 'camara'}) => Respuesta.marca(id, tipo, nombre, 14.6 + 900 / 110540, -90.5);
+    Future<void> abre(WidgetTester t, VistaEstado e, String? id) async {
+      e.elegirMarca(id);
+      await asentar(t);
+    }
+
+    const enSuFicha = 'corríjala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio. Si está bien, quite Vieja y póngala en su lugar.';
+    for (final (rol, puede, que, no) in [
+      ('company_admin', true, 'Si la ubicación del sitio está mal, $enSuFicha', 'Avise'),
+      ('super_admin', true, 'Si la ubicación del sitio está mal, $enSuFicha', 'Avise'),
+      ('supervisor', true, 'Si la ubicación del sitio está mal, avise a la administración. Si está bien, quite Vieja y póngala en su lugar.', 'corríjala'),
+      ('monitoreo', false, 'Avise a la administración.', 'quite Vieja'),
+    ]) {
+      testWidgets('una cámara a 900 m, vista por $rol: las demás contestan, y de ella se dice por qué y qué hacer', (t) async {
+        base.marcas.add(lejos('v', 'Vieja'));
+        dar(rol: rol, puede: puede, modelos: {'s': modeloInventado(muestra: false)});
+        final e = await ficha(t);
+        expect(recibe(e), ['p', 'c']);
+        await escena(t, e);
+        await mapa(t, e, 'vigila', ['s', 40, 30, 30]);
+        dice(t, ['No sale en el mapa', 'No cuenta Vieja: no sale en el mapa.'], ['Calculando']);
+        await abre(t, e, 'v');
+        dice(t, ['Vieja no sale en el mapa: está a 900 m del centro del sitio. $que'], [no, 'Calculando', 'Alcanza a ver']);
+        await abre(t, e, 'p');
+        dice(t, ['Ninguna cámara de las que salen en el mapa la ve.']);
+        await abre(t, e, null);
+        e.elegirGuarda('juan');
+        await asentar(t);
+        dice(t, ['Ninguna de las que salen en el mapa']);
+        await cerrarVista(t, e);
+      });
+    }
+
+    testWidgets('una entrada lejos: la cámara que no ve nada habla de las que salen, con y sin el lugar de los puestos', (t) async {
+      base.marcas.add(lejos('v', 'Vieja', tipo: 'salida'));
+      dar(modelos: {'s': modeloInventado(muestra: false)});
+      final e = await ficha(t);
+      await escena(t, e);
+      await abre(t, e, 'c');
+      dice(t, ['No alcanza ningún puesto ni entrada de los que salen en el mapa.']);
+      await abre(t, e, 'p');
+      dice(t, ['Ninguna cámara la ve.'], ['de las que salen']); // todas las cámaras sí salen
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('una entrada lejos y sin modelo: de los puestos tampoco se sabe', (t) async {
+      base.marcas.add(lejos('v', 'Vieja', tipo: 'entrada'));
+      dar();
+      final e = await ficha(t);
+      await escena(t, e);
+      await abre(t, e, 'c');
+      dice(t, ['No alcanza ninguna entrada de las que salen en el mapa. El lugar de los puestos no está marcado: no se sabe si los ve.']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('no sale ninguna cámara: del guarda no se sabe, y no hay porcentajes', (t) async {
+      base.marcas = [marca('p', 'Portón', tipo: 'ambas'), lejos('v', 'Vieja')];
+      dar(modelos: {'s': modeloInventado(muestra: false)});
+      final e = await ficha(t);
+      await mapa(t, e, 'vigila', ['s', 0, 50, 50]);
+      dice(t, ['No sale en el mapa'], ['Qué tanto se vigila', 'Calculando']);
+      e.elegirGuarda('juan');
+      await asentar(t);
+      dice(t, ['No se sabe: las cámaras no salen en el mapa'], ['Ninguna de las']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('al corregir la ubicación del sitio vuelve a salir, y la ficha pregunta por ella', (t) async {
+      base.marcas = [lejos('v', 'Vieja')];
+      dar();
+      final e = await ficha(t);
+      expect(recibe(e), isEmpty);
+      dar(lugares: [Respuesta.lugar('s', 'e1', 14.6 + 900 / 110540, -90.5)]);
+      unawaited(e.cargar());
+      await asentar(t);
+      expect(recibe(e), ['v']);
+      await abre(t, e, 'v');
+      dice(t, ['Calculando qué ven las cámaras…'], ['no sale en el mapa']);
+      await escena(t, e);
+      dice(t, ['No alcanza ninguna entrada.'], ['Calculando']);
+      await cerrarVista(t, e);
+    });
+
+    for (final (rol, puede, que) in [
+      ('company_admin', true, 'Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio.'),
+      ('supervisor', true, 'Avise a la administración.'),
+      ('monitoreo', false, 'Avise a la administración.'),
+    ]) {
+      testWidgets('un sitio sin ubicación, visto por $rol', (t) async {
+        dar(rol: rol, puede: puede, lugares: [Respuesta.lugar('s', 'e1', null, null)]);
+        final e = await ficha(t);
+        expect(recibe(e), isEmpty);
+        dice(t, ['No sale en el mapa'], ['Calculando']);
+        await abre(t, e, 'c');
+        dice(t, ['Este sitio no tiene ubicación guardada, por eso Patio no sale en el mapa. $que'], [if (rol != 'company_admin') 'app de pruebas']);
+        await cerrarVista(t, e);
+      });
+    }
+
+    testWidgets('no se pudo leer la ubicación: se dice eso, y a nadie se le manda a ponerla', (t) async {
+      dar();
+      Nube.caidas.add('sites');
+      final e = await ficha(t);
+      await abre(t, e, 'c');
+      dice(t, ['No se pudo leer la ubicación de este sitio, por eso Patio no sale en el mapa.'], ['no tiene ubicación', 'Póngala', 'Avise']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('mientras se edita: la lista dice lo mismo, y quitarla y ponerla otra vez la trae al mapa', (t) async {
+      base.marcas.add(lejos('v', 'Vieja'));
+      dar();
+      final e = await editar(t);
+      e.suya.elegir('v');
+      await asentar(t);
+      dice(t, ['Vieja no sale en el mapa: está a 900 m del centro del sitio.']);
+      await toca(t, 'Quitar');
+      dice(t, [], ['no sale en el mapa: está']);
+      await cerrarVista(t, e);
+    });
+  });
+
+  group('C227 el guarda no está en su puesto', () {
+    testWidgets('no se sabe qué cámara lo ve; con él adentro, sí', (t) async {
+      dar(modelos: {'s': modeloInventado(muestra: false)});
+      Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('juan', DateTime.now(), dentro: false, metros: 300)];
+      final e = await ficha(t);
+      await ven(t, e, {'c': (['Garita'], const [])});
+      e.elegirGuarda('juan');
+      await asentar(t);
+      dice(t, ['Cámara que lo ve', 'No se sabe: no está en su puesto'], ['Patio', 'Ninguna']);
+      Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('juan', DateTime.now(), dentro: true, metros: 3)];
+      e.reintentarFicha();
+      await asentar(t);
+      dice(t, ['Patio'], ['No se sabe: no está']);
+      await cerrarVista(t, e);
+    });
+
+    for (final (hay, que) in [(false, 'Sin marcar'), (true, 'Ninguna')]) {
+      testWidgets('sin cámaras se lee "$que", esté donde esté', (t) async {
+        base
+          ..marcas = []
+          ..sinCamaras = hay;
+        dar(modelos: {'s': modeloInventado(muestra: false)});
+        Nube.respuestas['rpc/site_guard_presence'] = [Respuesta.reporte('juan', DateTime.now(), dentro: false, metros: 300)];
+        final e = await ficha(t);
+        e.elegirGuarda('juan');
+        await asentar(t);
+        dice(t, [que], ['No se sabe: no está']);
+        await cerrarVista(t, e);
+      });
+    }
   });
 
   testWidgets('C223 el mapa está abriendo, o no abre: se dice, nunca "Ninguna"', (t) async {
@@ -516,22 +766,43 @@ void main() {
       await cerrarVista(t, e);
     });
 
-    testWidgets('dos envíos seguidos sin respuesta, y el que entró fue el primero: el tercero va encima y no culpa a nadie', (t) async {
+    testWidgets('dos envíos sin respuesta y el primero entra tarde, después del segundo: el tercero va encima y no culpa a nadie', (t) async {
       dar();
       final e = await editar(t);
+      late http.Request primero;
+      Nube.respuestas['rpc/save_site_marks'] = (http.Request q) {
+        primero = q; // se quedó en el camino: la base todavía no lo tiene
+        return http.Response('{}', 504, headers: {'content-type': 'application/json'});
+      };
       await mapa(t, e, 'girarMarca', ['c', 90, 30]);
-      entraSinRespuesta();
       await toca(t, 'Guardar');
-      Nube.caidas.add('rpc/save_site_marks');
+      Nube.respuestas['rpc/save_site_marks'] = (http.Request q) => http.Response('{}', 504, headers: {'content-type': 'application/json'});
       await mapa(t, e, 'girarMarca', ['c', 180, 30]);
       await toca(t, 'Guardar');
       dice(t, [kNoSabemos]);
-      Nube.caidas.clear();
+      expect(base.una('c')['heading'], 0, reason: 'ninguno de los dos había entrado cuando se mandó el segundo');
+      base.guardar(primero);
+      expect(base.una('c')['heading'], 90);
       darBase();
       await mapa(t, e, 'girarMarca', ['c', 270, 30]);
       await toca(t, 'Guardar');
       dice(t, ['Guardado. 1 entrada y 1 cámara.'], ['Otra persona']);
       expect(base.una('c')['heading'], 270);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('C228 la que nadie tocó vuelve a salir con su rumbo tal como está en la base', (t) async {
+      base.una('p')['heading'] = 10.1234; // con más decimales de los que pone la vista
+      base.una('c')['range_m'] = 25.4321;
+      dar();
+      final e = await editar(t);
+      await mapa(t, e, 'moverPunto', ['c', 5, 5]);
+      entraSinRespuesta();
+      await toca(t, 'Guardar');
+      darBase();
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado.'], ['Otra persona']);
+      expect((base.una('p')['heading'], base.una('c')['range_m']), (10.1234, 25.4321));
       await cerrarVista(t, e);
     });
 
