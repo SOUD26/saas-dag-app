@@ -18,6 +18,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 | La roja late y no suena, sin explicación | `private.alert_hold` la calla porque a esa hora el puesto no pide guarda (así lo decidió Isaac), y la pantalla no lo recibe | Base |
 | "Ni teléfono con la app ni la página abierta" con la página abierta | Falta decir que la página sin sonido activado tampoco cuenta | Base |
 | Se cerró el turno desde la web a las 11:01; "Turno activo en Casa" se fue a las 11:05 y volvió a los 35 segundos, sin turno | El servicio se apaga bien cuando el servidor contesta dos veces "ya no hay turno". La pantalla, viva por detrás, mira cada 45 segundos si el servicio corre (`GuardBeat`) y lo enciende otra vez con su copia del turno, que puede tener 10 minutos. Se escribió así para el turno iniciado sin señal, y no distingue los dos casos | App |
+| A las 11:09 volvió la notificación fija sin el servicio corriendo, y a las 11:13, cuando el teléfono cerró la app, se quedó pegada | Una vuelta del latido tarda hasta 25 segundos leyendo el GPS y al terminar vuelve a pintar (`refreshNotification`) sin mirar si en ese rato apagaron el turno. Lo que pinta ya no pertenece al servicio: es una notificación suelta, y Android solo quita sola la del servicio. Reproducido en una prueba; que el Redmi pasó por ahí es deducción | Teléfono |
 
 ## Función dueña de la regla
 - Qué sonido y qué vibración lleva cada aviso, cuánto dura y si corta al que ya suena: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
@@ -28,6 +29,7 @@ Todo sale de lo mismo: el sistema sabe qué pasa y el aviso no lo dice, porque e
 - Si por eso esta alerta no suena: `private.alert_off_hours`
 - Que nadie puede oír la alerta: `private.alert_nobody`
 - Si el teléfono del guarda enciende el servicio de turno: `GuardBeat` en `lib/screens/guard/guard_beat.dart`
+- Si la notificación fija puede estar en la barra: `DutyService` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/DutyService.kt`
 
 ## Cómo decide
 **Sonido.** `AlertSoundRule.of(kind, sev)` da el tono, y con el estado del teléfono dice cómo sale:
@@ -103,6 +105,8 @@ El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de c
 
 **El teléfono que ya no es el del turno no lleva marca, a propósito.** Ahí el servidor también apaga el servicio y la app lo vuelve a encender. Pero esos latidos son los que pasan el turno: `private.duty_phone_check` lo pasa a este teléfono solo si el otro calló y este reporta dentro del sitio, y `guard_phone_claim` no sirve porque no dice dónde está. Si este se queda callado y el otro se rompe, el guarda ya no puede seguir su turno aquí y suena "Sin señales". El guarda ve hoy, y seguirá viendo, la pantalla "Está de turno en otro teléfono", y la notificación fija que se va y vuelve cada pocos minutos. Lo que está mal ahí es que se apague y lo que dice la notificación, no que siga preguntando: es otra regla y va en otro PR.
 
+**La notificación fija vive lo que vive el servicio** (`DutyService`). Solo se pinta si el reloj del servicio está corriendo y hay turno guardado. Pintar y apagar no pueden ocurrir a la vez: comparten un candado, así que, si una vuelta termina después del apagado, no pinta nada. Al apagar se quita también la que hubiera quedado suelta de una versión anterior; por eso abrir la app sin turno la limpia. Si el teléfono cierra la app con el turno activo, Android quita la notificación junto con el servicio, y la alarma de guardia lo revive como hoy. Que HyperOS también la quite se mira en el Redmi: no se puede probar aquí.
+
 ## Qué se borra
 - El canal "SOS sin confirmar" (`CHANNEL_LOUD`) de `PanicTrackService.kt`
 - La elección de texto dentro de `DutyService.kt`
@@ -129,6 +133,7 @@ El supervisor que cubre no cambia: su franja relee si sigue cubriendo antes de c
 - Que la naranja deje de repetirse cada hora a la administración: es `private.alert_repeats`, cambia cuándo suena y las reglas base (punto 18) dicen que se queda igual hasta que Isaac conteste.
 - El canal de respaldo de la sirena, que guarda el sonido por número de recurso: va en otro PR.
 - La notificación fija en el teléfono que ya no es el del turno: el porqué está al final de "Turno que ya no existe".
+- Que el aviso de cierre de turno apague el servicio al llegar: sería una segunda puerta que decide si hay turno. El servicio pregunta solo y se apaga en unos 4 a 6 minutos; el guarda ya leyó el aviso.
 - El sonido de la página web, y la vibración del compañero en un pánico: no son de estas pruebas.
 
 ## Decidido por Claude
@@ -190,5 +195,7 @@ Se le muestra a Isaac antes de fusionar.
 | C43 | Llega la respuesta sin turno y falla la lista del relevo: el turno ya quedó comparado y no se enciende. Si no se pudo leer por qué terminó: no decide y no se enciende | `test/turno_cerrado_no_vuelve_test.dart` |
 | C44 | Lo apagó porque el turno está en otro teléfono: no queda marca y sigue preguntando, para poder recibir el turno | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 | C45 | Solo `guard_beat.dart` (guarda) y `cover_beat.dart` (quien cubre) llaman a encender el servicio | `test/turno_cerrado_no_vuelve_test.dart` |
+| C46 | Una vuelta del latido termina después de que apagaron el turno: no vuelve a poner la notificación | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
+| C47 | Quedó una notificación fija suelta, sin servicio: al apagar se quita | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/DutyNoticeTest.kt` |
 
 Falta ver en el Redmi: los sonidos, y la notificación fija al apagar la ubicación y al quitar el permiso con la app cerrada.
