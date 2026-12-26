@@ -51,10 +51,12 @@ Ahí `beat_settle` hace solo lo que es de ese latido: corte a mano, ubicación r
 **No cambia** a quién le suena, ni los minutos fijados, ni quién puede. La única demora posible, de 1 a 3 min y solo con un latido pendiente, está en "Decidido por Claude". Un guarda mudo de verdad sale "Sin señales" igual que hoy.
 
 ## Qué se borra
-- Disparador `trg_presence_on_beat`, sobre `public.guard_presence`, y su función `private.presence_on_beat`: metían las alertas dentro de la escritura del latido. `beat_settle` llama a `private.presence_check` en el mismo latido.
-- `private.duty_phone_check` deja de decidir por su cuenta de quién es el turno: con el candado tomado le pregunta a `private.duty_phone_says` y solo anota el turno o avisa. Sus respuestas no cambian, así que `private.duty_phone_guard` y `public.guard_phone_claim` quedan igual.
+- Disparador `trg_presence_on_beat`, sobre `public.guard_presence`, y su función `private.presence_on_beat`: metían las alertas dentro de la escritura del latido.
+- `private.duty_phone_check` deja de decidir por su cuenta de quién es el turno: con el candado tomado le pregunta a `private.duty_phone_says` y solo anota el turno o avisa. Sus respuestas no cambian.
 
 ## Qué más cambia
+- `private.presence_check` no cambia: ahora la llama `beat_settle` en el mismo latido, y ya no un disparador.
+- `private.duty_phone_guard` y `public.guard_phone_claim` quedan igual, porque `private.duty_phone_check` les contesta lo mismo que hoy.
 - `public.guard_beats`: columna `settled` (lo ya guardado nace en `true`) e índice de los pendientes `guard_beats_pending`.
 - `trg_hand_cut_after_close` sobre `public.guard_beats`: corre cuando el latido se termina, no cuando se guarda. Su función no cambia.
 - Reloj nuevo `beat-finish` en `cron`, cada 49 s: `call private.beat_finish()`. Se agrega a la lista de `docs/estabilidad.md`.
