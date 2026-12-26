@@ -15,6 +15,8 @@ Visto el mismo día al abrir la app: la sirena calló, la base estaba lenta y `a
 
 De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABRIR LA APP", que calla sin que nadie haya respondido; y el teléfono que sigue mudo cuando atender falla por falta de señal.
 
+**Ampliación (26 de diciembre): la sirena de respaldo quedó con el sonido de una alerta.** Es la que suena cuando Android no deja arrancar la sirena. Se vio en la configuración de un teléfono recién actualizado; no se ha oído. Causa: `PanicAlarm.ensureChannels` guarda el sonido del canal `panic_alarm_fallback` por el número del archivo (`R.raw.siren`). Ese número cambia al agregar sonidos, como hizo el PR 280, y Android guarda el del día en que se creó el canal y no deja cambiarlo. Un pánico sonaría como una alerta de trabajo. Los otros canales no lo tienen: las alertas ya guardan el sonido por nombre, la ronda usa el del sistema y la sirena normal abre el archivo en el momento.
+
 ## Función dueña de la regla
 
 - `public.attend_panic`
@@ -23,6 +25,7 @@ De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABR
 - `private.has_live_phone`
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAnswer.kt`
 - `lib/panic/panic_answer.dart`
+- `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt` (qué dirección lleva un sonido nuestro en un canal)
 
 ## Cómo decide
 
@@ -46,12 +49,15 @@ De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABR
 - **"ABRIR LA APP" no es una respuesta:** abre la app y la sirena sigue hasta que atienda o calle. La pantalla roja se cierra cuando el teléfono de verdad se desbloqueó; si Ana cancela la huella, sigue ahí.
 - **"VOY" del compañero:** su pantalla roja tendrá también "ABRIR LA APP", que hoy no tiene. Si su "Voy" no quedó y la abre, pasa a `PanicVoy`, que lo guarda y lo manda al volver la señal, como hoy. Atender no tiene cola, tampoco hoy: decirle a Beto que Ana va, media hora después, sería falso.
 
+- **Con qué dirección se guarda un sonido nuestro en un canal:** siempre por nombre de archivo, y lo arma una sola función de `AlertSound.kt`, la que ya usan la roja y la naranja; `PanicAlarm.kt` pasa a pedírsela. El respaldo estrena canal, `panic_alarm_fallback_v2`, y el viejo se borra al abrir la app o cuando llega la alarma, antes de sonar: así se corrige solo en los teléfonos que ya lo tienen mal. Conserva volumen de alarma, vibración y permiso de sonar en "No molestar".
+
 ## Qué se borra
 
 - El orden "callar y después abrir" de `attend`, `voy` y `stopAndOpen` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAlarmActivity.kt`.
 - El encargo `panic_attend`: `_attendNotice` en `lib/panic/panic.dart`, que atendía a destiempo al abrir la app. La pantalla roja ya no lo manda.
 - La regla propia de `lib/panic/panic_voy.dart` que toma cualquier error del servidor como rechazo.
 - El silencio antes de tiempo de `_attend` en `lib/panic/panic.dart`.
+- El canal `panic_alarm_fallback` y su sonido guardado por número.
 
 ## Qué más cambia
 
@@ -66,6 +72,7 @@ De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABR
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAnswerService.kt` (nuevo) y su línea en `AndroidManifest.xml`.
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicLaneNet.kt`: acepta otro tiempo de espera y dice si el envío llegó a salir. Lo del SOS del guarda queda igual.
 - `supabase/tests/una_regla_un_dueno.sql`: solo `private.panic_answer_key` lee el secreto, y solo `public.panic_answer` y `private.panic_ring` la llaman.
+- `android/app/src/main/res/raw/keep.xml`: la sirena también se pide por nombre; sin esto la compilación podría quitarla.
 - `docs/alertas-y-panico.md` (fila "Voy en camino") y `docs/mapa-de-pantallas.md`.
 
 **No cambia:** quién puede atender, a quién le suena, cada cuánto se repite, la escalera, "Llegué" ni quién cierra. `send-push` tampoco: ya manda todos los datos de la alarma.
@@ -147,6 +154,8 @@ Con un SOS sin sitio, "llame al sitio" dice "llame a la persona". Para Carlos, "
 | C41 | Vuelve a sonar mientras un aviso sigue en camino: el aviso no se corta y su respuesta calla | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
 | C42 | Con una página web abierta y ningún teléfono con sesión, la llave no sirve; `can_hear` contesta lo mismo que antes | `supabase/tests/atender_avisa_antes.sql` |
 | C43 | Lo contestado desde la pantalla bloqueada queda en la bitácora una sola vez; nadie con cuenta puede calcular la llave ni leer el secreto | `supabase/tests/atender_avisa_antes.sql` |
+| C44 | Teléfono que ya tenía el canal viejo: al llegar un pánico con la sirena sin poder arrancar, el aviso sale por el canal nuevo, con la sirena por nombre y volumen de alarma, y el viejo ya no está | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
+| C45 | Ningún canal de la app guarda un sonido nuestro por número: la prueba los crea todos y mira cada dirección, y busca en el código que nadie la arme fuera de `AlertSound.kt` | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
 
 ## Decidido por Isaac
 
@@ -159,6 +168,7 @@ Con un SOS sin sitio, "llame al sitio" dice "llame a la persona". Para Carlos, "
 - "VER CASO Y MÁS OPCIONES" y "LLAMÉ Y ES FALSA ALARMA" siguen callando, y ahora lo dicen.
 - 25 segundos de espera como mucho, igual que el PR 282.
 - "VOY" del compañero entra aquí, porque es la misma causa y la misma puerta.
+- La sirena de respaldo entra aquí aunque su causa es otra: es la misma pantalla y el mismo APK, y esperar otro PR deja teléfonos con el sonido equivocado. Quien le había cambiado algo a ese canal en los ajustes de Android vuelve al valor normal.
 
 ## Aparte, no entra aquí
 
