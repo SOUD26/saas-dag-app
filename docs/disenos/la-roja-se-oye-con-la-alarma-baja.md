@@ -9,7 +9,7 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 
 - **Comprobado:** el servidor mandó las seis rojas (4:05, 4:11, 4:14, 4:20, 4:26 y 4:31 PM) con su color, y Google las aceptó en segundos. La prueba y la alerta real entran por la misma función del teléfono (`GuardNotice.show`).
 - **Falla que está en el código, sea o no la de ese día:** la roja suena por el volumen de «Alarma» tal como esté. Con el timbre en silencio suena, pero con «Alarma» baja casi no se oye, y en cero Android ni siquiera la toca. Nace en el teléfono, en `AlertSound`. La sirena de pánico sí sube ese volumen (`PanicAlarmService.maxVolume`).
-- **Segunda falla, de la misma dueña:** desde Android 15 el teléfono baja solo los avisos seguidos de una misma app ([código](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/notification/NotificationAttentionHelper.java), "cooldown"). De fábrica: si otro aviso de la app sonó hace menos de 60 segundos, el siguiente suena y vibra al 30 %; si después llega otro a menos de 10 segundos, sale mudo. Se libran los de categoría alarma, y los nuestros van todos como recordatorio (`GuardNotice`).
+- **Segunda falla, de la misma dueña:** desde Android 15 el teléfono baja solo los avisos seguidos de una misma app ([código](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/notification/NotificationAttentionHelper.java), "cooldown"). De fábrica: si otro aviso de la app sonó hace menos de 60 segundos, el siguiente suena y vibra al 30 %; si después llega otro a menos de 10 segundos, sale mudo. Se libran los de categoría alarma, y los nuestros van como recordatorio (`GuardNotice`) o, el de "Su SOS NO ha salido", como servicio (`PanicTrackService`).
 - **Por qué no lo vio ninguna prueba:** miran canal, tono y duración; ninguna mira a qué volumen sale ni con qué categoría.
 - **Lo mismo en otros avisos:** la naranja y el aviso corto usan el volumen de notificaciones, y ahí callar en silencio es lo decidido. El despertador de la ronda también usa «Alarma» sin subirla: va en otro PR.
 
@@ -19,13 +19,14 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 
 ## Función dueña de la regla
 - A qué volumen timbra una roja y cuándo se devuelve: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
-- Con qué categoría sale cada tono: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`. Hoy la escribe `GuardNotice`, y deja de hacerlo.
+- Con qué categoría sale cada tono: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`. Hoy la escriben `GuardNotice` y, para "Su SOS NO ha salido", `PanicTrackService`; los dos dejan de hacerlo.
 - Qué hace un aviso que llega en una llamada y cuándo suena: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
 
 ## Cómo decide
 `AlertSoundRule` ya dice qué suena y cuánto dura. Se le agregan estas preguntas, sin Android, para poder probarlas:
 - **¿Hay que subir?** Solo si la roja va a sonar (`Out.SOUND`), «Alarma» está por debajo del mínimo y «No molestar» no está en silencio total. El mínimo es 80 % del máximo del teléfono, y 50 % con audífonos. Si ya está en el mínimo o más arriba, no se toca.
-- **¿Con qué categoría sale?** La roja, como alarma: así Android no la baja ni la calla por venir seguida. Las demás siguen como hoy; como alarma, la naranja se saltaría «No molestar».
+- **¿Con qué categoría sale?** Desde Android 8, la roja y "Su SOS NO ha salido" salen como alarma: así Android no los baja ni los calla por venir seguidos. El del SOS no se salta «No molestar», porque la dueña solo lo hace sonar si está apagado; si no, vibra directo. La naranja y el corto siguen como hoy: como alarma, la naranja sí se lo saltaría.
+- **En Android 7 todos siguen como hoy.** Ahí no hay canales y `PanicAlarm.isAlarm` reconoce la sirena por la categoría alarma: una roja en la barra contaría como sirena, callaría lo que llegue después, se borraría al callar un pánico y dejaría el volumen sin devolver. No se pierde nada: Android baja los avisos seguidos solo desde la versión 15.
 - **¿Hay que devolver?** Solo si el volumen sigue en el número que puso la app y no está sonando la sirena. Si la persona lo movió, manda la persona.
 
 **Cómo lo hace `AlertSound`.** La roja sale siempre de una vez por su canal, nunca callada a la espera de otro:
@@ -48,7 +49,7 @@ Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por 
 
 ## Qué se borra
 - `AlertWaitService` completo y su renglón del manifiesto. La espera de la naranja a la roja pasa a `AlertSoundService` con la misma regla y el mismo tope, y sus pruebas siguen en `AlertWaitTest.kt`.
-- `setCategory` en `GuardNotice`.
+- `setCategory` en `GuardNotice`, y el que `PanicTrackService` le pone a "Su SOS NO ha salido". El aviso fijo del seguimiento conserva el suyo.
 - El aviso de la ventana de prueba que dice que la roja se calla con «Alarma» en cero, en `lib/push/native_alarm.dart`: deja de ser verdad.
 - La onda del timbre viejo en `herramientas/sonidos_de_alerta.py`.
 
@@ -57,7 +58,7 @@ Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por 
 - `MainActivity.onCreate` devuelve un volumen que haya quedado guardado.
 - `test/un_solo_dueno_del_sonido_test.dart` prohíbe también cambiar el volumen fuera de sus dueños.
 - `docs/alertas-y-panico.md`: el renglón de la roja.
-- Sin migración, sin función de servidor y sin permisos nuevos. **Necesita APK nuevo.** `PanicAlarm.kt` no se toca (lo cambia el PR 283).
+- Sin migración, sin función de servidor y sin permisos nuevos. **Necesita APK nuevo.** `PanicAlarm.kt` no se toca.
 
 ## Qué cambia y para quién (rol)
 - **Supervisor, monitoreo y administración con el APK:** la roja se oye aunque «Alarma» esté baja o en cero. En "Probar los sonidos" el texto queda: "Una roja sube sola el volumen de «Alarma» mientras timbra y después lo deja como estaba. Solo se calla si «No molestar» está en silencio total o bloquea las alarmas, o si usted apagó «Alerta roja» en los ajustes de la app. En una llamada vibra y suena al colgar."
@@ -98,7 +99,7 @@ Leído en el código de Android 16 ([avisos](https://android.googlesource.com/pl
 - **Micrófono en uso por otra app, sin llamada:** el aviso sale como hoy, porque muchas grabaciones no lo callan y retenerlo sería peor. Además queda en espera, y al soltar el micrófono suena una vez. Puede oírse dos veces; nunca se pierde. Si en el Redmi un asistente de voz tiene el micrófono siempre abierto, esta regla se quita antes de publicar: cada alerta sonaría dos veces.
 - **Al terminar,** cada aviso se vuelve a preguntar como si llegara en ese momento: valen el SOS propio, la sirena, la ronda y el volumen mínimo de la roja.
 - **Varias en espera:** suena la última roja, y después la última naranja, con la regla de siempre. Las demás quedan a la vista. El tope de casi 3 minutos de la naranja cuenta desde que colgó, no desde que llegó.
-- **"Su SOS NO ha salido":** en la llamada vibra 10 segundos, igual que con el teléfono en silencio. Quien pidió auxilio no puede creer que salió.
+- **"Su SOS NO ha salido":** en la llamada vibra 10 segundos, igual que con el teléfono en silencio. Fuera de una llamada suena completo aunque otra alerta haya sonado hace unos segundos. Quien pidió auxilio no puede creer que salió.
 - **Otra persona la atiende durante la llamada:** al colgar suena igual. El teléfono no se entera de que ya la tomaron; preguntárselo a la base dejaría la alerta muda si falla la señal. Suena de más, nunca de menos, y al abrirla ve quién la tiene.
 - **Tope de 30 minutos.** Después queda en pantalla sin sonar: para entonces la roja se ha repetido y la naranja ya subió a monitoreo. El tope de la naranja que espera a una roja no cambia.
 - **Si el servicio falla,** de cualquiera de las tres formas de arriba, el aviso ya está en pantalla y ya vibró. Si la falla se conoce, sale además como hoy, con el pitido.
@@ -131,7 +132,7 @@ Leído en el código de Android 16 ([avisos](https://android.googlesource.com/pl
 | C23 | La llamada pasa de 30 minutos: queda en pantalla y el servicio se apaga | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertCallTest.kt` |
 | C24 | El servicio no enciende, o falla al arrancar, en una llamada: el aviso está en pantalla, vibró y sale con el pitido de hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertCallTest.kt` |
 | C25 | En una llamada, "Su SOS NO ha salido" vibra 10 s. Pánico, ronda y aviso corto: igual que hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertCallTest.kt` |
-| C26 | La roja sale como alarma; la naranja y el corto, como recordatorio; el SOS, como hoy. Dos rojas en 30 s salen las dos como alarma | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
+| C26 | Desde Android 8, la roja sale como alarma; la naranja y el corto, como recordatorio. Dos rojas en 30 s salen las dos como alarma | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C27 | La naranja que esperaba suena 1 s después del fin de la roja, no antes | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C28 | Android ignora la subida y «Alarma» no está en cero: la roja suena ya, y el servicio sube el volumen sin hacerla sonar dos veces | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C29 | Android ignora la subida y «Alarma» está en cero: el servicio sube y la hace sonar una vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
@@ -139,6 +140,8 @@ Leído en el código de Android 16 ([avisos](https://android.googlesource.com/pl
 | C31 | Cambia la salida (audífonos) mientras timbra: cada una vuelve a su propio volumen | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C32 | Otra persona la atiende durante la llamada: al colgar suena | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertCallTest.kt` |
 | C33 | Llamada de 20 minutos con una roja y una naranja: al colgar suena la roja y la naranja no se pierde por el tope | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertCallTest.kt` |
+| C34 | Android 7: con una roja en la barra, `PanicAlarm.isAlarm` no la toma por sirena, el siguiente aviso suena, callar un pánico no la borra y el volumen se devuelve | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
+| C35 | "Su SOS NO ha salido", 30 s después de otra alerta: sale como alarma y suena. El aviso fijo del seguimiento sigue como servicio | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 
 **Lo que ninguna prueba automática puede decir** es si se oye. Antes de darlo por hecho, en el Redmi, bloqueado y con «Alarma» en cero: una roja real de Seguridad Guatemala se oye, y al terminar «Alarma» sigue en cero. Después, con audífonos. Y en una llamada de teléfono y hablando con la app de voz: una naranja vibra, y suena al colgar. Sin nadie hablando, se mira que una alerta no suene dos veces.
 
