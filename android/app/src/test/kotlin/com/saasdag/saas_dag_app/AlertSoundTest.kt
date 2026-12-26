@@ -73,6 +73,7 @@ class AlertSoundTest {
     private fun sosSinSalir() = AlertSound.post(app, sosNotice, Tone.SOS, null) { it.setSmallIcon(1).setContentTitle("NO ha salido") }
     private fun canalSos() = nm.activeNotifications.first { it.id == sosNotice }.notification.channelId
 
+    // C1
     @Test
     fun c1RojaTimbraUnMinutoPorElVolumenDeAlarma() {
         alerta("a", "red")
@@ -84,6 +85,7 @@ class AlertSoundTest {
         assertEquals(NotificationManager.IMPORTANCE_HIGH, ch.importance)
     }
 
+    // C2
     @Test
     fun c2NaranjaDiezSegundosPorElVolumenDeNotificacion() {
         alerta("a", "orange")
@@ -94,6 +96,7 @@ class AlertSoundTest {
         assertEquals(10_000L, AlertSoundRule.durationMs(Tone.ORANGE))
     }
 
+    // C3
     @Test
     fun c3SinColorEsElAvisoCortoDeHoy() {
         alerta("a", null)
@@ -102,6 +105,7 @@ class AlertSoundTest {
         assertEquals(Tone.SHORT, AlertSoundRule.of("photo", null))
     }
 
+    // C4
     @Test
     fun c4LaRondaNoHechaSigueSiendoElDespertador() {
         assertEquals(Tone.ROUND, AlertSoundRule.of("patrol_alarm", "orange"))
@@ -109,6 +113,7 @@ class AlertSoundTest {
         assertEquals(listOf(RoundAlarm.CHANNEL), nm.activeNotifications.map { it.notification.channelId })
     }
 
+    // C5
     @Test
     fun c5LosArchivosYLaVibracionDuranLoQueDiceLaDuena() {
         for (t in listOf(Tone.RED, Tone.ORANGE, Tone.SOS)) {
@@ -127,6 +132,7 @@ class AlertSoundTest {
         return le.getLong(last("OggS") + 6) * 1000.0 / le.getInt(first("vorbis") + 11)
     }
 
+    // C6
     @Test
     fun c6CambiarLaDuracionCreaOtroCanalYBorraElViejo() {
         for (id in listOf("alerta_roja_30s", "alerta_naranja_5s", "sos_sin_salir")) {
@@ -146,6 +152,7 @@ class AlertSoundTest {
         assertEquals("android.resource://${app.packageName}/raw/alerta_naranja", nm.getNotificationChannel("alerta_naranja_10s").sound.toString())
     }
 
+    // C7
     @Test
     fun c7ElDeAbajoNoCortaAlDeArriba() {
         alerta("roja", "red")
@@ -162,6 +169,7 @@ class AlertSoundTest {
         assertEquals("la roja sí corta a la naranja", AlertSoundRule.channel(Tone.RED), canal("roja2"))
     }
 
+    // C7
     @Test
     fun c7LaRojaNoCortaLaRondaNiLaSirena() {
         alerta("r", null, kind = "patrol_alarm")
@@ -175,6 +183,7 @@ class AlertSoundTest {
         assertEquals("avisos_sin_sonido", canal("b"))
     }
 
+    // C7
     @Test
     fun c7LaMismaAlertaQueSubeVuelveASonar() {
         alerta("a", "red")
@@ -184,6 +193,7 @@ class AlertSoundTest {
         assertEquals("bajó a naranja: suena como naranja", AlertSoundRule.channel(Tone.ORANGE), canal("a"))
     }
 
+    // C8
     @Test
     fun c8VolverALaAppCallaYDejaElAviso() {
         alerta("a", "red")
@@ -196,6 +206,7 @@ class AlertSoundTest {
         assertEquals("si nadie la atiende, vuelve a sonar", AlertSoundRule.channel(Tone.RED), canal("a"))
     }
 
+    // C8
     @Test
     fun c8AbrirEsaAlertaQuitaSoloSuAviso() {
         alerta("a", "red")
@@ -207,6 +218,7 @@ class AlertSoundTest {
         assertNotNull("sin número de alerta no quita nada", enBarra("b"))
     }
 
+    // C8
     @Test
     fun c8AlAbrirElInicioSeQuitanLosDeTrabajoDeTodosLosCanales() {
         alerta("a", "red")
@@ -217,6 +229,7 @@ class AlertSoundTest {
         assertEquals("el pánico no se toca", listOf(5), nm.activeNotifications.map { it.id })
     }
 
+    // C9
     @Test
     fun c9ElSosSinSalirSuenaSiSeVaAOir() {
         sosSinSalir()
@@ -224,6 +237,7 @@ class AlertSoundTest {
         assertFalse(vib.isVibrating)
     }
 
+    // C9
     @Test
     fun c9ConElTelefonoCalladoSoloVibra() {
         val callado = mapOf<String, () -> Unit>(
@@ -250,6 +264,7 @@ class AlertSoundTest {
         assertEquals(Notification.VISIBILITY_PUBLIC, ch.lockscreenVisibility)
     }
 
+    // C9
     @Test
     fun c9QuitarOtroAvisoNoCortaLaVibracion() {
         am.ringerMode = AudioManager.RINGER_MODE_SILENT
@@ -260,6 +275,7 @@ class AlertSoundTest {
         assertFalse("abrir la app sí", vib.isVibrating)
     }
 
+    // C29
     @Test
     fun c29ConSuSosAbiertoLaRojaYLaNaranjaSoloVibran() {
         for (modo in listOf(AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_SILENT)) for (sev in listOf("red", "orange")) {
@@ -277,6 +293,7 @@ class AlertSoundTest {
         }
     }
 
+    // C29
     @Test
     fun c29PedirAuxilioCallaLaRojaQueYaTimbraba() {
         alerta("a", "red")
@@ -284,6 +301,7 @@ class AlertSoundTest {
         assertEquals("avisos_sin_sonido", canal("a"))
     }
 
+    // C29
     @Test
     fun c29NoSePideOtraVibracionEncimaDeLaSirena() {
         assertEquals(Out.QUIET, AlertSoundRule.out(Tone.RED, Tone.SIREN, sosOpen = true, audible = true))
@@ -291,6 +309,7 @@ class AlertSoundTest {
         assertEquals(Out.VIBRATE, AlertSoundRule.out(Tone.SOS, Tone.RED, sosOpen = true, audible = false))
     }
 
+    // C31
     @Test
     fun c31EnAndroid7ElAvisoLlevaSuSonidoYSuVibracion() {
         val real = Build.VERSION.SDK_INT

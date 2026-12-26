@@ -52,6 +52,7 @@ void main() {
     expect(unused, isEmpty, reason: 'ya no hablan de tú: quítelos de las excepciones');
   });
 
+  // C18: "Confírmala como falta o justifícala" se escapó en el caso.
   test('la guardiana reconoce los casos que se habían escapado', () {
     for (final s in ['Indica cada cuánto se hacen las rondas.', 'Listo. Revisa tu conexión.', 'bloquéalo en esos 10 segundos',
       'Confírmala como falta o justifícala.', 'Justifícala.']) {

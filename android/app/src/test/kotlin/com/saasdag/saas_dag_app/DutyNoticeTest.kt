@@ -44,6 +44,7 @@ class DutyNoticeTest {
     private fun sinPermiso() =
         shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
+    // C12
     @Test
     fun c12UbicacionApagadaLoDiceYLlevaASusAjustes() {
         lm.setLocationEnabled(false)
@@ -56,6 +57,7 @@ class DutyNoticeTest {
         assertEquals(MainActivity::class.java.name, abre(otra).component?.className)
     }
 
+    // C12
     @Test
     fun c12SeRepintaAlMomentoConLaAppCerrada() {
         val s = Robolectric.buildService(DutyService::class.java, Intent().putExtra(DutyService.EXTRA_SITE, "Casa")).create().startCommand(0, 1)
@@ -71,6 +73,7 @@ class DutyNoticeTest {
         }
     }
 
+    // C13
     @Test
     fun c13SinPermisoLoDiceAunqueAdemasEsteApagada() {
         sinPermiso()
@@ -81,12 +84,14 @@ class DutyNoticeTest {
         assertEquals("package:${app.packageName}", abre(n).dataString)
     }
 
+    // C14
     @Test
     fun c14LaLlaveRechazadaMandaSobreLoDemas() {
         val n = DutyNoticeRule.of(authBad = true, hasLocation = false, gpsOn = false, lastReport = "09:46")
         assertEquals(DutyNoticeRule.Notice("Abra la app: hay que volver a entrar para seguir reportando.", Go.APP), n)
     }
 
+    // C15
     @Test
     fun c15UnSoloPunto() {
         fun con(hora: String?) = DutyNoticeRule.of(authBad = false, hasLocation = true, gpsOn = true, lastReport = hora).text
@@ -96,6 +101,7 @@ class DutyNoticeTest {
         assertEquals("SaaS-DAG está al pendiente. Toque para abrir.", con(null))
     }
 
+    // C33
     @Test
     fun c33AlRevivirSinPermisoArrancaConSuTexto() {
         sinPermiso()
