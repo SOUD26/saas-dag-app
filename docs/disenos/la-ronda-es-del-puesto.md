@@ -1,6 +1,6 @@
 # Diseño: la ronda es del puesto
 
-Contrato de rondas v1.2: R1, R2, R4, R5, R7, R8 y R10. Reemplaza `apagar-con-ronda-en-curso.md`, aprobado y sin programar. Isaac, 26 de diciembre: **"Las rondas pertenecen al puesto, 1 puesto 1 guarda. No entiendo. Seguimos así y caemos con parches"**.
+Contrato de rondas v1.2: R1, R2, R4, R5, R7, R8 y R10. Cambia R1 y R8 y agrega R13. Reemplaza `apagar-con-ronda-en-curso.md`, aprobado y sin programar. Isaac, 26 de diciembre: **"Las rondas pertenecen al puesto, 1 puesto 1 guarda. No entiendo. Seguimos así y caemos con parches"**.
 
 **Va después de la parte 1 del PR 224**, que guarda quién estuvo en cada puesto y a qué hora (`public.post_stays`).
 
@@ -29,6 +29,19 @@ El 26 de diciembre, en tarjetas:
 - **"Quien quita las rondas le debe salir un mensaje del sistema que alguien está realizando esa ronda."**
 
 **Dejan de hacer falta**, porque eran de la ronda única: "A quien quede en el sitio" y "A otro guarda que siga en turno".
+
+**Supuesto, sin respuesta de Isaac:** de su regla se saca que la ronda de todo el sitio desaparece y que cada punto queda en un puesto. Se le dijo en el chat y no ha contestado. Antes de fusionar el código se le muestra el resultado.
+
+## Cambio del contrato de rondas
+Pasa de v1.2 a v1.3 cuando esto se publique; hasta entonces vale la v1.2, que se conserva entera.
+
+| | Dice hoy (v1.2) | Dirá (v1.3) |
+|---|---|---|
+| R1 | "La ronda es del PUESTO, no de la persona; nadie carga la culpa de otro (el detalle de la alerta dice quién escaneó qué y cuándo hubo relevo)." | Lo mismo, y: "Toda ronda es de un puesto; no hay ronda de todo el sitio. Responde quien lo tiene al vencer o, si alguien lo cubre, quien cubre." |
+| R8 | "Sitio sin zonas funciona exactamente igual que siempre (compatibilidad con APK viejos; no se quitan parámetros de funciones)." | "Un sitio de un solo puesto tiene una sola ronda, con todos sus puntos. Los APK viejos siguen funcionando; no se quitan parámetros de funciones." |
+| R13 | No existe | "Una ronda que nació termina hecha o avisada, con el método y los puntos con que nació. Solo la cancela apagar el sitio o el módulo." |
+| H13 | "Una ronda se cancela en silencio si el puesto queda 15 min sin nadie. Es intencional" | Resuelto por R13: se anota en "Puesto sin guarda" o suena la suya |
+| Sección 1 | "null = "Todo el sitio", regla de siempre"; "sus puntos pasan a "Todo el sitio"" | Quedan "Sin puesto" y no salen en rondas |
 
 ## Cómo desaparece la ronda única
 Medido en la base real el 26 de diciembre, solo lectura: **ningún sitio tiene rondas encendidas y no hay ninguna abierta.** La ronda única se usó en uno, Casa, de Seguridad Guatemala: seis rondas, la última el 18 de diciembre. Tiene un puesto y dos puntos sin puesto.
@@ -74,7 +87,7 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias.
 - `public.save_patrol_settings`: su cancelación y el modo por zona.
 - `public.set_company_module` y `private.trg_site_post_deactivate`: su cancelación de rondas.
 - `public.patrol_guard_state`: sus tres búsquedas de la ronda, que quedan en una, y su salida con las rondas apagadas.
-- `private.patrol_points_for`, `private.patrol_round_for`, `private.patrol_round_left`, `private.patrol_notify`, `private.patrol_alarm_missed` y `private.patrol_open_rounds`: su rama de ronda única.
+- `private.patrol_points_for`, `private.patrol_round_point_ids`, `private.patrol_round_for`, `private.patrol_round_left`, `private.patrol_notify`, `private.patrol_alarm_missed` y `private.patrol_open_rounds`: su rama de ronda única, y la última también su lectura de `private.photo_duty`.
 - `lib/screens/sites/patrol.dart`: el interruptor "Rondas por zona", la opción "Todo el sitio" y las frases "se cancela sin alerta".
 
 **Frente al diseño anterior** ya no hacen falta: `patrol_round_owner`, `patrol_void`, `patrol_my_round`; cuatro de las cinco columnas nuevas de la ronda; el índice nuevo; la espera al cambiar de modo; pasar la ronda a otro puesto; elegir para quién nace, y la lista de a quién se le recordó. De 24 casos quedan 15.
