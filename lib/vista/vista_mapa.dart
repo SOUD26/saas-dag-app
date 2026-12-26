@@ -6,8 +6,14 @@ import 'package:flutter/material.dart';
 import '../screens/supervisor/site_board.dart' show SiteLevel;
 import '../theme.dart';
 import '../util/clock.dart';
+import 'vista_borrador.dart';
+import 'vista_camino.dart';
 import 'vista_datos.dart';
+import 'vista_edicion.dart';
+import 'vista_edicion_marcas.dart';
 import 'vista_estado.dart';
+import 'vista_marcas.dart' show kAlcanceMayor, kAlcanceMenor;
+import 'vista_modelo.dart' show Lugar;
 import 'vista_mapa_stub.dart' if (dart.library.js_interop) 'vista_mapa_web.dart';
 import 'vista_piezas.dart' show atencion;
 import 'vista_ronda.dart' show EstadoPunto, estadoDe, nombreDeRonda;
@@ -16,31 +22,47 @@ import 'vista_ronda.dart' show EstadoPunto, estadoDe, nombreDeRonda;
 /// ni decide colores o palabras. El modelo de un sitio va aparte ([modelosDelMapa]): pesa, y casi nunca cambia. [fondo]: alto que tendría la escena con la ficha a la mitad (0 en la computadora).
 Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo = 0}) {
   final nombres = {for (final g in e.sitio?.guardas ?? const <GuardaVista>[]) g.id: g.nombre};
-  final uno = e.sitio, m = uno?.modelo, r = e.ronda;
+  final uno = e.sitio, m = uno?.modelo, r = e.ronda, x = e.edicion;
   return {
     // Otra cuenta u otra empresa: la escena se vacía y se vuelve a encuadrar.
     'encuadre': '${e.quien?.nombre}/${e.empresa?.id}',
     'carga': e.cargas,
     'elegido': e.elegido,
     'guarda': e.guarda?.id,
-    'marca': e.marca,
+    'marca': e.marcaElegida,
     'completo': e.mapaCompleto,
     'ciegos': e.ciegos,
     'pc': pc,
     'fondo': fondo,
     'titulo': uno == null ? 'Sitios' : uno.nombre,
-    'subtitulo': r != null
+    'subtitulo': x != null
+        ? _editandoQue(x)
+        : r != null
         ? nombreDeRonda(r)
         : uno == null
         ? 'Toque un sitio'
-        : m != null
-            ? m.toque ?? 'Toque un guarda${m.conCamaras ? ', una cámara' : ''} o una entrada'
-            : uno.guardas.isEmpty
-                ? 'Nadie de turno'
-                : 'Toque un guarda',
+        : m?.toque ?? _queTocar(uno, e.marcas ?? const []),
     // Con modelo, afuera solo queda quien no está en su plano; por qué, lo dice la ficha.
     'textoFila': m == null ? 'Los guardas van en fila, afuera: no se sabe en qué punto están.' : 'Afuera del sitio, o en un puesto sin marcar.',
-    'ronda': r == null || uno == null ? null : _ronda(e, uno, r),
+    'ronda': r == null || uno == null || x != null ? null : _ronda(e, uno, r),
+    'recorrido': uno == null || r != null ? null : _recorrido(e, uno),
+    // [de]: qué recorrido es. Al cambiar, la escena lo encuadra; al poner o mover un punto, no se mueve.
+    'editando': x == null
+        ? null
+        : {
+            'de': switch (x) { EdicionRecorridos(lista: true, :final puesto) => 'edita ${puesto ?? 'todo'}', EdicionMarcas() => 'edita marcas', _ => 'edita ' },
+            'marcas': x is EdicionMarcas,
+            'poniendo': x.poniendo && x.editable,
+            'mueve': x.editable,
+            'elegido': x.elegido,
+            if (x is EdicionMarcas) 'alcance': const [kAlcanceMenor, kAlcanceMayor],
+          },
+    'marcas': [
+      if (uno != null)
+        for (final q in e.marcas ?? const <MarcaEditada>[])
+          if (_cerca(uno, (q.lat, q.lng)) case final en?)
+            {'id': q.id, 'tipo': q.tipo.name, 'nombre': q.nombre, 'en': _par(en), 'rumbo': q.rumbo, 'alcance': q.alcance},
+    ],
     'sitios': [
       for (final x in e.sitios)
         {
@@ -66,7 +88,7 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
         },
     ],
     'puntos': [
-      for (final p in e.ficha.puntos) {'nombre': p.nombre, 'en': _en(uno, p), 'puesto': _puestoDe(uno, p)},
+      for (final p in e.ficha.puntos) {'nombre': p.nombre, 'en': _en(uno, p)},
     ],
     'lecturas': [
       for (final p in e.ficha.lecturas)
@@ -80,11 +102,55 @@ Map<String, Object?> datosDelMapa(VistaEstado e, {bool pc = false, double fondo 
   };
 }
 
+/// "Toque un guarda, una cámara o una entrada": lo que hay en ese sitio.
+String _queTocar(SitioVista s, List<MarcaEditada> marcas) {
+  final hay = [
+    if (s.guardas.isNotEmpty) 'un guarda',
+    if (marcas.any((q) => q.esCamara)) 'una cámara',
+    if (marcas.any((q) => !q.esCamara)) 'una entrada',
+  ];
+  if (hay.isEmpty) return 'Nadie de turno';
+  final ultimo = hay.removeLast();
+  return 'Toque ${hay.isEmpty ? '' : '${hay.join(', ')} o '}$ultimo';
+}
+
+String _editandoQue(Edicion x) => switch (x) {
+      EdicionMarcas(:final tipo?) => 'Toque el mapa para poner la ${tipo.nombre.toLowerCase()}',
+      EdicionMarcas() => 'Editando entradas y cámaras',
+      _ => x.poniendo ? 'Toque el mapa para poner puntos' : 'Editando recorridos',
+    };
+
+/// El recorrido que se está editando, o el del puesto del guarda elegido: sus puntos en su orden, y por dónde pasa la línea.
+Map<String, Object?>? _recorrido(VistaEstado e, SitioVista s) {
+  if (e.edicion is EdicionMarcas) return null;
+  final x = e.edicion as EdicionRecorridos?, g = e.guarda;
+  if (x == null && (g == null || s.modelo == null)) return null;
+  final puntos = x != null ? [for (final p in x.recorrido) puntoDe(p)] : e.ficha.puntosDe(g!);
+  if (puntos.isEmpty) return null;
+  final quien = x == null ? g : s.guardas.where((q) => q.puestoId == x.puesto).firstOrNull;
+  final en = [for (final p in puntos) x == null ? enMaqueta(s, p) : _cerca(s, (p.lat, p.lng))];
+  return {
+    'color': _css(quien == null ? kTintes[4] : e.colorDe(quien.id)),
+    'puntos': [for (final (i, p) in puntos.indexed) {'id': p.id, 'nombre': p.nombre, 'en': _par(en[i])}],
+    'camino': [for (final q in Caminos.de(s.modelo).porTodos([...en.nonNulls])) _par(q)],
+  };
+}
+
+/// Editando se ve también lo que queda algo afuera de la base: ahí es donde se corrige.
+Lugar? _cerca(SitioVista s, (double?, double?) p) => switch (_metros(s, p)) { final q? when math.max(q.$1.abs(), q.$2.abs()) <= alcance(s) * 5 => q, _ => null };
+
+List<double>? _par(Lugar? p) => p == null ? null : [(p.$1 * 100).roundToDouble() / 100, (p.$2 * 100).roundToDouble() / 100];
+
+PuntoVista puntoDe(PuntoEditado p) => PuntoVista(id: p.id, nombre: p.nombre, lat: p.lat, lng: p.lng, puestoId: p.puestoId);
+
+/// "7 puntos, 660 m, unos 10 min caminando": lo que se camina por la línea que dibuja la escena.
+String textoRecorrido(SitioVista s, List<PuntoVista> puntos) => Caminos.de(s.modelo).texto([...puntos.map((p) => _metros(s, (p.lat, p.lng))).nonNulls], puntos.length);
+
 /// La ronda abierta en el momento que se mira: sus puntos, cada uno con su estado; en qué orden los leyó, y quién leyó el último.
 Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
-  final puesto = {for (final p in e.ficha.puntos) p.id: _puestoDe(s, p)};
   final hasta = [for (final p in r.leidos) if (estadoDe(e, r, p) == EstadoPunto.leido) p], ultimo = hasta.lastOrNull;
   final quien = ultimo?.guardaId ?? r.guardaId ?? '';
+  final puestos = [...hasta.map((p) => enMaqueta(s, p)).nonNulls], caminos = Caminos.de(s.modelo);
   return {
     'id': r.id,
     'puntos': [
@@ -92,12 +158,13 @@ Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
         {
           'nombre': p.nombre,
           'en': _en(s, p),
-          'puesto': puesto[p.id],
           'estado': estadoDe(e, r, p).name,
           'detalle': switch (estadoDe(e, r, p)) { EstadoPunto.leido => 'Leído, ${timeOf(p.leido!)}', EstadoPunto.falta => 'Falta', _ => p.porQueNo == null ? 'No lo leyó' : 'No contó' },
         },
     ],
     'leidos': [for (final p in hasta) r.puntos.indexOf(p)],
+    // De cada lectura a la siguiente, entre las que salen en la maqueta.
+    'vias': [for (var i = 1; i < puestos.length; i++) [for (final q in caminos.entre(puestos[i - 1], puestos[i])) _par(q)]],
     'quien': quien,
     'nombre': e.nombreDe(quien) ?? 'Otro guarda',
     'hora': ultimo == null ? null : 'leyó, ${timeOf(ultimo.leido!)}',
@@ -107,10 +174,7 @@ Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
 /// El modelo ya aceptado de cada sitio que lo tiene.
 Map<String, String> modelosDelMapa(VistaEstado e) => {for (final s in e.sitios) if (s.modelo case final m?) s.id: m.escena};
 
-String? _puestoDe(SitioVista? s, PuntoVista p) =>
-    p.puestoId == null ? null : s?.guardas.where((g) => g.puestoId == p.puestoId).firstOrNull?.puesto;
-
-List<double>? _en(SitioVista? s, PuntoVista p) => switch (s == null ? null : enMaqueta(s, p)) { (final x, final z) => [x, z], _ => null };
+List<double>? _en(SitioVista? s, PuntoVista p) => _par(s == null ? null : enMaqueta(s, p));
 
 /// Metros del centro a la orilla de la base. El círculo del sitio la ocupa casi toda; uno muy chico no se agranda de más.
 double alcance(SitioVista s) => s.radio.clamp(40, 1500) / .88;
@@ -118,10 +182,20 @@ double alcance(SitioVista s) => s.radio.clamp(40, 1500) / .88;
 /// Dónde va un punto en la maqueta de su sitio, en metros al este y al sur del centro; nulo si queda fuera de la base o no se
 /// sabe dónde está el sitio. Es lo único que lo decide: la escena dibuja lo que esto da, y la ficha dice lo que no.
 (double, double)? enMaqueta(SitioVista s, PuntoVista p) {
-  if (!s.enMapa || !p.conLugar) return null;
-  final x = (p.lng! - s.lng!) * 111320 * math.cos(s.lat! * math.pi / 180), z = (s.lat! - p.lat!) * 110540;
-  return math.max(x.abs(), z.abs()) <= alcance(s) ? (x, z) : null;
+  final q = _metros(s, (p.lat, p.lng)), plano = s.modelo?.plano;
+  return q != null && (math.max(q.$1.abs(), q.$2.abs()) <= alcance(s) || (plano != null && plano.adentro(plano.dePin(q)))) ? q : null;
 }
+
+Lugar? _metros(SitioVista s, (double?, double?) p) => switch (p) {
+      (final lat?, final lng?) when s.enMapa => ((lng - s.lng!) * _porGrado(s), (s.lat! - lat) * _metrosPorGrado),
+      _ => null,
+    };
+
+/// La cuenta inversa: la coordenada (latitud y longitud) de un lugar de la maqueta, en metros al este y al sur del centro del sitio.
+(double, double) enElMundo(SitioVista s, double este, double sur) => (s.lat! - sur / _metrosPorGrado, s.lng! + este / _porGrado(s));
+
+const _metrosPorGrado = 110540.0; // de latitud
+double _porGrado(SitioVista s) => 111320 * math.cos(s.lat! * math.pi / 180); // de longitud, a esa altura
 
 /// Cuántos puntos de ronda hay y cuáles no salen en la maqueta.
 String textoPuntos(SitioVista s, List<PuntoVista> puntos) {

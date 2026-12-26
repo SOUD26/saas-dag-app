@@ -5,8 +5,10 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
+import 'vista_mapa.dart' show textoRecorrido;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_panel.dart' show BotonRecorridos;
 import 'vista_ronda.dart';
 
 /// Lo que la ficha de un guarda todavía no trae.
@@ -95,28 +97,35 @@ class FichaGuarda extends StatelessWidget {
       if (g.relevo != null) Dato('Lo releva', '${g.relevo}${g.relevoEmpieza == null ? '' : ', ${cuando(g.relevoEmpieza!)}'}'),
       if (r?.hora case final h?) Dato('Última señal', haceCuanto(h, e.ahora())),
       if (r?.bateria case final b?) Dato('Batería', '$b %${r!.cargando ? ', cargando' : ''}'),
-      if (modelo != null)
-        Dato('Cámara que lo ve', modelo.conCamaras ? (a == null && !e.estaFuera(g) ? modelo.camaraDe(g.puesto) : null) ?? 'Ninguna' : modelo.sinCamaras ? 'Ninguna' : 'Sin marcar', etiqueta: 'nuevo'),
+      if (e.vigilancia case final v?)
+        Dato(
+            'Cámara que lo ve',
+            !v.conCamaras
+                ? (e.ficha.marcas!.sinCamaras ? 'Ninguna' : 'Sin marcar')
+                : a != null || e.estaFuera(g)
+                    ? 'Ninguna' // no está en su puesto
+                    : v.dePuesto(g.puesto),
+            etiqueta: 'nuevo'),
       if (m != null) ...[
         Dato('Faltas este mes', m.faltas == 0 ? 'Ninguna' : '${m.faltas}', etiqueta: 'ya se guarda'),
         Dato('Documentos', m.documentos, etiqueta: 'ya se guarda'),
       ],
       FranjaFicha(e),
-      if (modelo != null) _recorrido(e, g, modelo) else _ronda(e, g),
+      if (modelo != null) _recorrido(e, s, g) else _ronda(e, g),
       Incidentes(e, guarda: g.id, key: ValueKey('incidentes-${g.id}')),
       if (m != null) SonDeMuestra(['faltas', 'documentos', if (a != null) 'aviso']) else const Parte('Lo que falta', [Text(kLoQueNoTrae, style: kChico)]),
       BotonRonda(e, g),
     ];
   }
 
-  /// Los puntos de ronda de su puesto, en su orden, con el camino que da el modelo.
-  static Widget _recorrido(VistaEstado e, GuardaVista g, ModeloSitio modelo) {
-    final puntos = e.ficha.puntosDe(g), camino = modelo.recorridos[g.puesto];
+  /// Los puntos de ronda de su puesto, en su orden, y cuánto se camina.
+  static Widget _recorrido(VistaEstado e, SitioVista s, GuardaVista g) {
+    final puntos = e.ficha.puntosDe(g);
     return Parte('Recorrido de su puesto', [
       if (e.ficha.rondas == null) const LoadScope(good: false, child: NoneText('Este puesto no tiene recorrido.', style: kApagadoEstilo)),
       AvisosDeRonda(e, g),
       if (puntos.isNotEmpty) ...[
-        Text(camino?.texto ?? '${puntos.length} punto${puntos.length == 1 ? '' : 's'}', style: kChico),
+        Text(textoRecorrido(s, puntos), style: kChico),
         const SizedBox(height: 8),
       ],
       for (final (i, p) in puntos.indexed)
@@ -132,8 +141,12 @@ class FichaGuarda extends StatelessWidget {
           nombre: p.nombre,
           detalle: p.conLugar ? '${p.lat!.toStringAsFixed(5)}, ${p.lng!.toStringAsFixed(5)}' : 'Sin ubicación guardada',
         ),
+      _editar(e, g),
     ]);
   }
+
+  static Widget _editar(VistaEstado e, GuardaVista g) =>
+      BotonRecorridos(e, e.ficha.puntosDe(g).isEmpty ? 'Crear su recorrido' : 'Cambiar el recorrido', puesto: g.puestoId);
 
   static Widget _ronda(VistaEstado e, GuardaVista g) {
     final leidas = e.ficha.leidasDe(g.id), avisos = avisosDeRonda(e, g);
@@ -143,6 +156,7 @@ class FichaGuarda extends StatelessWidget {
         LoadScope(good: e.confirmada(ParteFicha.ronda), child: const NoneText('No ha leído ningún punto.'))
       else
         for (final l in leidas) RenglonHora(l.leido == null ? 'QR' : fmtWhen(l.leido!), l.nombre, null, apagado: true, fuerte: false),
+      _editar(e, g),
     ]);
   }
 }
@@ -170,7 +184,7 @@ class _CajaAviso extends StatelessWidget {
       );
 }
 
-/// Una entrada o una cámara del modelo del sitio.
+/// Una entrada o una cámara del sitio.
 class FichaDeMarca extends StatelessWidget {
   const FichaDeMarca({super.key, required this.estado, this.orilla = 18});
   final VistaEstado estado;
@@ -178,25 +192,35 @@ class FichaDeMarca extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final e = estado, s = e.sitio, m = s?.modelo?.marcas.elementAtOrNull(e.marca ?? -1);
-    if (s == null || m == null) return const SizedBox.shrink();
-    final camara = m.tipo == TipoMarca.camara;
+    final e = estado, s = e.sitio, m = e.marca, v = e.vigilancia;
+    if (s == null) return const SizedBox.shrink();
     return ListView(
-      key: ValueKey('marca-${s.id}-${e.marca}'),
+      key: ValueKey('marca-${s.id}-${e.marcaElegida}'),
       physics: const ClampingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(orilla, 8, orilla, 16),
       children: [
         Transform.translate(offset: const Offset(-6, 0), child: Volver(s.nombre, () => e.elegirMarca(null))),
-        _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
-        Dato(camara ? 'Alcanza a ver' : 'Cámara que la ve', m.ve.isEmpty ? 'Ninguna' : m.ve.join(', '), etiqueta: 'nuevo'),
-        if (camara) ...[
-          const Dato('Video', 'No conectado'),
-          const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text('La app sabe dónde está la cámara y hacia dónde mira. Ver el video en vivo es otro trabajo y depende de la marca.', style: kNota),
-          ),
+        if (m == null || v == null)
+          const Padding(padding: EdgeInsets.only(top: 10), child: Text('Ya no está puesta en este sitio.', style: kApagadoEstilo))
+        else ...[
+          _Encabezado(FichaMarca(m.tipo, grande: true), m.nombre, detalle: m.tipo.nombre),
+          if (m.esCamara) ...[
+            Dato('Alcanza a ver', v.alcanza(m), etiqueta: 'nuevo'),
+            Dato('Mira', m.haciaDonde, etiqueta: 'nuevo'),
+            const Dato('Video', 'No conectado'),
+            for (final t in [v.salvo(m), v.aviso, 'La app sabe dónde está la cámara y hacia dónde mira. No muestra su video.'].nonNulls)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kNota)),
+          ] else if (v.conCamaras)
+            Dato('Cámara que la ve', v.deEntrada(m), etiqueta: 'nuevo')
+          else
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(textoSinCamaras(e), style: kApagadoEstilo)),
         ],
       ],
     );
   }
 }
+
+/// Un sitio sin ninguna cámara puesta: que no tiene y que nadie las ha marcado no son lo mismo.
+String textoSinCamaras(VistaEstado e) => e.ficha.marcas!.sinCamaras
+    ? 'Este sitio no tiene cámaras.'
+    : 'Las cámaras de este sitio no están marcadas.${e.ficha.marcas!.puede ? ' Márquelas en Entradas y cámaras.' : ''}';
