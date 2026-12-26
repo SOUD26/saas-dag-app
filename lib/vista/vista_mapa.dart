@@ -159,35 +159,30 @@ Map<String, Object?>? _lugar(VistaEstado e, SitioVista s) {
 
 List<double>? _pisada(SitioVista s, Pisada p) => _par(alEditar(s, (p.lat, p.lng)));
 
-/// Por dónde iba hasta el momento que se mira: rayas seguidas, y aparte cada rato sin lecturas. Las lecturas flojas y las que quedan
-/// lejos del sitio no doblan la línea. De una persona a la que la relevó no hay línea.
-List<Map<String, Object?>> _camino(VistaEstado e, SitioVista s, List<TramoVista> tramos) {
+/// Por dónde iba hasta el momento que se mira: rayas seguidas, y aparte cada rato sin lecturas. De una persona a la que la relevó no hay
+/// línea.
+List<Map<String, Object?>> _camino(SitioVista s, List<({Pisada paso, bool corte})> van) {
   final l = <Map<String, Object?>>[];
-  for (final t in tramos) {
-    var via = <List<double>>[], hueco = false;
-    for (final p in t.pasos.takeWhile((p) => !p.hora.isAfter(e.miraRonda))) {
-      hueco |= p.hueco;
-      final en = p.floja ? null : _pisada(s, p);
-      if (en == null) continue;
-      if (hueco && via.isNotEmpty) {
-        l.addAll([
-          {'via': via, 'hueco': false},
-          {'via': [via.last, en], 'hueco': true},
-        ]);
-        via = [];
-      }
-      hueco = false;
-      via.add(en);
+  var via = <List<double>>[];
+  for (final (:paso, :corte) in van) {
+    final en = _pisada(s, paso)!;
+    if (corte) {
+      l.addAll([
+        {'via': via, 'hueco': false},
+        {'via': [via.last, en], 'hueco': true},
+      ]);
+      via = [];
     }
-    if (via.isNotEmpty) l.add({'via': via, 'hueco': false});
+    via.add(en);
   }
-  return l;
+  return [...l, {'via': via, 'hueco': false}];
 }
 
 /// La ronda abierta en el momento que se mira: sus puntos, cada uno con su estado; en qué orden los leyó, y quién leyó el último.
 Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
   final hasta = [for (final p in r.leidos) if (estadoDe(e, r, p) == EstadoPunto.leido) p], ultimo = hasta.lastOrNull;
-  final tramos = caminado(e), camino = _camino(e, s, tramos), va = camino.isEmpty ? null : tramos.last;
+  final tramos = caminado(e);
+  final (va, van) = tramos?.lastOrNull ?? (null, null);
   final quien = va?.guardaId ?? ultimo?.guardaId ?? r.guardaId ?? '';
   final puestos = [...hasta.map((p) => enMaqueta(s, p)).nonNulls], caminos = Caminos.de(s.modelo);
   return {
@@ -205,11 +200,11 @@ Map<String, Object?> _ronda(VistaEstado e, SitioVista s, RondaVista r) {
     // De cada lectura a la siguiente, entre las que salen en la maqueta.
     'vias': [for (var i = 1; i < puestos.length; i++) [for (final q in caminos.entre(puestos[i - 1], puestos[i])) _par(q)]],
     // Por dónde caminó de verdad. Nulo: no se guardó, y se unen los puntos.
-    'camino': va == null ? null : camino,
+    'camino': tramos == null ? null : [for (final (_, van) in tramos) ..._camino(s, van)],
     'quien': quien,
     'nombre': va?.nombre ?? e.nombreDe(quien) ?? 'Otro guarda',
-    'hora': va != null
-        ? 'aquí, ${timeOf(va.pasos.lastWhere((p) => !p.hora.isAfter(e.miraRonda)).hora)}'
+    'hora': van != null
+        ? 'aquí, ${timeOf(van.last.paso.hora)}'
         : ultimo == null
         ? null
         : 'leyó, ${timeOf(ultimo.leido!)}',

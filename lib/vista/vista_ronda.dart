@@ -5,7 +5,7 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
-import 'vista_lugares.dart' show enMaqueta;
+import 'vista_lugares.dart' show alEditar, enMaqueta;
 import 'vista_piezas.dart';
 import 'vista_recorridos.dart' show sinModuloRondas;
 
@@ -16,14 +16,30 @@ const kNoEsElCamino = 'La línea une los puntos que leyó. No es el camino exact
 const kSinCamino = '$kNoEsElCamino De esta ronda no se guardó por dónde caminó.';
 const kPorDondeCamino = 'La línea sigue las ubicaciones de su teléfono. Es aproximado.';
 
-/// Los tramos de la ronda que ya se habían caminado en el momento que se mira. Vacío: no hay camino que dibujar.
-List<TramoVista> caminado(VistaEstado e) => [
-      for (final t in e.camino.valor ?? const <TramoVista>[])
-        if (t.pasos.firstOrNull case final p? when !p.hora.isAfter(e.miraRonda)) t,
-    ];
+/// Si una lectura dice por dónde iba: con demasiado margen, o lejos del sitio, ni mueve la línea ni dice "estaba aquí".
+bool _sirve(VistaEstado e, Pisada p) => !p.floja && alEditar(e.sitio!, (p.lat, p.lng)) != null;
+
+/// Lo que se caminó hasta el momento que se mira, un tramo por persona y solo con lecturas que sirven. [corte]: antes de esa hubo un rato
+/// sin lecturas. Nulo: de esta ronda no hay camino que dibujar, ni antes ni después.
+List<(TramoVista, List<({Pisada paso, bool corte})>)>? caminado(VistaEstado e) {
+  if (!(e.camino.valor ?? const <TramoVista>[]).any((t) => t.pasos.any((p) => _sirve(e, p)))) return null;
+  final l = <(TramoVista, List<({Pisada paso, bool corte})>)>[];
+  for (final t in e.camino.valor!) {
+    final van = <({Pisada paso, bool corte})>[];
+    var corte = false;
+    for (final p in t.pasos.takeWhile((p) => !p.hora.isAfter(e.miraRonda))) {
+      corte |= p.hueco;
+      if (!_sirve(e, p)) continue;
+      van.add((paso: p, corte: corte && van.isNotEmpty));
+      corte = false;
+    }
+    if (van.isNotEmpty) l.add((t, van));
+  }
+  return l;
+}
 
 /// Qué quiere decir la línea. Mientras la base no contesta no se afirma que el camino no se guardó.
-String queEsLaLinea(VistaEstado e) => (e.camino.valor ?? const []).isNotEmpty ? kPorDondeCamino : e.camino.carga.good ? kSinCamino : kNoEsElCamino;
+String queEsLaLinea(VistaEstado e) => caminado(e) != null ? kPorDondeCamino : e.camino.carga.good && e.camino.valor!.isEmpty ? kSinCamino : kNoEsElCamino;
 
 /// Cada rato sin lecturas en el camino: de cuándo a cuándo.
 List<(DateTime, DateTime)> huecosDe(VistaEstado e) => [
@@ -116,8 +132,8 @@ String _plazo(RondaVista r, DateTime ahora) {
     final x = resultadoDe(e, r);
     return (titulo: x.corto, detalle: x.detalle);
   }
-  if (caminado(e).lastOrNull case final tramo?) {
-    return (titulo: ultimo == null ? 'Todavía no lee ningún punto.' : 'Leyó ${ultimo.nombre}', detalle: _enElCamino(tramo, t));
+  if (caminado(e)?.lastOrNull case (final tramo, final van)) {
+    return (titulo: ultimo == null ? 'Todavía no lee ningún punto.' : 'Leyó ${ultimo.nombre}', detalle: _enElCamino(tramo, van.last.paso, t));
   }
   if (ultimo == null) return (titulo: 'Todavía no lee ningún punto.', detalle: r.abierta && e.rondaAlFinal ? _plazo(r, e.ahora()) : '');
   if (t.difference(ultimo.leido!) > const Duration(minutes: 5)) {
@@ -126,11 +142,11 @@ String _plazo(RondaVista r, DateTime ahora) {
   return (titulo: 'Leyó ${ultimo.nombre}', detalle: queEsLaLinea(e));
 }
 
-/// Dónde iba a esa hora: su última ubicación, o entre cuáles no hubo.
-String _enElCamino(TramoVista tramo, DateTime t) {
+/// Dónde iba a esa hora: su última ubicación que sirve, que es donde está la figura, o entre cuáles no hubo lecturas.
+String _enElCamino(TramoVista tramo, Pisada aqui, DateTime t) {
   final va = tramo.pasos.lastIndexWhere((p) => !p.hora.isAfter(t)), p = tramo.pasos[va], sigue = tramo.pasos.elementAtOrNull(va + 1);
   if ((sigue?.hueco ?? false) && t.isAfter(p.hora)) return '${_sinLecturas(p.hora, sigue!.hora)}.';
-  return 'Su teléfono estaba aquí a ${lasHoras(p.hora)}, margen de ${p.margen.round()} m.';
+  return 'Su teléfono estaba aquí a ${lasHoras(aqui.hora)}, margen de ${aqui.margen.round()} m.';
 }
 
 /// Por qué [g] no tiene ronda que ver, y qué hacer; o quién lleva la suya. Vacío si no hay nada que explicar.

@@ -10,6 +10,7 @@ import 'package:saas_dag_app/vista/vista_mapa.dart';
 import 'package:saas_dag_app/vista/vista_ronda.dart';
 
 import 'apoyo.dart';
+import 'modelos.dart' show modeloInventado;
 
 /// Dónde está el guarda y por dónde caminó (docs/disenos/ubicacion-real-del-guarda.md, C537 a C539): cada mensaje en su caso, y qué se manda a la escena.
 void main() {
@@ -29,8 +30,8 @@ void main() {
   Map<String, dynamic> paso(int minuto, {double norte = 0, double este = 0, num margen = 15, bool floja = false, bool hueco = false}) =>
       Respuesta.paso(a(minuto), 14.6 + norte / 10000, -90.5 + este / 10000, margen: margen, floja: floja, hueco: hueco);
 
-  void dar({Object? lugar, Object? camino, List<Map<String, dynamic>> rondas = const [], bool conPuntos = false}) {
-    contestar(sitios: [
+  void dar({Object? lugar, Object? camino, List<Map<String, dynamic>> rondas = const [], bool conPuntos = false, bool conModelo = false}) {
+    contestar(modelos: conModelo ? {'s': modeloInventado()} : const {}, sitios: [
       Respuesta.sitio('s', 'Los Pinos', deTurno: [Respuesta.guarda('m', 'Marvin', 'Garita', a(-60)), Respuesta.guarda('p', 'Pedro', 'Portón', a(-60))]),
     ]);
     Nube.respuestas['rpc/site_rounds'] =
@@ -80,6 +81,7 @@ void main() {
       ('sin internet', Respuesta.ubicacion(a(11), lugar: paso(11), internet: 'sin'), ['Sin internet'], ['Con internet']),
       ('lo apagó', Respuesta.ubicacion(a(40), lugar: paso(40), internet: 'apagado', apagados: [(a(8), a(31))]), ['Lo apagó en el teléfono, o puso modo avión', 'De 4:08 a 4:31 PM tuvo el internet apagado en el teléfono.'], ['Con internet']),
       ('una barra', Respuesta.ubicacion(a(11), lugar: paso(11), barras: 1), ['Con internet, 1 barra'], ['1 barras']),
+      ('una zona con datos de una sola cosa', Respuesta.ubicacion(a(11), lugar: paso(11), gps: 'seguido'), ['El GPS falla seguido. El internet, sin datos suficientes'], ['casi nunca falla']),
       ('lejos del sitio', Respuesta.ubicacion(a(11), lugar: paso(11, norte: 5000), lado: 'fuera'), ['4:11 PM, margen de 15 m', 'No sale en el mapa: queda lejos del sitio.'], ['el círculo es el margen']),
       ('no aceptó el aviso', Respuesta.sinUbicacion('sin_aviso'), ['Marvin no ha aceptado el aviso de ubicación. Pídale que abra la app y toque Entendido.'], nada),
       ('app vieja', Respuesta.sinUbicacion('sin_version'), ['Su teléfono no manda el recorrido. Necesita la versión nueva de la app.'], nada),
@@ -138,6 +140,64 @@ void main() {
   });
 
   group('C537 lo que se manda a la escena', () {
+    testWidgets('al pasar a otro guarda no se queda la ubicación del anterior, ni mientras contesta ni si no contesta', (t) async {
+      dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11)));
+      final e = await abrir(t);
+      expect(enEscena(e), isNotNull);
+      Nube.caidas.add('rpc/guard_place');
+      e.elegirGuarda('p');
+      expect(enEscena(e), isNull);
+      await asentar(t);
+      expect(enEscena(e), isNull);
+      dice(t, ['Pedro', 'No se pudo actualizar: la ubicación.'], ['margen de 15 m']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('al editar el sitio el mapa es de lo que se edita: su círculo no sale', (t) async {
+      dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11)));
+      final e = await abrir(t);
+      expect(enEscena(e), isNotNull);
+      e.editarMarcas();
+      await asentar(t);
+      expect(e.edicion, isNotNull);
+      expect(enEscena(e), isNull);
+      await cerrarVista(t, e);
+    });
+
+    for (final (lado, sale) in [('dentro', true), ('no_se_sabe', true), ('fuera', false)]) {
+      testWidgets('con su ubicación "$lado", su recorrido ${sale ? 'sigue' : 'se quita: si se fue, importa dónde está'}', (t) async {
+        dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11), lado: lado), conPuntos: true, conModelo: true);
+        final e = await abrir(t);
+        expect(enEscena(e), isNotNull);
+        expect(datosDelMapa(e)['recorrido'], sale ? isNotNull : isNull);
+        await cerrarVista(t, e);
+      });
+    }
+
+    testWidgets('si el mapa no abrió, la ficha no habla de un círculo que nadie ve', (t) async {
+      dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11)));
+      final e = await abrir(t);
+      dice(t, ['En el mapa: el círculo es el margen de error.']);
+      e.mapaFallo();
+      await asentar(t);
+      dice(t, ['4:11 PM, margen de 15 m. Es aproximado.'], ['En el mapa', 'el círculo']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('en Demo, quien tiene un aviso de muestra no lleva la ubicación de verdad al lado', (t) async {
+      contestar(empresa: Respuesta.empresa(kEmpresaDemo, 'Demo'), sitios: [
+        Respuesta.sitio('s', 'Sitio', puestos: 2, deTurno: [Respuesta.guarda('m', 'Marvin', 'Garita', a(-60)), Respuesta.guarda('p', 'Pedro', 'Ronda', a(-60))]),
+      ], lugares: [Respuesta.lugar('s', kEmpresaDemo, 14.6, -90.5)], modelos: {'s': modeloInventado()});
+      Nube.respuestas['rpc/guard_place'] = Respuesta.ubicacion(a(11), lugar: paso(11));
+      final e = await abrir(t);
+      expect(enEscena(e), isNotNull);
+      e.elegirGuarda('p');
+      await asentar(t);
+      dice(t, ['Fuera del puesto (de muestra)'], nada);
+      expect(enEscena(e), isNull);
+      await cerrarVista(t, e);
+    });
+
     testWidgets('su lugar en metros desde el pin, con su margen, las de antes y hacia dónde', (t) async {
       dar(lugar: Respuesta.ubicacion(a(11), lugar: paso(11, norte: 1), antes: [paso(8, norte: 2), paso(5, norte: 9000)], rumbo: 90, hacia: 'hacia Parque'), conPuntos: true);
       final e = await abrir(t);
@@ -185,13 +245,46 @@ void main() {
     testWidgets('línea seguida, corte aparte, y cuándo no hubo lecturas; la floja no dobla la línea', (t) async {
       dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1), paso(2, norte: 1), paso(3, norte: 40, floja: true, margen: 90), paso(4, norte: 2), paso(8, norte: 5, hueco: true), paso(9, norte: 6)])]);
       final e = await abrirRonda(t);
-      dice(t, [kPorDondeCamino, 'Sin lecturas entre 4:04 y 4:08 PM'], ['No es el camino exacto']);
+      dice(t, [kPorDondeCamino, 'Sin lecturas entre 4:04 y 4:08 PM'], ['No es el camino exacto', 'Sin lecturas entre 4:01', 'Sin lecturas entre 4:08']);
       expect(rayas(e), [(3, false), (2, true), (2, false)]);
       expect([escena(e)['nombre'], escena(e)['hora']], ['Marvin', 'aquí, 4:09 PM']);
       // A la mitad: solo lo que ya había caminado.
       e.moverRonda(.4);
       await asentar(t);
       expect(rayas(e).any((r) => r.$2), isFalse, reason: 'dibuja lo que todavía no había caminado');
+      dice(t, ['Leyó Muro\nSu teléfono estaba aquí a las 4:02 PM, margen de 15 m.'], ['margen de 90 m']);
+      expect(escena(e)['hora'], 'aquí, 4:02 PM', reason: 'la figura está en la última que sirve, no en la floja');
+      // En medio del corte no se dice que estaba en un lugar.
+      e.moverRonda(.6);
+      await asentar(t);
+      dice(t, ['Leyó Muro\nSin lecturas entre 4:04 y 4:08 PM.'], ['Su teléfono estaba aquí']);
+      e.moverRonda(.12);
+      await asentar(t);
+      dice(t, ['Todavía no lee ningún punto.\nSu teléfono estaba aquí a las 4:01 PM, margen de 15 m.']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('se reproduce hasta su última lectura, aunque sea de después del último punto', (t) async {
+      dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1), paso(11, norte: 1)])]);
+      final e = await abrirRonda(t);
+      expect(escena(e)['hora'], 'aquí, 4:11 PM');
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('si ninguna sirve para dibujar, une los puntos y no dice que esa es la línea del teléfono, ni que no se guardó', (t) async {
+      dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1, floja: true, margen: 90), paso(3, norte: 9000)])]);
+      final e = await abrirRonda(t);
+      dice(t, [kNoEsElCamino], [kPorDondeCamino, 'no se guardó']);
+      expect(escena(e)['camino'], isNull);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('antes de la primera que sirve no hay línea, tampoco la de los puntos', (t) async {
+      dar(rondas: [ronda()], camino: [Respuesta.tramo('m', 'Marvin', a(-60), [paso(1, floja: true, margen: 90), paso(6), paso(9, norte: 1)])]);
+      final e = await abrirRonda(t);
+      e.moverRonda(.3);
+      await asentar(t);
+      expect([escena(e)['camino'], escena(e)['hora']], [isEmpty, 'leyó, 4:02 PM']);
       await cerrarVista(t, e);
     });
 
@@ -211,6 +304,9 @@ void main() {
       dice(t, ['Cambio de guarda a las 4:05 PM']);
       expect(rayas(e), [(2, false), (2, false)]);
       expect([escena(e)['quien'], escena(e)['nombre']], ['p', 'Pedro']);
+      e.moverRonda(.3);
+      await asentar(t);
+      expect(escena(e)['quien'], 'm', reason: 'antes del cambio la caminaba el otro');
       await cerrarVista(t, e);
     });
 

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -163,5 +165,20 @@ void main() {
       limpio();
       await caso(t);
     }
+  });
+
+  // Lo que se le prometió al guarda y lo que pide la base cambian juntos: con otro texto o con otra versión, unos aceptarían una cosa y
+  // la base creería otra.
+  test('C540 el texto es el del diseño aprobado, y su versión la que pide la base', () {
+    final diseno = File('docs/disenos/ubicacion-real-del-guarda.md').readAsStringSync();
+    expect(diseno, contains('"**Su teléfono guarda por dónde camina.** $kTrackNoticeText"'));
+    final limites = [
+      for (final f in Directory('supabase/migrations').listSync().whereType<File>())
+        if (RegExp(r'function private\.track_limits\(\s*out notice_version integer,.*?\$\$\s*select (\d+),', dotAll: true)
+            .firstMatch(f.readAsStringSync())
+            case final m?)
+          (f.path, m[1]),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    expect(limites.last.$2, '$kTrackNotice');
   });
 }
