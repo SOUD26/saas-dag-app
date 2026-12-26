@@ -9,7 +9,6 @@ import '../alerts/web_alarm_banner.dart';
 import '../errors/error_reporter.dart';
 import '../supabase.dart';
 import '../theme.dart';
-import '../util/server_error.dart';
 
 /// Lo que el servidor sabe de los avisos de quien tiene la sesión abierta (`my_push_status`).
 /// Regla (un teléfono = un usuario): una ficha de avisos vive mientras viva la sesión que la registró.
@@ -161,7 +160,7 @@ class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBinding
       if (mounted) {
         setState(() {
           _test = _Test.failed;
-          _testError = serverText(e, 'No se pudo enviar la prueba. Revise su conexión e intente de nuevo.');
+          _testError = e.message;
         });
       }
       unawaited(_load());

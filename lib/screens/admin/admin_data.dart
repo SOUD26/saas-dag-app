@@ -11,7 +11,6 @@ import 'shift_day.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
-import '../../util/server_error.dart';
 
 const _gt = Duration(hours: 6); // Guatemala = UTC-6 todo el año
 
@@ -981,7 +980,11 @@ Future<String> createUserAccount({
     if (id == null) throw const UserCreateError('El servidor no devolvió el usuario creado.');
     return id;
   } on FunctionException catch (e) {
-    throw UserCreateError(functionText(e, 'No se pudo crear el usuario.'));
+    final det = e.details;
+    final msg = det is Map && det['error'] is String
+        ? det['error'] as String
+        : 'No se pudo crear el usuario.';
+    throw UserCreateError(msg);
   }
 }
 
@@ -1050,6 +1053,10 @@ Future<void> resetUserPassword(String userId, String password) async {
       'password': password,
     });
   } on FunctionException catch (e) {
-    throw UserCreateError(functionText(e, 'No se pudo cambiar la contraseña.'));
+    final det = e.details;
+    final msg = det is Map && det['error'] is String
+        ? det['error'] as String
+        : 'No se pudo cambiar la contraseña.';
+    throw UserCreateError(msg);
   }
 }

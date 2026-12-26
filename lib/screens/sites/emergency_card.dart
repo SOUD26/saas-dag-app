@@ -8,7 +8,6 @@ import '../../theme.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, toast;
-import '../../util/server_error.dart';
 
 // Números de emergencia del sitio: PNC más cercana, bomberos, hospital, encargado del cliente.
 // Los carga el admin o el supervisor del sitio (save_site_emergency); los ve el guarda y aparecen
@@ -210,7 +209,7 @@ class _SiteEmergencyCardState extends State<SiteEmergencyCard> {
       if (mounted) toast(context, 'Números guardados');
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, 'No se guardó: ${e.message}');
     } catch (_) {
       if (mounted) toast(context, 'No se guardó: revise su conexión.');
     }

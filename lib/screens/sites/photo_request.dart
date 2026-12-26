@@ -11,7 +11,6 @@ import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'site_data.dart' show EditContact, kOrange;
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 
 class PhotoAskGuard {
   const PhotoAskGuard({required this.id, required this.name, this.post, this.ready = true});
@@ -95,7 +94,7 @@ Map<String, dynamic> photoAskParams({
 String photoAskError(Object e) {
   if (e is PostgrestException) {
     if (e.code == '42501') return 'No tiene permiso para pedir fotos en este sitio.';
-    return serverText(e, 'No se pudo pedir la foto. Intente de nuevo.');
+    return e.message;
   }
   return 'No se pudo enviar. Revise su conexión.';
 }

@@ -51,7 +51,6 @@ import 'guard_ui.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
-import '../../util/server_error.dart';
 import '../../widgets/sign_out.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
@@ -855,7 +854,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
     final refusedOp = [...s.store.rejected, ...s.store.held].where((o) => o.id == id).toList();
     if (refusedOp.isNotEmpty) {
-      final why = readableReason(refusedOp.first.error ?? '');
+      final why = refusedOp.first.error ?? '';
       if (why.contains('teléfono no registrado')) {
         await showDone(context,
             title: 'Este teléfono no puede iniciar turno aquí',
@@ -1711,7 +1710,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 for (final o in list)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${readableReason(o.error ?? '')}', style: const TextStyle(fontSize: 17)),
+                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}', style: const TextStyle(fontSize: 17)),
                   ),
               ],
             ),
@@ -1750,7 +1749,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Text(
-                        '${dayHhmm(o.at)} · ${o.label}\n${readableReason(o.error ?? '')}\n'
+                        '${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}\n'
                         '${o.reported ? 'Ya quedó avisado a su supervisor y a su administrador.' : 'Avisando a su supervisor (necesita señal)…'}',
                         style: const TextStyle(fontSize: 17)),
                   ),

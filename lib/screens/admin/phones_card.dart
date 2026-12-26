@@ -8,7 +8,6 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 import 'admin_ui.dart' show Panel, Pill, toast;
 
 /// Teléfonos de la empresa, en el panel del administrador: los guardas piden el registro de su teléfono desde la app
@@ -178,7 +177,7 @@ class _PhonesCardState extends State<PhonesCard> {
       if (mounted) toast(context, ok);
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

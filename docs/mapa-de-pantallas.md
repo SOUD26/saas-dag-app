@@ -167,7 +167,6 @@ Otra entrada, `lib/main_vista.dart`, en su propia dirección (https://saas-dag-v
 
 ## Reglas de texto
 Cada regla tiene una dueña y una prueba que la vigila:
-- Lo que responde el servidor al rechazar algo se convierte en texto en `util/server_error.dart` (`serverText`, `functionText`, `readableReason`). Vigila `test/mensajes_del_servidor_guardiana_test.dart`.
 - Cerrar sesión desde un botón pregunta antes (`widgets/sign_out.dart`). Vigila `test/cerrar_sesion_guardiana_test.dart`.
 - A la persona se le habla de usted. Vigila `test/trato_de_usted_guardiana_test.dart`.
 - El renglón de un sitio sin guarda lo decide `SiteLevels.emptyPost`. Casos: `test/tarjeta_sin_guarda_casos_test.dart`.

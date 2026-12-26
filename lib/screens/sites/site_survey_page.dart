@@ -6,7 +6,6 @@ import '../../theme.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'site_data.dart' show surveyQuestions, surveyAnswered, surveyValueText;
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 
 /// Levantamiento de seguridad de un sitio, en su propia pantalla. Lo llenan el supervisor
 /// (en el lugar) o el admin, también en un sitio ya aprobado (`save_site_survey`).
@@ -57,7 +56,7 @@ class _SiteSurveyPageState extends State<_SiteSurveyPage> {
       toast(context, 'Levantamiento guardado');
       Navigator.pop(context, true);
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

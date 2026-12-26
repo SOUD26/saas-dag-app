@@ -11,7 +11,6 @@ import 'alert_chat.dart' show AlertChatPage;
 import 'photo_request.dart' show openPhotoRequest;
 import 'site_data.dart' show EditContact, kOrange;
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 
 // Reportes de punto con foto (fase 1). Diseño en `plan-reportes-foto`.
 // El servidor sortea los avisos, vence los que no se cumplen (pg_cron) y crea las alertas.
@@ -483,7 +482,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       toast(context, ok);
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
     } finally {

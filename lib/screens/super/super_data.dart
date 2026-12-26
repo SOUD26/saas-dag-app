@@ -5,7 +5,6 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import '../../supabase.dart';
 import '../../util/orden.dart';
 import '../admin/staff_file.dart';
-import '../../util/server_error.dart';
 
 /// Números que pueden llegar como número o como texto (numeric de Postgres).
 num? _toNum(Object? v) => v is num ? v : (v is String ? num.tryParse(v) : null);
@@ -218,7 +217,8 @@ String _friendly(PostgrestException e) {
     if (e.message.contains('billing_day')) return 'El día de cobro va de 1 a 28.';
     return 'Hay un dato con formato inválido.';
   }
-  return serverText(e, 'No se pudo guardar la empresa. Revise los datos e intente de nuevo.');
+  if (e.code == '22023' || e.code == '42501') return e.message;
+  return 'No se pudo guardar la empresa.';
 }
 
 /// Guarda (o crea, si [id] es null) la empresa, su suscripción y su licencia DIGESSP. Devuelve el id.

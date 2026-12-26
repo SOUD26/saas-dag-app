@@ -7,7 +7,6 @@ import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show smallOutline, toast;
-import '../../util/server_error.dart';
 
 /// Cerrar desde la web el turno de un guarda que se fue sin entregar (contrato de turnos, R15). Solo el administrador:
 /// quién puede y qué pasa al cerrar lo decide el servidor (`duty_close_preview`, `duty_close_by_admin`).
@@ -111,7 +110,7 @@ Future<bool> closeGuardDuty(BuildContext context,
     return true;
   } on PostgrestException catch (e) {
     if (context.mounted) {
-      toast(context, serverText(e, 'No se pudo cerrar el turno. Vuelva a intentar.'));
+      toast(context, e.code == '22023' ? e.message : 'No se pudo cerrar el turno. Vuelva a intentar.');
     }
     return false;
   } catch (_) {

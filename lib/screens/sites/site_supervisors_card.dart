@@ -8,7 +8,6 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
-import '../../util/server_error.dart';
 
 // Supervisores del sitio (tabla supervisor_sites). Los asigna solo el administrador
 // (set_site_supervisors). Sin supervisor, las alertas del sitio llegan a los administradores.
@@ -101,7 +100,7 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
       if (mounted) toast(context, 'Supervisores guardados');
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

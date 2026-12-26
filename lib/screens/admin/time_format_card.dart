@@ -6,7 +6,6 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 import 'admin_ui.dart' show Panel, toast;
 
 /// Formato de hora de la empresa (12 h o 24 h), en el panel del administrador.
@@ -64,7 +63,7 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
       toast(context, format == '24h' ? 'Las horas se verán en 24 horas' : 'Las horas se verán en 12 horas');
       widget.onChanged?.call();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, serverText(e, 'No se guardó. Intente de nuevo; si sigue igual, avise a quien le creó la cuenta.'));
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
       if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {

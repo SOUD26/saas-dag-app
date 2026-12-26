@@ -3,7 +3,6 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 
 import '../../supabase.dart';
 import '../guard/guard_ui.dart';
-import '../../util/server_error.dart';
 
 /// Vincula este navegador como la garita de un sitio con el código que genera el administrador
 /// (QR o 8 letras; vale 10 min y un solo uso). No hay usuario ni contraseña.
@@ -51,7 +50,8 @@ class _GateLinkPageState extends State<GateLinkPage> {
       // AuthGate abre la garita al cambiar la sesión; se cierran las pantallas abiertas encima.
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } on FunctionException catch (e) {
-      setState(() => _error = functionText(e, 'No se pudo vincular. Intente de nuevo.'));
+      final det = e.details;
+      setState(() => _error = det is Map && det['error'] is String ? det['error'] as String : 'No se pudo vincular.');
     } catch (_) {
       setState(() => _error = 'No se pudo vincular. Revise la conexión.');
     } finally {

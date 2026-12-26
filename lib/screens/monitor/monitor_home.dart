@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:flutter/services.dart';
 
 import '../../alerts/alert_live.dart';
@@ -21,7 +22,6 @@ import 'wake.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
 import '../../widgets/load_state.dart';
-import '../../util/server_error.dart';
 import '../../widgets/sign_out.dart';
 
 /// Central de monitoreo (plan en `plan-monitoreo`): turno con señal de vida y de presencia,
@@ -305,7 +305,8 @@ class _MonitorHomeState extends State<MonitorHome> {
     }
   }
 
-  String _err(Object e) => serverText(e, 'Revise su conexión e intente de nuevo.');
+  String _err(Object e) =>
+      e is PostgrestException ? e.message : 'Revise su conexión.';
 
   Future<void> _start() async {
     sirenUnlock(); // el navegador deja sonar solo después de un toque

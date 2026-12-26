@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException;
 
 import '../../supabase.dart';
-import '../../util/server_error.dart';
 
 // ───────────────────────── Fechas (sin hora) ─────────────────────────
 
@@ -246,7 +245,8 @@ String friendlyDbError(PostgrestException e) {
     return 'Hay un dato con formato inválido.';
   }
   if (e.code == '22007' || e.code == '22008') return 'Hay una fecha inválida.';
-  return serverText(e, 'No se pudo guardar la ficha. Revise los datos e intente de nuevo.');
+  if (e.code == '22023' || e.code == '42501') return e.message; // mensajes en español del servidor
+  return 'No se pudo guardar la ficha.';
 }
 
 /// Guarda teléfono + ficha + documentos en un solo paso (todo o nada).

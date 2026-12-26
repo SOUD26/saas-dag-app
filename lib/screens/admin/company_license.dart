@@ -3,14 +3,13 @@
 // Lo que se puede hacer lo decide la base de datos (documents, storage y snooze_document_alert).
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, PostgrestException;
 
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
-import '../../util/server_error.dart';
 import 'admin_ui.dart';
 import 'staff_file.dart' show daysFromToday, fmtDate, isoDate, parseDmy, parseIsoDate, todayDate;
 
@@ -91,7 +90,9 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
 
   DateTime? get _expiry => parseIsoDate(_doc?['expires_on']);
 
-  String _err(Object e) => serverText(e, 'No se pudo guardar. Revise la conexión e intente de nuevo.');
+  String _err(Object e) => e is PostgrestException && (e.code == '22023' || e.code == '42501')
+      ? e.message
+      : 'No se pudo guardar. Revise la conexión e intente de nuevo.';
 
   Future<void> _saveLicense() async {
     final exp = parseDmy(_expires.text);

@@ -1,3 +1,4 @@
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
@@ -5,7 +6,6 @@ import '../../theme.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show Panel, kWarn, toast;
-import '../../util/server_error.dart';
 
 // Guardas ↔ sitio (tabla guard_sites). Los asigna solo el administrador:
 // desde la ficha del guarda (set_guard_sites) o desde la ficha del sitio (set_site_guards).
@@ -78,7 +78,10 @@ Future<List<_Row>?> _pick(
   );
 }
 
-String _err(Object e) => serverText(e, 'No se guardó. Revise su conexión e intente de nuevo.');
+String _err(Object e) {
+  if (e is PostgrestException) return e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message;
+  return 'No se guardó. Revise su conexión.';
+}
 
 /// Desde la ficha del guarda: en qué sitios trabaja y en qué puesto. Devuelve los sitios guardados (null si no guardó).
 Future<Set<String>?> editGuardSites(

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../supabase.dart';
@@ -11,7 +12,6 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../gate/gate_link_page.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/clock.dart';
-import '../../util/server_error.dart';
 
 // Modo garita (plan en `plan-garita`). Dos formas de vincular la computadora/tablet de la garita:
 // 1) en el mismo equipo: el supervisor (presente en el sitio) o el admin entra con su cuenta y toca
@@ -29,7 +29,7 @@ String _ago(String? iso) {
   return agoMinutes(m);
 }
 
-String _err(Object e) => serverText(e, 'Revise su conexión e intente de nuevo.');
+String _err(Object e) => e is PostgrestException ? e.message : 'Revise su conexión.';
 
 class GateSiteCard extends StatefulWidget {
   const GateSiteCard({super.key, required this.siteId, required this.asAdmin});
