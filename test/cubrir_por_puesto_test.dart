@@ -31,9 +31,9 @@ void main() {
   Future<void> open(WidgetTester t, {String? postId, required List<Map<String, Object?>> posts, required List<Map<String, Object>> shifts}) async {
     FakeSupabase.answers.addAll({
       'profiles': [
-        {'role': 'supervisor'},
+        {'company_id': 'c1'},
       ],
-      'rpc/site_cover_options': {'posts': posts, 'shifts': shifts},
+      'rpc/site_cover_options': {'sender': 'manager', 'posts': posts, 'shifts': shifts},
       'rpc/site_cover_candidates': [],
       'rpc/shift_cover_candidates': [],
       'rpc/cover_arrival_minutes': 45,

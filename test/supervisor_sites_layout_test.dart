@@ -38,7 +38,7 @@ Widget _grid() => Theme(
       data: buildTheme(),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: SiteGrid(sites: _sites, onOpen: (_) {}, canMarkSeen: true, canMarkArrival: true),
+        child: SiteGrid(sites: _sites, onOpen: (_) {}, canMarkArrival: true),
       ),
     );
 

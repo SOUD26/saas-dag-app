@@ -16,6 +16,8 @@ name: barrera
 #      las listas existan, no que sean verdad: eso sigue siendo del revisor.
 #   8. Diseño aprobado: un PR que toca la base, el servidor o la app trae su diseño (docs/disenos/), aprobado por un revisor antes de
 #      programar, y el código no se sale de él. No ve quién lo aprobó: todos escriben con la misma cuenta.
+#   9. Bases de prueba: solo ci/supabase-local.sh las levanta; es quien cambia la dirección de la real que traen las
+#      migraciones. Levantadas de otra forma, sus relojes le llaman a la base real.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
 # ci/barrera/publicacion_prueba.sh lee además el camino de publicación (build.yml), que no corre en un PR: orden de los
 # trabajos, que la real reciba todas las funciones de servidor y que una fusión nueva no cancele una publicación en marcha.
@@ -54,6 +56,7 @@ jobs:
           bash ci/barrera/publicacion_prueba.sh
           bash ci/barrera/descripcion_pr_prueba.sh
           bash ci/barrera/diseno_aprobado_prueba.sh
+          bash ci/barrera/base-local-prueba.sh
           bash ci/android-simulado-prueba.sh
 
       # La regla se lee de GitHub (solo lectura). Si GitHub no la entrega, falla: sin la regla no se puede afirmar
@@ -96,6 +99,10 @@ jobs:
       - name: Funciones SQL reescritas y migraciones ya aplicadas
         if: ${{ !cancelled() }}
         run: python3 ci/barrera/funciones_reescritas.py "origin/${{ github.base_ref }}"
+
+      - name: Las bases de prueba se levantan de una sola forma (y no le llaman a la real)
+        if: ${{ !cancelled() }}
+        run: bash ci/barrera/base-local.sh
 
       - name: Sintaxis de los guiones de pruebas y de CI
         if: ${{ !cancelled() }}

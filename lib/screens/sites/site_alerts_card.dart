@@ -16,7 +16,7 @@ import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_cover.dart';
 import 'alert_history.dart';
-import 'case_panel.dart' show currentCaseRole, faultLabel;
+import 'case_panel.dart' show alertRole, faultLabel;
 import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 
@@ -79,12 +79,10 @@ class SiteAlertsCard extends StatefulWidget {
     this.onChanged,
     this.includeEscalated = false,
     @visibleForTesting this.testRows,
-    @visibleForTesting this.testRole,
   });
 
   /// Solo para pruebas de diseño: filas ya cargadas, sin servidor.
   final List<Map<String, dynamic>>? testRows;
-  final String? testRole; // con [testRows]: el rol de quien mira
 
   /// Administrador: lo que le pasaron cuenta como suyo (pendiente). Supervisor y monitoreo lo ven aparte,
   /// como "En manos del administrador", y no lo cuentan como por atender.
@@ -106,14 +104,12 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   bool _showAll =
       false; // por defecto se ven pocas por atender (todas las rojas primero)
   final Set<String> _busy = {};
-  String _role = 'other'; // 'monitor' no cubre puestos: no se le ofrece "Voy a cubrir"
 
   @override
   void initState() {
     super.initState();
     if (widget.testRows != null) {
       _rows = widget.testRows!;
-      _role = widget.testRole ?? _role;
       _load.ok();
       return;
     }
@@ -203,7 +199,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           .select(
               'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
               'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name), alert_card'
+              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name), alert_card, alert_view_role'
               '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
       // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
       q = engine
@@ -211,7 +207,6 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
           : q.or(attendOrFilter).gte('created_at', since);
       if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
       final rows = await q.primeroLoMasNuevo('created_at').limit(80);
-      final role = await currentCaseRole();
       final cut = DateTime.now().subtract(const Duration(hours: 48));
       final list = <Map<String, dynamic>>[
         for (final r in rows)
@@ -236,7 +231,6 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       if (!mounted) return;
       setState(() {
         _rows = list;
-        _role = role;
         _load.ok();
       });
     } catch (_) {
@@ -277,6 +271,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final site = (a['sites'] as Map?)?['name'] as String?;
     final siteId = a['site_id'] as String?;
     final resp = a['response_kind'] as String?;
+    final role = alertRole(a);
     final person = _aboutPerson(a);
     if (person) {
       await openAlertChat(context, a['id'] as String, title: _title(a), site: site, onChanged: widget.onChanged);
@@ -345,13 +340,13 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     style: const TextStyle(color: AppColors.muted)),
                 const SizedBox(height: 10),
                 // Puesto sin guarda (p. ej. quien lo cubría tocó "Me voy"): se resuelve poniendo a alguien, igual que en la conversación.
-                if (alertOffersCover(a, _role))
+                if (alertOffersCover(a, role))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: AlertCoverButton(wide: true, role: _role, onPressed: () => Navigator.pop(ctx, 'cover')),
+                    child: AlertCoverButton(wide: true, role: role, onPressed: () => Navigator.pop(ctx, 'cover')),
                   ),
                 // Ya va alguien en camino: no se ofrece cubrir, solo cambiar a quien va (pide confirmar con el nombre).
-                if (alertOffersReplace(a, _role))
+                if (alertOffersReplace(a, role))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: AlertReplaceButton(wide: true, onPressed: () => Navigator.pop(ctx, 'cover')),
@@ -368,7 +363,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 attendCard(a),
-                if (alertNeedsPresence(a) && alertNeedsCover(a) == false && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
+                // Monitoreo atiende a distancia: no va en persona.
+                if (role != 'monitor' && alertNeedsPresence(a) && alertNeedsCover(a) == false && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
                   if (a['attend_state'] == null || a['attend_state'] == 'tarde' || a['attend_state'] == 'tomada')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),

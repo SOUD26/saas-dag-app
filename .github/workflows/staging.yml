@@ -63,6 +63,11 @@ jobs:
       - name: Conectar con el staging
         run: supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
 
+      # Antes de aplicar nada: las migraciones traen escrita la dirección y la llave de la base REAL. Se cambian en la copia de
+      # esta corrida, así el staging nunca le apunta a la real, tampoco si una migración falla a la mitad.
+      - name: Las migraciones apuntan al staging, no a la real
+        run: LLAVE="$STG_ANON" bash ci/direccion-de-las-migraciones.sh supabase/migrations "$STG_REF"
+
       # Los relojes solo corren durante una prueba (ci/staging-relojes.sql). Aquí se deja como estaba lo último que se
       # pidió: apagados si nadie prueba, así la migración no compite con ellos; prendidos si hay una prueba en marcha.
       # Si no se puede, sale el error en la corrida pero no frena la publicación en la real: no es una migración fallida.
@@ -105,13 +110,12 @@ jobs:
           supabase db push --yes 2>&1
           { echo "## Migraciones aplicadas al STAGING"; echo '```'; cat /tmp/dry.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      # Las migraciones traen escrita la dirección y la llave de la base REAL: aquí se apuntan al staging.
-      - name: Apuntar las funciones al staging
+      # Se comprueba en la base, también si la migración falló: si algo apunta a otra base, sale en rojo y dice qué es.
+      - name: El staging no le apunta a otra base
+        if: always() && steps.migrar.outcome != 'skipped'
         run: |
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
-          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 \
-            -v real_ref="$REAL_REF" -v stg_ref="$STG_REF" -v stg_anon="$STG_ANON" \
-            -f ci/staging-redirigir.sql
+          psql "$(cat supabase/.temp/pooler-url)" -X -v ON_ERROR_STOP=1 -v permitida="$STG_REF" -f ci/sin-direccion-ajena.sql
 
       # Una migración vuelve a crear relojes prendidos.
       - name: Relojes como se pidieron (después de migrar)

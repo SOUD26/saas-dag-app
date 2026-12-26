@@ -93,24 +93,10 @@ String roleLabel(String? r) {
   }
 }
 
-String? _myRole;
-
-/// Rol de quien usa la app: 'admin' | 'supervisor' | 'monitor' | otro. Si no se pudo preguntar, falla: con un rol
-/// inventado desaparecerían los botones de atender sin decir por qué.
-Future<String> currentCaseRole() async {
-  if (_myRole != null) return _myRole!;
-  final me = supabase.auth.currentUser?.id;
-  if (me == null) return 'other';
-  final r = await supabase.from('profiles').select('role').eq('id', me).maybeSingle();
-  final v = r?['role'] as String?;
-  return _myRole = v == 'company_admin' || v == 'super_admin'
-      ? 'admin'
-      : v == 'supervisor'
-          ? 'supervisor'
-          : v == 'monitoreo'
-              ? 'monitor'
-              : 'other';
-}
+/// Con qué papel actúa quien mira en ESTA alerta: 'admin' | 'supervisor' | 'monitor' | otro. Lo contesta la base
+/// (`public.alert_view_role`, un dato más de la alerta) con la misma función con que decide al responder, pasar o cerrar.
+/// No se deduce del rol de la cuenta: quien cubre monitoreo es supervisor en sus sitios y monitoreo en los demás.
+String alertRole(Map<String, dynamic>? a) => (a?['alert_view_role'] as String?) ?? 'other';
 
 String _err(Object e) => e is PostgrestException ? e.message : 'revisa tu conexión';
 
@@ -458,13 +444,12 @@ class _CasePanelState extends State<CasePanel> {
 
   Future<void> _load() async {
     try {
-      // Primera tanda, todo a la vez: mi rol, la alerta y la historia del caso.
-      final roleF = currentCaseRole();
+      // Primera tanda, todo a la vez: la alerta (que dice con qué papel la mira) y la historia del caso.
       final aF = runOnce(supabase
           .from('alerts')
           .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
               'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, cover_state, changed_at, changed_name, '
-              'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card')
+              'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
           .eq('id', widget.alertId)
           .maybeSingle());
       final evF = runOnce(supabase
@@ -473,9 +458,9 @@ class _CasePanelState extends State<CasePanel> {
           .eq('alert_id', widget.alertId)
           .primeroLoMasNuevo('created_at')
           .limit(kHistoryRows));
-      await Future.wait<Object?>([roleF, aF, evF]);
-      final role = await roleF;
+      await Future.wait<Object?>([aF, evF]);
       final a = await aF;
+      final role = alertRole(a);
       final ev = await evF;
 
       // Segunda tanda, también a la vez: lo que depende de la alerta o del rol. Cada dato es opcional.
