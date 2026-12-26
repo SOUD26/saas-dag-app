@@ -481,6 +481,9 @@ class AjustesRonda {
     for (final z in _filas(_f['zones'])) (id: '${z['post_id']}', nombre: (z['name'] as String?) ?? 'Puesto', guarda: _texto(z['guard_name'])),
   ];
 
+  /// Las rondas que alguien está haciendo ahora, o que vencieron y esperan a su teléfono.
+  List<Fila> get enCurso => _filas(_f['en_curso']);
+
   /// "Cada 2 h, con 30 min para hacerla."
   String get horario {
     String dura(num m) => m % 60 == 0 ? '${m ~/ 60} h' : m < 60 ? '$m min' : '${m ~/ 60} h ${m % 60} min';
@@ -1081,9 +1084,10 @@ abstract final class Respuesta {
 
   /// Lo que contesta `patrol_editor`. [puestos]: los abiertos del sitio, y quién está en cada uno.
   static Fila editor(List<Fila> puntos,
-          {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}}) =>
+          {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}, List<Fila> enCurso = const []}) =>
       {
         'ajustes': {
+          'en_curso': enCurso,
           'enabled': encendidas,
           'by_zone': porPuesto,
           'method': metodo,
@@ -1096,6 +1100,17 @@ abstract final class Respuesta {
         },
         'marca': marca,
         'puntos': puntos,
+      };
+  /// Una ronda abierta, como la dice la base a quien edita. Sin [puesto]: una sola por sitio.
+  static Fila enCurso({String? puesto = 'Garita', String? guarda = 'Beto', int leidos = 2, int total = 3, bool vencida = false}) => {
+        'id': 'ronda-$puesto',
+        'zoned': puesto != null,
+        'post_id': puesto == null ? null : 'puesto-$puesto',
+        'post': puesto,
+        'guarda': guarda,
+        'leidos': leidos,
+        'total': total,
+        'vencida': vencida,
       };
   static Fila editado(String id, String nombre, double? lat, double? lng,
           {String? puesto, bool activo = true, bool confirmado = false, String? revisar, String? codigo}) =>

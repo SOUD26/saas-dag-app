@@ -27,12 +27,13 @@ class Base {
   bool encendidas = true, porPuesto = true;
   String? metodo = 'qr';
   int version = 1;
+  List<Fila> enCurso = [];
 
   /// Contesta esto en vez de guardar.
   http.Response? no;
   final List<Fila> guardados = [], ajustados = [];
 
-  Fila get leida => Respuesta.editor([for (final p in puntos) {...p}], marca: 'm$version', encendidas: encendidas, porPuesto: porPuesto, metodo: metodo, puestos: puestos);
+  Fila get leida => Respuesta.editor([for (final p in puntos) {...p}], marca: 'm$version', encendidas: encendidas, porPuesto: porPuesto, metodo: metodo, puestos: puestos, enCurso: enCurso);
 
   Object guardar(http.Request q) {
     final f = jsonDecode(q.body) as Fila;
@@ -367,6 +368,93 @@ void main() {
       await t.tap(find.text('Recorridos'));
       await asentar(t);
       dice(t, ['En este orden']);
+      await cerrarVista(t, e);
+    });
+  });
+
+  group('aviso a quien cambia el recorrido mientras alguien hace la ronda', () {
+    const lleva = 'Beto está haciendo una ronda.\nLleva 2 de 3 puntos y la termina con los que tenía. Si le falta alguno, se avisará. Su cambio vale desde la ronda siguiente.';
+
+    testWidgets('quitar un punto: pregunta con quién y cuánto lleva; Volver no guarda, y Guardar sí', (t) async {
+      dar();
+      final e = await editar(t);
+      // Empezó después de abrir la pantalla: se pregunta a la base al guardar.
+      base.enCurso = [Respuesta.enCurso()];
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      await toca(t, 'Guardar');
+      dice(t, [lleva]);
+      expect(base.guardados, isEmpty);
+      await toca(t, 'Volver');
+      dice(t, ['1 punto', 'Portón'], ['Beto está haciendo']);
+      expect(base.guardados, isEmpty);
+      await toca(t, 'Guardar');
+      await toca(t, 'Guardar'); // el de la pregunta
+      dice(t, ['Guardado. 1 punto en Garita.']);
+      expect(base.guardados, hasLength(1));
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('con la pregunta abierta el mapa no cambia nada: se guarda lo que se preguntó', (t) async {
+      dar();
+      base.enCurso = [Respuesta.enCurso()];
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      await toca(t, 'Guardar');
+      await mapa(t, e, 'moverPunto', ['a', 5.0, 5.0]);
+      dice(t, [lleva]);
+      expect(e.suya.borrador.punto('a')!.movido, isFalse);
+      await toca(t, 'Guardar');
+      expect(enviado().firstWhere((p) => p['id'] == 'a').containsKey('map_lat'), isFalse);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('no se guarda sin preguntar de más: otro puesto, un nombre o nadie en ronda', (t) async {
+      dar();
+      base.enCurso = [Respuesta.enCurso(puesto: 'Patio')];
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 1 punto en Garita.']);
+      base.enCurso = [Respuesta.enCurso()];
+      await toca(t, 'Cisterna');
+      await escribe(t, 0, 'Tanque');
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 1 punto en Garita.'], ['Beto']);
+      expect(base.puntos.first['name'], 'Tanque');
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('no se pudo preguntar: no guarda, lo dice, y Reintentar sigue', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      Nube.caidas.add('rpc/patrol_editor');
+      await toca(t, 'Guardar');
+      dice(t, ['No se pudo revisar si alguien está haciendo una ronda. No se guardó nada.']);
+      expect(base.guardados, isEmpty);
+      Nube.caidas.clear();
+      base.enCurso = [Respuesta.enCurso()];
+      await toca(t, 'Reintentar');
+      dice(t, [lleva]);
+      expect(base.guardados, isEmpty);
+      await toca(t, 'Guardar');
+      dice(t, ['Guardado. 1 punto en Garita.']);
+      await cerrarVista(t, e);
+    });
+
+    testWidgets('le quitaron el permiso mientras editaba: se dice al preguntar', (t) async {
+      dar();
+      final e = await editar(t);
+      await toca(t, 'Portón');
+      await toca(t, 'Quitar');
+      Nube.respuestas['rpc/patrol_editor'] = Nube.rechazo(403, '42501', 'no autorizado');
+      await toca(t, 'Guardar');
+      expect(e.suya.paso, PasoEdicion.sinPermiso);
+      expect(base.guardados, isEmpty);
       await cerrarVista(t, e);
     });
   });

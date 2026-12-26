@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import '../widgets/aviso_ronda_en_curso.dart';
 import 'vista_borrador.dart';
 import 'vista_datos.dart';
 import 'vista_edicion_base.dart';
@@ -39,7 +42,10 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   @override
   Future<void> mandar(List<PuntoEditado> lista, String marca) => datos.guardarPuntos(id, lista, marca);
   @override
-  void tomarLoDemas(EditorVista l) => ajustes = l.ajustes;
+  void tomarLoDemas(EditorVista l) {
+    ajustes = l.ajustes;
+    _leidos = _dePuesto(l.puntos);
+  }
   @override
   Borrador borradorDe(EditorVista l) => Borrador(l.puntos, vivos: {for (final p in l.ajustes.puestos) p.id}, porPuesto: l.ajustes.porPuesto);
 
@@ -74,6 +80,22 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
 
   @override
   String? alMover(PuntoEditado antes) => antes.confirmado ? _kMovioConfirmado : null;
+
+  /// Alguien está haciendo una ronda que este cambio toca. Qué cambio la toca, y con qué palabras se dice, lo decide [avisoRondaEnCurso].
+  @override
+  Future<Pregunta?> antesDeGuardar(void Function() seguir) async {
+    final quedan = _dePuesto(borrador.activos);
+    if (!borrador.dudoso && mapEquals(quedan, _leidos)) return null; // solo cambió un nombre, un lugar o el orden
+    final hoy = await leer();
+    final a = avisoRondaEnCurso(hoy.ajustes.enCurso, _dePuesto(hoy.puntos), quedan);
+    return a == null ? null : Pregunta(['${a.titulo}.', ...a.renglones].join('\n'), 'Guardar', 'Volver', seguir);
+  }
+
+  @override
+  String get siNoSePudoVer => 'No se pudo revisar si alguien está haciendo una ronda. No se guardó nada.';
+
+  Recorrido _leidos = const {}; // los puntos con que se abrió, y de qué puesto es cada uno
+  static Recorrido _dePuesto(List<PuntoEditado> l) => {for (final p in l) if (p.activo) p.id: p.puestoId};
 
   @override
   String get dondeQuedo {

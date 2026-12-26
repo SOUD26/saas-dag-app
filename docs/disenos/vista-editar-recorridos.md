@@ -133,8 +133,8 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Punto confirmado | "Confirmado con GPS. Se acepta a 30 m o menos." |
 | Se mueve uno confirmado | "Lo movió: hay que confirmarlo otra vez con GPS. El QR sigue siendo el mismo." |
 | Se quita uno | "Se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse." Con Deshacer |
-| Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará." |
-| Hay una ronda en curso ahí | "Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente." |
+| Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará." |
+| Hay una ronda en curso ahí | "Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo." |
 | Cambia entre foto y QR, o el modo por puesto, con las rondas encendidas | "La ronda en curso se cancela sin alerta. La siguiente ya sale con el cambio." Cambiar o Cancelar |
 | Pasa a foto | "El guarda toma una foto en cada punto. No hay nada que imprimir." |
 | Pasa a QR | "Cada punto necesita su QR impreso y pegado. Hasta entonces nadie podrá marcarlos." |
@@ -217,4 +217,4 @@ Ninguno cambia quién puede, a quién le suena ni quién responde.
 
 ## Fuera de este diseño
 - Apagar las rondas de un sitio, o cambiar entre foto y QR, cancela sin alerta la ronda abierta (`public.save_patrol_settings`). Existe hoy en la app de siempre y puede tapar una ronda no hecha. Va en su propio PR, y lo decide Isaac.
-- Qué puntos lleva una ronda ya abierta, y cuándo está completa, lo decide `docs/disenos/ronda-completa.md`. Aquí solo se avisa.
+- Si se quita un punto ya leído con la ronda abierta, el reloj de rondas (`private.patrol_tick`) puede darla por hecha con otro sin leer. Existe hoy con la app de siempre y va en su propio PR. Aquí se avisa que hay una ronda en curso.

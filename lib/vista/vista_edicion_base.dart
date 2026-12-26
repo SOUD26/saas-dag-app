@@ -73,6 +73,10 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   void mostrar(P p) => elegido = p.id;
   String? alMover(P antes) => null;
 
+  /// Lo que hay que saber antes de mandar, preguntado a la base en ese momento. Nulo: se manda. Si la persona dice que sí, sigue [seguir].
+  Future<Pregunta?> antesDeGuardar(void Function() seguir) async => null;
+  String get siNoSePudoVer => 'No se pudo revisar. No se guardó nada.';
+
   String get dondeQuedo; // "Guardado. ..."
   String get losQueEdita; // "el recorrido"
   String get comoQueda; // si se descarta lo propio
@@ -104,7 +108,9 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   Pregunta? pregunta;
 
   bool get lista => paso == PasoEdicion.lista;
-  bool get editable => lista && !ocupada && !sinReleer;
+
+  /// Con una pregunta abierta no se cambia nada: se contesta sobre lo que se está viendo.
+  bool get editable => lista && !ocupada && !sinReleer && pregunta == null;
   int get cambios => lista ? borrador.cambios : 0;
 
   /// Hay algo que mandar o que confirmar: Guardar está a la vista y salir pregunta.
@@ -223,6 +229,25 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
     ocupada = true;
     poniendo = false;
     aviso = null;
+    _alCambiar();
+    final Pregunta? ojo;
+    try {
+      ojo = await antesDeGuardar(() => unawaited(_guardar()));
+    } on Rechazo catch (e) {
+      return _noGuardo(e);
+    } catch (_) {
+      if (!_viva) return;
+      ocupada = false;
+      return preguntar(Pregunta(siNoSePudoVer, 'Reintentar', 'Volver', () => unawaited(guardar())));
+    }
+    if (!_viva) return;
+    if (ojo == null) return _guardar();
+    ocupada = false;
+    preguntar(ojo);
+  }
+
+  Future<void> _guardar() async {
+    ocupada = true;
     _alCambiar();
     final dice = dondeQuedo;
     try {
