@@ -106,7 +106,7 @@ Los mismos tres niveles, límites y 30 días que ya usa la ficha del guarda (dis
 Por cuadro: su centro, su nivel, cuántas lecturas o cuántas rondas pasaron y de cuántas no se sabe, y la última vez que se sabe que pasó una. **Ni guardas, ni horas de cada lectura, ni caminos.** Las lecturas de después de entregar no cuentan, aunque todavía no se hayan borrado (C543 del PR 265).
 
 ### Cuánto tarda
-Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, y una de cada seis rondas con un hueco. Calientes y frías, 7 días y unas 280 rondas: 1.1 s. Internet y GPS, 30 días: 0.1 s. Calientes y frías con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Se pide al encender la capa y no se repite cada minuto. No se guarda una copia aparte.
+Medido en una base local con datos inventados: 5 puestos, 180 mil lecturas en 30 días, y una de cada seis rondas con un hueco. Calientes y frías, 7 días y unas 280 rondas: 1.2 s. Internet y GPS, 30 días: 0.1 s. Calientes y frías con 30 días tardó 4.7 s: por eso son solo 7, los de la muestra. Se pide al encender la capa y no se repite cada minuto. No se guarda una copia aparte.
 
 ## Cómo se ve
 Igual a la muestra. Un botón **Capas** sobre el mapa del sitio abre la lista con un interruptor por capa. Cámaras se enciende sola o junto con otra; las otras tres pintan las calles y va una a la vez.
