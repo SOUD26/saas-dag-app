@@ -38,7 +38,7 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 **Mientras sube,** Android obliga a mostrar un aviso fijo y mudo: "Una alerta roja está timbrando. Al terminar, el volumen vuelve a como estaba."
 
 ## El timbre
-Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por uno moderno que él elige entre tres muestras. No cambian la duración (un minuto), el ritmo (1 segundo suena, medio calla, igual que la vibración) ni el nombre del archivo. El canal busca el sonido por su nombre, así que el teléfono ya instalado usa el nuevo al actualizar, sin otro canal. No puede quedar más bajo que el de hoy: una prueba compara la fuerza de los dos.
+Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por uno moderno que él elige entre dos muestras. No cambian la duración (un minuto), el ritmo (1 segundo suena, medio calla, igual que la vibración) ni el nombre del archivo. El canal busca el sonido por su nombre, así que el teléfono ya instalado usa el nuevo al actualizar, sin otro canal. No puede quedar más bajo que el de hoy: una prueba compara la fuerza de los dos.
 
 ## Qué se borra
 - El aviso de la ventana de prueba que dice que la roja se calla con «Alarma» en cero, en `lib/push/native_alarm.dart`: deja de ser verdad.
