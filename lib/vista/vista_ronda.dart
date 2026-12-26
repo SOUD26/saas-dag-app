@@ -5,7 +5,7 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
-import 'vista_mapa.dart';
+import 'vista_lugares.dart' show enMaqueta;
 import 'vista_piezas.dart';
 import 'vista_recorridos.dart' show sinModuloRondas;
 
