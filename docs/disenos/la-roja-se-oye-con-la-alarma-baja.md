@@ -12,7 +12,7 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 - **Por qué no lo vio ninguna prueba:** miran canal, tono y duración; ninguna mira a qué volumen sale.
 - **Lo mismo en otros avisos:** la naranja y el aviso corto usan el volumen de notificaciones, y ahí callar en silencio es lo decidido. El despertador de la ronda también usa «Alarma» sin subirla: va en otro PR.
 
-**Qué falta probar.** Que ese día «Alarma» estaba baja. Se sabe con "Probar los sonidos", Roja, y el teléfono bloqueado, con el volumen bajo y después alto. Si con «Alarma» alta la prueba se oye y la alerta real no, la causa es otra: se lee por cable el canal, el volumen y los permisos del canal, y este diseño se revisa antes de programar.
+**Qué falta probar.** Que ese día «Alarma» estaba baja. La roja de las 4:37 PM sí timbró, después de borrar los avisos de la barra y de pedirle a Isaac que subiera el volumen: dos cambios a la vez, así que todavía no separa la causa. Se sabe con "Probar los sonidos", Roja, y el teléfono bloqueado, con el volumen bajo y después alto. Si con «Alarma» alta la prueba se oye y la alerta real no, la causa es otra: se lee por cable el canal, el volumen y los permisos del canal, y este diseño se revisa antes de programar.
 
 ## Función dueña de la regla
 - A qué volumen timbra una roja y cuándo se devuelve: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
@@ -37,8 +37,12 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 
 **Mientras sube,** Android obliga a mostrar un aviso fijo y mudo: "Una alerta roja está timbrando. Al terminar, el volumen vuelve a como estaba."
 
+## El timbre
+Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por uno moderno que él elige entre tres muestras. No cambian la duración (un minuto), el ritmo (1 segundo suena, medio calla, igual que la vibración) ni el nombre del archivo. El canal busca el sonido por su nombre, así que el teléfono ya instalado usa el nuevo al actualizar, sin otro canal. No puede quedar más bajo que el de hoy: una prueba compara la fuerza de los dos.
+
 ## Qué se borra
 - El aviso de la ventana de prueba que dice que la roja se calla con «Alarma» en cero, en `lib/push/native_alarm.dart`: deja de ser verdad.
+- La onda del timbre viejo en `herramientas/sonidos_de_alerta.py`.
 
 ## Qué más cambia
 - `AlertVolumeService` (nuevo) en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertVolumeService.kt`, y su renglón en `android/app/src/main/AndroidManifest.xml`. No decide nada: le pregunta a la dueña.
@@ -79,6 +83,7 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 | C11 | Naranja, aviso corto, roja con su SOS abierto o canal apagado: no se toca «Alarma» | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C12 | Android no deja encender el servicio, o no deja mover el volumen: la roja suena igual, con el que haya | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C13 | El teléfono cerró la app con el volumen subido: se devuelve al abrirla o con el siguiente aviso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
+| C15 | El timbre nuevo dura 60 s, sigue el ritmo de la vibración y no suena más bajo que el de hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertVolumeTest.kt` |
 | C14 | Ningún otro archivo cambia el volumen | `test/un_solo_dueno_del_sonido_test.dart` |
 
 **Lo que ninguna prueba automática puede decir** es si se oye. Antes de darlo por hecho, en el Redmi, bloqueado y con «Alarma» en cero: una roja real de Seguridad Guatemala se oye, y al terminar «Alarma» sigue en cero. Después, con audífonos.
