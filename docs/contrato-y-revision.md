@@ -3,10 +3,11 @@
 **Por qué:** las fallas del 19/12 nacieron de reglas repetidas en varios PR (3 reglas distintas para "quién tiene el puesto", un cuaderno del sitio compartido por todos los roles sin pensar en lo que ve el guarda, la hora armada en ~36 funciones) y de probar solo en una empresa limpia. Cada PR resolvía su pedazo y todo salía verde.
 
 ## 1. Contrato primero: una regla, un lugar
+- **Seguridad ya tiene contratos:** se empieza por `reglas-base.md` y sigue el del módulo (turnos, rondas o alertas). Dónde están: `CLAUDE.md`, "Reglas de Seguridad". Constructor y revisor los leen completos.
 - Toda regla de negocio (quién tiene el puesto, cuándo hay alarma, qué ve cada rol, cómo se arma la hora) vive en UNA función SQL (o un solo helper en `lib/`) y está descrita en el contrato de su módulo. El resto del código la llama; no la copia.
 - Antes de escribir una regla: buscarla. `grep -rn "<palabra clave>" supabase/migrations lib` y reutilizar la que exista. Si hay varias, no se agrega otra: se dice en el PR cuál es la dueña y, si hace falta unificar, va en un PR aparte.
 - Prohibido duplicar una regla en pantalla y en SQL, o en dos funciones. Una tabla compartida por varios roles (p. ej. `site_log`) se escribe y se lee pensando en lo que ve CADA rol, incluido el guarda.
-- Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar. Contratos por módulo: turnos y alertas primero.
+- Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar.
 
 ## 2. Revisor independiente (obligatorio)
 Aplica a **todo PR, salvo los que solo tocan pruebas o documentos**: también a los de pantallas y a los del CI.
