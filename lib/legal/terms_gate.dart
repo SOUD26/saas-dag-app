@@ -8,6 +8,7 @@ import '../models/profile.dart';
 import '../panic/panic.dart' show PanicButton;
 import '../supabase.dart';
 import '../theme.dart';
+import '../widgets/sign_out.dart';
 
 const kTermsTitle = 'Términos de uso de SaaS-DAG';
 
@@ -226,7 +227,7 @@ class _TermsGateState extends State<TermsGate> {
         automaticallyImplyLeading: false,
         actions: [
           if (widget.showPanic) PanicButton(role: widget.role, size: 44),
-          TextButton(onPressed: _busy ? null : () => supabase.auth.signOut(), child: const Text('Salir')),
+          TextButton(onPressed: _busy ? null : () => confirmSignOut(context), child: const Text('Salir')),
         ],
       ),
       body: SafeArea(

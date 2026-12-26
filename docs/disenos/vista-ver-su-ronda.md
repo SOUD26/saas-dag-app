@@ -29,7 +29,7 @@ De ahí salen otras tres cosas:
 
 A monitoreo no se le abren las tablas porque `patrol_points` guarda el código secreto de cada QR y una política no puede esconder una columna. Lo que ve sale solo por la función de abajo, que no lo entrega.
 
-**Una ronda cerrada conserva sus puntos.** `patrol_rounds` gana la columna `point_ids`. Un disparador la escribe una sola vez, cuando la ronda deja de estar abierta, con lo que en ese momento dice `private.patrol_round_point_ids`. Desde ahí esa misma función contesta con lo guardado. Así no hay que adivinar después cuáles eran, y sirve igual para quien ya la usaba: una lectura que llega tarde a una ronda vencida se compara con los puntos que tenía, no con los de hoy. Una ronda abierta sigue como siempre: si le quitan un punto, deja de tocarle.
+**Una ronda cerrada conserva sus puntos.** `patrol_rounds` gana la columna `point_ids`. Un disparador la escribe una sola vez, cuando la ronda deja de estar abierta, con lo que en ese momento dice `private.patrol_round_point_ids`. Desde ahí esa misma función contesta con lo guardado. Así no hay que adivinar después cuáles eran, y sirve igual para quien ya la usaba: una lectura que llega tarde a una ronda vencida se compara con los puntos que tenía, no con los de hoy. Desde `docs/disenos/ronda-completa.md` los anota al abrirse, no al cerrarse: agregar o quitar un punto vale desde la ronda siguiente.
 
 ## Qué se borra
 - En `lib/vista/vista_datos.dart`: las dos lecturas de tablas (`patrol_points` y `patrol_scans`) y el "si es monitoreo, no se pide".

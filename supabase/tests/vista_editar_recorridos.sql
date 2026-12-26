@@ -234,8 +234,8 @@ begin
   select count(*) into n from public.patrol_scans where point_id = c;
   e := pg_temp.guarda(sup, s, l, pg_temp.abre(sup, s) ->> 'marca');
   e2 := pg_temp.haz(g, format('select public.patrol_scan(gen_random_uuid(), %L, 14.6, -90.5)', cod));
-  r := pg_temp.t(r, 'C117 quitar uno: sale de la ronda, su QR ya no se acepta y sus lecturas siguen (' || e2 || ')', e = '' and e2 = '22023 este punto está desactivado' and n > 0
-    and c not in (select private.patrol_round_point_ids(rr)) and n = (select count(*) from public.patrol_scans where point_id = c)
+  r := pg_temp.t(r, 'C117 quitar uno: la ronda en curso lo conserva y su QR sirve para terminarla; sus lecturas siguen (' || e2 || ')', e = '' and e2 = '' and n > 0
+    and c in (select private.patrol_round_point_ids(rr)) and n + 1 = (select count(*) from public.patrol_scans where point_id = c)
     and (select not (x ->> 'active')::boolean from jsonb_array_elements(pg_temp.abre(sup, s) -> 'puntos') x where x ->> 'id' = c::text));
   e := pg_temp.guarda(sup, s, pg_temp.lista(s) || jsonb_build_array(jsonb_build_object('id', c, 'name', 'Sin lugar', 'post_id', garita, 'active', true)), pg_temp.abre(sup, s) ->> 'marca');
   r := pg_temp.t(r, 'C117 volver a ponerlo: el mismo código', e = '' and (select active and code = cod from public.patrol_points where id = c) and c in (select private.patrol_round_point_ids(rr)));
@@ -250,7 +250,7 @@ begin
   e := pg_temp.guarda(sup, s, pg_temp.cambia(pg_temp.lista(s), a, '{"active": false}'), pg_temp.abre(sup, s) ->> 'marca');
   update public.patrol_rounds set due_at = due_at - interval '3 hours', expires_at = expires_at - interval '3 hours' where id = rr; -- y ya había vencido
   perform private.patrol_tick();
-  r := pg_temp.t(r, 'C118 sin puntos no se cancela: al vencer sale como no hecha, con su alerta (por puesto) ' || e, e = '' and (select status from public.patrol_rounds where id = rr) = 'missed'
+  r := pg_temp.t(r, 'C118 sin puntos no se cancela: conserva los suyos, y al vencer sale como no hecha, con su alerta (por puesto) ' || e, e = '' and (select count(*) from private.patrol_round_point_ids(rr)) > 1 and (select status from public.patrol_rounds where id = rr) = 'missed'
     and (select count(*) from public.alerts where company_id = co) = n + 1);
   r := pg_temp.t(r, 'C118 queda escrito quién quitó los puntos y cuándo', exists (select 1 from public.audit_log
     where company_id = co and actor = sup and action = 'patrol_points_saved' and detail like s::text || '%quitados 1%' and at is not null));

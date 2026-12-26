@@ -223,7 +223,7 @@ class _ShiftsViewState extends State<ShiftsView> {
       children.add(EmptyState(
         Icons.event_note_outlined,
         _upcoming
-            ? 'No hay turnos programados. Crea el primero con "Nuevo turno".'
+            ? 'No hay turnos programados. Cree el primero con "Nuevo turno".'
             : 'Aún no hay turnos en el historial.',
       ));
     } else {
@@ -644,7 +644,7 @@ Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
           FilledButton(
             onPressed: () {
               if (note.text.trim().length < 3) {
-                toast(ctx, 'Escribe la nota: por qué se cierra así.');
+                toast(ctx, 'Escriba la nota: por qué se cierra así.');
                 return;
               }
               Navigator.pop(ctx, true);
@@ -664,7 +664,7 @@ Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
     if (context.mounted) toast(context, 'Falta cerrada. Quedó en el historial.');
     return true;
   } catch (_) {
-    if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revisa tu conexión.');
+    if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revise su conexión.');
     return null;
   }
 }
@@ -754,7 +754,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
 
   Future<void> _save() async {
     if (_guardId == null || _siteId == null) {
-      setState(() => _error = 'Elige el guarda y el sitio.');
+      setState(() => _error = 'Elija el guarda y el sitio.');
       return;
     }
     final startMin = _start.hour * 60 + _start.minute;
@@ -880,7 +880,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
                   value: _days,
                   decoration: const InputDecoration(
                     labelText: 'Repetir',
-                    helperText: 'Crea el mismo turno en días seguidos',
+                    helperText: 'Se crea el mismo turno en días seguidos',
                   ),
                   items: [
                     for (final n in const [1, 2, 3, 4, 5, 6, 7, 14, 28])

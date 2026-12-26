@@ -48,8 +48,6 @@ class Quien {
 
   bool get esSuper => rol == AppRole.superAdmin;
 
-  /// A monitoreo la base no le da quién va en camino ni la ficha de los guardas.
-  bool get esMonitoreo => rol == AppRole.monitoreo;
   bool get puedeMirar =>
       const {AppRole.superAdmin, AppRole.companyAdmin, AppRole.supervisor, AppRole.monitoreo}.contains(rol);
 
@@ -153,6 +151,13 @@ class SitioVista {
   String get id => '${_f['id']}';
   String get nombre => (_f['name'] as String?) ?? 'Sitio';
   String? get direccion => _f['address'] as String?;
+
+  /// Quien mira lo ve haciendo de monitoreo: el operador, y el supervisor que cubre, en los que no lleva. Lo dice la base (`mine`,
+  /// docs/disenos/sitios-al-cubrir-monitoreo.md), no la cuenta. De un sitio así no le da quién va en camino ni la ficha de los guardas.
+  bool get ajeno => _f['mine'] == false;
+
+  /// Con qué papel lo mira una cuenta de [rol].
+  AppRole? papel(AppRole? rol) => ajeno ? AppRole.monitoreo : rol;
   bool get enMapa => lat != null && lng != null;
 
   /// Lo que se lee en su letrero: sus alertas; si no tiene, la palabra de su estado; y si todo está en orden, cuántos puestos tienen
@@ -484,6 +489,9 @@ class AjustesRonda {
     for (final z in _filas(_f['zones'])) (id: '${z['post_id']}', nombre: (z['name'] as String?) ?? 'Puesto'),
   ];
 
+  /// Las rondas que alguien está haciendo ahora, o que vencieron y esperan a su teléfono.
+  List<Fila> get enCurso => _filas(_f['en_curso']);
+
   /// "Cada 2 h, con 30 min para hacerla."
   String get horario {
     String dura(num m) => m % 60 == 0 ? '${m ~/ 60} h' : m < 60 ? '$m min' : '${m ~/ 60} h ${m % 60} min';
@@ -743,19 +751,16 @@ class VistaDatos {
   }
 
   /// Cada parte puede fallar sola: conserva lo que se sabía ([antes]) y se dice cuál fue.
-  /// [deTurno]: quiénes están de turno en el sitio.
-  Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(String sitio, Quien quien,
-      {Iterable<String> deTurno = const [], FichaVista? antes}) async {
-    final ya = antes ?? FichaVista();
-    final mon = quien.esMonitoreo;
+  Future<({FichaVista ficha, Set<ParteFicha> fallo})> ficha(SitioVista s, {FichaVista? antes}) async {
+    final ya = antes ?? FichaVista(), sitio = s.id, deTurno = {for (final g in s.guardas) g.id};
     final reportesF = loadPart(fuente.reportes(sitio));
-    final relevosF = mon ? null : loadPart(fuente.relevos(sitio));
+    final relevosF = s.ajeno ? null : loadPart(fuente.relevos(sitio));
     final rondasF = loadPart(_rondas(sitio));
     final marcasF = loadPart(_marcas(sitio));
     final incidentesF = loadPart(fuente.incidentes(sitio));
-    final fotosF = loadPart(_fotos({...deTurno}));
-    // A monitoreo la base no le da la ficha de los guardas: no se piden sus nombres, que siempre volverían vacíos.
-    final nombresF = mon ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
+    final fotosF = loadPart(_fotos(deTurno));
+    // Sin la ficha de los guardas, sus nombres siempre volverían vacíos.
+    final nombresF = s.ajeno ? null : loadPart(_nombres(deTurno, incidentesF, rondasF, ya));
     final incidentes = await incidentesF, nombres = await nombresF, fotos = await fotosF;
     final reportes = await reportesF, relevos = await relevosF, rondas = await rondasF, marcas = await marcasF;
     bool mal(PartResult<Object?>? p) => p != null && !p.ok;
@@ -764,15 +769,16 @@ class VistaDatos {
         reportes: reportes.ok
             ? {for (final f in reportes.or(const [])) '${f['guard_id']}': ReporteVista(f)}
             : ya.reportes,
-        enCamino: relevos == null || !relevos.ok
+        // Lo que ya no se pide, porque dejó de ser suyo con la ficha abierta, no se conserva: se quedaría viejo sin decirlo.
+        enCamino: relevos != null && !relevos.ok
             ? ya.enCamino
             : [
-                for (final p in relevos.or(const []))
+                for (final p in relevos?.or(const []) ?? const <Fila>[])
                   for (final g in _filas(p['going'])) EnCaminoVista((p['post_name'] as String?) ?? 'Puesto', g),
               ],
         rondas: rondas.ok ? rondas.or(RondasVista.sinPermiso()) : ya.rondas,
         incidentes: incidentes.ok ? [for (final f in incidentes.or(const [])) IncidenteVista(f)] : ya.incidentes,
-        nombres: nombres == null || !nombres.ok ? ya.nombres : nombres.or(const {}),
+        nombres: nombres != null && !nombres.ok ? ya.nombres : nombres?.or(const {}) ?? const {},
         fotos: fotos.ok ? fotos.or(const {}) : ya.fotos,
         marcas: marcas.ok ? marcas.or(const MarcasVista.sinPermiso()) : ya.marcas,
       ),
@@ -1017,10 +1023,12 @@ abstract final class Respuesta {
     int minutos = 0,
     String? faltaEmergencia,
     (String, DateTime)? proximo,
+    bool suyo = true,
   }) =>
       {
         'id': id,
         'name': nombre,
+        'mine': suyo,
         'address': direccion,
         'posts': puestos,
         'on_duty': deTurno,
@@ -1084,9 +1092,10 @@ abstract final class Respuesta {
 
   /// Lo que contesta `patrol_editor`. [puestos]: los abiertos del sitio, y quién hizo la última ronda de cada uno.
   static Fila editor(List<Fila> puntos,
-          {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}}) =>
+          {String marca = 'm1', bool encendidas = true, bool porPuesto = true, String? metodo = 'qr', Map<String, String?> puestos = const {'Garita': null}, List<Fila> enCurso = const []}) =>
       {
         'ajustes': {
+          'en_curso': enCurso,
           'enabled': encendidas,
           'by_zone': porPuesto,
           'method': metodo,
@@ -1099,6 +1108,17 @@ abstract final class Respuesta {
         },
         'marca': marca,
         'puntos': puntos,
+      };
+  /// Una ronda abierta, como la dice la base a quien edita. Sin [puesto]: una sola por sitio.
+  static Fila enCurso({String? puesto = 'Garita', String? guarda = 'Beto', int leidos = 2, int total = 3, bool vencida = false}) => {
+        'id': 'ronda-$puesto',
+        'zoned': puesto != null,
+        'post_id': puesto == null ? null : 'puesto-$puesto',
+        'post': puesto,
+        'guarda': guarda,
+        'leidos': leidos,
+        'total': total,
+        'vencida': vencida,
       };
   static Fila editado(String id, String nombre, double? lat, double? lng,
           {String? puesto, bool activo = true, bool confirmado = false, String? revisar, String? codigo}) =>

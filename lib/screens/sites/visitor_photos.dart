@@ -170,7 +170,7 @@ class _VisitorPhotosPageState extends State<VisitorPhotosPage> {
                     padding: EdgeInsets.fromLTRB(side, 16, side, 32),
                     children: [
                       const Text(
-                        'Solo tú y los administradores de la empresa ven estas fotos. Guárdalas el menor tiempo posible: '
+                        'Solo usted y los administradores de la empresa ven estas fotos. Guárdelas el menor tiempo posible: '
                         'si se filtran, son documentos de identidad de terceros.',
                         style: TextStyle(color: AppColors.muted),
                       ),

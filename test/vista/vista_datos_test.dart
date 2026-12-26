@@ -138,7 +138,7 @@ void main() {
     expect([m['puntos'], m['lecturas']], [isEmpty, isEmpty]);
   });
 
-  test('C22 supervisor que cubre monitoreo: solo los sitios que le da supervisor_overview', () async {
+  test('C22 la lista y el mapa enseñan los sitios que da supervisor_overview, aunque sites traiga más', () async {
     contestar(rol: 'supervisor', sitios: [
       Respuesta.sitio('mio', 'Mío')
     ], lugares: [
