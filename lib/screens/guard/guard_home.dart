@@ -375,7 +375,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     _dutyOn = on;
     if (on) {
       _freshContacts(force: true); // empezó el turno: quién es su supervisor y sus compañeros pudo cambiar
-      NativeAlarm.dutyStart(s.reportsAt);
+      unawaited(_beat?.start() ?? Future<void>.value());
     } else {
       NativeAlarm.dutyStop();
     }

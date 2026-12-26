@@ -21,7 +21,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** La notificación fija dice lo que pasa ahora. Casos C12 a C15 y C33 de docs/disenos/avisos-de-las-pruebas-6-y-7.md. */
+/** La notificación fija dice lo que pasa ahora. Casos C12 a C15, C33, C40 y C44 de docs/disenos/avisos-de-las-pruebas-6-y-7.md. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class DutyNoticeTest {
@@ -111,5 +111,48 @@ class DutyNoticeTest {
         } finally {
             s.destroy()
         }
+    }
+
+    private fun contesta(body: String) = BeatStore.delivered(app, body, stored = false, onDuty = false, at = at)
+
+    // C40
+    @Test
+    fun c40LaMarcaQuedaHastaQueSeEnciende() {
+        assertEquals(0L, BeatStore.endedAt(app))
+        contesta("""{"ok":true,"stored":false,"off_turn":true}""")
+        DutyService.endedByServer(app)
+        val marca = BeatStore.endedAt(app)
+        assertTrue(marca >= at)
+        DutyService.stop(app) // la app también lo apaga: eso no la borra
+        assertEquals(marca, BeatStore.endedAt(app))
+        // Vive en el archivo del teléfono, no en la memoria de la app.
+        assertEquals(marca, app.getSharedPreferences("saasdag_beat", 0).getLong("endedAt", 0L))
+        BeatStore.setActive(app, "Casa")
+        assertEquals(0L, BeatStore.endedAt(app))
+    }
+
+    // C40
+    @Test
+    fun c40ElPuestoLoRecibioElRelevoTambienMarca() {
+        contesta("""{"ok":true,"stored":true,"on_post":false}""")
+        DutyService.endedByServer(app)
+        assertTrue(BeatStore.endedAt(app) > 0L)
+    }
+
+    // C44
+    @Test
+    fun c44EnOtroTelefonoNoQuedaMarca() {
+        contesta("""{"ok":true,"stored":false,"other_phone":true}""")
+        DutyService.endedByServer(app)
+        assertEquals(0L, BeatStore.endedAt(app))
+    }
+
+    // C44
+    @Test
+    fun c44LaLlaveRechazadaNoDiceQueNoHayTurno() {
+        contesta("""{"ok":true,"stored":false,"off_turn":true}""")
+        BeatStore.refused(app)
+        DutyService.endedByServer(app)
+        assertEquals(0L, BeatStore.endedAt(app))
     }
 }

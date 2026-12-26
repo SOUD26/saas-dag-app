@@ -292,6 +292,7 @@ class MainActivity : FlutterActivity() {
                     "configured" to BeatStore.configured(this),
                     "running" to DutyService.running(),
                     "authBad" to BeatStore.authBad(this),
+                    "endedAt" to BeatStore.endedAt(this),
                     "lastOkAt" to BeatStore.lastOkAt(this),
                     "lastResult" to BeatStore.lastResult(this),
                 ))

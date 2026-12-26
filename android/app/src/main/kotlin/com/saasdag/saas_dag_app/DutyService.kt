@@ -307,7 +307,9 @@ class DutyService : Service() {
          */
         fun endedByServer(context: Context) {
             val reopen = BeatStore.authBad(context)
+            val noDuty = BeatStore.saidNoDuty(context) // antes de stop: él olvida la última respuesta
             stop(context)
+            if (noDuty) BeatStore.markEnded(context)
             if (!reopen) return
             try {
                 ensureChannel(context)
