@@ -203,7 +203,8 @@ begin
     and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'B2 "Guarda fuera del puesto" ya subida: deja de sonar y queda la falta por decidir',
-    a2.case_state = 'escalated' and a2.review_pending and not private.alert_unattended(a2));
+    a2.case_state = 'escalated' and a2.review_pending and not private.alert_unattended(a2)
+    and private.alert_group(a2) = 'por_decidir');
   -- Una sin decidir: nadie la vuelve a hacer sonar cuando el guarda recibe otra vez el puesto.
   perform pg_temp.mueve(x.p, 'reception', x.a, 0);
   perform pg_temp.telefono(x.a, x.s, 0);
@@ -604,7 +605,7 @@ begin
   perform private.post_release_tick();
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and not private.alert_unattended(a2)
-    and not private.alert_unattended(a2) and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
+    and private.alert_group(a2) = 'por_decidir' and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
   -- Una recepción tan vieja (más de 15 días) que ya nadie la cuenta: el puesto está solo.
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 16 * 24 * 60); perform pg_temp.vuelta(x.s);

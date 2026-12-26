@@ -195,7 +195,7 @@ module.exports = async (aud) => {
       const a0 = await una(garita); if (a0.cover_state !== 'en_camino') throw new Error(`no quedó en camino: ${a0.color}/${a0.cover_state}`);
       const a = await esperar('vuelve a rojo', async () => { const x = await una(garita); return x && x.color === 'rojo' && x.cover_state !== 'en_camino' && x; }, { max: 6 * 60, cada: 5 });
       const tarde = (Date.now() - acaba) / 1000;
-      const n = await esperar('aviso al guarda', async () => avisos(gb.id, 'ya no cuenta'), { max: 90 }).catch(() => 0);
+      const n = await esperar('aviso al guarda', async () => sql(`select count(*) from public.push_outbox where user_id = '${gb.id}' and body ~ 'terminó o fue cancelado'`) * 1, { max: 90 }).catch(() => 0);
       for (const x of [sup, mon, adm]) { const t = await abrirCubrir(x, 'Garita principal'); if (!new RegExp(x === mon ? 'Mandar a alguien' : 'Voy a cubrir').test(t)) throw mal(`a ${x.role} no le vuelve el botón`, t); await cerrarHoja(x); }
       if ((await gb.rpc('my_cover_pending', {})).length) throw new Error('al guarda le sigue figurando "Va a cubrir" un turno que ya terminó');
       if (!n) throw new Error('al guarda no se le avisó que su ida ya no cuenta');

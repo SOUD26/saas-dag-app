@@ -229,7 +229,7 @@ begin
       update public.alerts x
          set attend_state = 'tarde', cover_failed = x.cover_failed or p_event is not null,
              attend_how = case when p_event is not null then 'cubre' else x.attend_how end,
-             attend_by = v_who, attend_name = v_name, attend_eta = v_old, attend_note = v_note,
+             attend_by = v_who, attend_name = v_name, attend_eta = v_old, attend_note = coalesce(p_note, v_note),
              cover_event = coalesce(p_event, x.cover_event), cover_shift = coalesce(e.shift_id, x.cover_shift),
              cover_state = case when p_event is not null then 'tarde' else x.cover_state end,
              cover_by = case when p_event is not null then v_who else x.cover_by end, cover_name = case when p_event is not null then v_name else x.cover_name end

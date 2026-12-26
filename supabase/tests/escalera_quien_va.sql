@@ -21,6 +21,8 @@ begin
     r := pg_temp.t(r, 'C17 "No puedo llegar" hace lo mismo que no cumplir: suena y sube un paso, sin esperar la hora', q = 'nadie' and w = '0 mon sup sup2' and x.step = 2 and private.alert_unattended(x), v || q || w || x.step);
     select o.title || ' / ' || o.body into v from public.push_outbox o where o.user_id = prueba.u('mon') and o.data ? 'ring' order by o.created_at desc, o.id limit 1;
     r := pg_temp.t(r, 'C17 ... y el aviso dice quién y por qué', v ~ 'Guarda Dos no puede llegar a Garita' and v ~* 'motivo: ', v);
+    v := pg_temp.tarjeta('sup', a, 'who')::jsonb ->> 'note';
+    r := pg_temp.t(r, 'C17 ... y la alerta muestra el motivo de quien no llega, no lo que escribió quien lo mandó', v = 'Accidente o avería', v);
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 
@@ -44,6 +46,8 @@ begin
       r := pg_temp.t(r, 'C20 a quien iba ' || q || ': en un minuto vuelve a sonar y sube', w ~ '^[01] mon sup sup2$' and x.step = 2 and private.alert_unattended(x), coalesce(v, '') || w || x.step);
       select string_agg(o.title || ' / ' || o.body, ' | ') into v from public.push_outbox o where o.user_id = prueba.u('g2') and o.title ~ 'Ya no vaya';
       r := pg_temp.t(r, 'C20 ... y a él le llega el porqué', case q when 'lo desactivan' then v is null when 'le quitan el sitio' then v ~ 'ya no tiene asignado el sitio Sitio Uno' else v ~ 'terminó o fue cancelado' end, v);
+      n := private.cover_arrival_tick(); n := private.cover_arrival_tick();
+      r := pg_temp.t(r, 'C20 ... y se le avisa una sola vez: el reloj no lo vuelve a mirar (' || q || ')', n = 0, n::text);
       raise exception using errcode = 'P0F02';
     exception when sqlstate 'P0F02' then null; end;
   end loop;

@@ -75,7 +75,7 @@ module.exports = async (aud) => {
         .catch(async () => { throw new Error(`a los 12 min de cerrarla no volvió · abiertas: ${await abiertas()} · último latido hace ${ultimoLatido()}`); });
       const m = min(n, tc);
       if (m < 5.5 || m > 9.5) throw new Error(`volvió a los ${m} min: ${corto(n)}`);
-      if (n.related_alert_id !== r1.id || !/la cerró a las/.test(n.detail || '')) throw new Error(`no está ligada o no dice quién la cerró: ${corto(n)}`);
+      if (n.related_alert_id !== r1.id || !/\S+ cerró esta alerta a las \d/.test(n.detail || '') || /Una persona cerró/.test(n.detail || '')) throw new Error(`no está ligada o no dice quién la cerró: ${corto(n)}`);
       r1 = n;
       return `volvió a los ${m} min · ${corto(n)}`;
     });

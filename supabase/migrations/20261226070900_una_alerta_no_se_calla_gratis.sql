@@ -663,7 +663,7 @@ begin
       update public.alerts x
          set attend_state = 'tarde', cover_failed = x.cover_failed or p_event is not null,
              attend_how = case when p_event is not null then 'cubre' else x.attend_how end,
-             attend_by = v_who, attend_name = v_name, attend_eta = v_old, attend_note = v_note,
+             attend_by = v_who, attend_name = v_name, attend_eta = v_old, attend_note = coalesce(p_note, v_note),
              cover_event = coalesce(p_event, x.cover_event), cover_shift = coalesce(e.shift_id, x.cover_shift),
              cover_state = case when p_event is not null then 'tarde' else x.cover_state end,
              cover_by = case when p_event is not null then v_who else x.cover_by end, cover_name = case when p_event is not null then v_name else x.cover_name end
@@ -3079,6 +3079,8 @@ begin
       join public.shifts sh on sh.id = e.shift_id and (sh.cancelled or sh.ends_at <= now())
      where e.event = 'covered' and e.needs_arrival and e.happened_at > now() - interval '24 hours'
        and not exists (select 1 from public.shift_events ar where ar.event = 'cover_arrived' and ar.ref_id = e.id)
+       -- Se le avisa una sola vez: el que ya tiene su aviso no se vuelve a mirar cada minuto.
+       and not exists (select 1 from public.push_outbox o where o.dedupe_key = 'cover_off:' || e.id::text)
        and private.cover_open(e.id)
   loop
     begin

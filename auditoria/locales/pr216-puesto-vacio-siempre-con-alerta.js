@@ -153,9 +153,12 @@ module.exports = async (aud) => {
       const [como] = await admin.get(`alerts?id=eq.${roja.id}&select=severity,title,case_state,review_pending,resolved_at,reviewed_at,review_note`);
       await dormir(150e3);
       if (await rojaDe(garita)) throw new Error('con el guarda de vuelta salió otra roja');
+      // Si la roja ya la tenía la administración, el caso sigue abierto para que decida la falta: se ve, pero no pide mandar a nadie.
+      const pide = vivas(await alertas(supervisor, S)).filter((a) => a.post_id === garita && ['actuar_ya', 'hoy'].includes(a.grupo));
       const ts = await pantalla(sup, /Alertas/);
-      if (/Puesto sin guarda · Garita/.test(ts.split('Por decidir')[0])) throw mal('con el guarda de vuelta, el supervisor sigue viendo "Puesto sin guarda · Garita" entre las que piden acción', ts);
-      return `se apagó ${s} s después de volver · el caso quedó: ${como.severity} "${como.title}" ${como.case_state}${como.review_pending ? ' · falta por decidir' : ''}${como.resolved_at ? ' · resuelta' : ''} · supervisor ${/Puesto sin guarda · Garita/.test(ts.split('Por decidir')[0]) ? 'todavía ve "Puesto sin guarda · Garita" entre las que piden acción' : 'ya no ve la de Garita entre las que piden acción'}`;
+      const filas = ts.match(/Puesto sin guarda · Garita principal PRUEBA Pendientes · hoy \d+:\d+ [AP]M(?! · (?:Por revisar|Cubierto):)/g) || [];
+      if (pide.length || filas.length) throw mal(`con el guarda de vuelta, el supervisor sigue viendo "Puesto sin guarda · Garita" entre las que piden acción: ${pide.map(corto).join(' | ') || filas.join(' | ')}`, ts);
+      return `se apagó ${s} s después de volver · el caso quedó: ${como.severity} "${como.title}" ${como.case_state}${como.review_pending ? ' · falta por decidir' : ''}${como.resolved_at ? ' · resuelta' : ''} · supervisor ya no ve la de Garita entre las que piden acción`;
     });
 
     await paso('216-8 Alguien recibe el puesto: las rojas de Portón y de Bodega se apagan', [sup, mon], async () => {
