@@ -15,6 +15,8 @@ module.exports = async (aud) => {
   const yoSup = await supervisor.ya();
   await monitoreo.ya();
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id], [yoSup.id]);
+  // Sin estos números, en los minutos 6, 16, 26… nace "Sitio sin números de emergencia" y las listas se recargan a media cuenta.
+  await admin.rpc('save_site_emergency', { p_site_id: S.id, p_items: [{ kind: 'police', label: 'Policía', phone: '110' }, { kind: 'fire', label: 'Bomberos', phone: '123' }] });
   const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
   const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
   const seg = (desde) => (Date.now() - desde) / 1000;
@@ -26,9 +28,17 @@ module.exports = async (aud) => {
       if (/\/rest\/v1\//.test(q.url()) && q.method() !== 'OPTIONS') p.pedidos.push(new URL(q.url()).pathname.replace('/rest/v1/', ''));
     });
   };
+  // Lo que la conexión en vivo le avisa a las pantallas: si cambia mientras se cuenta, la cuenta no es de "nada cambió".
+  const enVivo = () => sql(`select coalesce(json_object_agg(k, v), '{}') from (
+    select 'aviso "' || title || '" ' || id as k, md5(a::text) as v from public.alerts a where site_id = '${S.id}'
+    union all select 'mensaje ' || m.id, md5(m::text) from public.alert_messages m join public.alerts a on a.id = m.alert_id where a.site_id = '${S.id}') x`);
   const contar = async (gente) => {
+    const antes = JSON.parse(enVivo());
     for (const p of gente) p.pedidos = [];
     await dormir(MEDIR * 1000);
+    const despues = JSON.parse(enVivo());
+    const otros = Object.keys(despues).filter((k) => despues[k] !== antes[k]);
+    if (otros.length) throw new Error(`mientras se contaba cambió ${otros.join(', ')}: esta cuenta no sirve para comparar`);
     return Object.fromEntries(gente.map((p) => [p.role, [...p.pedidos]]));
   };
   const comparar = (panel, caso) => {
