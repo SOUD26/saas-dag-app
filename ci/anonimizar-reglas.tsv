@@ -278,6 +278,8 @@ public.site_log	author_name	name
 public.site_log	body	text
 public.site_log	category	keep
 public.site_log	photo_path	path
+public.site_marks	kind	keep
+public.site_marks	name	org
 public.site_notices	area_ids	keep
 public.site_notices	audience	keep
 public.site_notices	body	text

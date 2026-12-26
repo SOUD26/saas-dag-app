@@ -272,6 +272,16 @@ create function pg_temp.lugar_del_punto() returns text language sql as $f$
     'escribe un lugar sin medirlo: ' || (select string_agg(q, ', ' order by q) from f
        where c ~* '(update\s+public\.patrol_points\M[^;]*\mset\M[^;]*\m(lat|map_lat)\s*=(?!\s*null))|insert\s+into\s+public\.patrol_points\s*\([^)]*\m(lat|map_lat)\M'
          and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R18: entradas y cámaras. Quién las lee, quién las escribe, quién resume cómo están y quién pone un lugar sin preguntar si queda muy lejos.
+create function pg_temp.entradas_y_camaras() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* '\msite_marks')
+  select concat_ws('; ',
+    'lee: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(from|join)\s+(public\.)?"?site_marks(_sheets)?\M'),
+    'escribe: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?(public\.)?"?site_marks(_sheets)?\M'),
+    'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
+    'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
+       where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
 -- Quien mide o muestra un punto pregunta por su lugar y por si está confirmado: no lee sus columnas.
 create function pg_temp.pregunta_lugar(codigo text) returns boolean language sql as $f$
   select pg_temp.limpio(codigo) ~ 'private\.patrol_(round_)?point_spot\(' and pg_temp.limpio(codigo) !~* '\m(p|pp)\.(map_)?(lat|lng|located_at)\M' $f$;
@@ -764,6 +774,16 @@ begin
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'patrol_record';
   r := pg_temp.t(r, 'S17 C122 detecta si patrol_record decide por su cuenta si está confirmado',
     not pg_temp.pregunta_lugar(replace(w, 'not v_spot.confirmed', 'pp.lat is null')) and not pg_temp.pregunta_lugar(replace(w, 'private.patrol_point_spot(pp)', '(select 1)')));
+  -- R18 (C210 de docs/disenos/vista-entradas-y-camaras.md): entradas y cámaras.
+  v := pg_temp.entradas_y_camaras();
+  r := pg_temp.t(r, 'R18 C210 entradas y cámaras: cada regla tiene una sola dueña (' || v || ')',
+    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view; escribe: public.save_site_marks; '
+      || 'pide el resumen: public.save_site_marks, public.site_marks_view');
+  create function private.zz_ve_camaras(p uuid) returns bigint language sql as $f$ select count(*) from public.site_marks where site_id = p $f$;
+  create function private.zz_mueve_camara(p uuid) returns void language sql as $f$ update public.site_marks set lat = 14, lng = -90 where id = p $f$;
+  v := pg_temp.entradas_y_camaras();
+  r := pg_temp.t(r, 'S18 C210 detecta a quien las lee, las escribe o las mueve sin medir por su cuenta  [' || v || ']',
+    v like 'lee: private.site_marks_stamp, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
   -- R14: el número de caso.
   v := pg_temp.numeran();
   r := pg_temp.t(r, 'R14 C27 cada paso del número de caso tiene una sola dueña' || coalesce(' (' || v || ')', ''), v is null);
