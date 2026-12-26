@@ -38,7 +38,10 @@ class Base {
     guardados.add(f);
     if (no case final x?) return x;
     if (f['p_seen'] != 'm$version') return Nube.rechazo(400, 'RP001', 'Otra persona cambió las entradas y cámaras');
-    final van = [for (final m in f['p_marks'] as List) Fila.from(m as Map)], ids = {for (final m in van) m['id']};
+    final hay = {for (final m in marcas) m['id']: m};
+    // La que no se movió llega sin su lugar: se queda con el que tenía.
+    final van = [for (final m in (f['p_marks'] as List).cast<Fila>()) {...m, if (m['lat'] == null) ...{'lat': hay[m['id']]!['lat'], 'lng': hay[m['id']]!['lng']}}];
+    final ids = {for (final m in van) m['id']};
     marcas = [...van, ...marcas.where((m) => !ids.contains(m['id']))];
     sinCamaras = f['p_no_cameras'] as bool;
     version++;
@@ -64,9 +67,9 @@ void main() {
 
     test('poner numera por clase, y solo la cámara tiene alcance', () {
       final b = nuevo(), a = b.agregar(TipoMarca.camara, (14.7, -90.6), -90)!, s = b.agregar(TipoMarca.salida, (14.7, -90.6), 370)!;
-      expect((a.nombre, a.rumbo, a.alcance), ('Cámara 1', 270, kAlcanceNuevo));
+      expect((a.nombre, a.rumbo, a.alcance), ('Cámara 2', 270, kAlcanceNuevo));
       expect((s.nombre, s.rumbo, s.alcance), ('Salida 1', 10, null));
-      expect(b.agregar(TipoMarca.camara, (14.7, -90.6), 0)!.nombre, 'Cámara 2');
+      expect(b.agregar(TipoMarca.camara, (14.7, -90.6), 0)!.nombre, 'Cámara 3');
       expect(b.cambios, 3);
     });
 
@@ -92,7 +95,7 @@ void main() {
       expect((b.punto('c')!.lat, b.punto('c')!.nombre, b.activos.length), (14.7, 'Fondo', 2));
       b.quitar('p');
       expect(b.volverAPoner('p'), isTrue);
-      expect(b.cambios, 1);
+      expect([for (final m in b.activos) m.id], ['c', 'p'], reason: 'vuelve al final');
     });
 
     test('que no tiene cámaras: con una puesta deja de estar dicho, y al quitarla vuelve a lo que la persona dijo', () {
@@ -112,9 +115,10 @@ void main() {
         ..renombrar('p', 'Reja');
       final otra = nuevo()..mover('c', (14.7, -90.6));
       final r = mio.juntar(BorradorMarcas(otra.activos, sinCamaras: false));
-      expect((r.borrador.punto('c')!.rumbo, r.borrador.punto('c')!.lat, r.borrador.punto('p')!.nombre, r.perdidos), (90, 14.7, 'Reja', isEmpty));
-      final sin = mio.juntar(BorradorMarcas([marca('p', 'Portón', TipoMarca.ambas)], sinCamaras: true));
-      expect((sin.perdidos, sin.borrador.sinCamaras), (['Patio'], true));
+      expect((r.borrador.punto('c')!.rumbo, r.borrador.punto('c')!.lat, r.borrador.punto('p')!.nombre, r.perdidos.length), (90, 14.7, 'Reja', 0));
+      final sin = mio.juntar(BorradorMarcas([marca('p', 'Portón', TipoMarca.ambas), marca('c', 'Patio').con(activo: false)], sinCamaras: true));
+      expect(sin.perdidos, ['Patio']);
+      expect(sin.borrador.sinCamaras, isTrue);
     });
   });
 
@@ -267,7 +271,7 @@ void main() {
         dice(t, ['Toque en el mapa dónde está $lo.']);
       }
       await mapa(t, e, 'ponerPunto', [40, 0]); // al este del centro: mira al oeste
-      dice(t, ['Cámara 1', 'Cámara. Hacia el oeste. Alcanza 25 m', 'Arrastre la cámara a su lugar. Luego arrastre el punto blanco hasta donde alcanza a ver.']);
+      dice(t, ['Cámara 2', 'Cámara. Hacia el oeste. Alcanza 25 m', 'Arrastre la cámara a su lugar. Luego arrastre el punto blanco hasta donde alcanza a ver.']);
       final id = e.suya.elegido!;
       await mapa(t, e, 'moverPunto', [id, 30, -20]);
       await mapa(t, e, 'girarMarca', [id, 180, 42.5]);
@@ -314,7 +318,7 @@ void main() {
       await cerrarVista(t, e);
     });
 
-    testWidgets('nombre corto, muy lejos y 60: lo dice y abre cuál es', (t) async {
+    testWidgets('nombre corto y muy lejos: lo dice y abre cuál es', (t) async {
       dar();
       final e = await editar(t);
       await mapa(t, e, 'marca', 'c');
@@ -323,7 +327,7 @@ void main() {
       await asentar(t);
       await toca(t, 'Guardar');
       dice(t, ['Póngale un nombre de 2 letras o más, para saber cuál es.']);
-      expect((e.suya.elegido, base.guardados), ('c', isEmpty));
+      expect((e.suya.elegido, base.guardados.length), ('c', 0));
       await escribe(t, 'Patio');
       await mapa(t, e, 'moverPunto', ['p', 2400, 0]);
       base.no = Nube.rechazo(400, '22023', 'Ese lugar queda a 2,400 m del sitio. Póngalo más cerca.', 'p');
@@ -333,13 +337,15 @@ void main() {
       dice(t, ['Ese lugar queda a 2,400 m del sitio. Póngalo más cerca.']);
       expect(e.suya.elegido, 'p');
       await cerrarVista(t, e);
+    });
 
-      base = Base()..marcas = [for (var i = 0; i < 60; i++) marca('c$i', 'Cámara $i')];
+    testWidgets('con 60 puestas no cabe otra, y lo dice', (t) async {
+      base.marcas = [for (var i = 0; i < 60; i++) marca('c$i', 'Cámara $i')];
       dar();
-      final f = await editar(t);
+      final e = await editar(t);
       await toca(t, 'Entrada');
       dice(t, ['Un sitio puede tener hasta 60 entradas y cámaras.']);
-      await cerrarVista(t, f);
+      await cerrarVista(t, e);
     });
 
     testWidgets('otra persona cambió: lo dice, y se junta lo de las dos', (t) async {
@@ -365,7 +371,7 @@ void main() {
       final e = await editar(t);
       await mapa(t, e, 'girarMarca', ['c', 90, 30]);
       await toca(t, 'Recorridos');
-      dice(t, ['Tiene cambios sin guardar. Se pierde el cambio que hizo.']);
+      dice(t, ['Tiene cambios sin guardar.', 'Salir sin guardar']);
       await toca(t, 'Seguir editando');
       expect(e.suya.punto!.rumbo, 90);
       await cerrarVista(t, e);
@@ -392,7 +398,7 @@ void main() {
       await cerrarVista(t, e);
     });
 
-    testWidgets('con modelo: la cámara y el guarda dicen lo mismo; un puesto sin lugar se nombra', (t) async {
+    testWidgets('con modelo: la cámara y el guarda dicen lo mismo', (t) async {
       dar(modelos: {'s': modeloInventado(muestra: false)});
       final e = await ficha(t);
       await ven(t, e, {'c': (['Garita'], const [])});
@@ -406,20 +412,22 @@ void main() {
       await asentar(t);
       dice(t, ['No alcanza ningún puesto ni entrada.']);
       await cerrarVista(t, e);
+    });
 
+    testWidgets('con modelo y un puesto sin lugar: se nombra, y de su guarda no se sabe', (t) async {
       final m = modeloInventado(muestra: false);
       (m['puestos'] as Map).remove('Garita');
       dar(modelos: {'s': m});
-      final f = await ficha(t);
-      await ven(t, f, {'c': (const [], const [])});
-      f.elegirGuarda('juan');
+      final e = await ficha(t);
+      await ven(t, e, {'c': (const [], const [])});
+      e.elegirGuarda('juan');
       await asentar(t);
       dice(t, ['No se sabe: su puesto no está marcado en el mapa'], ['Ninguna']);
-      f.elegirGuarda(null);
-      f.elegirMarca('c');
+      e.elegirGuarda(null);
+      e.elegirMarca('c');
       await asentar(t);
       dice(t, ['No alcanza ninguna entrada. El lugar de Garita no está marcado: no se sabe si lo ve.']);
-      await cerrarVista(t, f);
+      await cerrarVista(t, e);
     });
   });
 

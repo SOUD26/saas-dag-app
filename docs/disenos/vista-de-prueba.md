@@ -1,6 +1,6 @@
 # Diseño: vista de prueba
 
-Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Usarla con la base real queda fuera y llevará su propio diseño. Nació solo para mirar; desde el 2026-12-25 también cambia los recorridos de un sitio, y nada más (`docs/disenos/vista-editar-recorridos.md`).
+Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Usarla con la base real queda fuera y llevará su propio diseño. Nació solo para mirar; desde el 2026-12-25 también cambia los recorridos de un sitio (`docs/disenos/vista-editar-recorridos.md`) y sus entradas y cámaras (`docs/disenos/vista-entradas-y-camaras.md`), y nada más.
 
 **Desde el 2026-12-25 se entra solo con correo y contraseña:** ya no hay datos de ejemplo ni otra entrada, y un sitio puede traer su propio modelo 3D (`docs/disenos/vista-sitios-modelados.md`).
 
@@ -27,6 +27,7 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 | `GET` | `/storage/v1/object/avatars/<uuid>/<archivo>`, sin parámetros | la foto de un guarda; ningún otro archivo |
 | `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos`, `site_rounds` | seis funciones que solo leen. `person_photos` dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`); `site_rounds`, las rondas de un sitio, sin el código de los QR (`vista-ver-su-ronda.md`) |
 | `POST` | `/rest/v1/rpc/patrol_editor`, `save_patrol_points`, `save_patrol_settings` | leer y cambiar los puntos y ajustes de las rondas de un sitio; quién puede lo decide la base (`vista-editar-recorridos.md`) |
+| `POST` | `/rest/v1/rpc/site_marks_view`, `save_site_marks` | leer y cambiar las entradas y cámaras de un sitio; quién puede lo decide la base (`vista-entradas-y-camaras.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
@@ -46,7 +47,7 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 - El último reporte puede tener hasta 24 h. Siempre va con su hora y en pasado: "Último reporte 3:05 PM: dentro del sitio". La vista no decide cuánto es "reciente".
 - Un punto en el mapa solo sale de una lectura de QR de ronda, que sí trae coordenada, y con su hora.
 - No deduce qué puesto está vacío: el servidor da quiénes están y cuántos puestos hay, no el nombre del que falta. Ese nombre lo trae la alerta, y llega con la segunda entrega.
-- Entradas y cámaras no existen en la base y no se dibujan.
+- _(Cambió: ver `docs/disenos/vista-entradas-y-camaras.md`.)_ Las entradas y cámaras las da la base, con su coordenada, y se ponen desde el mapa.
 
 **7. Mapa.** _(Cambió: ver `docs/disenos/vista-en-maquetas.md`.)_ MapLibre GL JS 6.23.1 (licencia BSD), servido desde nuestra página, con calles y edificios en 3D de OpenFreeMap (datos de OpenStreetMap, sin clave, con su crédito a la vista). Al servicio de mapas solo le llega qué zona se mira; nunca nombres ni datos. Gestos: un dedo mueve; dos dedos acercan, giran e inclinan; la página no se mueve con el dedo sobre el mapa. Los nombres se escriben como texto, nunca como HTML. Sin WebGL2, o si el mapa no carga, se avisa y queda la lista completa.
 

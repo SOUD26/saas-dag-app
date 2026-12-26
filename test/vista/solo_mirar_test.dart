@@ -76,16 +76,29 @@ void main() {
   });
 
   test('C124 editar recorridos: salen las tres suyas, y ninguna otra que escriba', () async {
-    for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings', 'site_marks_view', 'save_site_marks']) {
+    for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings']) {
       await pasa('POST', '$rest/rpc/$f');
       await corta('GET', '$rest/rpc/$f');
     }
-    for (final f in ['patrol_point_locate', 'patrol_regenerate_code', 'patrol_record', 'save_site_survey', 'save_patrol_points_todos', 'save_site_marks_todos']) {
+    for (final f in ['patrol_point_locate', 'patrol_regenerate_code', 'patrol_record', 'save_site_survey', 'save_patrol_points_todos']) {
       await corta('POST', '$rest/rpc/$f');
     }
     for (final m in ['POST', 'PATCH', 'PUT', 'DELETE']) {
       await corta(m, '$rest/patrol_points?id=eq.1');
       await corta(m, '$rest/patrol_settings?site_id=eq.1');
+    }
+  });
+
+  test('C212 entradas y cámaras: salen sus dos funciones, y leer o escribir las tablas directo no', () async {
+    for (final f in ['site_marks_view', 'save_site_marks']) {
+      await pasa('POST', '$rest/rpc/$f');
+      await corta('GET', '$rest/rpc/$f');
+    }
+    await corta('POST', '$rest/rpc/save_site_marks_todos');
+    for (final t in ['site_marks', 'site_marks_sheets']) {
+      for (final m in ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
+        await corta(m, '$rest/$t?select=id&site_id=eq.1');
+      }
     }
   });
 
