@@ -253,6 +253,24 @@ begin
   perform pg_temp.lee(x.beto, x.a, '11 minutes');
   perform pg_temp.t('C7 si ya estaba en Patio al leer, cuenta en Patio', (select round_id from public.patrol_scans where guard_id = x.beto and site_id = x.s) = r2);
 
+  -- Los 5 minutos de margen después de vencer.
+  perform pg_temp.nuevo(true); select * into x from k;
+  update public.patrol_rounds set due_at = now() - interval '40 minutes', expires_at = now() - interval '4 minutes' where id = x.rr;
+  j := pg_temp.lee(x.beto, x.a, '1 minute');
+  perform pg_temp.t('C4 leído 3 minutos después de vencer: todavía cuenta', (j ->> 'in_round')::boolean, j::text);
+  update public.patrol_rounds set expires_at = now() - interval '7 minutes' where id = x.rr; j := pg_temp.lee(x.beto, x.b, '1 minute');
+  perform pg_temp.t('C4 leído 6 minutos después de vencer: se guarda y ya no cuenta', j ->> 'status' = 'ok' and not (j ->> 'in_round')::boolean, j::text);
+  perform pg_temp.nuevo(true); select * into x from k;
+  perform pg_temp.lee(x.beto, x.a, '15 minutes'), pg_temp.lee(x.beto, x.b, '14 minutes'), pg_temp.lee(x.beto, x.c, '13 minutes');
+  perform pg_temp.t('C4 las tres llegan juntas y sin señal: hecha a la hora en que leyó la última, no a la que llegó',
+    (select status = 'done' and done_at = now() - interval '13 minutes' from public.patrol_rounds where id = x.rr), (select done_at::text from public.patrol_rounds where id = x.rr));
+
+  -- El lugar de los puntos se anota al cerrar, también el del que quitaron.
+  perform pg_temp.nuevo(true); select * into x from k;
+  update public.patrol_points set lat = 14.6001, lng = -90.5002 where id = x.c; perform pg_temp.quita(x.c); perform pg_temp.vence();
+  perform pg_temp.t('C2 la ronda cerrada guarda el lugar de sus tres puntos, también el del que quitaron',
+    (select point_spots -> x.c::text = '[14.6001, -90.5002]' and (select count(*) from jsonb_object_keys(point_spots)) = 3 from public.patrol_rounds where id = x.rr), (select point_spots::text from public.patrol_rounds where id = x.rr));
+
   -- C12
   perform pg_temp.nuevo(true); select * into x from k;
   perform pg_temp.lee(x.beto, x.a, '15 minutes'); perform pg_temp.vence(); perform pg_temp.lee(x.beto, x.b, '14 minutes'); v := pg_temp.quedo();
@@ -319,6 +337,8 @@ begin
   end loop;
   perform pg_temp.como(null);
   perform pg_temp.t('C20 nadie de otra empresa, ni el guarda, el cliente o monitoreo, que no editan', e = ' no no no no', e);
+  perform pg_temp.nuevo(true); select * into x from k; update public.patrol_rounds set due_at = now() - interval '40 minutes', expires_at = now() - interval '3 minutes' where id = x.rr;
+  perform pg_temp.t('C20 la que ya venció y espera al teléfono del guarda lo dice', private.patrol_open_rounds(x.s) -> 0 @> '{"vencida": true, "guarda": "Beto"}', private.patrol_open_rounds(x.s)::text);
   perform pg_temp.nuevo(false); select * into x from k;
   perform pg_temp.t('C20 con una ronda por sitio, sin puesto y con quien está de turno', private.patrol_open_rounds(x.s) -> 0 @> '{"zoned": false, "post": null, "guarda": "Beto", "leidos": 0, "total": 3}', private.patrol_open_rounds(x.s)::text);
 end $$;

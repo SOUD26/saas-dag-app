@@ -128,6 +128,14 @@ void main() {
       await FakeSupabase.closeScreen(t);
     });
 
+    testWidgets('el QR de un punto quitado dice que aún sirve para terminar la ronda que lo tenía', (t) async {
+      FakeSupabase.answers['patrol_points'] = [_punto('a', 'Portón', 'g'), _punto('c', 'Bodega', 'g', activo: false)];
+      await abrir(t);
+      await menu(t, 'Bodega', 'Ver QR');
+      expect(find.text('Punto desactivado: ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía.'), findsOneWidget);
+      await FakeSupabase.closeScreen(t);
+    });
+
     testWidgets('sin ronda en curso guarda sin preguntar nada', (t) async {
       FakeSupabase.answers['rpc/patrol_status'] = {'en_curso': []};
       await abrir(t);

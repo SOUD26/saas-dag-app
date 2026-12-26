@@ -659,7 +659,9 @@ class _PatrolPageState extends State<PatrolPage> {
             ),
             const SizedBox(height: 8),
             Text(widget.siteName, style: const TextStyle(color: AppColors.muted)),
-            if (!p.active) const Text('Punto desactivado: este QR no se acepta.', style: TextStyle(color: kOrange)),
+            if (!p.active)
+              const Text('Punto desactivado: ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía.',
+                  textAlign: TextAlign.center, style: TextStyle(color: kOrange)),
           ]),
         ),
         actions: [
