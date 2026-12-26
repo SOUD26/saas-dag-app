@@ -103,9 +103,18 @@ module.exports = async (aud) => {
         const a = await esperar('nace Sin ubicación', () => abierta(GPS, viejas), { max: 150, cada: 3 });
         const s = Math.round((new Date(a.created_at) - t0) / 1000);
         await ga.conSenal();
-        await esperar('se cierra al volver la ubicación', async () => !(await abierta(GPS)), { max: 150 });
+        // El caso de 193-12 ya lo tenía la administración hace menos de 30 minutos: es el mismo guarda, así que esta nace también con ella,
+        // y ahí no se cierra sola. Dice que volvió y espera a una persona. Si hubiera nacido en el primer paso, se cierra sola.
+        const conAdmin = a.case_state === 'escalated';
+        const fin = await esperar('se anota que volvió la ubicación', async () => {
+          const [x] = (await alertas(admin, S)).filter((y) => y.id === a.id);
+          return conAdmin ? x.cause_ended_at && x : x.case_state === 'closed' && x;
+        }, { max: 150 });
         if (s > 90) throw new Error(`tardó ${s} s`);
-        return `a los ${s} s, y se cerró sola al volver`;
+        if (!conAdmin) return `a los ${s} s, y se cerró sola al volver`;
+        if (fin.case_state !== 'escalated') throw new Error(`estaba con la administración y quedó ${fin.case_state} sin que nadie la cerrara`);
+        await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude: la ubicación volvió' });
+        return `a los ${s} s, con la administración por ser el mismo guarda; dice que volvió y la cierra el administrador`;
       });
     }
     await paso('193-4 Ahorro de batería: el supervisor lo ve al tocar al guarda en la tarjeta del sitio', [sup], async () => {

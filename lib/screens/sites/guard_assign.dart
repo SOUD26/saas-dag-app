@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:flutter/material.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -79,8 +79,8 @@ Future<List<_Row>?> _pick(
 }
 
 String _err(Object e) {
-  if (e is PostgrestException) return e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message;
-  return 'No se guardó. Revisa tu conexión.';
+  if (e is PostgrestException) return e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message;
+  return 'No se guardó. Revise su conexión.';
 }
 
 /// Desde la ficha del guarda: en qué sitios trabaja y en qué puesto. Devuelve los sitios guardados (null si no guardó).
@@ -107,7 +107,7 @@ Future<Set<String>?> editGuardSites(
     ];
     posts = await supabase.from('site_posts').select('id, site_id, name').inFilter('site_id', [for (final s in all) s.$1]).eq('active', true).ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
   } catch (_) {
-    if (context.mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
+    if (context.mounted) toast(context, 'No se pudo cargar la lista. Revise su conexión.');
     return null;
   }
   if (!context.mounted) return null;

@@ -132,7 +132,7 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Punto sin confirmar | "Sin confirmar con GPS: por ahora se acepta dentro del sitio o cerca de donde lo puso. Para exigir 30 m, párese en el punto con la app de pruebas (saas-dag-staging.pages.dev) y toque Marcar el lugar, en Rondas." |
 | Punto confirmado | "Confirmado con GPS. Se acepta a 30 m o menos." |
 | Se mueve uno confirmado | "Lo movió: hay que confirmarlo otra vez con GPS. El QR sigue siendo el mismo." |
-| Se quita uno | "Se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse." Con Deshacer. Con una ronda en curso que lo tiene, su QR se acepta para terminarla |
+| Se quita uno | "Al guardar, ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía. Su historial queda." Con Deshacer |
 | Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará." |
 | Hay una ronda en curso ahí | "Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente." |
 | Cambia entre foto y QR, o el modo por puesto, con las rondas encendidas | "La ronda en curso se cancela sin alerta. La siguiente ya sale con el cambio." Cambiar o Cancelar |

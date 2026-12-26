@@ -9,25 +9,44 @@ duena private.posts_lock 75c36eebf98a840cf3bb62f02d2fb01b
 duena private.shift_write_lock accb44bc719a024fc64921b685d0eaae
 duena private.site_rows_lock 973c8ae8c8306fabb1b6b0704ca96cd2
 duena private.sites_lock bf1a3cef1c570ebf8144897298a08f69
+mide candado: alert_ladder_tick > alert_commit > cover_lock
+mide candado: cover_cant_arrive > alert_commit > cover_lock
+mide candado: cover_delay > cover_link > alert_commit > cover_lock
 mide candado: relief_decide > relief_stay_open > cover_lock
+mide candado: relief_decide > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: relief_decide > shift_cover_do > cover_lock
 mide candado: relief_decide > site_cover_open > shift_cover_do > cover_lock
+mide candado: save_site > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: save_site > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
+mide candado: set_guard_sites > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: set_guard_sites > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
+mide candado: set_site_guards > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: set_site_guards > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
+mide candado: set_site_supervisors > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: set_site_supervisors > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_lock
+mide candado: set_supervisor_sites > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: set_supervisor_sites > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_lock
+mide candado: shift_cover > shift_cover_do > cover_link > alert_commit > cover_lock
+mide candado: shift_cover_arrive > cover_keep > alert_commit > cover_lock
 mide candado: shift_cover_arrive > cover_keep > cover_lock
+mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
+mide candado: site_cover_open > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_lock
 mide persona: rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
+mide puesto: alert_ladder_tick > alert_commit > cover_lock
+mide puesto: case_reopen > cover_lock
+mide puesto: cover_cant_arrive > alert_commit > cover_lock
 mide puesto: cover_cant_arrive > cover_lock
+mide puesto: cover_delay > cover_link > alert_commit > cover_lock
+mide puesto: cover_delay > cover_lock
 mide puesto: guard_beat > cover_beat_store > cover_arrive_lock > sites_lock
 mide puesto: guard_beat > guard_beat_store > cover_arrive_lock > sites_lock
 mide puesto: guard_beat_ticket > cover_beat_store > cover_arrive_lock > sites_lock
 mide puesto: guard_beat_ticket > guard_beat_store > cover_arrive_lock > sites_lock
 mide puesto: la app: update profiles > «trg_account_deactivated» > on_account_deactivated > close_duty_on_deactivation > duty_end > posts_lock
 mide puesto: la app: update sites > «trg_sites_off_keep_post» > trg_site_off_keep_post > cover_lock
+mide puesto: my_cover_off_close > cover_lock
 mide puesto: record_verification > register_verification_do > cover_lock
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
@@ -44,21 +63,30 @@ mide puesto: relief_decide > shift_cover_do > cover_lock
 mide puesto: relief_decide > site_cover_open > shift_cover_do > cover_lock
 mide puesto: save_site > save_site|update site_posts
 mide puesto: save_site > sites_lock
+mide puesto: save_site > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: save_site > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide puesto: set_guard_sites > sites_lock
+mide puesto: set_guard_sites > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: set_guard_sites > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide puesto: set_site_guards > sites_lock
+mide puesto: set_site_guards > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: set_site_guards > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide puesto: set_site_supervisors > sites_lock
+mide puesto: set_site_supervisors > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: set_site_supervisors > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_lock
 mide puesto: set_supervisor_sites > sites_lock
+mide puesto: set_supervisor_sites > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: set_supervisor_sites > «trg_supervisor_sites_keep_post» > trg_supervisor_site_keep_post > cover_lock
+mide puesto: shift_cover > shift_cover_do > cover_link > alert_commit > cover_lock
 mide puesto: shift_cover > shift_cover_do > cover_lock
 mide puesto: shift_cover_arrive > cover_arrive_lock > sites_lock
+mide puesto: shift_cover_arrive > cover_keep > alert_commit > cover_lock
 mide puesto: shift_cover_arrive > cover_keep > cover_lock
 mide puesto: shift_cover_leave > cover_lock
+mide puesto: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_end_without_site > alert_commit > cover_lock
 mide puesto: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide puesto: site_cover_open > cover_lock
+mide puesto: site_cover_open > shift_cover_do > cover_link > alert_commit > cover_lock
 mide puesto: site_cover_open > shift_cover_do > cover_lock
 mide sitio: approve_site > approve_site|update sites
 mide sitio: return_site > return_site|update sites
@@ -73,16 +101,19 @@ mide turnos: site_cover_open > «trg_shifts_write_lock» > trg_shift_write_lock 
 segunda private.alert_cause_end
 segunda private.alert_cause_resume
 segunda private.alert_cause_thaw
+segunda private.alert_climb
+segunda private.alert_commit
+segunda private.alert_commit_write
 segunda private.alert_fact
+segunda private.alert_one_case
 segunda private.alert_first_response
 segunda private.alert_return_join
 segunda private.alert_return_settle
-segunda private.cover_alert_sync
-segunda private.cover_arrival_tick
 segunda private.cover_arrive_do
 segunda private.cover_arrived_apply
 segunda private.cover_end_without_site
 segunda private.cover_fills_post
+segunda private.cover_link
 segunda private.cover_release
 segunda private.duty_end
 segunda private.emergency_gap_tick
@@ -107,12 +138,12 @@ segunda private.post_empty_check
 segunda private.post_no_shift_tick
 segunda private.post_short_tick
 segunda private.presence_check
-segunda private.shift_cover_do
 segunda private.shift_end_close
 segunda private.shift_location_tick
 segunda private.supervisor_idle_tick
 segunda public.attend_panic
 segunda public.case_close
+segunda public.case_reopen
 segunda public.photo_submit
 segunda public.record_verification
 segunda public.relief_decide

@@ -22,7 +22,7 @@
 #   D6. El reloj de llegadas y el de la regla a la vez, con 15 coberturas vencidas (caso 3 de la 5.ª vuelta): ninguno
 #       se queda esperando al otro.
 #   D3. Parejas de acciones al azar a la vez (incluye recibir el puesto y el reloj), en puestos de 1 y 2: después de cada pareja se cumplen las reglas
-#       (ninguna alerta "en camino" sin nadie yendo, ninguna roja sin subir, nunca más gente que el cupo) y ninguna
+#       (ninguna alerta "en camino" sin nadie yendo, ninguna que no suba cuando quien iba falla, nunca más gente que el cupo) y ninguna
 #       acción revienta con un error que no sea un rechazo dicho en palabras.
 set -u
 DB="${1:?falta la url de la base}"
@@ -74,7 +74,7 @@ commit;
 select 'ok';
 SQL
 }
-relojes() { q -c "select private.cover_alert_tick(), private.cover_arrival_tick()" >/dev/null; }
+relojes() { q -c "select private.alert_ladder_tick(), private.cover_arrival_tick()" >/dev/null; }
 van() { q -c "select coalesce(string_agg(o.name, ',' order by o.name), '') from private.post_on_way('$S', '$GARITA') o"; }
 # Las reglas que deben cumplirse siempre en este sitio. Vacío = todo bien.
 reglas() {
@@ -84,9 +84,9 @@ reglas() {
      where a.site_id = '$S' and a.cover_state = 'en_camino' and a.resolved_at is null and a.case_state <> 'closed'
        and not private.alert_cause_over(a) and not exists (select 1 from private.post_on_way(a.site_id, a.post_id) o where not o.late)
     union all
-    select 'roja sin subir al administrador' from public.alerts a
+    select 'quien iba falló y la alerta no subió un paso' from public.alerts a
      where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
-       and a.case_state = 'open' and not private.alert_cause_over(a)
+       and a.case_state <> 'closed' and coalesce(a.step, 0) < 2 and not private.alert_cause_over(a)
     union all
     select 'roja de ya no va nadie con un guarda que recibió el puesto' from public.alerts a
      where a.site_id = '$S' and a.source in ('relief', 'late_start') and a.cover_state = 'tarde' and a.resolved_at is null
@@ -256,16 +256,16 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   read -r sigue yanovaya marcada libre <<<"$(q -F' ' -c "select private.cover_open('$EV'),
       (select count(*) from public.push_outbox o where o.user_id = '$PEDRO' and o.title like '%Ya no vaya%' and o.data ->> 'site_id' = '$S'),
       (select count(*) from public.shift_events e where e.event = 'cover_arrived' and e.ref_id = '$EV'),
-      (select count(*) from public.push_outbox o where o.user_id = '$PEDRO' and o.title like '%ya tiene guarda%' and o.data ->> 'site_id' = '$S')")"
+      (select count(*) from public.push_outbox o where o.user_id = '$PEDRO' and o.title like '%Usted ya no cubre%' and o.data ->> 'site_id' = '$S')")"
   mal=""
   [ "$recibe" = "ok" ] || mal="la recepción no se guardó: $(echo "$recibe" | cut -c1-120)"
   if [ "$llega" = "ok" ]; then
-    # Llegó antes: en un puesto de uno no quedan dos, así que el relevo que recibe lo deja libre con "ya tiene guarda".
-    [ "$sigue $yanovaya $marcada $libre" = "f 0 1 1" ] || mal="$mal; llegó antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'ya tiene guarda'=$libre"
+    # Llegó antes: en un puesto de uno no quedan dos, así que el relevo que recibe lo deja libre con "Usted ya no cubre".
+    [ "$sigue $yanovaya $marcada $libre" = "f 0 1 1" ] || mal="$mal; llegó antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'Usted ya no cubre'=$libre"
   else
     cruces=$((cruces + 1))
     echo "$llega" | grep -q "42501: Usted no está cubriendo este turno" || mal="$mal; rechazo sin palabras: $(echo "$llega" | cut -c1-120)"
-    [ "$sigue $yanovaya $marcada $libre" = "f 1 0 0" ] || mal="$mal; el relevo recibió antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'ya tiene guarda'=$libre"
+    [ "$sigue $yanovaya $marcada $libre" = "f 1 0 0" ] || mal="$mal; el relevo recibió antes, pero: su cobertura sigue=$sigue, Ya no vaya=$yanovaya, llegada marcada=$marcada, 'Usted ya no cubre'=$libre"
   fi
   if [ -n "$mal" ] || [ "$a" != "ok" ] || grep -qi "deadlock" "$TMP/a" "$TMP/b"; then [ $ok = 1 ] && det=" (vuelta $i: $mal; mandar=$a)"; ok=0; fi
 done
@@ -307,7 +307,7 @@ for i in 1 2 3; do
   como "$B" 0 "select count(*) from public.record_handover(p_client_id => gen_random_uuid(), p_post_id => '$GARITA', p_kind => 'reception', p_items => '[]'::jsonb) \gset h_
 select pg_sleep(1)" > "$TMP/a" &
   sleep 0.4
-  q -c "select private.cover_alert_tick() + private.cover_arrival_tick()" > "$TMP/b"
+  q -c "select private.alert_ladder_tick() + private.cover_arrival_tick()" > "$TMP/b"
   wait; relojes
   m="$(reglas 1)"
   tiene="$(q -c "select count(*) from private.post_guards('$GARITA') g where g.counts and g.guard_id = '$B'")"
@@ -333,7 +333,7 @@ for i in 1 2; do
      where x.id = e.event_id and x.company_id = '$CO';
     select 1;
 SQL
-  q -c "select private.cover_alert_tick()" > "$TMP/a" &
+  q -c "select private.alert_ladder_tick()" > "$TMP/a" &
   q -c "select private.cover_arrival_tick()" > "$TMP/b"
   wait
   if grep -q "ERROR" "$TMP/a" "$TMP/b"; then ok=0; det=" (vuelta $i: regla=$(cut -c1-100 "$TMP/a"); llegadas=$(cut -c1-100 "$TMP/b"))"; fi

@@ -76,7 +76,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'P3g los intentos fallidos no dejaron nada',
     (select count(*) from public.phone_grants where company_id = c1) = 0
-    and (select case_state from public.alerts where id = al1) = 'open');
+    and (select case_state <> 'closed' and resolved_at is null from public.alerts where id = al1));
 
   -- 2 veces.
   perform pg_temp.as_user(u_admin);

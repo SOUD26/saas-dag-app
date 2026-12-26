@@ -18,7 +18,9 @@ import '../admin/admin_ui.dart' show toast, kOk;
 import 'alert_attend.dart';
 import 'alert_cover.dart';
 import 'case_panel.dart';
-import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
+import '../supervisor/cover_arrive.dart' show coverArrive;
+import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
+import 'call_confirm.dart';
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -198,91 +200,41 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
+const _panicPill = {
+  'en_camino': ('En camino', kYellow),
+  'a_distancia': ('Lo atienden a distancia', kYellow),
+  'en_sitio': ('En el sitio', kYellow),
+  'tomada': ('Tomada', kYellow),
+  'tarde': ('Volvió a sonar', AppColors.danger),
+};
+
 Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
   final attended = alert?['first_response_at'] != null;
-  final cover = alert?['cover_state'] as String?;
+  final take = AlertTake.of(alert);
+  final alone = AlertCard.parse(alert?['alert_card']).unattended;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
       : back?.hold == true
       ? ('Volvió sola', AppColors.muted)
-      : cover == 'en_camino'
-      ? ('En camino', kYellow)
-      : cover == 'cubierto'
-      ? ('Cubierto', kOk)
-      : cover == 'tarde'
-      ? ('No llegó a la hora', AppColors.danger)
-      : alert?['attend_state'] == 'en_camino'
-      ? ('En camino', kYellow)
-      : alert?['attend_state'] == 'a_distancia'
-      ? ('Lo atienden a distancia', kYellow)
-      : alert?['attend_state'] == 'en_sitio'
-      ? ('En el sitio', kYellow)
-      : alert?['attend_state'] == 'tomada'
-      ? ('Tomada', kYellow)
-      : alert?['attend_state'] == 'tarde'
-      ? ('Volvió a rojo', AppColors.danger)
+      : take != null
+      ? (take.label, take.color)
+      : alert?['source'] == 'panic' && _panicPill[alert?['attend_state']] != null
+      ? _panicPill[alert?['attend_state']]!
       : state == 'escalated'
           ? ('Escalada', kOrange)
           : alert?['review_pending'] == true
               ? ('Por revisar', kOrange)
-              : attended
+              // "Entendido" o un mensaje no la calla para los demás: mientras le suene a alguien, está sin atender.
+              : attended && alone != true
               ? ('En atención', kOrange)
               : ('Sin atender', AppColors.danger);
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(color: s.$2.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
     child: Text(s.$1, style: TextStyle(color: s.$2, fontWeight: FontWeight.w800, fontSize: 13)),
-  );
-}
-
-String _hmLocal(String? iso) {
-  final d = DateTime.tryParse(iso ?? '')?.toLocal();
-  if (d == null) return '';
-  return timeOf(d);
-}
-
-/// Tarjeta "quién va a cubrir y cuándo llega" de una alerta con cobertura. Con [onArrive], quien cubre
-/// ve el botón "Llegué al sitio" (solo en la app del teléfono; la llegada también se marca sola).
-Widget alertCoverCard(Map<String, dynamic>? a, {VoidCallback? onArrive, bool busy = false}) {
-  final st = a?['cover_state'] as String?;
-  if (st == null || a?['resolved_at'] != null) return const SizedBox.shrink();
-  final name = (a?['cover_name'] as String?) ?? 'Alguien';
-  final eta = _hmLocal(a?['cover_eta'] as String?);
-  final (IconData, Color, String) v = st == 'cubierto'
-      ? (Icons.verified_rounded, kOk, 'Cubierto: $name ya está en el sitio. La emergencia está resuelta; el administrador decide el resultado del caso.')
-      : st == 'tarde'
-          ? (Icons.warning_amber_rounded, AppColors.danger,
-              '$name dijo que iba a cubrir y no ha llegado al sitio${eta.isEmpty ? '' : ' a las $eta'}. El puesto puede estar sin guarda.')
-          : (Icons.directions_walk_rounded, kYellow, '$name va en camino a cubrir el puesto${eta.isEmpty ? '' : ' · llega a las $eta'}.');
-  return Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: v.$2.withValues(alpha: 0.10),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: v.$2),
-    ),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(v.$1, color: v.$2),
-        const SizedBox(width: 10),
-        Expanded(child: Text(v.$3, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-      ]),
-      if (onArrive != null && st != 'cubierto') ...[
-        const SizedBox(height: 10),
-        if (coverButtonHere)
-          CoverArriveAction(
-            shiftId: '${a?['cover_shift']}',
-            siteId: a?['site_id'] as String?,
-            builder: (label, _) => FilledButton(onPressed: busy ? null : onArrive, child: Text(label)),
-          )
-        else
-          Text(coverHintFor(a?['site_id'] as String?)),
-      ],
-    ]),
   );
 }
 
@@ -339,7 +291,7 @@ class _AlertChatState extends State<AlertChat> {
     try {
       final a = await supabase
           .from('alerts')
-          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, alert_card')
           .eq('id', widget.alertId)
           .maybeSingle();
       final rows = await supabase
@@ -379,7 +331,6 @@ class _AlertChatState extends State<AlertChat> {
           alertStatusPill(_alert),
         ]),
         const SizedBox(height: 8),
-        alertCoverCard(_alert),
         attendCard(_alert),
         if (_msgs.isEmpty)
           const Padding(
@@ -501,7 +452,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               .maybeSingle());
       final aF = runOnce(supabase
           .from('alerts')
-          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role')
+          .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
           .eq('id', widget.alertId)
           .maybeSingle());
       final rowsF = runOnce(supabase
@@ -545,7 +496,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
         if (a?['source'] == 'photo' && a?['case_state'] != 'closed') {
           final again = await supabase
               .from('alerts')
-              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_state, cover_name, cover_eta, cover_by, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role')
+              .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
               .eq('id', widget.alertId)
               .maybeSingle();
           if (mounted && again != null) setState(() => _alert = Map<String, dynamic>.from(again));
@@ -613,22 +564,49 @@ class _AlertChatPageState extends State<AlertChatPage> {
     widget.onChanged?.call();
   }
 
-  Future<void> _respond(String kind, {String? note}) async {
-    DateTime? eta;
+  /// Quien puede marcar "Llegué al sitio" en esta alerta: quien va a cubrir, o quien va a ver una que se resuelve yendo.
+  VoidCallback? _arriveAction(Map<String, dynamic>? a) {
+    final t = AlertTake.of(a);
+    if (t != null && t.covering) return t.who!.mine && a!['cover_shift'] is String ? () => _arrive(a['cover_shift'] as String) : null;
+    return _role != 'monitor' && t?.phase != TakePhase.covered && alertNeedsCover(a) != null && alertNeedsPresence(a) ? _alertArrive : null;
+  }
+
+  /// "Esperar a [persona]": quien iba no llegó o pidió otra hora, y a quien mira le toca decidirlo.
+  Future<void> _wait() async {
+    final a = _alert;
+    final w = AlertTake.of(a)?.who;
+    if (w?.id == null || a!['cover_shift'] is! String) return;
+    final r = await showCoverWait(context,
+        shiftId: a['cover_shift'] as String, userId: w!.id!, name: w.name, until: w.until, asked: w.asked, moved: w.moved, deciding: true);
+    if (!mounted) return;
+    if (r == CoverWait.other) return _cover();
+    if (r == CoverWait.saved) _changed();
+  }
+
+  Future<void> _confirmCall() async {
+    final card = AlertCard.parse(_alert?['alert_card']);
+    if (card.callMax == null) return;
+    final r = await askCallConfirm(context, maxMinutes: card.callMax!, step: card.step, next: card.next);
+    if (r != null && mounted) await _respond(r.kind, note: r.note, eta: r.until);
+  }
+
+  Future<void> _respond(String kind, {String? note, DateTime? eta}) async {
     // "Voy en camino" en una alerta que se resuelve yendo al sitio: pide la hora estimada de llegada.
-    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert) && _alert?['cover_state'] == null) {
+    if (kind == 'on_way' && _role != 'monitor' && alertNeedsPresence(_alert)) {
       eta = await askArrivalEta(context);
-      if (eta == null) return;
+      if (eta == null || !mounted) return;
     }
     setState(() => _busy = true);
     try {
-      await supabase.rpc('alert_respond', params: {
+      final r = await supabase.rpc('alert_respond', params: {
         'p_alert_id': widget.alertId,
         'p_kind': kind,
         'p_note': note,
         if (eta != null) 'p_eta': eta.toUtc().toIso8601String(),
       });
-      _text.clear();
+      final said = r is Map ? r['message'] as String? : null;
+      if (said != null && mounted) toast(context, said);
+      if (kind == 'text') _text.clear();
       await _load();
       widget.onChanged?.call();
     } catch (e) {
@@ -731,14 +709,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           ] else if (a?['site_id'] is String)
             SiteLocationButton(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
-          alertCoverCard(a,
-              busy: _busy,
-              onArrive: a?['cover_by'] != null && a?['cover_by'] == me && a?['cover_shift'] is String
-                  ? () => _arrive(a!['cover_shift'] as String)
-                  : null),
-          attendCard(a,
-              busy: _busy,
-              onArrive: _role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) != null && alertNeedsPresence(a) ? _alertArrive : null),
+          attendCard(a, busy: _busy, onArrive: _arriveAction(a), onWait: _wait),
           CasePanel(
               // Se recarga si el caso cambia de estado (p. ej. se cerró solo al ver la foto).
               key: ValueKey('${widget.alertId}:${a?['case_state']}'),
@@ -824,13 +795,22 @@ class _AlertChatPageState extends State<AlertChatPage> {
                         padding: const EdgeInsets.only(right: 8),
                         child: AlertReplaceButton(onPressed: _busy ? null : _cover),
                       ),
-                    if (_role != 'monitor' && a?['cover_state'] == null && alertNeedsCover(a) == false && alertNeedsPresence(a) && a?['attend_state'] == null)
+                    if (_role != 'monitor' && alertNeedsCover(a) == false && alertNeedsPresence(a) && AlertTake.of(a) == null)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
                           avatar: const Icon(Icons.my_location_rounded, size: 18),
                           label: const Text('Llegué al sitio', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                           onPressed: _busy ? null : _alertArrive,
+                        ),
+                      ),
+                    if (AlertCard.parse(a?['alert_card']).callMax != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.phone_in_talk_rounded, size: 18),
+                          label: const Text(callConfirmLabel, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                          onPressed: _busy ? null : _confirmCall,
                         ),
                       ),
                     for (final e in _quickFor(a))

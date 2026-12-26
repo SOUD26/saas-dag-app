@@ -50,9 +50,14 @@ class ListaSitios extends StatelessWidget {
           else
             const Text('Toque uno para ver su ficha.', style: kApagadoEstilo),
           if (e.quien?.rol == AppRole.supervisor)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('Ve los sitios que supervisa. Si está cubriendo monitoreo, los demás no salen aquí.', style: kChico),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                e.sitios.any((s) => s.ajeno)
+                    ? 'Cubre monitoreo: ve todos los sitios de la empresa. Al terminar, solo los que supervisa.'
+                    : 'Ve los sitios que supervisa. Mientras cubre monitoreo salen todos los de la empresa.',
+                style: kChico,
+              ),
             ),
           if (e.notaMapa.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(e.notaMapa, style: kChico)),
           const SizedBox(height: 14),

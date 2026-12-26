@@ -131,11 +131,11 @@ begin
   perform pg_temp.as_user(adm);
   j := public.alert_catalog();
   reset role;
-  r := pg_temp.t(r, 'T1 el admin lee el catálogo (23 tipos visibles)', jsonb_array_length(j) = 23);
-  r := pg_temp.t(r, 'T2 rojas: actuar en 5 min por defecto, piso 5, súper admin baja a 1 (decisión de Isaac)',
-                 (select bool_and((s ->> 'minutes')::numeric = 5 and (s ->> 'floor_min')::numeric = 5 and (s ->> 'super_floor_min')::numeric = 1)
+  r := pg_temp.t(r, 'T1 el admin lee el catálogo (27 tipos visibles)', jsonb_array_length(j) = 27);
+  r := pg_temp.t(r, 'T2 rojas: 8 min el supervisor y 10 monitoreo, piso 5 (el súper admin también), salvo el pánico y "Guarda no responde"',
+                 (select bool_and((s ->> 'minutes')::numeric = case s ->> 'step' when '1' then 8 else 10 end and (s ->> 'floor_min')::numeric = 5 and (s ->> 'super_floor_min')::numeric = 5)
                     from jsonb_array_elements(j) e, jsonb_array_elements(e -> 'steps') s
-                   where e ->> 'level' = 'red' and e ->> 'kind' not in ('panic', 'puesto_sin_guarda') and s ->> 'minutes' is not null));
+                   where e ->> 'level' = 'red' and e ->> 'kind' not in ('panic', 'guarda_no_responde') and s ->> 'minutes' is not null));
   r := pg_temp.t(r, 'T3 pánico sin cambios: supervisor y monitoreo a la vez, admin a 2 min',
                  (select string_agg((s ->> 'audience') || ':' || coalesce(s ->> 'minutes', '-'), ',' order by (s ->> 'step')::int)
                     from jsonb_array_elements(j) e, jsonb_array_elements(e -> 'steps') s where e ->> 'kind' = 'panic') = 'supervisor:2,monitoreo:2,admin:-');

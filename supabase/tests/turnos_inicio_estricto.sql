@@ -1,5 +1,6 @@
 -- Pruebas: Turnos A3 (candado sin excepción), A9 (inicio con GPS dentro / selfie), A4 (puesto sin entrega) y guarda de
 -- emergencia (asignación temporal). Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -265,8 +266,8 @@ begin
     and (select severity || title from public.alerts where source = 'relief' and guard_id = g1) = 'redPuesto sin guarda');
   perform private.shift_end_tick();
   r := pg_temp.t(r, 'F5 repetir no duplica', (select count(*) from public.alerts where source = 'relief' and guard_id = g1) = 1);
-  r := pg_temp.t(r, 'F6 ese caso se reconoce como "puesto_sin_guarda" (tiempos del contrato)',
-    (select private.alert_kind(a) from public.alerts a where a.source = 'relief' and a.guard_id = g1) = 'puesto_sin_guarda');
+  r := pg_temp.t(r, 'F6 ese caso se reconoce como "sitio_sin_guarda": no queda ningún guarda en el sitio',
+    (select private.alert_kind(a) from public.alerts a where a.source = 'relief' and a.guard_id = g1) = 'sitio_sin_guarda');
   -- Entregar un puesto que ya estaba solo no lo llena (R19): la roja sigue.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), c1, s1, post1, 'delivery', g1, now());

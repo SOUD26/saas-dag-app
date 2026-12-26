@@ -1,5 +1,6 @@
 -- Prueba: los relojes no reescriben una alerta si nada cambió (Parte 0b de la optimización).
 -- Se mide con xmin (cambia solo si la fila se escribió). Se deshace al final. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); g uuid := gen_random_uuid();
@@ -37,7 +38,7 @@ begin
   select count(*) into n from public.alerts where company_id = co and title like 'Supervisor sin actividad%';
   r := r || ' | R2 sigue siendo un solo caso: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
   r := r || ' | R3 conserva motivo, sitio y enlace: ' || case when
-      (select detail like '%No atendió la alerta #%Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1
+      (select detail like '%No atendió la alerta Puesto sin guarda en Casa%' and site_id = s and related_alert_id = a1
          from public.alerts where company_id = co and title like 'Supervisor sin actividad%') then 'ok' else 'FALLA' end;
 
   -- R4 "Sitio sin números de emergencia": una corrida crea o ajusta; las siguientes no escriben

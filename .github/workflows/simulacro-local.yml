@@ -145,6 +145,7 @@ jobs:
           if [ -f e2e/informe.md ]; then cat e2e/informe.md >> "$GITHUB_STEP_SUMMARY"; else echo "El simulacro local no llegó a producir informe." >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Registro de Supabase local si falló
         if: failure()
+        shell: bash
         run: docker ps -a --format '{{.Names}} {{.Status}}' | head -20; docker logs --tail 40 supabase_auth_$(basename "$PWD") 2>&1 | tail -40 || true
       # Siempre al final: solo si todo lo de arriba pasó.
       - name: Anotar que pasó

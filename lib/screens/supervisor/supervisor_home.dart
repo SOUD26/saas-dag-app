@@ -31,6 +31,7 @@ import '../sites/site_open.dart';
 import '../sites/visit_history.dart';
 import 'cover_active.dart' show CoverActiveBanner;
 import 'site_board.dart';
+import '../../widgets/sign_out.dart';
 
 /// Pantalla del supervisor: lo que hay que atender y cómo está cada sitio ahora
 /// (quién está de turno, próximo relevo, números de emergencia, visitas dentro).
@@ -240,12 +241,12 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         toast(
             context,
             blocked
-                ? 'Demasiados intentos. Espera 15 minutos.'
+                ? 'Demasiados intentos. Espere 15 minutos.'
                 : 'Código inválido o vencido.');
       }
     } catch (_) {
       if (mounted)
-        toast(context, 'No se pudo usar el código. Revisa tu conexión.');
+        toast(context, 'No se pudo usar el código. Revise su conexión.');
     }
   }
 
@@ -418,7 +419,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                   child: EmptyState(Icons.place_outlined,
                       covering
                           ? 'No tiene sitios asignados. Mientras cubre ve los de toda la empresa.'
-                          : 'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
+                          : 'Aún no tiene sitios asignados. Pida al administrador que se los asigne.'),
                 )
               : SiteGrid(
                   sites: mine,
@@ -439,7 +440,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       ]);
     } else if (_tab == 1) {
       body = page([
-        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toca una para ver la conversación.'),
+        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toque una para ver la conversación.'),
         const UnreadAlertsBanner(),
         SiteAlertsCard(
           key: _alerts,
@@ -480,7 +481,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         Panel(
           padding: EdgeInsets.zero,
           child: _moreRow(Icons.logout_rounded, 'Cerrar sesión',
-              () => supabase.auth.signOut()),
+              () => confirmSignOut(context)),
         ),
         const AppVersionText(),
       ]);

@@ -21,7 +21,7 @@ module.exports = async (aud) => {
   const TARJETA = /Va a cubrir PRUEBA Pendientes/;
   const avisos = (patron, desde) => sql(`select coalesce(string_agg(title || ' · ' || body, ' | '), '') from public.push_outbox where user_id = '${ga.id}' and title ~ '${patron}' and created_at >= '${new Date(desde).toISOString()}'`);
   const quienes = async () => ((await admin.rpc('post_occupancy', { p_site: S.id })).find((x) => x.post_id === garita)?.guards || []).map((g) => g.name).join(' + ') || 'nadie';
-  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.severity === 'red' && /Puesto sin guarda/.test(a.title) && !a.review_pending && !a.resolved_at);
+  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.color === 'rojo' && /Puesto sin guarda/.test(a.title) && !a.review_pending && !a.resolved_at);
   const seVa = async (g) => {
     g.sinSenal(); const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g.id });
     if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
@@ -53,17 +53,17 @@ module.exports = async (aud) => {
     await paso('221-E2 Otro guarda recibe Garita antes: la tarjeta se quita sola y sale el aviso "Ya no vaya"', [], async () => {
       const t0 = Date.now() - 2000; await recibe();
       const q = await seQuita('otro recibió'); t.foto('221-e2-ya-no-va');
-      const a = avisos('Ya no vaya', t0); if (!/recibió Garita principal a las/.test(a)) throw new Error(`aviso en la cola: "${a}"`);
-      const s = t.texto(); if (!/ya no va|ya tiene guarda|queda libre/i.test(s)) aud.anota('  - OJO (mensaje): en la app no queda nada escrito de por qué se quitó la tarjeta; si se pierde la notificación, el guarda no sabe que ya no tiene que ir');
+      const a = avisos('Ya no vaya', t0); if (!/Ya no vaya a Garita principal: .* recibió el puesto a las .*Usted queda libre\./.test(a)) throw new Error(`aviso en la cola: "${a}"`);
+      const s = t.texto(); if (!/ya no va|queda libre/i.test(s)) aud.anota('  - OJO (mensaje): en la app no queda nada escrito de por qué se quitó la tarjeta; si se pierde la notificación, el guarda no sabe que ya no tiene que ir');
       return `${q} · ${a}`;
     });
-    await paso('221-E3 Lo mandan, llega y toca "Llegué al sitio"; después otro recibe: "Garita principal ya tiene guarda" y el puesto queda con uno solo', [], async () => {
+    await paso('221-E3 Lo mandan, llega y toca "Llegué al sitio"; después otro recibe: "Usted ya no cubre Garita principal" y el puesto queda con uno solo', [], async () => {
       await seVa(gc); await manda(); t.gps.en(GEO); await dormir(5000);
       t.maestro('- scrollUntilVisible: { element: "Llegué al sitio", timeout: 20000 }\n- tapOn: "Llegué al sitio"', { callado: true });
       await esperar('el servidor lo tiene como llegado', async () => !(await ga.rpc('my_cover_pending', {})).length, { max: 180, cada: 6 }).catch((e) => { throw mal(e.message, t.texto()); });
       await dormir(5000); t.foto('221-e3-llego'); const antes = t.texto().replace(/\s+/g, ' ').slice(0, 300);
       const t0 = Date.now() - 2000; await recibe();
-      const a = avisos('ya tiene guarda', t0); if (!/Usted ya no cubre este puesto y queda libre/.test(a)) throw new Error(`aviso en la cola: "${a}" · en Garita: ${await quienes()}`);
+      const a = avisos('Usted ya no cubre Garita principal', t0); if (!/recibió Garita principal a las .*Usted queda libre\./.test(a)) throw new Error(`aviso en la cola: "${a}" · en Garita: ${await quienes()}`);
       if (await quienes() !== gc.nombre) throw new Error(`en Garita cuenta: ${await quienes()}`);
       await dormir(100e3); const s = t.texto(); t.foto('221-e3-ya-libre');
       if (/Cubriendo (el puesto|a )|Está cubriendo/.test(s)) throw mal('el teléfono le sigue diciendo que está cubriendo', s);

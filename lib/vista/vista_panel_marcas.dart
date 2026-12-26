@@ -58,7 +58,7 @@ class PartesMarcas extends PartesPanel {
       if (s.enMapa)
         _botones
       else
-        Text(noSePuedePoner('una entrada o una cámara', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
+        Text(noSePuedePoner('una entrada o una cámara', leida: estado.conLugares, rol: estado.papel), style: kApagadoEstilo),
       if (puestas.isNotEmpty)
         Parte('En este sitio', [
           for (final q in puestas)

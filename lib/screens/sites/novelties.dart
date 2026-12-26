@@ -117,7 +117,7 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, siteDbError(e));
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -159,7 +159,7 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, siteDbError(e));
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo crear la alerta. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo crear la alerta. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = null);
     }

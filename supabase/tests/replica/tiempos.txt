@@ -1,7 +1,8 @@
 # Segundos que tarda cada prueba larga en GitHub (medido el 25 dic 2026). Solo sirve para que las partes queden parejas:
 # una prueba que no esté aquí corre igual (cuenta como 3 s) y un número viejo no la deja fuera ni la repite.
 # `repartir.py revisar` avisa, sin poner rojo, cuando un tiempo ya no se parece al anotado. Nombre desde supabase/tests/.
-863 dos_conexiones/orden_de_candados_por_parejas.sh
+620 dos_conexiones/orden_de_candados_por_parejas.sh
+620 dos_conexiones/orden_de_candados_por_parejas_2.sh
 571 dos_conexiones/estancias_en_cualquier_orden.sh
 437 puesto_vacio_combinaciones.sql
 351 dos_conexiones/cubrir_a_la_vez.sh

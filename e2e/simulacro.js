@@ -74,7 +74,7 @@ async function abrirFila(p) {
   }
   await ui.tapText(p, new RegExp(TITULO), { wait: 4000, cual });
 }
-const alertasDelPuesto = () => api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&source=in.(late_start,relief)&order=created_at.desc&select=id,case_no,title,source,severity,cover_state,case_state`);
+const alertasDelPuesto = () => api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&source=in.(late_start,relief)&order=created_at.desc&select=id,case_no,title,source,severity,attend_state,case_state,alert_card`);
 const alertaAbierta = async () => {
   const r = await alertasDelPuesto();
   if (r.length > 1) throw new Error(`El puesto vacío debe tener UNA sola alerta y hay ${r.length}: ${r.map((x) => `${x.source} "${x.title}"`).join(' | ')}`);
@@ -229,7 +229,7 @@ async function escribir(p, textoNota) {
     }
   });
 
-  await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: pasa a amarillo "En camino"', [sup], async () => {
+  await paso('2. Supervisor toca "Voy a cubrir" con hora de llegada: queda "En camino" y deja de sonar', [sup], async () => {
     const antes = await api.rpc('supervisor', 'my_alert_counts', {});
     await abrirFila(sup);
     await ui.tap(sup, 'Voy a cubrir', { wait: 3000 });
@@ -245,7 +245,10 @@ async function escribir(p, textoNota) {
     // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
     await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
     const a = await alertaAbierta();
-    if (a.severity !== 'yellow' || a.cover_state !== 'en_camino') throw new Error(`En la base la alerta quedó ${a.severity}/${a.cover_state}, debía ser yellow/en_camino`);
+    // Sigue siendo roja; lo que cambia es que alguien la lleva: el servidor la pinta amarilla y no le suena a nadie.
+    if (a.attend_state !== 'en_camino' || a.alert_card.color !== 'amarillo' || a.alert_card.unattended !== false) {
+      throw new Error(`En la base la alerta quedó ${a.attend_state}/${a.alert_card.color}/sin atender ${a.alert_card.unattended}, debía ser en_camino/amarillo/false`);
+    }
     // Contrato v2: tomada ("Voy a cubrir") = en curso, ya no suma al número rojo del supervisor.
     const despues = await api.rpc('supervisor', 'my_alert_counts', {});
     if (!(despues.numero < antes.numero)) throw new Error(`El número del supervisor no bajó al tomar la alerta (${antes.numero} → ${despues.numero})`);
@@ -271,8 +274,9 @@ async function escribir(p, textoNota) {
     // Primero se espera a que la fila ya diga "En camino" (si no, la hoja se abre con datos viejos).
     await verRefrescando(adm, /En camino: PRUEBA Supervisor/);
     await abrirFila(adm);
-    await ui.see(adm, /En camino: PRUEBA Supervisor/);
-    await ui.see(adm, /llega|Llega/);
+    // C38: quién va, hasta qué hora se le espera y qué pasa si no llega.
+    await ui.see(adm, /PRUEBA Supervisor va en camino a cubrir el puesto · llega a las/);
+    await ui.see(adm, /Si a esa hora no llegó, vuelve a sonar/);
     // Paso 3 del núcleo: el aviso no tiene número; "Abrir caso" se lo da a mano.
     await ui.tap(adm, /Abrir caso/, { wait: 3000 });
     const conNumero = await esperarAPI('"Abrir caso" le da número en la base', async () => {
@@ -286,38 +290,36 @@ async function escribir(p, textoNota) {
   });
 
   // Mientras el reloj corre (5 min), se ve que el supervisor no pierde la alerta ni se duplica.
-  await paso('4. Vence la hora sin llegar: vuelve a ROJO y sube al administrador (misma alerta, sin duplicar)', [adm, sup, mon], async () => {
-    await esperarAPI('la alerta vuelve a rojo', async () => {
+  // C38. Sube un paso (monitoreo), no de una vez al administrador: a él le suena si monitoreo tampoco la atiende.
+  await paso('4. Vence la hora sin llegar: vuelve a sonar, sube a monitoreo y los tres ven que no llegó (misma alerta, sin duplicar)', [adm, sup, mon], async () => {
+    const vencida = await esperarAPI('la alerta vuelve a sonar', async () => {
       const a = await alertaAbierta();
-      return a && a.severity === 'red' && a.cover_state === 'tarde' ? a : null;
+      return a && a.attend_state === 'tarde' && a.alert_card.unattended === true ? a : null;
     }, { timeout: 540000 });
+    if (vencida.alert_card.color !== 'rojo' || vencida.alert_card.step !== 2 || vencida.case_state !== 'open') {
+      throw new Error(`Al vencer quedó ${vencida.alert_card.color}, paso ${vencida.alert_card.step}, ${vencida.case_state}: debía ser rojo, paso 2 (monitoreo) y abierta`);
+    }
     const todas = await api.rest('admin', `alerts?site_id=eq.${api.SITE}&case_state=neq.closed&select=id,title`);
     if (todas.length !== 1) throw new Error(`Había ${todas.length} alertas abiertas en el sitio; debía ser 1 (un hecho, un caso)`);
-    await ui.see(sup, sinConversacion ? /No llegó a la hora: PRUEBA Supervisor/ : /Vuelve a rojo: PRUEBA Supervisor dijo/, { timeout: 40000 });
-    // Al pasar al administrador se vuelve caso: ahora sí lleva número.
-    const N = (await esperarAPI('al pasar al administrador recibe número de caso', async () => {
-      const x = await alertaAbierta();
-      return x && x.case_no != null ? x : null;
-    }, { timeout: 120000 })).case_no;
-    // Antes bastaba ver "Por revisar", que también tiene la tarjeta VIEJA ("En camino"): la prueba daba por bueno
-    // el estado viejo y fallaba después. Ahora exige el caso con su número y que ya NO diga "En camino".
-    const tarjeta = new RegExp(`#${N} · ${TITULO}`);
-    await verRefrescando(adm, (t) => tarjeta.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
+    await ui.see(sup, sinConversacion ? /No llegó a la hora: PRUEBA Supervisor/ : /PRUEBA Supervisor iba a cubrir y no llegó/, { timeout: 40000 });
+    // Exige el caso con su número y que ya NO diga "En camino": con la tarjeta vieja no alcanza.
+    const tarjeta = new RegExp(`#${vencida.case_no} · ${TITULO}`);
+    await verRefrescando(adm, (t) => tarjeta.test(t) && /No llegó a la hora: PRUEBA Supervisor/.test(t) && !/En camino: PRUEBA Supervisor/.test(t));
     await abrirFila(adm);
-    await ui.see(adm, /Pasado al administrador|Pasada a ti|no ha llegado al sitio/);
+    await ui.see(adm, /PRUEBA Supervisor iba a cubrir y no llegó/);
     await cerrarHoja(adm);
-    await verRefrescando(mon, reFila);
+    await verRefrescando(mon, /No llegó a la hora: PRUEBA Supervisor/);
     if (/En camino: PRUEBA Supervisor · llega/.test(await ui.text(mon))) throw new Error('Monitoreo sigue viendo "En camino" aunque ya venció');
   });
 
   await paso('5. El supervisor entra al sitio y su llegada se marca sola (GPS): el administrador lo ve', [adm, sup, mon], async () => {
     await ubicar(sup, SITE_GEO);
-    await ui.see(sup, sinConversacion ? /Está cubriendo [^.]*PRUEBA Sitio B/ : /Cubierto: PRUEBA Supervisor llegó al sitio/, { timeout: 90000 });
+    await ui.see(sup, sinConversacion ? /Está cubriendo [^.]*PRUEBA Sitio B/ : /Cubierto: PRUEBA Supervisor ya está en el puesto/, { timeout: 90000 });
     // El administrador mira la lista de Alertas (no depende de qué tarjetas quepan en el Panel).
     await ui.tap(adm, /Alertas/, { wait: 2500, timeout: 5000 }).catch(() => {});
-    await verRefrescando(adm, /Cubierto: PRUEBA Supervisor llegó al sitio/);
+    await verRefrescando(adm, /Cubierto: PRUEBA Supervisor/);
     await abrirFila(adm);
-    await ui.see(adm, /En el sitio: PRUEBA Supervisor|Cubierto · falta decidir|Puesto cubierto, por decidir/);
+    await ui.see(adm, /Cubierto: PRUEBA Supervisor ya está en el puesto/);
     await cerrarHoja(adm);
     await verRefrescando(mon, /Cubierto|En el sitio/);
   });
@@ -746,9 +748,9 @@ async function escribir(p, textoNota) {
         const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
         await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Simulacro automatico: se fue sin entregar' });
       }
-      const abiertas = () => api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&title=eq.Puesto%20sin%20guarda&select=post_id,severity,cover_state`);
+      const abiertas = () => api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&title=eq.Puesto%20sin%20guarda&select=post_id,attend_state,alert_card`);
       const antes = await abiertas();
-      if (antes.length !== 2 || antes.some((a) => a.severity !== 'red')) throw new Error(`Se esperaban DOS rojas, una por puesto, y hay ${JSON.stringify(antes)}`);
+      if (antes.length !== 2 || antes.some((a) => a.alert_card.color !== 'rojo')) throw new Error(`Se esperaban DOS rojas, una por puesto, y hay ${JSON.stringify(antes)}`);
       await ui.recargar(sup);
       await irAInicio(sup);
       await ui.tap(sup, /Alertas/, { wait: 2500 });
@@ -766,14 +768,14 @@ async function escribir(p, textoNota) {
       const va = puestos.find((p) => p.name === elegido).id;
       const despues = await abiertas();
       const bien = despues.length === 2 && despues.every((a) => (a.post_id === va
-        ? a.severity === 'yellow' && a.cover_state === 'en_camino' : a.severity === 'red' && a.cover_state === null));
+        ? a.attend_state === 'en_camino' && a.alert_card.unattended === false : a.attend_state === null && a.alert_card.unattended === true));
       if (!bien) throw new Error(`Va a ${elegido}: solo ese puesto debía quedar en camino, y quedó ${JSON.stringify(despues)}`);
       // Un guarda recibe ese puesto: el supervisor queda libre (su turno de cobertura se cancela solo) y el otro sigue en rojo.
       await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: va, p_kind: 'reception', p_items: [] });
       const cubriendo = await api.rest('admin', `shifts?site_id=eq.${sitio}&guard_id=eq.${supId}&cancelled=eq.false&select=id`);
       if (cubriendo.length) throw new Error(`Un guarda recibió ${elegido} y el supervisor no quedó libre`);
       const otra = (await abiertas()).find((a) => a.post_id !== va);
-      if (!otra || otra.severity !== 'red') throw new Error(`Un guarda recibió ${elegido} y la alerta del otro puesto dejó de estar en rojo`);
+      if (!otra || otra.alert_card.color !== 'rojo') throw new Error(`Un guarda recibió ${elegido} y la alerta del otro puesto dejó de estar en rojo`);
       // R17: el supervisor cubre el otro. Al llegar cuenta como el guarda de ese puesto; "Me voy" lo deja libre.
       const nombre = puestos.find((p) => p.id !== va).name;
       await api.rpc('supervisor', 'site_cover_open', {
@@ -786,7 +788,7 @@ async function escribir(p, textoNota) {
       await ubicar(sup, SITE_GEO); // entra al sitio: nadie toca nada
       await ui.see(sup, new RegExp(`Está cubriendo ${nombre}`), { timeout: 90000 });
       await ui.screenshot(sup, '14b-supervisor-cuenta-como-guarda');
-      if ((await abiertas()).some((a) => a.post_id === otra.post_id && a.severity === 'red')) throw new Error(`El supervisor está en ${nombre} y su alerta sigue en rojo`);
+      if ((await abiertas()).some((a) => a.post_id === otra.post_id && a.alert_card.color === 'rojo')) throw new Error(`El supervisor está en ${nombre} y su alerta sigue en rojo`);
       await ui.tap(sup, 'Me voy', { wait: 1500 });
       await ui.see(sup, /El relevo no ha llegado: el puesto queda sin nadie/);
       await ui.screenshot(sup, '14c-me-voy');
