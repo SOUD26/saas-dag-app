@@ -32,13 +32,16 @@ module.exports = async (aud) => {
   const enVivo = () => sql(`select coalesce(json_object_agg(k, v), '{}') from (
     select 'aviso "' || title || '" ' || id as k, md5(a::text) as v from public.alerts a where site_id = '${S.id}'
     union all select 'mensaje ' || m.id, md5(m::text) from public.alert_messages m join public.alerts a on a.id = m.alert_id where a.site_id = '${S.id}') x`);
+  // Un pánico que cambia (llamadas, avisos) hace que el panel relea los pánicos: no invalida la cuenta, pero explica un pedido de más.
+  const panicos = () => sql(`select count(*) || ' ' || coalesce(md5(string_agg(e::text, '' order by e.id)), '') from public.panic_events e where e.site_id = '${S.id}'`);
   const contar = async (gente) => {
-    const antes = JSON.parse(enVivo());
+    const antes = JSON.parse(enVivo()), panicosAntes = panicos();
     for (const p of gente) p.pedidos = [];
     await dormir(MEDIR * 1000);
     const despues = JSON.parse(enVivo());
     const otros = Object.keys(despues).filter((k) => despues[k] !== antes[k]);
     if (otros.length) throw new Error(`mientras se contaba cambió ${otros.join(', ')}: esta cuenta no sirve para comparar`);
+    if (panicos() !== panicosAntes) aud.anota('  - mientras se contaba cambió algún pánico del sitio: el panel los vuelve a leer');
     return Object.fromEntries(gente.map((p) => [p.role, [...p.pedidos]]));
   };
   const comparar = (panel, caso) => {
