@@ -14,11 +14,14 @@
 # ESTRICTAS se cruzan otra vez con el inicio de turno estricto encendido: ahí mandar a un guarda escribe además su permiso
 # temporal en guard_sites, y el reloj lo encuentra vencido y lo quita.
 # La matriz completa se reparte en 10 copias de la base, a la vez: el contador de choques es por base, así que cada una cuenta
-# los suyos. De corrido, tantas parejas no caben en el tope de 20 minutos por prueba.
+# los suyos. De corrido, tantas parejas no caben en el tope de 20 minutos por prueba; por eso además va en dos mitades: este archivo
+# cruza las parejas pares y orden_de_candados_por_parejas_2.sh las impares. Entre las dos, todas, una vez cada una.
+#   MITAD=1|2     cuál de las dos mitades (por defecto 1)
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
 set -u
 DB="${1:?falta la url de la base}"
 CRUCES="${CRUCES:-6}"
+MITAD="${MITAD:-1}"; [[ "$MITAD" = [12] ]] || { echo "INFORME: FALLA MITAD es 1 o 2, no $MITAD"; exit 1; }
 COMUN="$(cd "$(dirname "$0")" && pwd)/comun"; RAIZ="$(cd "$COMUN/../../../.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
@@ -179,17 +182,20 @@ pareja() {  # a, b, cruces, estricto (vacío = apagado)
 if [ -n "${SOLO:-}" ]; then
   for x in $SOLO; do IFS=: read -r a b n e <<<"$x"; pareja "$a" "$b" "${n:-$CRUCES}" "${e:-}"; done
 else
-  L=($PUERTAS); k=0; lista=("" "" "" "" "" "" "" "" "" "")
+  L=($PUERTAS); k=0; todas=0; lista=("" "" "" "" "" "" "" "" "" "")
+  # Cada pareja de la matriz completa pasa por aquí: la mitad que no toca la cruza el otro archivo.
+  pon() { if [ $((todas % 2 + 1)) = "$MITAD" ]; then lista[k % 10]+=" $1"; k=$((k+1)); fi; todas=$((todas+1)); }
   for ((a = 0; a < ${#L[@]}; a++)); do for ((b = a; b < ${#L[@]}; b++)); do
     n="$CRUCES"
     case " $SENALADAS " in *" ${L[a]}:${L[b]} "*|*" ${L[b]}:${L[a]} "*) [ "$n" -lt 40 ] && n=40;; esac
-    lista[k % 10]+=" ${L[a]}:${L[b]}:$n"; k=$((k+1))
+    pon "${L[a]}:${L[b]}:$n"
   done; done
-  for a in $ESTRICTAS; do for b in "${L[@]}"; do lista[k % 10]+=" $a:$b:$CRUCES:estricto"; k=$((k+1)); done; done
+  for a in $ESTRICTAS; do for b in "${L[@]}"; do pon "$a:$b:$CRUCES:estricto"; done; done
   # Dos supervisores que se cambian de sitio en el mismo instante: cada llegada termina la cobertura del otro sitio.
-  for a in $NUMERAN; do lista[k % 10]+=" $a:40:numera"; k=$((k+1)); done
-  for a in $DEL_NUMERO; do lista[k % 10]+=" $a"; k=$((k+1)); done
-  lista[k % 10]+=" cambia_sitio:cruza:40"; k=$((k+1))
+  for a in $NUMERAN; do pon "$a:40:numera"; done
+  for a in $DEL_NUMERO; do pon "$a"; done
+  pon "cambia_sitio:cruza:40"
+  [ -n "${SOLO_REPARTO:-}" ] && { printf '%s\n' ${lista[*]}; exit 0; }
   ADM="${DB%/*}/postgres"; pids=()
   for j in 0 1 2 3 4 5 6 7 8 9; do
     psql "$ADM" -qAt -v ON_ERROR_STOP=1 -c "drop database if exists cruces_$j with (force)" -c "create database cruces_$j template \"${DB##*/}\"" >/dev/null 2>&1 || { echo "INFORME: FALLA no se pudo copiar la base"; exit 1; }
@@ -224,6 +230,7 @@ fijo() {  # primera, segunda
   else malas=$((malas+1)); r="$r"$'\n'"orden fijo, primero $1 y después $2: FALLA $d choques en 3 cruces"; fi
 }
 if [ -z "${SOLO:-}" ] || [ -n "${FIJO:-}" ]; then fijo ficha apagar; fijo apagar ficha; fi
+[ -n "${SOLO:-}" ] || r="$r"$'\n'"mitad $MITAD de 2: $k de las $todas parejas de la matriz"
 echo "INFORME:$r"
 [ -n "${YA_PREPARADA:-}" ] && echo "HECHAS $hechas $cruces_total $malas"
 [ "$malas" = 0 ] && echo "$hechas parejas de puertas a la vez, $cruces_total cruces, ningún choque de candados: ok" || echo "$malas de $hechas parejas chocan: FALLA"
