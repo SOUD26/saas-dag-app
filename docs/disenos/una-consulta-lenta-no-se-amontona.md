@@ -54,7 +54,7 @@ Una lectura es **normal** o **urgente**. Todas las que se repiten entran por el 
 **El aviso en vivo no espera a la cuenta de mensajes sin leer.** Llega de una vez a las listas y al caso abierto; `alert_unread` se pide aparte.
 
 **Quien espera una lectura recibe "contestó" o "no se pudo"**, siempre de una pregunta que salió después de pedirla. Nunca "nada" como si fuera una respuesta. De ahí salen dos reglas:
-- **"ATENDER" desde la pantalla bloqueada.** Si la app ya tiene ese pánico a la vista, lo envía sin leer antes: `attend_panic` decide y ya contesta si otro va o si se cerró. Si no lo tiene, lo busca. "Ya lo atiende otra persona o ya se cerró" solo se dice con una respuesta. Con "no se pudo", la persona lee: "No se pudo registrar que usted va: el sistema no responde. El pánico sigue abierto para los demás. Toque REINTENTAR o llame al sitio.", con el botón REINTENTAR. Nada se marca solo más tarde: al volver la respuesta sale la pantalla roja, sonando, con su botón.
+- **"ATENDER" y "VOY"** no entran aquí: su espera, sus reintentos, sus frases y cuándo calla la sirena son de `docs/disenos/atender-avisa-antes-de-callar.md` (PR 283), que se publica antes y borra el encargo que la pantalla bloqueada le dejaba a la app. Al llamar a `attend_panic` no se pasa por el ritmo ni se cancela.
 - **Pánico reducido que cumple sus 2 minutos.** Se pregunta una vez, no cada 5 s. Si sigue abierto, vuelve a la pantalla grande y a sonar. Si no se pudo saber en 25 s, también vuelve, como hoy. Solo una respuesta que diga que ya no está lo quita.
 
 **Un aviso no se pierde:** si llega con las dos preguntas urgentes colgadas, queda anotado y se pregunta apenas contesta o vence una.
@@ -143,8 +143,6 @@ Una prueba no puede adivinar qué hace un reloj. Por eso `test/ritmo_test.dart` 
 | C24 | Llegan diez avisos en vivo mientras una lista está espaciada: sale una sola carga, a su turno | `test/ritmo_test.dart` |
 | C25 | "¿Le toca?" se cuelga: el pánico de un sitio suena ya; el SOS fuera de turno se le muestra al supervisor al vencer; al administrador le suena el que el servidor ya subió, y si cubre monitoreo, los demás apenas contesta | `test/ritmo_test.dart` |
 | C26 | Un pánico reducido cumple 2 min con la base sin contestar: sale una sola pregunta, y a los 25 s vuelve a la pantalla grande y a sonar. Si contesta que ya se cerró, no vuelve | `test/ritmo_test.dart` |
-| C27 | "ATENDER" desde la pantalla bloqueada con el pánico ya a la vista: se envía sin leer antes | `test/ritmo_test.dart` |
-| C28 | "ATENDER" sin tenerlo a la vista y la base no contesta: dice que no se pudo registrar y ofrece REINTENTAR; no dice que otro lo atiende ni lo marca solo después | `test/ritmo_test.dart` |
 | C29 | Cierra una alerta desde su caso con la lista espaciada: la lista pregunta ya | `test/ritmo_test.dart` |
 | C30 | Aviso en vivo con `alert_unread` colgada: el caso abierto pregunta y las listas se enteran sin esperarla | `test/ritmo_test.dart` |
 | C31 | La página pasa 45 s sin respuesta de las alarmas: lo dice. Con respuestas que tardan 15 s: no lo dice | `test/ritmo_test.dart` |
@@ -156,7 +154,6 @@ Nada cambia quién puede, a quién le suena ni quién responde.
 - Una pantalla que no logra actualizarse pregunta más espaciado, hasta un minuto. Pánicos, alarmas y caso abierto no se espacian.
 - Con la base sin contestar, una lista que cambia puede tardar hasta un minuto en ponerse al día al volver. Ni la sirena ni las alarmas dependen de ella.
 - La página espera hasta 25 s la respuesta de las alarmas, en vez de 10 s.
-- El texto de "ATENDER" cuando el sistema no responde, y que nada se marque solo después.
 
 ## Aparte: la primera ráfaga (sin diseñar)
 Falta medir en una base propia qué lecturas gastan más procesador al nacer una alerta. En la base real, desde el 26 nov, las más caras de las que hoy se usan seguido son `supervisor_overview` (292 ms de media) y la lista de `alerts` (244 ms). Es una pista, no la causa probada.
