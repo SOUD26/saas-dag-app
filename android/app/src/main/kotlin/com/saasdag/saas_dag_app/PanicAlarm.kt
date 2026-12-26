@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.media.AudioAttributes
-import android.net.Uri
 import android.os.Build
 import android.service.notification.StatusBarNotification
 
@@ -19,8 +18,9 @@ object PanicAlarm {
     const val CHANNEL = "panic_alarm_v2"
     const val ANSWER_TITLE = "Pánico"
     // Respaldo si el teléfono no deja arrancar la sirena: aquí el sonido lo pone la notificación.
-    private const val FALLBACK_CHANNEL = "panic_alarm_fallback"
-    private const val OLD_CHANNEL = "panic_alarm"
+    private const val FALLBACK_CHANNEL = "panic_alarm_fallback_v2"
+    // Los que ya no se usan. El de respaldo guardaba la sirena por número, y al agregar sonidos quedó apuntando a otro.
+    private val OLD_CHANNELS = listOf("panic_alarm", "panic_alarm_fallback")
     private const val INFO_CHANNEL = "panic_info"
     // Mientras se avisa que alguien va, y cuando quedó registrado: se lee, no suena.
     private const val ANSWER_CHANNEL = "panic_answer"
@@ -29,7 +29,7 @@ object PanicAlarm {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(OLD_CHANNEL) != null) nm.deleteNotificationChannel(OLD_CHANNEL)
+        OLD_CHANNELS.filter { nm.getNotificationChannel(it) != null }.forEach { nm.deleteNotificationChannel(it) }
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Alarma de pánico", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -47,7 +47,7 @@ object PanicAlarm {
             nm.createNotificationChannel(
                 NotificationChannel(FALLBACK_CHANNEL, "Alarma de pánico (respaldo)", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(
-                        Uri.parse("android.resource://${context.packageName}/${R.raw.siren}"),
+                        AlertSound.uri(context, AlertSoundRule.Tone.SIREN),
                         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
                     )
                     enableVibration(true)

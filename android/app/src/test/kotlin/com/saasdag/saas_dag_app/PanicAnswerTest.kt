@@ -3,8 +3,13 @@ package com.saasdag.saas_dag_app
 import android.app.Application
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.media.AudioAttributes
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
@@ -578,6 +583,44 @@ class PanicAnswerTest {
         tap("ATENDER: VOY EN CAMINO")
         until("quedó") { step() == Step.DONE }
         assertEquals(1, calls.size)
+    }
+
+    // C44
+    @Test
+    fun c44LaSirenaDeRespaldoSuenaComoSirenaYSeCalla() {
+        // Un teléfono actualizado: ya tenía el canal viejo, con el sonido guardado por número.
+        nm.createNotificationChannel(NotificationChannel("panic_alarm_fallback", "viejo", NotificationManager.IMPORTANCE_HIGH))
+        val noDeja = object : ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): ComponentName? = throw IllegalStateException("Android no deja arrancar la sirena")
+            override fun getApplicationContext(): Context = this
+        }
+        PanicAlarm.show(noDeja, alarma())
+        val aviso = nm.activeNotifications.single { it.id == PanicAlarm.idFor(event) }
+        assertEquals("panic_alarm_fallback_v2", aviso.notification.channelId)
+        val canal = nm.getNotificationChannel("panic_alarm_fallback_v2")
+        assertEquals("android.resource://${app.packageName}/raw/siren", canal.sound.toString())
+        assertEquals(AudioAttributes.USAGE_ALARM, canal.audioAttributes.usage)
+        assertTrue(canal.shouldVibrate())
+        assertNull(nm.getNotificationChannel("panic_alarm_fallback"))
+        assertTrue("cuenta como sirena: nada suena encima", PanicAlarm.isAlarm(aviso))
+        PanicAlarm.stopAll(app)
+        assertFalse(suena())
+    }
+
+    // C45
+    @Test
+    fun c45NingunCanalGuardaUnSonidoNuestroPorNumero() {
+        PanicAlarm.ensureChannels(app)
+        RoundAlarm.ensureChannel(app)
+        AlertSound.ensureChannels(app)
+        val nuestros = nm.notificationChannels.mapNotNull { c -> c.sound?.toString()?.takeIf { it.startsWith("android.resource") }?.let { c.id to it } }
+        assertTrue(nuestros.any { it.first.startsWith("panic_alarm_fallback") })
+        for ((id, sonido) in nuestros) {
+            assertTrue("$id guarda $sonido", Regex("android\\.resource://${Regex.escape(app.packageName)}/raw/[a-z_]+").matches(sonido))
+        }
+        val codigo = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }.toList()
+        assertTrue(codigo.any { it.name == "PanicAlarm.kt" })
+        assertEquals(listOf("AlertSound.kt"), codigo.filter { "android.resource:" in it.readText() }.map { it.name })
     }
 
     private companion object {
