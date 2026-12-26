@@ -48,7 +48,7 @@ begin
     set local role authenticated;
     select count(*) into n from public.alerts where id in (a1, a2);
     select count(*) into m from public.alert_messages where alert_id in (a1, a2);
-    select count(*) into e from public.alert_case_events where alert_id in (a1, a2);
+    select count(*) into e from public.alert_case_events where alert_id in (a1, a2) and kind = 'changed';
     select count(*) into p from public.panic_events where id = pe;
     reset role;
     r := r || ' | ' || (select full_name from public.profiles where id = uid) || ': ' ||

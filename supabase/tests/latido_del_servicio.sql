@@ -3,6 +3,7 @@
 -- más) o 3 en una hora = aviso naranja al supervisor "Sin señales · teléfono" (uno por guarda, sitio y día). El pedido
 -- de registro lleva la lista de preparación: con algo faltando no se pide ni se aprueba. La versión se lee en la
 -- ficha del guarda. Se deshace al final. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();

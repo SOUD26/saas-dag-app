@@ -66,7 +66,7 @@ module.exports = async (aud) => {
     });
     await paso('Dos-0 El otro también entrega y se va: Garita queda con 0; roja "Puesto sin guarda" (5 a 6 min) y ningún rol ve guardas en turno', [], async () => {
       await ga.puesto(garita, 'delivery'); ga.sinSenal(); const t0 = Date.now();
-      const a = await esperar('roja con el puesto vacío', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && x.severity === 'red' && /Puesto sin guarda/.test(x.title) && /Nadie|nadie/.test(x.detail || '') ), { max: 600, cada: 6 })
+      const a = await esperar('roja con el puesto vacío', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && x.color === 'rojo' && /Puesto sin guarda/.test(x.title) && /Nadie|nadie/.test(x.detail || '') ), { max: 600, cada: 6 })
         .catch(async () => { throw new Error(`en 10 min no hubo roja de puesto vacío · abiertas: ${JSON.stringify(await abiertas())}`); });
       const t = await miran('dos-0');
       debenVer(t, ['supervisor', 'company_admin'], [], [ga.nombre, gb.nombre], 'con cero');

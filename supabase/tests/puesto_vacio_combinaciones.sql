@@ -45,7 +45,6 @@ create table pg_temp.caso (
   va_hasta timestamptz,                                -- hasta cuándo va a tiempo; si dejó de ir, desde cuándo
   cerrado boolean not null default false,              -- el puesto ya no pide guarda por su horario
   cerro timestamptz, abre timestamptz, tf time, tt time,
-  tomada uuid, tomada_hasta timestamptz,               -- la roja que alguien atendió ("Entendido", "Voy en camino") y hasta cuándo vale
   mal text);
 -- Quién responde por el puesto: 'a' lo recibió, 'b' lo recibió, 'enviado' (b, mandado a cubrir) y 'sup' (supervisor que cubre).
 create table pg_temp.persona (
@@ -148,17 +147,23 @@ begin
     execute 'reset role';
     if not (j ->> 'ok')::boolean then raise exception 'llegada: %', j; end if;
     insert into pg_temp.persona (n, que, cambio) values (p_n, case when k = 'G' then 'enviado' else 'sup' end, t);
-  elsif k in ('D', 'W') then                                               -- el supervisor atiende la roja: "Entendido" o "Voy en camino"
+  elsif k in ('D', 'W') then                                               -- el supervisor toca "Entendido" o "Voy en camino" en la roja
     select a.id into v from public.alerts a
-     where a.post_id = x.p and private.relief_case_open(a) and a.severity = 'red' and a.title = 'Puesto sin guarda' and a.attend_state is null
+     where a.post_id = x.p and private.relief_case_open(a) and a.severity = 'red' and a.title = 'Puesto sin guarda' and private.alert_unattended(a)
      order by a.created_at limit 1;
     if v is null then return; end if;
     perform pg_temp.como(x.sup);
-    perform public.alert_respond(v, case k when 'D' then 'ack' else 'on_way' end, null, case when k = 'W' then t + interval '20 minutes' end);
+    if k = 'D' then
+      perform public.alert_respond(v, 'ack', null, null);                  -- calla su teléfono; la alerta sigue sin nadie (lo exige revisa)
+    else
+      begin
+        perform public.alert_respond(v, 'on_way', null, t + interval '20 minutes');
+        update pg_temp.caso set mal = coalesce(mal, '"Voy en camino" se aceptó en un puesto vacío') where n = p_n;
+      exception when sqlstate '22023' then null;                           -- a un puesto vacío se va con "Voy a cubrir", que lleva hora
+      end;
+    end if;
     execute 'reset role';
-    update pg_temp.caso c set tomada = v, tomada_hasta = (select a.attend_eta from public.alerts a where a.id = v and a.severity = 'yellow') where c.n = p_n;
   elsif k = 'X' then                                                       -- una persona cierra todo lo abierto del sitio
-    update pg_temp.caso set tomada = null, tomada_hasta = null where n = p_n;
     if exists (select 1 from public.alerts a where a.post_id = x.p and private.relief_case_open(a) and a.cover_state is distinct from 'cubierto'
                   and (a.title = 'Puesto sin guarda' or a.title like 'El puesto sigue sin guarda%')) then
       update pg_temp.caso set cierre = t, vacio_al_cerrar = true where n = p_n;
@@ -184,23 +189,13 @@ begin
               else max(pg_temp.ausente(x, q)) end,
          coalesce(bool_or(q.adentro and q.telefono and q.cambio <= t - interval '15 minutes'), false)
     into v_vacio, v_lleno from pg_temp.persona q where q.n = x.n;
-  select count(*) filter (where a.severity = 'red'), count(*), count(*) filter (where a.source = 'relief') into v_rojas, v_casos, v_reloj
+  select count(*) filter (where private.alert_unattended(a)), count(*), count(*) filter (where a.source = 'relief') into v_rojas, v_casos, v_reloj
     from public.alerts a
    where a.post_id = x.p and private.relief_case_open(a) and a.cover_state is distinct from 'cubierto'
      and (a.title = 'Puesto sin guarda' or a.title like 'El puesto sigue sin guarda%');
+  -- v_rojas: las que nadie lleva ("Entendido" no cuenta: solo un compromiso con hora la calla).
   -- El cruce con "Voy a cubrir" (R17). Con alguien en camino y a tiempo no suena otra roja, aunque una persona cierre el caso.
   if v_va and x.va_hasta - interval '37 minutes' <= t and v_rojas > 0 then return 'roja con alguien en camino y a tiempo'; end if;
-  -- La roja que alguien atendió (F10): mientras su plazo no venza, sigue amarilla con quien la tomó. La devuelve a rojo solo su
-  -- dueña (private.attend_tick) al vencer.
-  if x.tomada_hasta > t and exists (select 1 from public.alerts a where a.id = x.tomada and private.relief_case_open(a) and a.severity = 'red'
-                                       and a.attend_state in ('tomada', 'en_camino', 'en_sitio')) then
-    return 'la roja atendida volvió a rojo antes de su plazo';
-  end if;
-  if x.tomada_hasta <= t - interval '4 minutes' and exists (select 1 from public.alerts a where a.id = x.tomada and private.relief_case_open(a)
-                                       and a.severity <> 'red' and a.attend_state in ('tomada', 'en_camino', 'en_sitio')
-                                       and a.cover_state is distinct from 'cubierto') then  -- ya lo cubren: solo falta decidir
-    return 'venció el plazo de quien la atendió y no volvió a rojo';
-  end if;
   -- Con el puesto cerrado por su horario y sin turno cargado a esa hora, no nace ninguna roja.
   if x.cerrado and exists (select 1 from public.alerts a where a.post_id = x.p and a.title = 'Puesto sin guarda' and a.created_at >= x.cerro + interval '6 minutes'
                               and not exists (select 1 from public.shifts sh where sh.site_id = x.s and not sh.cancelled
@@ -211,7 +206,6 @@ begin
   -- después de que dejó de ir o de que el puesto volvió a abrir.
   if v_vacio <= t - interval '10 minutes' and v_rojas = 0 and not x.cerrado and coalesce(x.abre, '-infinity') <= t - interval '10 minutes'
      and not v_va and coalesce(x.va_hasta, '-infinity') <= t - interval '10 minutes'
-     and coalesce(x.tomada_hasta, '-infinity') <= t - interval '10 minutes'
      and not coalesce(x.cierre > t - x.plazo - interval '7 minutes', false) then return 'vacío desde las ' || to_char(v_vacio, 'HH24:MI') || ' y sin roja'; end if;
   if v_lleno and v_rojas > 0 then return 'con alguien en el puesto y la roja abierta'; end if;
   if v_casos > 1 then return v_casos || ' casos abiertos a la vez'; end if;
@@ -322,7 +316,7 @@ begin
       for q in select * from pg_temp.persona z where z.n = x.n loop perform pg_temp.latido(x, q); end loop;
     end loop;
     perform private.presence_tick(); perform private.shift_rules_tick(); perform private.relief_tick(); perform private.start_tick();
-    perform private.cover_arrival_tick(); perform private.case_escalate_tick(); perform private.attend_tick(); perform private.alarm_repeat_tick();
+    perform private.cover_arrival_tick(); perform private.alert_ladder_tick(); perform private.alert_ladder_tick(); perform private.alert_ladder_tick();
     for x in select * from pg_temp.caso where mal is null order by n loop
       v := pg_temp.revisa(x);
       if v is not null then update pg_temp.caso set mal = to_char(t, 'HH24:MI') || ' (paso ' || (m / 6 + 1) || '): ' || v where n = x.n; end if;

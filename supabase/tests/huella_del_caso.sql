@@ -63,7 +63,7 @@ begin
     'datos: update public.panic_events set pos_lat = 14.61, pos_lng = -90.51, pos_accuracy_m = 9, pos_at = now()|quien pidió ayuda se mueve',
     'datos: update public.panic_events set last_call_at = now(), call_rounds = 3|el sistema vuelve a llamar por teléfono',
     'adm: select public.alert_mark_seen(prueba.de(''panic''))|alguien marca "leído"',
-    'reloj: select private.alarm_repeat_tick()|pasa el reloj de la alarma y no toca nada'] loop
+    'reloj: select private.alert_ladder_tick()|pasa el reloj de la escalera y no toca nada'] loop
     v := pg_temp.cambia(al, split_part(q, '|', 1));
     r := pg_temp.t(r, 'C25 no cambia para nadie: ' || split_part(q, '|', 2), v = 'nadie', v);
   end loop;
@@ -100,6 +100,9 @@ begin
   v := pg_temp.cambia(al, 'datos: insert into public.push_outbox (user_id, company_id, kind, title, body, data, dedupe_key, subject_id)
     select prueba.u(''sup''), a.company_id, ''alert'', a.title, '''', jsonb_build_object(''ring'', 9), ''prueba-vuelve-a-sonar'', a.id from public.alerts a where a.source = ''presence''');
   r := pg_temp.t(r, 'C25 presencia abierta, la alarma vuelve a sonar: cambia para los tres', v = todos, v);
+  -- Lo que la tarjeta lee de otra tabla (alert_card.call_max): la fila de la alerta sigue igual.
+  v := pg_temp.cambia(al, 'datos: update public.alert_rules set call_max_min = call_max_min - 1 where kind = (select private.alert_kind(a) from public.alerts a where a.source = ''presence'')');
+  r := pg_temp.t(r, 'C25 cambia hasta cuánto se puede esperar por llamada: cambia para los tres', v = todos, v);
   v := pg_temp.cambia(al, 'g1: ' || prueba.late_llave('g1', 'latido-vuelve', 20));
   r := pg_temp.t(r, 'C25 el teléfono vuelve ("¿Qué pasó?"): cambia para los tres', v = todos, v);
   if exists (select 1 from public.alert_returns where alert_id = al) then

@@ -112,7 +112,7 @@ class _CloseResult {
 }
 
 Future<_CloseResult?> _closeDialog(BuildContext context,
-    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? reasonLabel, String? initialOutcome, String? initialFault}) {
+    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? reasonLabel, String? initialOutcome, String? initialFault, String? warning}) {
   final note = TextEditingController();
   String? outcome = initialOutcome ?? (suggested != null && hasGuard ? 'fault' : null);
   String? fault = initialFault ?? suggested;
@@ -124,6 +124,13 @@ Future<_CloseResult?> _closeDialog(BuildContext context,
         title: Text(title),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (warning != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+                child: Text(warning, style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
             if (suggested != null && hasGuard)
               Container(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -235,9 +242,9 @@ Future<bool> _call(BuildContext context, String fn, Map<String, dynamic> params,
 
 /// Cerrar el caso con resultado. Devuelve true si quedó cerrado.
 Future<bool> closeCaseFlow(BuildContext context, String alertId,
-    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? initialOutcome, String? reasonLabel}) async {
+    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? initialOutcome, String? reasonLabel, String? warning}) async {
   final r = await _closeDialog(context,
-      hasGuard: hasGuard, suggested: suggested, title: title, initialOutcome: initialOutcome, reasonLabel: reasonLabel);
+      hasGuard: hasGuard, suggested: suggested, title: title, initialOutcome: initialOutcome, reasonLabel: reasonLabel, warning: warning);
   if (r == null || !context.mounted) return false;
   return _call(context, 'case_close',
       {'p_alert_id': alertId, 'p_outcome': r.outcome, 'p_fault_type': r.fault, 'p_note': r.note},
@@ -533,7 +540,7 @@ class _CasePanelState extends State<CasePanel> {
     final aF = runOnce(supabase
         .from('alerts')
         .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
-            'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, cover_state, changed_at, changed_name, '
+            'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, attend_state, changed_at, changed_name, '
             'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
         .eq('id', widget.alertId)
         .maybeSingle());
@@ -604,7 +611,7 @@ class _CasePanelState extends State<CasePanel> {
       case 'escalated':
         return '$who lo pasó al administrador$note';
       case 'auto_escalated':
-        return 'Sistema: pasó solo al administrador y a monitoreo$note';
+        return 'Sistema: pasó sola a administración$note';
       case 'reopened':
         return '$who reabrió el caso (estaba: ${_outcomeText(e['prev_outcome'] as String?, e['prev_fault_type'] as String?)})$note';
       case 'changed':
@@ -754,7 +761,7 @@ class _CasePanelState extends State<CasePanel> {
     final suggested = a['suggested_fault'] as String?;
     // Falta una decisión: abierto, o ya en manos del administrador y con el puesto cubierto (lo urgente terminó).
     final pending = a['review_pending'] == true &&
-        (state == 'open' || (state == 'escalated' && a['cover_state'] == 'cubierto'));
+        (state == 'open' || (state == 'escalated' && a['attend_state'] == 'cumplido'));
     final isAdmin = _role == 'admin';
     final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
     final auto = a['escalated_auto'] == true;
@@ -765,7 +772,7 @@ class _CasePanelState extends State<CasePanel> {
 
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
-      'escalated' => (auto && !forPerson ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
     };
@@ -773,6 +780,7 @@ class _CasePanelState extends State<CasePanel> {
     final waiting = canAct && state == 'open' && _return?.hold == true;
     final acts = !waiting || _actNow;
     // Qué queda solo para el administrador lo dice la base (private.case_admin_only), la misma regla con que rechaza el cierre.
+    final card = AlertCard.parse(a['alert_card']);
     final adminOnly = a['alert_admin_only'] == true;
     final byHand = _return?.byHand == true;
     // Quien envió el pánico no cierra su caso: lo dice la base (private.panic_own_alert), la misma regla con que lo rechaza.
@@ -809,16 +817,16 @@ class _CasePanelState extends State<CasePanel> {
           const SizedBox(height: 4),
           Text(
               auto && forPerson
-                  ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque ${byHand ? 'el teléfono se cortó a mano. Solo el administrador la cierra.' : 'el resultado lo decide una persona.'}'
+                  ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque ${byHand ? 'el teléfono se cortó a mano.' : 'el resultado lo decide una persona.'}'
                   : auto
-                  ? 'Nadie la atendió a tiempo y pasó sola al administrador y a monitoreo.'
-                  : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}. Lo cierra el administrador.',
+                  ? '${chatTime(a['escalated_at'] as String?)} · ${card.passed ?? 'Pasó sola a administración.'}'
+                  : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}.',
               style: const TextStyle(fontSize: 14)),
         ],
-        if (state == 'open' && acts && adminOnly && !isAdmin && canAct) ...[
+        // Se dice al abrirlo, no solo al intentar cerrarlo. El motivo lo escribe el servidor.
+        if (state != 'closed' && acts && adminOnly && !isAdmin && canAct) ...[
           const SizedBox(height: 4),
-          const Text('El teléfono se cortó a mano durante el turno: solo el administrador la cierra. Puede pasársela ya.',
-              style: TextStyle(fontSize: 14)),
+          Text(card.adminOnly ?? 'Este caso solo lo cierra el administrador.', style: const TextStyle(fontSize: 14)),
         ],
         if (state != 'closed' && ownPanic && canAct) ...[
           const SizedBox(height: 4),
@@ -865,7 +873,7 @@ class _CasePanelState extends State<CasePanel> {
             ),
             ),
           ),
-        if (isAdmin && state != 'closed' && AlertCard.parse(a['alert_card']).phoneGrant == true)
+        if (isAdmin && state != 'closed' && card.phoneGrant == true)
           PhoneGrantBox(alertId: widget.alertId, onDone: () => _act(() async => true)),
         // En pausa: se espera al guarda. Quien quiera resolverla ya, abre las acciones.
         if (waiting && !_actNow)
@@ -892,7 +900,7 @@ class _CasePanelState extends State<CasePanel> {
             style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: pending ? kOrange : null),
             onPressed: _busy
                 ? null
-                : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, suggested: pending ? suggested : null)),
+                : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, suggested: pending ? suggested : null, warning: card.closeWarning)),
             icon: const Icon(Icons.task_alt_rounded),
             label: Text(pending ? 'Confirmar falta o justificar' : 'Cerrar el caso con resultado'),
           ),

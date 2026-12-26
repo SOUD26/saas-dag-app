@@ -36,6 +36,12 @@ Map<String, dynamic> mensaje(String body, String at, {String kind = 'text'}) => 
       'author_id': 'otra', 'author_name': 'Beto', 'author_role': 'guard', 'kind': kind, 'body': body, 'created_at': at,
     };
 
+/// Ana lleva la alerta: va a verla ('ve') o a cubrir el puesto ('cubre').
+Map<String, dynamic> quienVa({required String how, required bool valid}) => {
+      'needs_cover': how == 'cubre', 'wait': true, 'step': 1, 'next': 'monitoreo',
+      'who': {'id': 'u1', 'name': 'Ana', 'how': how, 'until': '2026-12-24T10:30:00Z', 'valid': valid, 'mine': false},
+    };
+
 int veces(String path) => FakeSupabase.asked.where((p) => p == path).length;
 int cargas() => FakeSupabase.asked.where(_main.contains).length;
 
@@ -762,7 +768,7 @@ void main() {
 
   testWidgets('C17: "Llegué al sitio" recarga la conversación, el expediente y la lista ya', (t) async {
     FakeSupabase.answers.addAll({
-      'alerts': [alerta({'source': 'other', 'site_id': 's1', 'attend_state': 'en_camino', 'attend_name': 'Ana', 'alert_card': {'needs_cover': false}})],
+      'alerts': [alerta({'source': 'other', 'site_id': 's1', 'attend_state': 'en_camino', 'alert_card': quienVa(how: 've', valid: true)})],
       'rpc/alert_arrive': {'ok': true},
     });
     await abrir(t, const AlertChatPage(alertId: 'a1'));
@@ -771,6 +777,27 @@ void main() {
     await t.tap(find.text('Llegué al sitio'));
     await pasan(t, 1);
     expect(veces('rpc/alert_arrive'), 1);
+    expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
+    expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C17: "Esperar a…" recarga la conversación, el expediente y la lista ya', (t) async {
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'source': 'relief', 'site_id': 's1', 'attend_state': 'tarde', 'cover_shift': 't1', 'alert_card': quienVa(how: 'cubre', valid: false)})],
+      'rpc/cover_arrival_minutes': 120,
+      'rpc/shift_cover': null,
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    await t.tap(find.text('Esperar a Ana'));
+    await pasan(t, 1);
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.byType(ChoiceChip)).first);
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Ya viene cerca');
+    final antes = AlertLive.instance.tick.value;
+    FakeSupabase.asked.clear();
+    await t.tap(find.widgetWithText(FilledButton, 'Esperar'));
+    await pasan(t, 1);
+    expect(veces('rpc/shift_cover'), 1);
     expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
     expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
     await FakeSupabase.closeScreen(t);

@@ -7,6 +7,8 @@ import '../../supabase.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
+import '../sites/alert_attend.dart' show AlertTake;
+import '../sites/alert_cover.dart' show alertCoverSender;
 import 'shift_day.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
@@ -127,10 +129,10 @@ class AAlert {
     this.caseNo,
     this.relatedAlertId,
     this.repeatCount = 0,
-    this.coverState,
-    this.coverName,
-    this.coverEta,
-    this.coverSince,
+    this.attendState,
+    this.attendName,
+    this.coverShift,
+    this.sentBy,
     this.motor,
     this.card = const AlertCard(),
     this.ret,
@@ -145,10 +147,13 @@ class AAlert {
 
   /// Grupo, color y puesto según el servidor (la misma respuesta para todos los roles).
   final AlertCard card;
-  final String? coverState; // en_camino | cubierto | tarde
-  final String? coverName;
-  final DateTime? coverEta;
-  final DateTime? coverSince;
+  final String? attendState;
+  final String? attendName;
+  final String? coverShift; // turno con el que va quien cubre
+  final String? sentBy; // quién lo mandó, si no fue por su cuenta
+
+  /// Quién la lleva, hasta qué hora y qué toca hacer (null si nadie, si ya no está abierta o si es un pánico).
+  AlertTake? get take => pending && caseState != 'closed' ? AlertTake.from(card, source: source, state: attendState, name: attendName) : null;
   final int? caseNo;
   final String? relatedAlertId; // caso al que remite (p. ej. la alerta que el supervisor no atendió)
   final int repeatCount; // cuántas veces se repitió el mismo hecho dentro de este caso
@@ -696,7 +701,7 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
-          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_state, cover_name, cover_eta, cover_since, '
+          'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_shift, attend_state, attend_name, response_kind, response_name, '
           'alert_card${engine ? ', alert_motor_estado, alert_return_card' : ''}')
       .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
       .primeroLoMasNuevo('created_at')
@@ -889,10 +894,10 @@ Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) as
           caseNo: r['case_no'] as int?,
           relatedAlertId: r['related_alert_id'] as String?,
           repeatCount: (r['repeat_count'] as num?)?.toInt() ?? 0,
-          coverState: r['cover_state'] as String?,
-          coverName: r['cover_name'] as String?,
-          coverEta: r['cover_eta'] == null ? null : DateTime.parse(r['cover_eta'] as String).toLocal(),
-          coverSince: r['cover_since'] == null ? null : DateTime.parse(r['cover_since'] as String).toLocal(),
+          attendState: r['attend_state'] as String?,
+          attendName: r['attend_name'] as String?,
+          coverShift: r['cover_shift'] as String?,
+          sentBy: alertCoverSender(r),
           motor: r['alert_motor_estado'] as String?,
           ret: AlertReturn.parse(r['alert_return_card']),
           card: AlertCard.parse(r['alert_card']),

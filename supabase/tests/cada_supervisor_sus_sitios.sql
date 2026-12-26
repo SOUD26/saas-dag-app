@@ -92,7 +92,7 @@ begin
   end loop;
 
   -- ===== Cuando el caso sube, se suman administración y monitoreo; los otros supervisores siguen sin oírla =====
-  update public.alerts set case_state = 'escalated', escalated_at = now() where id = a;
+  update public.alerts set case_state = 'escalated', escalated_at = now(), step = 3, step_since = now() where id = a;
   delete from public.push_outbox o where o.data ->> 'alert_id' = a::text;
   perform private.alert_ring(a);
   v := pg_temp.avisados(a);
@@ -100,24 +100,24 @@ begin
 
   -- ===== Alguien va en camino: deja de repetirse para todos =====
   a := pg_temp.roja(co, sa, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
-  r := pg_temp.t(r, 'A5a una roja sin atender se repite', (select private.alarm_repeats(x) from public.alerts x where x.id = a));
-  update public.alerts set severity = 'yellow', cover_state = 'en_camino', cover_name = 'Pedro' where id = a;
-  r := pg_temp.t(r, 'A5b con alguien en camino deja de repetirse', not (select private.alarm_repeats(x) from public.alerts x where x.id = a));
-  update public.alerts set severity = 'red', cover_state = 'tarde' where id = a;
-  r := pg_temp.t(r, 'A5c si no llega, vuelve a repetirse', (select private.alarm_repeats(x) from public.alerts x where x.id = a));
+  r := pg_temp.t(r, 'A5a una roja sin atender se repite', (select private.alert_unattended(x) from public.alerts x where x.id = a));
+  update public.alerts set attend_state = 'en_camino', attend_how = 'cubre', attend_name = 'Pedro', attend_eta = now() + interval '10 minutes' where id = a;
+  r := pg_temp.t(r, 'A5b con alguien en camino deja de repetirse', not (select private.alert_unattended(x) from public.alerts x where x.id = a));
+  update public.alerts set attend_state = 'tarde', attend_eta = null where id = a;
+  r := pg_temp.t(r, 'A5c si no llega, vuelve a repetirse', (select private.alert_unattended(x) from public.alerts x where x.id = a));
 
-  -- ===== Sitio sin supervisor asignado: a la administración, no a los supervisores de otros sitios =====
+  -- ===== Sitio sin supervisor asignado: empieza en monitoreo, no a los supervisores de otros sitios =====
   a := pg_temp.roja(co, sc, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   v := pg_temp.avisados(a);
-  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va a la administración (fue a: ' || v || ')', v = 'Admin');
+  r := pg_temp.t(r, 'B1 sitio sin supervisor: el aviso va a monitoreo (fue a: ' || v || ')', v = 'Monitoreo');
   v := pg_temp.la_ven(a, ana, beto, mudo, mon, adm);
   r := pg_temp.t(r, 'B2 sitio sin supervisor: ningún supervisor ve la fila (la ven: ' || v || ')', v = 'Monitoreo, Admin');
 
-  -- ===== El supervisor asignado no tiene dónde recibir el aviso: sube de inmediato =====
+  -- ===== El supervisor asignado no tiene dónde recibir el aviso: empieza en monitoreo =====
   a := pg_temp.roja(co, sd, 'relief', 'Puesto sin guarda', p_kind => 'puesto_sin_guarda');
   v := pg_temp.avisados(a);
-  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: pasa de inmediato a administración y monitoreo (fue a: ' || v || ')',
-    (select x.case_state from public.alerts x where x.id = a) = 'escalated' and v like '%Admin%' and v like '%Monitoreo%'
+  r := pg_temp.t(r, 'C1 supervisor sin teléfono ni página abierta: empieza en monitoreo, sin esperar los minutos del supervisor (fue a: ' || v || ')',
+    (select x.step = 2 and x.case_state = 'open' from public.alerts x where x.id = a) and v like '%Monitoreo%' and v not like '%Admin%'
     and v not like '%Ana%' and v not like '%Beto%');
 
   -- ===== Pánico de un guarda en un sitio: supervisores de ESE sitio y monitoreo =====
@@ -133,7 +133,7 @@ begin
    where n.nspname in ('public', 'private') and p.prosrc ~ 'push_enqueue'
      -- elige perfiles por su rol de supervisor (p.role = 'supervisor'), no "quien toca el botón es supervisor"
      and p.prosrc ~* '\m[a-z]\w*\.role(::text)?\s*(=|in\s*\()[^;)]{0,60}''supervisor'''
-     and p.prosrc !~ 'supervisor_sites|alert_recipients|alert_ring_audience|panic_audience';
+     and p.prosrc !~ 'supervisor_sites|step_people|panic_audience';
   r := pg_temp.t(r, 'E1 ninguna función reparte avisos a supervisores sin mirar sus sitios (' || v || ')', v = '');
 
   -- La vigía muerde: una función que avisa a todos los supervisores de la empresa, sin mirar sitios, la hace fallar.
@@ -144,7 +144,7 @@ begin
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and p.prosrc ~ 'push_enqueue'
      and p.prosrc ~* '\m[a-z]\w*\.role(::text)?\s*(=|in\s*\()[^;)]{0,60}''supervisor'''
-     and p.prosrc !~ 'supervisor_sites|alert_recipients|alert_ring_audience|panic_audience';
+     and p.prosrc !~ 'supervisor_sites|step_people|panic_audience';
   r := pg_temp.t(r, 'E2 la vigía muerde: detecta una función que avisa a todos los supervisores de la empresa', v = '1');
 
   raise exception E'\nINFORME:%', r;

@@ -26,7 +26,7 @@ module.exports = async (aud) => {
   const vivas = (l) => l.filter((a) => a.case_state !== 'closed' && !a.resolved_at && !a.reviewed_at);
   const corto = (a) => `${a.severity} "${a.title}"${a.case_no ? ` #${a.case_no}` : ''} · ${(a.detail || '').replace(/\s+/g, ' ').slice(0, 200)}`;
   const min = (a, desde) => Number(((new Date(a.created_at).getTime() - desde) / 60000).toFixed(1));
-  const roja = async (desde = 0) => vivas(await alertas(admin, S)).find((a) => a.severity === 'red' && /Puesto sin guarda|sigue sin guarda/.test(a.title) && new Date(a.created_at).getTime() >= desde);
+  const roja = async (desde = 0) => vivas(await alertas(admin, S)).find((a) => a.color === 'rojo' && /Puesto sin guarda|sigue sin guarda/.test(a.title) && new Date(a.created_at).getTime() >= desde);
   const abiertas = async () => vivas(await alertas(admin, S)).map(corto).join(' | ') || 'nada';
   const ultimoLatido = () => sql(`select coalesce((select round(extract(epoch from now() - max(received_at)))::text || ' s' || coalesce(' (' || (select case when inside_site then 'adentro' else 'afuera a ' || round(distance_m) || ' m' end from public.guard_beats where guard_id = '${ga.id}' order by received_at desc limit 1) || ')', '') from public.guard_beats where guard_id = '${ga.id}'), 'ninguno')`);
   const telefono = (nombre) => { const s = t.texto(); t.foto(nombre); return s.replace(/\s+/g, ' ').slice(0, 260); };
@@ -75,7 +75,7 @@ module.exports = async (aud) => {
         .catch(async () => { throw new Error(`a los 12 min de cerrarla no volvió · abiertas: ${await abiertas()} · último latido hace ${ultimoLatido()}`); });
       const m = min(n, tc);
       if (m < 5.5 || m > 9.5) throw new Error(`volvió a los ${m} min: ${corto(n)}`);
-      if (n.related_alert_id !== r1.id || !/la cerró a las/.test(n.detail || '')) throw new Error(`no está ligada o no dice quién la cerró: ${corto(n)}`);
+      if (n.related_alert_id !== r1.id || !/\S+ cerró esta alerta a las \d/.test(n.detail || '') || /Una persona cerró/.test(n.detail || '')) throw new Error(`no está ligada o no dice quién la cerró: ${corto(n)}`);
       r1 = n;
       return `volvió a los ${m} min · ${corto(n)}`;
     });
