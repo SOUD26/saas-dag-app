@@ -208,6 +208,7 @@ void main() {
 
   testWidgets('C6 puntos de ronda: desactivar uno no mueve los demás; si empatan, primero el más viejo', (t) async {
     FakeSupabase.answers['patrol_settings'] = [{'enabled': true, 'method': 'qr'}];
+    FakeSupabase.answers['rpc/patrol_status'] = {'en_curso': []}; // antes de guardar se pregunta si alguien está haciendo una ronda
     FakeSupabase.answers['patrol_points'] = comoLaBase([
       punto('Piscina', 2, '2026-12-02T00:00:00Z'),
       punto('Portón nuevo', 1, '2026-12-03T00:00:00Z'),
