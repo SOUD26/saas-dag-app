@@ -171,7 +171,8 @@ class _CloseDutyDialogState extends State<CloseDutyDialog> {
               _notice('Ojo: su teléfono reportó hace poco dentro del sitio. Llámelo antes de cerrar.',
                   const Color(0xFFFFF4E5), const Color(0xFFF2B866)),
             if (p.alone)
-              _notice('El puesto queda sin guarda: sale la alerta roja «Puesto sin guarda» en el acto.',
+              _notice('El puesto queda sin guarda: sale la alerta roja «Puesto sin guarda» en el acto. '
+                  'Si a esta hora el puesto no pide guarda, queda a la vista sin sonar.',
                   const Color(0xFFFDECEC), AppColors.danger),
             const SizedBox(height: 14),
             Wrap(spacing: 8, runSpacing: 4, children: [
