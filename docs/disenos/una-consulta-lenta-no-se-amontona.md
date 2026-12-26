@@ -47,6 +47,7 @@ Una lectura es **normal** o **urgente**. Todas las que se repiten entran por el 
 - Lo que ya es seguro suena ya: el pánico de un sitio para el supervisor y monitoreo, y el que el servidor ya subió para el administrador.
 - Solo lo que depende de "¿le toca?" espera esa respuesta, y suena apenas llega. Si falla, igual que hoy: el SOS fuera de turno se le muestra al supervisor (de más, nunca de menos), y el administrador cuenta como administrador.
 - "Ayuda en camino", la franja roja y quién dijo "Voy" son lecturas normales aparte. Si se cuelgan, no detienen nada.
+- Los teléfonos de emergencia del sitio que salen en la pantalla roja, también: una lectura normal que se repite mientras ese pánico esté en pantalla y se deja de pedir cuando contesta. Hoy se piden una sola vez y, si falla, queda guardado como "no hay" y los botones para llamar a bomberos o policía faltan todo el pánico sin que nada lo diga.
 
 **Quién se salta el espaciado de una lectura normal:**
 - "Reintentar", volver a la app y **lo que hace la propia persona** (atender, cerrar, comentar, mandar a cubrir, llegar): se pregunta ya. Si hay una en camino, salió antes de la acción y no alcanza: al terminar sale otra.
@@ -149,6 +150,7 @@ Una prueba no puede adivinar qué hace un reloj. Por eso `test/ritmo_test.dart` 
 | C30 | Aviso en vivo con `alert_unread` colgada: el caso abierto pregunta y las listas se enteran sin esperarla | `test/ritmo_test.dart` |
 | C31 | La página pasa 45 s sin respuesta de las alarmas: lo dice. Con respuestas que tardan 15 s: no lo dice | `test/ritmo_test.dart` |
 | C32 | Una lectura de tabla falla por red, por 503 o se cuelga: sale una sola vez y su error llega al momento, a los 25 s como mucho. Todo `Supabase.initialize` de `lib/` lleva esas opciones | `test/ritmo_test.dart` |
+| C33 | Falla la primera lectura de los teléfonos de emergencia del sitio en la pantalla roja: a la vuelta siguiente aparecen sin tocar nada, y ya no se piden más | `test/ritmo_test.dart` |
 
 C20 no lleva un número escrito a mano: el tope sale de la regla (una igual, o dos si es urgente). Hoy, en staging, una sola página llegó a 223 esperando.
 
@@ -157,7 +159,14 @@ Nada cambia quién puede, a quién le suena ni quién responde.
 - Una pantalla que no logra actualizarse pregunta más espaciado, hasta un minuto. Pánicos, alarmas y caso abierto no se espacian.
 - Con la base sin contestar, una lista que cambia puede tardar hasta un minuto en ponerse al día al volver. Ni la sirena ni las alarmas dependen de ella.
 - La página espera hasta 25 s la respuesta de las alarmas, en vez de 10 s.
-- Una lectura que no se repite (abrir una ficha, un historial) ya no se reintenta sola por detrás: si falla, la pantalla lo dice enseguida y ofrece "Reintentar". Hoy, con mala señal, lo intentaba otras 3 veces en unos 7 s; con la base colgada, tardaba 107 s en decirlo.
+- Una lectura que no se repite (abrir una ficha, un historial) ya no se reintenta sola por detrás. Hoy, con mala señal, lo intentaba otras 3 veces en unos 7 s; con la base colgada tardaba 107 s en rendirse. Ahora, si falla, casi todas las pantallas lo dicen enseguida y ofrecen "Reintentar". Recorrido `lib/`, estas callan, y siguen igual en este PR porque ninguna esconde una alerta:
+  - `supervisor_home.dart`, fotos de los guardas: quedan las iniciales hasta la recarga siguiente del tablero, que las vuelve a pedir;
+  - `widgets/phone.dart`, reglas de teléfono de la empresa o del país: quedan las anteriores, y al escribir un número de otro país puede decir que le sobran o le faltan dígitos;
+  - `auth_gate.dart`, formato de hora de la empresa: queda el guardado en el teléfono;
+  - `guard_log.dart`, anotaciones recientes del guarda: se ven solo las que esperan envío; `shift_rules.dart`, reglas de turno: quedan las últimas que se leyeron;
+  - `panic.dart`, quién atiende el pánico que otro ya tomó: dice "otra persona" en vez del nombre;
+  - `residents_page.dart`, hora límite de trabajadores: es de Condominios y no se toca aquí.
+  Las que miran si ya atendieron un pánico (`guard_home.dart`, `panic_outbox.dart`, `panic_lane.dart`) ya repiten por su cuenta; si no contestan, el SMS de respaldo sale igual.
 
 ## Aparte: la primera ráfaga (sin diseñar)
 Falta medir en una base propia qué lecturas gastan más procesador al nacer una alerta. En la base real, desde el 26 nov, las más caras de las que hoy se usan seguido son `supervisor_overview` (292 ms de media) y la lista de `alerts` (244 ms). Es una pista, no la causa probada.
