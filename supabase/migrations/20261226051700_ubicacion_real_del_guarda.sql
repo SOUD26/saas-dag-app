@@ -268,7 +268,8 @@ declare
   v_phone text;
 begin
   select * into l from private.track_limits();
-  -- Dos envíos del mismo guarda a la vez se atienden uno detrás del otro.
+  -- Dos envíos del mismo guarda a la vez se atienden uno detrás del otro. Hoy ya los ordena la fila de su aviso, en guard_track_send; esto no
+  -- depende de cómo se escriba el aviso.
   perform pg_advisory_xact_lock(hashtextextended('guard_track:' || p_guard::text, 0));
   for v_one in select x from jsonb_array_elements(p_reads) x order by x ->> 'at' loop
     v_answer := 'descartada';
