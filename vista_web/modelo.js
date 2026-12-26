@@ -52,20 +52,31 @@ export function preparar(m) {
     puente: m.puente && { camino: camino(m.puente.camino), ancho: u(m.puente.ancho) },
     portones: m.portones.map(([x, z, w, giro]) => [...en([x, z]), u(w), giro]),
     piezas: m.piezas.map(([x, z, w, d, alto, material, y, giro]) => [...en([x, z]), u(w), u(d), u(alto), material, u(y), giro]),
-    marcas: m.marcas.map((q) => { const [x, z] = en([q.x, q.z]); return { ...q, x, z, alcance: q.alcance && u(q.alcance) }; }),
     puestos: Object.fromEntries(Object.entries(m.puestos).map(([nombre, p]) => [nombre, en(p)])),
-    caminos: Object.fromEntries(Object.entries(m.recorridos).map(([puesto, r]) => [puesto, camino(r.camino)])),
-    rutas: Object.values(m.recorridos).map((r) => camino(r.ruta)),
+    rutas: m.rutas.map(camino),
     zonas: m.zonas.map(([nombre, x, z, w, d]) => [nombre, ...en([x, z]), u(w), u(d)]),
     en,
+    giro: m.origen.giro,
+    porMetro: u(1),
     /** De metros al este y al sur del pin del sitio, a la escena. */
     desdePin: ([este, sur]) => en([m.origen.x + este * cos + sur * sen, m.origen.z + sur * cos - este * sen]),
+    /** Y de vuelta: qué lugar del sitio es ese de la escena. */
+    haciaPin: ([x, z]) => {
+      const a = x / u(1) + cx - m.origen.x, b = z / u(1) + cz - m.origen.z;
+      return [a * cos - b * sen, a * sen + b * cos];
+    },
     /** Lo que tapa la vista de una cámara: casas y naves, no los muros ni los árboles. */
     tapan: [...casas, ...naves.map((n) => [n.x, n.z, n.ancho, n.largo, n.giro])],
   };
 }
 
 // ---------- qué ven las cámaras ----------
+/** Un sitio sin modelo: se sabe a cuánto está dibujado, y nada de lo que tapa la vista. */
+export const sinModelo = (porMetro) => ({ giro: 0, porMetro, tapan: [], calles: [], rutas: [], puestos: {} });
+/** El rumbo de una marca (grados desde el norte, a la derecha) y su giro en la escena, de ida y de vuelta. */
+export const miraDe = (m, rumbo) => m.giro + Math.PI - (rumbo * Math.PI) / 180;
+export const rumboDe = (m, mira) => { const g = ((m.giro + Math.PI - mira) * 180) / Math.PI % 360; return g < 0 ? g + 360 : g; };
+
 /** Hasta dónde llega la vista desde un punto, en una dirección. */
 function alcanza(tapan, x, z, a, tope) {
   let mejor = tope;
@@ -83,6 +94,7 @@ function alcanza(tapan, x, z, a, tope) {
   }
   return mejor;
 }
+/** Los edificios que le quedan cerca a una cámara: los demás no le tapan nada. */
 const aMano = (m, c) => m.tapan.filter(([x, z, w, d]) => Math.hypot(x - c.x, z - c.z) < c.alcance + Math.hypot(w, d) / 2);
 
 /** La orilla de lo que ve una cámara, vista desde ella. */
@@ -95,17 +107,27 @@ export function abanico(m, c) {
   return puntos;
 }
 
+/** Las cámaras de un sitio, cada una con los edificios que tiene cerca; y si una alcanza a ver un lugar. */
+const camarasDe = (m, marcas) => marcas.filter((c) => c.tipo === 'camara').map((c) => [c, aMano(m, c)]);
+function ve([c, cerca], x, z) {
+  const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz), t = Math.atan2(Math.sin(a - c.mira), Math.cos(a - c.mira));
+  return d < c.alcance && Math.abs(t) < ABRE + .01 && alcanza(cerca, c.x, c.z, a, d) > d - .05;
+}
+
+/** Qué ve cada cámara: [su id, los puestos que el modelo ubica, los ids de las entradas]. */
+export const loQueVen = (m, marcas) => camarasDe(m, marcas).map((c) => [
+  c[0].id,
+  Object.keys(m.puestos).filter((p) => ve(c, ...m.puestos[p])),
+  marcas.filter((q) => q.tipo !== 'camara' && ve(c, q.x, q.z)).map((q) => q.id),
+]);
+
 /**
  * Cuánto de las calles tiene cámara, solo ronda, o nada: `partes` en porcentaje, y `ciegos`, los pedacitos [x, z, giro, largo,
  * ancho] sin nada. Nulo si el sitio no tiene calles o cámaras marcadas: no habría de qué hablar.
  */
-export function vigilancia(m) {
-  const camaras = m.marcas.filter((c) => c.tipo === 'camara').map((c) => [c, aMano(m, c)]);
+export function vigilancia(m, marcas) {
+  const camaras = camarasDe(m, marcas);
   if (!camaras.length || !m.calles.length) return null;
-  const ve = ([c, cerca], x, z) => {
-    const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz), t = Math.atan2(Math.sin(a - c.mira), Math.cos(a - c.mira));
-    return d < c.alcance && Math.abs(t) < ABRE + .01 && alcanza(cerca, c.x, c.z, a, d) > d - .05;
-  };
   const suma = [0, 0, 0], ciegos = [];
   for (const [ancho, calle] of m.calles) calle.forEach((b, i) => {
     if (!i) return;
@@ -131,39 +153,6 @@ export function pasos(camino, cada) {
     falta -= d;
   }
   return l;
-}
-
-/**
- * Dónde cae cada punto sobre un camino, contado desde su comienzo. Van en orden: el que sigue nunca queda antes. Si el camino pasa dos
- * veces por el mismo lugar, toma la primera.
- */
-function sobre(camino, puntos) {
-  let piso = 0;
-  return puntos.map((p) => {
-    let l = 0, mejor = null;
-    for (let i = 1; i < camino.length; i++) {
-      const a = camino[i - 1], b = camino[i], d = largo(a, b);
-      if (d && l + d >= piso) {
-        const libre = Math.max(0, piso - l) / d;
-        const t = Math.min(1, Math.max(libre, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (d * d)));
-        const lejos = largo(p, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        if (!mejor || lejos < mejor.lejos - .05) mejor = { lejos, en: l + d * t };
-      }
-      l += d;
-    }
-    return (piso = mejor?.en ?? piso);
-  });
-}
-
-/** El pedazo de camino entre un punto y el que le sigue, con los dos incluidos. */
-export function entre(camino, puntos, i) {
-  const [desde, hasta] = sobre(camino, puntos.slice(0, i + 2)).slice(i), van = [puntos[i]];
-  let l = 0;
-  for (let k = 1; k < camino.length; k++) {
-    l += largo(camino[k - 1], camino[k]);
-    if (l > desde && l < hasta) van.push(camino[k]);
-  }
-  return [...van, puntos[i + 1]];
 }
 
 // ---------- el dibujo ----------

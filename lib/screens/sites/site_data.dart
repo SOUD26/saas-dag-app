@@ -220,7 +220,6 @@ class EditPost {
     this.shiftHours = 12,
     Set<int>? days,
     this.guardsRequired = 1,
-    this.guardsOnDuty = 1,
     this.orders = '',
     List<EditImplement>? implements,
     Set<String>? guards,
@@ -234,8 +233,7 @@ class EditPost {
   String coverTo; // HH:MM (igual a coverFrom = 24 horas)
   int shiftHours;
   Set<int> days; // 1 = lunes … 7 = domingo
-  int guardsRequired; // plantilla del puesto: asignados, incluye al descansero
-  int guardsOnDuty; // cuántos guardas deben estar a la vez (cupo); lo usan alertas, relevo y la tarjeta
+  int guardsRequired; // los que se turnan el puesto, con el descansero. A la vez hay uno: lo cuida la base
   String orders; // consignas
   List<EditImplement> implements;
   Set<String> guards; // guardas asignados (solo el admin los cambia)
@@ -248,7 +246,6 @@ class EditPost {
         'shift_hours': shiftHours,
         'days': (days.toList()..sort()),
         'guards_required': guardsRequired,
-        'guards_on_duty': guardsOnDuty,
         'orders': orders.trim(),
         'implements': [for (final i in implements) i.toJson()],
         if (withGuards) 'guards': guards.toList(),
@@ -427,7 +424,6 @@ Future<SiteFull> loadSiteFull(String id) async {
         shiftHours: (p['shift_hours'] as num?)?.toInt() ?? 12,
         days: {for (final x in (p['days'] as List<dynamic>? ?? const [])) (x as num).toInt()},
         guardsRequired: (p['guards_required'] as num?)?.toInt() ?? 1,
-        guardsOnDuty: (p['guards_on_duty'] as num?)?.toInt() ?? 1,
         orders: (p['orders'] as String?) ?? '',
         implements: [
           for (final i in impl.where((i) => i['post_id'] == p['id']))

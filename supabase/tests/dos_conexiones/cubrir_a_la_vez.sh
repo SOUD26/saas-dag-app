@@ -30,10 +30,11 @@ AQUI="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 RANDOM=213
 # Las mismas funciones de apoyo que la prueba de una conexión (todo lo que está antes de su bloque principal).
-awk '/^do \$\$/{exit} {print}' "$AQUI/../quien_va_en_camino.sql" > "$TMP/apoyo.sql"
+awk '/^do \$\$/{exit} !/^\\ir /{print}' "$AQUI/../quien_va_en_camino.sql" > "$TMP/apoyo.sql"
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 # Varias órdenes en una misma conexión, con las funciones de apoyo cargadas. Devuelve la última línea que sale.
 qs() { psql "$DB" -qAt -v ON_ERROR_STOP=1 -f "$TMP/apoyo.sql" -f - 2>&1 | grep -v "^$" | tail -1; }
+q -f "$AQUI/comun/cupo_de_dos.sql" >/dev/null  # se borra con el cupo (PR 224)
 r=""; t() { if [ "$2" = "1" ]; then r="$r"$'\n'"$1: ok"; else r="$r"$'\n'"$1: FALLA"; fi; }
 
 # Empresa y personas (guardado de verdad).

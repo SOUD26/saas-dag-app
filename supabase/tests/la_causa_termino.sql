@@ -2,6 +2,7 @@
 -- se le pregunta al guarda, el teléfono pone su dato y solo pasa a caso si no coincide, se repite o el guarda no responde.
 -- A1-A4 reproducen la falla: con el código anterior la alerta pasaba sola al administrador con el teléfono ya de vuelta.
 -- Se deshace al final. Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 

@@ -1,5 +1,6 @@
 -- Prueba (contrato de turnos R15): el caso y su cierre van por PUESTO. Un sitio con Garita y Portón: lo que pasa en uno nunca
 -- apaga la alerta del otro, y la falta de quien se fue queda por decidir aunque llegue el relevo. Se deshace sola (INFORME).
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

@@ -1,6 +1,6 @@
-# Diseño: vista de prueba, solo para mirar
+# Diseño: vista de prueba
 
-Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Editar desde el mapa y usarla con la base real quedan fuera: cada cosa llevará su propio diseño.
+Pantalla nueva de sitios, guardas y turnos sobre un mapa 3D. La lista de alertas es una **segunda entrega**, con su propio diseño. Vive aparte, en su propia dirección y sobre **staging**. La app de hoy, su web y su APK no cambian. Usarla con la base real queda fuera y llevará su propio diseño. Nació solo para mirar; desde el 2026-12-25 también cambia los recorridos de un sitio (`docs/disenos/vista-editar-recorridos.md`) y sus entradas y cámaras (`docs/disenos/vista-entradas-y-camaras.md`), y nada más.
 
 **Desde el 2026-12-25 se entra solo con correo y contraseña:** ya no hay datos de ejemplo ni otra entrada, y un sitio puede traer su propio modelo 3D (`docs/disenos/vista-sitios-modelados.md`).
 
@@ -19,18 +19,20 @@ No corrige una falla: es una vista nueva. El riesgo que hay que evitar es el de 
 ## Cómo decide
 **1. Aparte de verdad.** Otro punto de entrada, `lib/main_vista.dart`, y su carpeta `lib/vista/`. `lib/main.dart` y las pantallas de hoy no importan nada de ahí, así que el APK y la web de hoy no la llevan. No se agrega ninguna librería a `pubspec.yaml`, porque entraría también al APK.
 
-**2. Solo mirar: lista cerrada, revisada en cada petición.** Todo lo que pide la vista pasa por `lib/vista/solo_mirar.dart`. La dirección de staging está escrita ahí, fija, y no llega de la compilación. En **cada** petición se compara completa (https, servidor y puerto) y después método y ruta exactos:
+**2. Lista cerrada de lo que puede salir, revisada en cada petición.** Todo lo que pide la vista pasa por `lib/vista/solo_mirar.dart`. La dirección de staging está escrita ahí, fija, y no llega de la compilación. En **cada** petición se compara completa (https, servidor y puerto) y después método y ruta exactos:
 
 | Método | Ruta | Para qué |
 |---|---|---|
 | `GET` | `/rest/v1/profiles`, `/rest/v1/companies`, `/rest/v1/sites`, `/rest/v1/site_log` | leer esas cuatro tablas, con columnas por nombre. De la bitácora, solo los incidentes (`vista-foto-e-incidentes.md`) |
 | `GET` | `/storage/v1/object/avatars/<uuid>/<archivo>`, sin parámetros | la foto de un guarda; ningún otro archivo |
 | `POST` | `/rest/v1/rpc/supervisor_overview`, `sites_attention`, `site_guard_presence`, `relief_status`, `person_photos`, `site_rounds` | seis funciones que solo leen. `person_photos` dice dónde está la foto de quien se puede ver (`foto-del-guarda-para-monitoreo.md`); `site_rounds`, las rondas de un sitio, sin el código de los QR (`vista-ver-su-ronda.md`) |
+| `POST` | `/rest/v1/rpc/patrol_editor`, `save_patrol_points`, `save_patrol_settings` | leer y cambiar los puntos y ajustes de las rondas de un sitio; quién puede lo decide la base (`vista-editar-recorridos.md`) |
+| `POST` | `/rest/v1/rpc/site_marks_view`, `save_site_marks` | leer y cambiar las entradas y cámaras de un sitio; quién puede lo decide la base (`vista-entradas-y-camaras.md`) |
 | `POST` | `/auth/v1/token` con `grant_type` `password` o `refresh_token` | entrar y renovar |
 | `GET` | `/auth/v1/user` | saber si la sesión vive |
 | `POST` | `/auth/v1/logout` | salir |
 
-Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, los demás archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben.
+Todo lo demás se corta antes de salir a la red: una función llamada por `GET`, otra tabla, `HEAD`, otro servidor aunque la ruta sea válida, cambiar la contraseña, los demás archivos y funciones de servidor. No usa avisos push, cola del guarda, pánico ni anotador de fallos: todos escriben. Lo único que la vista escribe son los recorridos.
 
 **Segundo cierre, en el navegador.** El JavaScript del mapa y las conexiones en vivo no pasan por ese cliente. Por eso la página se publica con una política (CSP) cuyo `connect-src` solo permite la propia página, el servidor de staging por https y `https://tiles.openfreemap.org`. Sin `wss:`, así que tampoco hay conexiones en vivo. Los archivos de Flutter, el mapa y la letra van en la propia página, para no abrir más direcciones.
 
@@ -45,7 +47,7 @@ Todo lo demás se corta antes de salir a la red: una función llamada por `GET`,
 - El último reporte puede tener hasta 24 h. Siempre va con su hora y en pasado: "Último reporte 3:05 PM: dentro del sitio". La vista no decide cuánto es "reciente".
 - Un punto en el mapa solo sale de una lectura de QR de ronda, que sí trae coordenada, y con su hora.
 - No deduce qué puesto está vacío: el servidor da quiénes están y cuántos puestos hay, no el nombre del que falta. Ese nombre lo trae la alerta, y llega con la segunda entrega.
-- Entradas y cámaras no existen en la base y no se dibujan.
+- _(Cambió: ver `docs/disenos/vista-entradas-y-camaras.md`.)_ Las entradas y cámaras las da la base, con su coordenada, y se ponen desde el mapa.
 
 **7. Mapa.** _(Cambió: ver `docs/disenos/vista-en-maquetas.md`.)_ MapLibre GL JS 6.23.1 (licencia BSD), servido desde nuestra página, con calles y edificios en 3D de OpenFreeMap (datos de OpenStreetMap, sin clave, con su crédito a la vista). Al servicio de mapas solo le llega qué zona se mira; nunca nombres ni datos. Gestos: un dedo mueve; dos dedos acercan, giran e inclinan; la página no se mueve con el dedo sobre el mapa. Los nombres se escriben como texto, nunca como HTML. Sin WebGL2, o si el mapa no carga, se avisa y queda la lista completa.
 
@@ -91,7 +93,7 @@ Nada: es una vista aparte y la de hoy sigue igual. Lo que se borra al terminar e
 ## Mensajes
 | Cuándo | Qué se lee |
 |---|---|
-| Siempre, arriba | "Vista de prueba: solo para mirar y no suena. Si hay una emergencia, use la app de siempre." |
+| Siempre, arriba | "Vista de prueba: no suena. Si hay una emergencia, use la app de siempre." |
 | Con datos de staging, en el mapa | "En la base de pruebas los sitios están corridos de lugar a propósito." |
 | Entra un guarda, cliente o residente | "Esta vista es para administrador, supervisor y monitoreo. Use la app de siempre." |
 | Cuenta sin ficha, o cuenta o empresa desactivada | "Esta cuenta no está activa en la base de pruebas. Entre con otra." |

@@ -91,3 +91,13 @@ Entre una y otra el sistema tiene que funcionar completo: si la segunda no entra
 **Si el PR cambia una regla a propósito,** lo que ya había empezado puede terminar bien con la regla de antes, y la prueba saldría roja sin haber falla. La comparación no se afloja ni se quita la acción. Se agrega el segundo resultado bueno: el de esa misma acción en calma con todo sin publicar. Vale terminar entero como antes o entero como después; una mezcla sigue siendo rojo. El diseño nombra qué acciones cambian y los dos resultados de cada una.
 
 **El diseño lo dice:** la sección de publicación explica qué pasa con lo que ya empezó. Si no lo dice, el revisor responde NO PASA.
+
+## 11. Orden de trabajo: uno a la vez por tema (Isaac, 2026-12-26)
+Motivo: de los 45 PR que tocaron el sistema del 22 al 25 de diciembre, 7 se llevaron 145 de 239 horas. Eran los que tocaban las mismas reglas a la vez y se esperaban entre sí. Isaac eligió los tres cambios: uno a la vez por tema, diseños cortos y no repetir pruebas de más.
+
+1. **Uno a la vez por tema.** Los temas son tres: puesto y cubrir; alertas y pánico; turnos. De cada uno hay un solo PR abierto; el siguiente espera en la lista del coordinador, sin rama y sin código. Si un PR toca dos temas, ocupa los dos. Lo que no es de estos temas (textos, vista 3D, documentos, CI) sigue en paralelo.
+2. **Diseños cortos.** Un diseño resuelve un solo tema y se puede publicar solo. Si para funcionar necesita otra parte, se dice cuál va primero, y el sistema queda completo entre una y otra. "Diseño aprobado antes de programar" (§9) no cambia.
+3. **Unir `app-login` una sola vez, al final:** con el PASA escrito y cuando le toca publicar. Antes, solo si GitHub avisa de un choque o si el PR necesita algo recién publicado. La fusión exige la rama al día, así que lo que se publica siempre pasó la ronda completa con ese mismo código (si `app-login` solo trajo documentos, vale la de ese mismo día y no se repite). Si al unir hubo que resolver un choque en código, el revisor mira esa parte antes de fusionar.
+4. **Documentos aparte.** Los cambios de solo documentos se suben cuando los chequeos ya terminaron: así no se repiten las pruebas largas (cómo funciona: `docs/ci-y-entorno.md`, "Un cambio solo de documentos no repite las pruebas largas"). Si se suben con los chequeos a medias, GitHub los cancela y empiezan de cero.
+
+**No cambia:** el revisor independiente, los chequeos obligatorios ni la ronda completa antes de publicar. Los PR 224 y 226 ya estaban abiertos y siguen como están.

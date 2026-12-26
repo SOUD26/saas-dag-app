@@ -17,6 +17,7 @@
 --   I9. nada dice "el puesto sigue sin guarda" con un guarda todavía en el puesto.
 -- La semilla es fija: si falla, el informe dice la ronda y el paso, y se repite igual. Las dos conexiones a la vez
 -- están en supabase/tests/dos_conexiones/cubrir_a_la_vez.sh. Se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

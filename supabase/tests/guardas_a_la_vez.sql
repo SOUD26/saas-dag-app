@@ -1,6 +1,7 @@
 -- "Guardas a la vez" y "plantilla" son dos números (Isaac, 2026-12-19). Reproduce Casa en Seguridad Guatemala: un puesto
 -- de 1 guarda con descansero (plantilla 2) NO debe dar "Falta un guarda en el puesto".
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -79,19 +80,29 @@ begin
     ok and not exists (select 1 from private.post_short where post_id = p2)
     and not exists (select 1 from public.alerts where post_id = p2 and title = 'Falta un guarda en el puesto' and reviewed_at is null));
 
-  -- La ficha guarda los dos números; una app anterior (sin el dato) no pisa los guardas a la vez.
+  -- D1 (C323 de docs/disenos/un-puesto-un-guarda-en-la-ficha.md): lo que manda la ficha pasa por la regla, encendida.
+  set constraints all immediate;
+  update public.site_posts set guards_on_duty = 1 where id = p2;
+  alter table public.site_posts enable trigger site_post_one_guard;
   update public.sites set active = true where id = s;
-  update public.site_posts set guards_on_duty = 2 where id = p2;
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
-  begin
-    perform public.save_site(s, jsonb_build_object('name', 'Casa A La Vez', 'lat', 14.6, 'lng', -90.5, 'radius_m', 100,
-      'posts', jsonb_build_array(
-        jsonb_build_object('id', p1, 'name', 'Garita', 'cover_from', '06:00', 'cover_to', '06:00', 'shift_hours', 8, 'guards_required', 4, 'guards_on_duty', 3),
-        jsonb_build_object('id', p2, 'name', 'Portón', 'cover_from', '06:00', 'cover_to', '06:00', 'shift_hours', 8, 'guards_required', 5))), true);
-    select string_agg(name || ' ' || guards_required || '/' || guards_on_duty, ', ' order by name) into v from public.site_posts where site_id = s;
-  exception when others then v := 'save_site falló: ' || sqlerrm; end;
-  r := pg_temp.t(r, 'D1 la ficha guarda plantilla y guardas a la vez; sin el dato conserva el que había (' || v || ')',
-    v = 'Garita 4/3, Portón 5/2');
+  foreach ok in array array[true, false] loop
+    begin
+      perform public.save_site(s, jsonb_build_object('name', 'Casa A La Vez', 'lat', 14.6, 'lng', -90.5, 'radius_m', 100,
+        'posts', jsonb_build_array(
+          jsonb_build_object('id', p1, 'name', 'Garita', 'cover_from', '06:00', 'cover_to', '06:00', 'shift_hours', 8, 'guards_required', 4)
+            || case when ok then '{"guards_on_duty": 3}'::jsonb else '{}' end,
+          jsonb_build_object('id', p2, 'name', 'Portón', 'cover_from', '06:00', 'cover_to', '06:00', 'shift_hours', 8, 'guards_required', 5))), true);
+      v := 'guardó';
+    exception when others then v := sqlerrm; end;
+    v := v || ' · ' || (select string_agg(name || ' ' || guards_required || '/' || guards_on_duty, ', ' order by name) from public.site_posts where site_id = s);
+    if ok then
+      r := pg_temp.t(r, 'D1 C323 la ficha manda 3 a la vez: se rechaza y no cambia nada (' || v || ')',
+        v like 'El puesto «Garita» lleva un solo guarda a la vez.%' and v like '% · Garita 2/1, Portón 3/1');
+    else
+      r := pg_temp.t(r, 'D1 C323 sin el dato guarda la plantilla y cada puesto sigue con uno (' || v || ')', v = 'guardó · Garita 4/1, Portón 5/1');
+    end if;
+  end loop;
 
   raise exception E'\nINFORME:%', r;
 end $$;

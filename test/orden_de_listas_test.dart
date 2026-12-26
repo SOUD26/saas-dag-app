@@ -87,7 +87,7 @@ List<Object?> enviado(String rpc, String lista, String campo) =>
 
 Map<String, Object?> puesto(String nombre, int orden) => {
       'id': 'p-$nombre', 'site_id': 's1', 'name': nombre, 'sort_order': orden, 'active': true, 'guards_required': 1,
-      'guards_on_duty': 1, 'days': [1, 2, 3, 4, 5, 6, 7],
+      'days': [1, 2, 3, 4, 5, 6, 7],
     };
 
 Map<String, Object?> punto(String nombre, int orden, String creado, {bool activo = true}) => {

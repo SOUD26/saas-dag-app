@@ -12,7 +12,7 @@ module.exports = async (aud) => {
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal'], [ga.id, gb.id, gc.id], [yoSup.id]);
   for (const x of await admin.get('sites?name=in.("PRUEBA Sitio A","PRUEBA Sitio B")&select=id')) await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] });
   const garita = S.puesto('Garita principal');
-  execFileSync('psql', [process.env.E2E_DB_URL, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `update public.site_posts set guards_on_duty = 2, guards_required = greatest(guards_required, 2) where id = '${garita}'`]);
+  execFileSync('psql', [process.env.E2E_DB_URL, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `alter table public.site_posts disable trigger site_post_one_guard; update public.site_posts set guards_on_duty = 2, guards_required = greatest(guards_required, 2) where id = '${garita}'`]);
   const mal = (texto, t) => Object.assign(new Error(texto), { screen: t });
   const hasta = (m) => new Date(Date.now() + m * 60e3).toISOString();
   const LEJOS = { ...GEO, lat: GEO.lat + 0.1 };
