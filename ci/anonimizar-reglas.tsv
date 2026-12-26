@@ -200,6 +200,8 @@ public.panic_responders	user_name	name
 public.patrol_points	code	code
 public.patrol_points	instructions	text
 public.patrol_points	name	org
+public.patrol_rounds	point_ids	keep
+public.patrol_rounds	point_spots	keep
 public.patrol_rounds	status	keep
 public.permissions	description	text
 public.permissions	grantable_to	keep
@@ -276,6 +278,8 @@ public.site_log	author_name	name
 public.site_log	body	text
 public.site_log	category	keep
 public.site_log	photo_path	path
+public.site_marks	kind	keep
+public.site_marks	name	org
 public.site_notices	area_ids	keep
 public.site_notices	audience	keep
 public.site_notices	body	text

@@ -7,14 +7,17 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
-import 'vista_mapa.dart' show enMaqueta, sinLugar, textoPuntos;
+import 'vista_lugares.dart' show enMaqueta;
+import 'vista_mapa.dart' show sinLugar, textoPuntos;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
+import 'vista_panel.dart' show BotonMarcas, BotonPanel, BotonRecorridos;
+import 'vista_persona.dart' show textoSinCamaras;
 import 'vista_ronda.dart' show kSinPermisoRondas;
 
 /// Lo que la escena no puede dibujar de un sitio verdadero.
 const kLoQueNoGuarda =
-    'Este sitio todavía no tiene su modelo 3D: faltan sus entradas, sus cámaras y el lugar de cada puesto, y sus guardas se dibujan en fila, junto a la maqueta. '
+    'Este sitio todavía no tiene su modelo 3D: falta el lugar de cada puesto, y sus guardas se dibujan en fila, junto a la maqueta. '
     'Esta vista tampoco lee los ingresos ni las fotos de los incidentes.';
 
 String cuantosSitios(int n) => '$n sitio${n == 1 ? '' : 's'}';
@@ -275,23 +278,11 @@ class FichaSitio extends StatelessWidget {
         Dato('Alertas', s.abiertas),
         if (e.confirmada(ParteFicha.ronda) || e.ficha.leidas.isNotEmpty) Dato('Rondas', _rondas(e)),
         if (m?.ingresos case final x?) Dato('Ingresos', x),
+        BotonRecorridos(e, 'Editar recorridos'),
       ]),
       Incidentes(e, key: ValueKey('incidentes-${s.id}')),
-      Parte('Entradas y cámaras', etiqueta: 'nuevo', [
-        for (final (i, c) in modelo.marcas.indexed)
-          Renglon(
-            antes: FichaMarca(c.tipo),
-            nombre: c.nombre,
-            detalle: c.tipo == TipoMarca.camara ? 'Ve: ${c.ve.isEmpty ? 'ningún puesto' : c.ve.join(', ')}' : c.tipo.nombre,
-            alTocar: () => e.elegirMarca(i),
-          ),
-        if (!modelo.conCamaras)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(modelo.sinCamaras ? 'Este sitio no tiene cámaras.' : 'Las cámaras de este sitio no están marcadas.', style: kNota),
-          ),
-      ]),
-      if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && modelo.conCamaras)
+      _marcas(e),
+      if (e.vigila case (sitio: final id, partes: [final cam, final ronda, final ciego]) when id == s.id && (e.vigilancia?.cuentaAlguna ?? false))
         _vigila(e, cam, ronda, ciego),
       if (modelo.medidas.isNotEmpty || modelo.nota != null)
         Parte('Medidas del sitio', [
@@ -303,6 +294,26 @@ class FichaSitio extends StatelessWidget {
         child: Text('${modelo.fuente == null ? '' : '${modelo.fuente} '}Las alertas se leen y se atienden en la app de siempre.', style: kNota),
       ),
     ];
+  }
+
+  /// Con modelo y sin él. Que no tiene, que nadie las marcó y que no se pudieron leer se dicen distinto.
+  Widget _marcas(VistaEstado e) {
+    final v = e.vigilancia;
+    return Parte('Entradas y cámaras', etiqueta: 'nuevo', [
+      if (v != null) ...[
+        for (final c in v.marcas)
+          Renglon(antes: FichaMarca(c.tipo), nombre: c.nombre, detalle: v.enLista(c), alTocar: () => e.elegirMarca(c.id)),
+        if (v.conCamaras ? v.aviso : textoSinCamaras(e) case final t?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kNota)),
+      ] else if (e.ficha.marcas != null)
+        const Text('Su usuario no puede verlas.', style: kChico)
+      else if (e.falloFicha.contains(ParteFicha.marcas)) ...[
+        const Text('No se pudieron leer las entradas y cámaras.', style: kChico),
+        const SizedBox(height: 8),
+        BotonPanel('Reintentar', e.reintentarFicha),
+      ] else
+        const Text('Cargando…', style: kChico),
+      BotonMarcas(e),
+    ]);
   }
 
   Widget _vigila(VistaEstado e, int cam, int ronda, int ciego) => Parte('Qué tanto se vigila de las calles', etiqueta: 'nuevo', [
@@ -321,6 +332,7 @@ class FichaSitio extends StatelessWidget {
           ),
         ),
         for (final (nombre, parte) in [('Con cámara', cam), ('Solo con ronda', ronda), ('Punto ciego', ciego)]) Dato(nombre, '$parte %'),
+        if (e.vigilancia?.sinContar case final t?) Padding(padding: const EdgeInsets.only(top: 6), child: Text(t, style: kNota)),
         Interruptor('Ver puntos ciegos', 'Oscurece la calle sin cámara ni ronda', valor: e.ciegos, alCambiar: e.ponerCiegos),
       ]);
 
@@ -344,7 +356,9 @@ class FichaSitio extends StatelessWidget {
                   '${s.guardas.where((g) => g.id == l.guardaId).firstOrNull?.nombre ?? 'Un guarda'} leyó ${l.nombre}${enMaqueta(s, l) == null ? ' (no sale en la maqueta)' : ''}', null,
                   apagado: true, fuerte: false),
           ],
+          BotonRecorridos(e, 'Editar recorridos'),
         ]),
+        _marcas(e),
         const Parte('Alertas', [
           Text('La lista de alertas llega después. Aquí solo ve cuántas hay por sitio; para leerlas y atenderlas, use la app de siempre.',
               style: kChico),

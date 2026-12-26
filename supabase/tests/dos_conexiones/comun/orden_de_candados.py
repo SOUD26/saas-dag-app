@@ -29,9 +29,11 @@ FILAS = {"sites": "sitio", "site_posts": "puesto", "alerts": "alerta"}
 PIDE = {"shift_coverages": "puesto", "shift_cover_eta": "puesto", "post_handovers": "puesto", "post_holder_ends": "puesto",
         "site_posts": "puesto", "guard_sites": "candado", "supervisor_sites": "candado", "guard_temp_assignments": "candado"}
 COBERTURA = ("covered", "cover_arrived", "cover_ended")  # los hechos de shift_events que cambian quién cubre
-# Candados propios de otro tema: cada nombre lo pide UNA sola función, con su paso en el orden. "primero": antes que todo.
-TEMAS = {"door:": ("public.door_attempt", "primero"), "admin-action:": ("public.admin_action_attempt", "primero"), "dnd:": ("public.report_phone_setup", "primero"),
-         "panic-ticket:": ("private.panic_by_ticket", "primero"), "shift_snapshot:": ("private.shift_snapshot_refresh", "foto")}
+# Candados propios de otro tema: qué funciones piden cada nombre, y su paso en el orden. "primero": antes que todo. Lo del mapa de un sitio
+# (recorridos, entradas y cámaras) comparte uno: son sus dos puertas de guardar.
+TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("public.admin_action_attempt",), "primero"), "dnd:": (("public.report_phone_setup",), "primero"),
+         "panic-ticket:": (("private.panic_by_ticket",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
+         "patrol-points:": (("public.save_patrol_points", "public.save_site_marks"), "primero")}
 # Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.
@@ -269,7 +271,7 @@ class Formas:
             if x.startswith("cron.") and self.n.split(".")[0] != "cron" and "schedule" in x: self.no("programa un reloj desde una función", [x])
             if ADVISORY.fullmatch(x) and self.n not in DUENAS:
                 tema = next((cadena(y) for y in t[i:] if cadena(y)), None)
-                if TEMAS.get(tema, (None,))[0] != self.n or lugar != "simple" or t[0] != "perform" or not x.endswith("pg_advisory_xact_lock"): self.no("pide un candado a mano, sin su dueña", t[i:])
+                if self.n not in TEMAS.get(tema, ((),))[0] or lugar != "simple" or t[0] != "perform" or not x.endswith("pg_advisory_xact_lock"): self.no("pide un candado a mano, sin su dueña", t[i:])
             if x == "for" and sig in ("update", "no", "share", "key"):
                 tb, of = filas_tomadas(t, i)
                 if not tb or any(self.tablas.get(y) not in ("r", "p") for y, _ in tb) or of and not any(of in (a, y.split(".")[1]) for y, a in tb): self.no("toma filas de algo que no se sabe leer", t[max(0, i - 6):i + 4])
@@ -562,7 +564,7 @@ class Guion:
             x = t[i]
             if ADVISORY.fullmatch(x):
                 tema = next((cadena(y) for y in t[i:] if cadena(y)), None)
-                if tema in TEMAS and TEMAS[tema][0] == f: st = self.pide(TEMAS[tema][1], ("v", f, tema), True, st, cam + [f"{f}|{tema}"])
+                if tema in TEMAS and f in TEMAS[tema][0]: st = self.pide(TEMAS[tema][1], ("v", f, tema), True, st, cam + [f"{f}|{tema}"])
                 i += 1; continue
             if t[i + 1:i + 2] == ["("] and x in self.b.f:
                 j = cierre(t, i + 1); args = {}

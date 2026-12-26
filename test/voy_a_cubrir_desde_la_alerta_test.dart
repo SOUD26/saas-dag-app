@@ -32,6 +32,7 @@ void main() {
   // La roja de "Me voy": del puesto, sin guarda a quien culpar.
   Map<String, dynamic> roja([Map<String, dynamic> mas = const {}]) => {
         'id': 'a1',
+        'alert_view_role': 'supervisor',
         'site_id': 's1',
         'post_id': 'p1',
         'guard_id': null,
@@ -60,9 +61,10 @@ void main() {
   Future<void> tarjeta(WidgetTester t, {Size size = const Size(360, 900), Map<String, dynamic>? fila}) async {
     FakeSupabase.answers.addAll({
       'profiles': [
-        {'role': 'supervisor'},
+        {'company_id': 'c1'},
       ],
       'rpc/site_cover_options': {
+        'sender': 'manager',
         'posts': [
           {'id': 'p1', 'name': 'Garita'},
         ],
@@ -244,7 +246,7 @@ void main() {
       'profiles': [
         {'role': 'company_admin'},
       ],
-      'alerts': [roja()],
+      'alerts': [roja({'alert_view_role': 'admin'})],
     });
     addTearDown(FakeSupabase.answers.clear);
     t.view.physicalSize = const Size(360, 1200);

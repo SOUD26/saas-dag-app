@@ -324,10 +324,10 @@ void main() {
           await asentar(t);
           bien('${s.nombre}, ${g.nombre}');
         }
-        for (var i = 0; i < s.modelo!.marcas.length; i++) {
-          e.elegirMarca(i);
+        for (final m in [...e.marcas!]) {
+          e.elegirMarca(m.id);
           await asentar(t);
-          bien('${s.nombre}, marca $i');
+          bien('${s.nombre}, ${m.nombre}');
         }
       }
       await cerrarVista(t, e);
@@ -351,7 +351,7 @@ void main() {
     unawaited(e.elegir('s'));
     await asentar(t);
     expect(find.text(kLoQueNoGuarda), findsOneWidget);
-    for (final inventado in ['Entradas y cámaras', 'Ver puntos ciegos', 'Ingresos', 'Supervisor']) {
+    for (final inventado in ['Ver puntos ciegos', 'Ingresos', 'Supervisor']) {
       expect(find.textContaining(inventado), findsNothing, reason: inventado);
     }
     await t.tap(find.text('Ana').last);
@@ -373,6 +373,10 @@ void main() {
     contestar(empresa: Respuesta.empresa(kEmpresaDemo, 'Demo'), sitios: sitios, lugares: [
       Respuesta.lugar('s', kEmpresaDemo, 14.6, -90.5),
     ], modelos: {'s': modeloInventado()});
+    Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas([
+      Respuesta.marca('p', 'ambas', 'Portón', 14.6, -90.5),
+      Respuesta.marca('c', 'camara', 'Cámara patio', 14.6, -90.5, alcance: 30),
+    ]);
     final e = await entrarVista(t, tamano: const Size(1280, 2600));
     int etiquetas(String x) => find.descendant(of: find.byKey(const ValueKey('sitio-s')), matching: find.text(x)).evaluate().length;
     expect(etiquetas('1 alerta\n(de muestra)'), 1, reason: 'en la lista también se dice');
@@ -394,7 +398,7 @@ void main() {
     unawaited(e.salir());
     await asentar(t);
 
-    contestar(sitios: sitios, modelos: {'s': modeloInventado()..remove('marcas')});
+    contestar(sitios: sitios, modelos: {'s': modeloInventado()});
     await escribirClave(t);
     unawaited(e.elegir('s'));
     await asentar(t);
@@ -405,11 +409,8 @@ void main() {
     }
     contestar(sitios: sitios, lugares: [
       Respuesta.lugar('s', 'e1', 14.6, -90.5, cambio: '2027-01-02'),
-    ], modelos: {
-      's': modeloInventado()
-        ..remove('marcas')
-        ..['camaras'] = 'no tiene',
-    });
+    ], modelos: {'s': modeloInventado()});
+    Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas(const [], sinCamaras: true);
     unawaited(e.cargar());
     await asentar(t);
     expect(loEscrito(t), contains('Este sitio no tiene cámaras.'));
