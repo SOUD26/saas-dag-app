@@ -114,7 +114,7 @@ cam = donde('bash ci/direccion-de-las-migraciones.sh supabase/migrations "$STG_R
 com = donde('-v permitida="$STG_REF" -f ci/sin-direccion-ajena.sql')
 aplican = [i for i, s in enumerate(pasos) if "supabase db push --yes" in run(s) or "supabase migration up" in run(s)]
 bien = (cam >= 0 and aplican and cam < min(aplican) and max(aplican) < com
-        and not any(pasos[cam].get(k) for k in ("if", "continue-on-error")) and "||" not in run(pasos[cam])
+        and not any(k in pasos[cam] for k in ("if", "continue-on-error")) and "||" not in run(pasos[cam])
         and pasos[com].get("if") == "always() && steps.migrar.outcome != 'skipped'" and pasos[aplican[0]].get("id") == "migrar"
         and not pasos[com].get("continue-on-error") and "||" not in run(pasos[com]))
 bien = bien and "direccion-de-las-migraciones" not in open(sys.argv[2], encoding="utf-8").read()
@@ -136,6 +136,7 @@ PY
 rota "cambiarla después de migrar" 'p = pasos.pop(i("direccion-de-las")); pasos.insert(i("push --yes") + 1, p)'
 rota "no cambiarla" 'pasos.pop(i("direccion-de-las"))'
 rota "poder saltarse el cambio" 'pasos[i("direccion-de-las")]["continue-on-error"] = True'
+rota "apagar el cambio (if: false)" 'pasos[i("direccion-de-las")]["if"] = False'
 rota "no comprobar si la migración falla" 'pasos[i("sin-direccion-ajena")].pop("if")'
 rota "no comprobar" 'pasos.pop(i("sin-direccion-ajena"))'
 rm -rf "$J"
