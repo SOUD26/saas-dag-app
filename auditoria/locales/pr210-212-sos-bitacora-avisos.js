@@ -46,9 +46,9 @@ module.exports = async (aud) => {
     await p.page.keyboard.press('Escape'); await dormir(600);
     await pantalla(p, /Alertas/);
     await ui.tap(p, /^En curso/, { wait: 1500, timeout: 4000 }).catch(() => {});
-    // La fila del caso: "PÁNICO hoy 5:53 PM · …" (supervisor) o "#2 · PÁNICO hace un momento" (administrador); no el aviso fijo de arriba.
+    // La fila del caso: "PÁNICO Alerta desde hoy 5:53 PM · …" (con "#2 · " delante si ya tiene número); no el aviso fijo de arriba.
     const c = await p.page.evaluate(() => {
-      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /PÁNICO\s+(hoy|ayer|hace)/.test(`${e.getAttribute('aria-label') || ''} ${e.textContent || ''}`));
+      const els = [...document.querySelectorAll('flt-semantics, flt-semantics *')].filter((e) => /PÁNICO\s+Alerta desde/.test(`${e.getAttribute('aria-label') || ''} ${e.textContent || ''}`));
       const r = els.map((e) => e.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0).sort((x, y) => x.width * x.height - y.width * y.height)[0];
       return r ? { x: r.x + Math.min(r.width / 2, 160), y: r.y + r.height / 2 } : null;
     });
