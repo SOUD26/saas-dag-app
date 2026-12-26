@@ -57,6 +57,7 @@ begin
   insert into public.company_alert_engine (company_id, new_engine) values (co, true)
   on conflict (company_id) do update set new_engine = excluded.new_engine;
   adm := pg_temp.mk('company_admin', co, 'Admin P2'); sup := pg_temp.mk('supervisor', co, 'Sup P2');
+  insert into public.company_modules(company_id,module,enabled) values (co,'monitoreo',true) on conflict (company_id,module) do update set enabled=true;
   mon := pg_temp.mk('monitoreo', co, 'Mon P2'); g := pg_temp.mk('guard', co, 'Guarda P2');
   adm_off := pg_temp.mk('company_admin', off, 'Admin Off'); sup_off := pg_temp.mk('supervisor', off, 'Sup Off');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values

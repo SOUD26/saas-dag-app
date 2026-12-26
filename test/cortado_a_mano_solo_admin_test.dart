@@ -22,7 +22,7 @@ void main() {
       ],
       'alerts': [
         {
-          'id': 'a1', 'guard_id': 'g1', 'source': 'presence', 'title': 'Sin señales del guarda', 'created_at': at,
+          'id': 'a1', 'alert_view_role': 'supervisor', 'guard_id': 'g1', 'source': 'presence', 'title': 'Sin señales del guarda', 'created_at': at,
           'case_state': state, 'escalated_auto': state == 'escalated', 'escalated_at': at, 'case_no': 7, 'reopen_count': 0,
           'alert_admin_only': adminOnly,
         },

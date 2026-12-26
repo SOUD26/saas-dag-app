@@ -17,7 +17,7 @@ final allGood = RegExp(
 
 const site = {
   'id': 's1', 'company_id': 'c1', 'name': 'Sitio Uno', 'status': 'approved', 'active': true, 'posts': 1,
-  'lat': 14.8, 'lng': -91.5, 'radius_m': 50, 'client_id': null, 'visitor_control': true, 'pending_alerts': 0, 'pending_red': 0,
+  'mine': true, 'lat': 14.8, 'lng': -91.5, 'radius_m': 50, 'client_id': null, 'visitor_control': true, 'pending_alerts': 0, 'pending_red': 0,
   'on_duty': [
     {'post': 'Garita', 'guard_id': 'g1', 'name': 'Guarda Uno', 'phone': null, 'since': '2026-12-22T12:00:00Z'},
   ],
@@ -28,6 +28,7 @@ Map<String, Object?> healthy() => {
       'alerts': [],
       'rpc/alert_engine_on': true,
       'rpc/supervisor_overview': [site],
+      'rpc/monitor_relief_state': {'state': 'ninguno', 'until': null},
       'rpc/sites_attention': [],
       'rpc/site_alerts_off': [],
       'rpc/site_inside': [],
