@@ -23,6 +23,7 @@ jobs:
           RAMA: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
           ETIQUETA: ${{ contains(github.event.pull_request.labels.*.name, 'compartido-con-contrato') }}
+        shell: bash # con pipefail: si `git diff` falla, sale en rojo y no "este PR no toca nada"
         run: |
           # --no-renames: un archivo movido cuenta como borrado en su sitio viejo y creado en el nuevo.
           git diff --name-only --no-renames "origin/$BASE...HEAD" | bash .github/scripts/candado-condominio.sh "$RAMA" "$ETIQUETA"

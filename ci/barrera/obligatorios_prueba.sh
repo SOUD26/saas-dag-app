@@ -11,7 +11,7 @@ caso() {
   local nombre="$1" espera="$2" busca="$3" regla="${4:-}"
   rm -rf "$T/f"; mkdir -p "$T/f"; cat > "$T/f/${FLUJO:-uno.yml}"
   printf 'uno\npendiente: dos\n' > "$T/lista.txt"
-  python3 "$GUION" --lista "$T/lista.txt" --flujos "$T/f" --accion "$ACCION" ${regla:+--ruleset "$T/regla.json"} > "$T/out" 2>&1; local dio=$?
+  python3 "$GUION" --lista "$T/lista.txt" --flujos "$T/f" --accion "$ACCION" --raiz "$T/raiz" ${regla:+--ruleset "$T/regla.json"} > "$T/out" 2>&1; local dio=$?
   if [ "$dio" != "$espera" ]; then echo "MAL  $nombre: salió $dio y se esperaba $espera"; sed 's/^/       /' "$T/out"; mal=1
   elif [ -n "$busca" ] && ! grep -qF -- "$busca" "$T/out"; then echo "MAL  $nombre: no dijo '$busca'"; sed 's/^/       /' "$T/out"; mal=1
   else echo "ok   $nombre"; fi
@@ -468,6 +468,84 @@ jobs:
     runs-on: ubuntu-latest
     steps: [{ run: "true" }]
 YML
+# Las formas de saltarse un paso o un trabajo sin que salga en rojo (la lista está en docs/ci-y-entorno.md).
+# con <nombre> <texto que debe salir, o '' si pasa> <el trabajo `uno`, en un renglón> [archivo]
+con() {
+  FLUJO="${4:-uno.yml}" caso "$1" "$([ -n "$2" ] && echo 1 || echo 0)" "${2:-OK}" <<< "on: { pull_request: { branches: [app-login] }, push: { branches: [app-login, main] }, workflow_dispatch: }
+${DEFECTO:-}
+jobs:
+  uno: { ${EN:-runs-on: ubuntu-latest}, $3 }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: 'true' }] }"
+}
+con "Pasos que corren en todo PR: pasa" "" "steps: [{ run: a }, { if: always(), run: a }, { if: '\${{ !cancelled() }}', run: a }, { if: \"\${{ github.event_name == 'pull_request' }}\", run: a }]"
+SALTA="con la que se puede saltar"
+for c in "steps.x.outputs.y == 'si'" "github.actor != 'x'" "github.event_name != 'pull_request'" "success() && github.event_name != 'pull_request'" \
+  "failure()" "cancelled()" "false" "always() && false" "env.X != ''" "contains(github.event.pull_request.labels.*.name, 'x')" "steps.ya.outputs.paso != 'true'" "steps.ya.outputs.anotar == 'true'"; do
+  con "Un paso con \`if: $c\`: frena" "$SALTA" "steps: [{ run: a }, { name: Prueba, if: \"\${{ $c }}\", run: a }]"
+done
+con "Un paso con \`if: false\` sin llaves: frena" "$SALTA" "steps: [{ if: false, run: a }]"
+con "Un paso con \`if\` vacío: frena" "$SALTA" "steps: [{ if: '', run: a }]"
+con "Una acción de otros que se salta: frena" "$SALTA" "steps: [{ uses: denoland/setup-deno@v2, if: failure() }]"
+con "Guardar archivos puede saltarse: pasa" "" "steps: [{ run: a }, { uses: actions/upload-artifact@v4, if: failure() }]"
+con "Un paso de NO_REVISAN, en otro trabajo: frena" "$SALTA" "steps: [{ name: Registro de Supabase local si falló, if: failure(), run: a }]"
+con "Un paso decide el salto sin la acción que lo decide: frena" "$SALTA" "steps: [{ id: ya, run: 'echo paso=true >> x' }, { if: \"\${{ steps.ya.outputs.paso != 'true' }}\", run: a }]"
+con "continue-on-error con una expresión: frena" "continue-on-error" "steps: [{ run: a, continue-on-error: '\${{ true }}' }]"
+con "Una tubería sin pipefail: frena" "usa una tubería" "steps: [{ run: 'prueba | tee registro' }]"
+con "Una tubería con \`shell: sh\`: frena" "usa una tubería" "steps: [{ shell: sh, run: 'prueba | tee registro' }]"
+con "pipefail puesto después de la tubería: frena" "usa una tubería" 'steps: [{ run: "prueba | tee registro\nset -o pipefail" }]'
+con "Una tubería con \`shell: bash\`: pasa" "" "steps: [{ shell: bash, run: 'prueba | tee registro' }]"
+con "Una tubería con pipefail al empezar: pasa" "" 'steps: [{ run: "# nota\nset -euo pipefail\nprueba | tee registro" }]'
+con "El trabajo entero con \`shell: bash\`: pasa" "" "defaults: { run: { shell: bash } }, steps: [{ run: 'prueba | tee registro' }]"
+con "Un \`||\` no es una tubería: pasa" "" "steps: [{ run: \"a || { echo no; exit 1; }\" }]"
+for v in BASH_ENV SHELLOPTS PATH; do
+  con "El paso pone $v: frena" "$v" "steps: [{ run: a, env: { $v: x } }]"
+  con "El trabajo pone $v: frena" "$v" "env: { $v: x }, steps: [{ run: a }]"
+  DEFECTO="env: { $v: x }" con "El flujo pone $v: frena" "$v" "steps: [{ run: a }]"
+done
+con "Corre en un contenedor: frena" "container" "container: otra, steps: [{ run: a }]"
+EN="runs-on: windows-latest" con "Corre en otra máquina: frena" "no corre en" "steps: [{ run: a }]"
+con "Un paso con una clave nueva de GitHub: frena" "no se conoce" "steps: [{ run: a, background: true }]"
+con "Un trabajo sin pasos: frena" "no tiene pasos" "steps: []"
+M="name: '\${{ matrix.n }}', steps: [{ run: a }]"
+con "Matriz con valores escritos: pasa" "" "strategy: { matrix: { n: [uno] } }, $M"
+con "Matriz con \`exclude\`: frena" "la matriz" "strategy: { matrix: { n: [uno, tres], exclude: [{ n: tres }] } }, $M"
+con "Matriz con \`include\`: frena" "la matriz" "strategy: { matrix: { n: [uno], include: [{ n: uno, z: 1 }] } }, $M"
+con "Matriz que sale de una expresión: frena" "la matriz" "strategy: { matrix: '\${{ fromJSON(needs.x.outputs.y) }}' }, name: uno, steps: [{ run: a }]"
+con "Dos combinaciones con el mismo nombre: frena" "mismo nombre" "strategy: { matrix: { n: [1, 2] } }, name: uno, steps: [{ run: a }]"
+# Lo mismo dentro de una acción del repositorio.
+accion() { mkdir -p "$T/raiz/.github/actions/$1"; cat > "$T/raiz/.github/actions/$1/action.yml"; }
+accion buena <<< 'runs: { using: composite, steps: [{ shell: bash, run: "a | b" }, { if: "${{ steps.c.outputs.cache-hit }}", uses: actions/cache/save@v4 }] }'
+accion salta <<< "runs: { using: composite, steps: [{ shell: bash, if: \"\${{ inputs.x == 'si' }}\", run: a }] }"
+accion traga <<< 'runs: { using: composite, steps: [{ shell: bash, run: a, continue-on-error: true }] }'
+accion anida <<< 'runs: { using: composite, steps: [{ uses: ./.github/actions/salta }] }'
+accion node <<< 'runs: { using: node24, main: x.js }'
+con "Acción del repositorio que prueba todo: pasa" "" "steps: [{ uses: ./.github/actions/buena }]"
+con "Acción que se salta un paso: frena" "$SALTA" "steps: [{ uses: ./.github/actions/salta }]"
+con "Acción que se traga una falla: frena" "continue-on-error" "steps: [{ uses: ./.github/actions/traga }]"
+con "Acción que llama a otra que se salta un paso: frena" "$SALTA" "steps: [{ uses: ./.github/actions/anida }]"
+con "Acción que no es una lista de pasos: frena" "no se puede leer" "steps: [{ uses: ./.github/actions/node }]"
+con "Acción que no existe: frena" "no se puede leer" "steps: [{ uses: ./.github/actions/no-existe }]"
+caso "El trabajo del que depende se salta un paso: frena" 1 "$SALTA" <<'YML'
+on: pull_request
+jobs:
+  previo: { runs-on: ubuntu-latest, steps: [{ if: "${{ github.actor == 'x' }}", run: "true" }] }
+  uno:
+    runs-on: ubuntu-latest
+    needs: [previo]
+    if: ${{ always() }}
+    steps:
+      - env: { PARTES: "${{ needs.previo.result }}" }
+        run: |
+          [ "$PARTES" = success ] || { echo "no pasó ($PARTES)"; exit 1; }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+YML
+# El mismo nombre, producido por otro disparador que GitHub también cuenta para el PR.
+for d in "push:" "push: { branches: [app-login, 'claude/**'] }" "push: { branches: [main], tags: ['*'] }" "pull_request_target:" "pull_request_review:" "deployment:"; do
+  caso "También corre con \`$d\`: frena" 1 "también lo produce" <<< "on: { pull_request: , $d }
+jobs:
+  uno: { runs-on: ubuntu-latest, steps: [{ run: a }] }
+  dos: { runs-on: ubuntu-latest, steps: [{ run: a }] }"
+done
 # El salto por «ya pasó con este mismo código» (.github/actions/ya-paso): una sola forma. Cada caso cambia UNA cosa del bueno.
 # Es el trabajo `local` de simulacro-local.yml en pequeño: solo los de PUEDEN_SALTAR pueden saltar.
 FLUJO=simulacro-local.yml
@@ -475,8 +553,8 @@ SALTO='on: pull_request
 jobs:
   local:
     runs-on: ubuntu-latest
-    strategy: { matrix: { jwt: [1, 2] } }
-    name: uno
+    strategy: { matrix: { jwt: [uno] } }
+    name: ${{ matrix.jwt }}
     steps:
       - uses: actions/checkout@v4
       - id: ya
@@ -492,7 +570,7 @@ jobs:
         if: ${{ steps.ya.outputs.anotar == '"'true'"' }}
         uses: actions/cache/save@v4
         with: { path: "${{ runner.temp }}/ya-paso", key: "${{ steps.ya.outputs.llave }}" }
-      - name: Registro
+      - name: Registro de Supabase local si falló
         if: failure()
         run: "true"
   dos: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
@@ -504,14 +582,14 @@ salto() {
   caso "$1" 1 "$2" <<< "$malo"
 }
 SI_YA="if: \${{ steps.ya.outputs.paso != 'true' }}"
-REGISTRO='      - name: Registro
+REGISTRO='      - name: Registro de Supabase local si falló
         if: failure()'
 caso "Se salta lo que ya pasó, bien escrito: pasa" 0 "OK" <<< "$SALTO"
 salto "La prueba se salta al revés: frena" "tiene que llevar" "paso != 'true'" "paso == 'true'"
 salto "La prueba con otra condición: frena" "tiene que llevar" "$SI_YA" "if: \${{ github.actor == 'x' }}"
 salto "Un paso antes de anotar sin condición: frena" "tiene que llevar" "$SI_YA
         run" "run"
-salto "La matriz tiene otro eje que no entra en el nombre: frena" "cada valor de la matriz" 'jwt: [1, 2]' 'jwt: [1, 2], z: [1, 11]'
+salto "La matriz tiene otro eje que no entra en el nombre: frena" "cada valor de la matriz" 'jwt: [uno]' 'jwt: [uno], z: [1, 11]'
 salto "Anota con otro nombre: frena" "con el nombre" 'local-${{ matrix.jwt }}' 'build'
 salto "Anota aunque algo falle: frena" "una sola vez" "if: \${{ steps.ya.outputs.anotar == 'true' }}" "if: \${{ always() && steps.ya.outputs.anotar == 'true' }}"
 salto "Anota con otra llave: frena" "una sola vez" 'key: "${{ steps.ya.outputs.llave }}"' 'key: "fija"'
@@ -520,6 +598,8 @@ for c in "$SI_YA" "if: \${{ always() && steps.ya.outputs.paso != 'true' }}" "if:
   salto "Una prueba después de anotar ($c): frena" "después de anotar" "$REGISTRO" "      - name: Prueba
         ${c/name: Otra prueba/timeout-minutes: 5}"
 done
+salto "Una prueba que solo corre si otra falló, antes de anotar: frena" "$SALTA" "$SI_YA" "if: failure()"
+salto "Una prueba que solo corre fuera de un PR, antes de anotar: frena" "$SALTA" "$SI_YA" "if: \${{ github.event_name != 'pull_request' }}"
 salto "El paso que decide lleva condición: frena" "va una sola vez" "- id: ya" "- id: ya
         if: failure()"
 salto "El paso que decide tiene otro id: frena" "va una sola vez" "- id: ya" "- id: otro"
