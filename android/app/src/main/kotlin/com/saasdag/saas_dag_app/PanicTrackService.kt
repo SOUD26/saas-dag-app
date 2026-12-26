@@ -15,6 +15,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -337,9 +338,15 @@ class PanicTrackService : Service() {
         fun start(context: Context, id: String?, key: String?, url: String?, apiKey: String?): Boolean {
             if (id.isNullOrEmpty() || key.isNullOrEmpty() || url.isNullOrEmpty() || apiKey.isNullOrEmpty()) return false
             PanicTrackStore.follow(context, id, key, url, apiKey, System.currentTimeMillis())
-            AlertSound.silence(context) // si una roja ya timbraba, se calla: puede estar escondido
             armAlarm(context)
-            return launch(context)
+            val running = launch(context)
+            // Si una roja ya timbraba, se calla: puede estar escondido. Va después: el SOS no depende de un aviso.
+            try {
+                AlertSound.silence(context)
+            } catch (e: Exception) {
+                Log.w("PanicTrackService", "No se pudo callar lo que sonaba; el SOS sigue", e)
+            }
+            return running
         }
 
         /** Al abrir la app: si quedó un pánico en seguimiento y Android había cerrado el servicio, se enciende otra vez. */

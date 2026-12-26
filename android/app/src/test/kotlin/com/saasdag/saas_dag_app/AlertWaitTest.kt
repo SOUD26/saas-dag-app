@@ -1,5 +1,6 @@
 package com.saasdag.saas_dag_app
 
+import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -241,6 +242,35 @@ class AlertWaitTest {
         assertNotNull(aviso("n"))
         AlertSound.silence(app)
         assertEquals("abre la app a tiempo: suena", suena, canal("n"))
+    }
+
+    // C56
+    @Test
+    fun c56ApagarNoSeLlevaUnArranqueQueVieneEnCamino() {
+        llega("r", "red")
+        llega("n1", "orange") // arranque 1
+        val s = espera!!.get()
+        GuardNotice.show(app, mapOf("kind" to "alert", "key" to "alert:n2", "alert_id" to "n2", "title" to "Alerta n2", "sev" to "orange"))
+        val segundo = generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == AlertWaitService::class.java.name }
+        AlertSound.silence(app) // abre la app antes de que el servicio reciba el arranque 2
+        assertEquals("se apaga con el 1: Android lo ignora, porque hay uno más nuevo", 1, shadowOf(s).stopSelfId)
+        s.onStartCommand(segundo, 0, 2)
+        pasan(61)
+        assertEquals("el 2 se apaga solo en su vuelta", 2, shadowOf(s).stopSelfId)
+        assertEquals(suena, canal("n2"))
+    }
+
+    // C54
+    @Test
+    fun c54SiCallarFallaElSosSale() {
+        val sinAvisos = object : ContextWrapper(app) {
+            override fun getSystemService(name: String): Any? =
+                if (name == NOTIFICATION_SERVICE) throw IllegalStateException("falla de avisos") else super.getSystemService(name)
+        }
+        PanicTrackService.cancelAlarm(app)
+        assertTrue(PanicTrackService.start(sinAvisos, "sos-1", "llave", "https://x", "k"))
+        assertEquals(PanicTrackService::class.java.name, shadowOf(app).nextStartedService.component?.className)
+        assertNotNull("queda su alarma", shadowOf(app.getSystemService(AlarmManager::class.java)).nextScheduledAlarm)
     }
 
     // C56
