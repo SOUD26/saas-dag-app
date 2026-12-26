@@ -6,7 +6,7 @@ import 'package:flutter/material.dart' show Color;
 
 import '../theme.dart';
 import '../util/clock.dart';
-import '../widgets/load_state.dart' show LoadState;
+import '../widgets/load_state.dart' show LoadState, loadPart;
 import 'vista_datos.dart';
 import 'vista_edicion.dart';
 import 'vista_edicion_marcas.dart';
@@ -74,14 +74,21 @@ class VistaEstado extends ChangeNotifier {
   String? get faltaFicha {
     final sin = [for (final g in sitio?.guardas ?? const <GuardaVista>[]) if ((_guarda == null || g.id == _guarda) && fotos.sinRespuesta(g.id)) g.nombre];
     // Se piden a la vez: si no llegó ninguna de las dos, se dicen juntas.
+    final mal = {...falloFicha, if (lugar.carga.failed) ParteFicha.ubicacion, if (camino.carga.failed) ParteFicha.camino};
     final ambas = falloFicha.containsAll(const {ParteFicha.nombres, ParteFicha.fotos});
     final partes = [
       for (final p in ParteFicha.values)
-        if (falloFicha.contains(p) && !(ambas && p == ParteFicha.fotos)) ambas && p == ParteFicha.nombres ? 'los nombres y las fotos' : p.nombre,
+        if (mal.contains(p) && !(ambas && p == ParteFicha.fotos)) ambas && p == ParteFicha.nombres ? 'los nombres y las fotos' : p.nombre,
       if (sin.length == 1) _guarda == null ? 'la foto de ${sin.single}' : 'la foto',
       if (sin.length > 1) '${sin.length} fotos',
     ];
     return partes.isEmpty ? null : partes.join(', ');
+  }
+
+  /// Desde cuándo está sin actualizar: la hora de la más vieja de las partes que fallaron. Nula si alguna no ha llegado nunca.
+  DateTime? get fichaDesde {
+    final horas = [for (final c in [cargaFicha, lugar.carga, camino.carga]) if (c.failed) c.at];
+    return horas.isEmpty ? cargaFicha.at : horas.contains(null) ? null : horas.nonNulls.reduce((a, b) => a.isBefore(b) ? a : b);
   }
 
   /// Quién reportó un incidente. Nulo si la base no dio su nombre.
@@ -95,6 +102,24 @@ class VistaEstado extends ChangeNotifier {
 
   /// Cómo se llama alguien, si está de turno o la base dio su nombre.
   String? nombreDe(String? id) => sitio?.guardas.where((g) => g.id == id).firstOrNull?.nombre ?? ficha.nombres[id];
+
+  // ─────────── Dónde está, y por dónde caminó ───────────
+
+  /// La ubicación del guarda abierto. Sin valor: no ha llegado, o quien mira no puede verla.
+  late final lugar = Aparte<LugarVista>(notifyListeners);
+
+  /// Por dónde se caminó la ronda abierta, un tramo por persona. Vacío: no se guardó.
+  late final camino = Aparte<List<TramoVista>>(notifyListeners);
+
+  /// Pide lo del guarda y lo de la ronda que están abiertos. Lo que llegue cuando ya se abrió otra cosa no se usa.
+  Future<void> _seguir() async {
+    final datos = _datos, s = elegido, g = guarda, r = ronda;
+    if (datos == null || s == null) return;
+    await Future.wait([
+      if (g != null) lugar.traer(datos.lugar(g.id, s), ahora),
+      if (r != null) camino.traer(datos.camino(r.id), ahora),
+    ]);
+  }
 
   // ─────────── La ronda abierta ───────────
 
@@ -110,11 +135,12 @@ class VistaEstado extends ChangeNotifier {
   bool get reproduciendo => _corre != null;
   int _hojaAntes = 0;
 
-  /// De cuándo a cuándo se reproduce: del comienzo a su última lectura, o a ahora si sigue abierta. Nulo si no hay nada que recorrer.
+  /// De cuándo a cuándo se reproduce: del comienzo a su última lectura (de un punto o de por dónde iba), o a ahora si sigue abierta. Nulo si no hay nada que recorrer.
   (DateTime, DateTime)? get tramoRonda {
     final r = ronda;
     if (r == null) return null;
-    final primera = r.leidos.firstOrNull?.leido, ultima = r.leidos.lastOrNull?.leido;
+    final horas = [for (final p in r.leidos) p.leido!, for (final t in camino.valor ?? const <TramoVista>[]) for (final p in t.pasos) p.hora]..sort();
+    final primera = horas.firstOrNull, ultima = horas.lastOrNull;
     final desde = primera != null && primera.isBefore(r.empieza) ? primera : r.empieza;
     final ya = ahora(), hasta = !r.abierta ? ultima : ultima != null && ultima.isAfter(ya) ? ultima : ya;
     return hasta == null || !hasta.isAfter(desde) ? null : (desde, hasta);
@@ -141,6 +167,8 @@ class VistaEstado extends ChangeNotifier {
     _pararRonda();
     _mira = null;
     _ronda = id;
+    camino.soltar();
+    unawaited(_seguir());
     if (ronda?.abierta ?? false) return reproducir();
     notifyListeners();
   }
@@ -154,6 +182,7 @@ class VistaEstado extends ChangeNotifier {
     _pararRonda();
     _ronda = null;
     _mira = null;
+    camino.soltar();
   }
 
   /// Cada paso dura [kPasoRonda] y avanza un minuto; en una ronda larga, más, para que nunca pase de unos 30 pasos.
@@ -362,6 +391,7 @@ class VistaEstado extends ChangeNotifier {
   void _limpiarFicha() {
     elegido = null;
     _guarda = _marca = null;
+    lugar.soltar();
     _ven = null;
     vigila = null;
     _soltarRonda();
@@ -520,7 +550,7 @@ class VistaEstado extends ChangeNotifier {
   Future<void> _cargarFicha() async {
     final id = elegido, datos = _datos, q = quien;
     if (id == null || datos == null || q == null) return;
-    final v = _vuelta;
+    final v = _vuelta, sigue = _seguir();
     final r = await datos.ficha(id, q, deTurno: [for (final g in sitio?.guardas ?? const <GuardaVista>[]) g.id], antes: ficha);
     if (v != _vuelta || id != elegido) return;
     ficha = r.ficha;
@@ -533,6 +563,7 @@ class VistaEstado extends ChangeNotifier {
       for (final g in sitio?.guardas ?? const <GuardaVista>[])
         if (ficha.fotos.containsKey(g.id)) g.id: ficha.fotos[g.id]?.ruta,
     }, datos.fuente.foto);
+    await sigue;
   }
 
   Future<void> elegir(String? id) async {
@@ -553,7 +584,9 @@ class VistaEstado extends ChangeNotifier {
     if (sitio == null || (guarda == _guarda && marca == _marca)) return;
     _guarda = guarda;
     _marca = marca;
+    lugar.soltar();
     _soltarRonda();
+    unawaited(_seguir());
     notifyListeners();
   }
 
@@ -604,6 +637,7 @@ class VistaEstado extends ChangeNotifier {
         notifyListeners();
       case 'zona': // va a una parte del sitio: se cierra lo abierto y la ficha baja
         _guarda = _marca = null;
+        lugar.soltar();
         _soltarRonda();
         hoja = 0;
         notifyListeners();
@@ -687,10 +721,34 @@ class VistaEstado extends ChangeNotifier {
     _vuelta++;
     _reloj.cancel();
     _soltarEdicion();
-    _pararRonda();
+    _soltarRonda();
+    lugar.soltar();
     fotos.limpiar();
     unawaited(_oye.cancel());
     super.dispose();
+  }
+}
+
+/// Algo que se pide aparte de la ficha y se suelta al cerrar lo que se estaba viendo. Vale solo la última respuesta que se pidió.
+class Aparte<T extends Object> {
+  Aparte(this._avisar);
+  final VoidCallback _avisar;
+  T? valor;
+  LoadState carga = LoadState();
+  int _pedido = 0;
+
+  void soltar() {
+    _pedido++;
+    valor = null;
+    carga = LoadState();
+  }
+
+  Future<void> traer(Future<T?> pedido, DateTime Function() ahora) async {
+    final mio = ++_pedido, r = await loadPart(pedido);
+    if (mio != _pedido) return;
+    valor = r.or(valor); // una falla no borra lo que ya se sabía
+    r.ok ? carga.ok(now: ahora()) : carga.fail();
+    _avisar();
   }
 }
 

@@ -61,6 +61,7 @@ const icono = (cual) => {
 const porMetro = (s) => MEDIA / s.alcance;
 
 const FLECHA = [[0, 1.8], [1.05, .45], [.42, .45], [.42, -1.6], [-.42, -1.6], [-.42, .45], [-1.05, .45]];
+const RUMBO = [[0, 2.1], [1.5, -.4], [.55, -.4], [.55, -1.9], [-.55, -1.9], [-.55, -.4], [-1.5, -.4]];
 const DOBLE = [[0, 1.9], [1.05, .7], [.42, .7], [.42, -.7], [1.05, -.7], [0, -1.9], [-1.05, -.7], [-.42, -.7], [-.42, .7], [-1.05, .7]];
 const plana = (puntos) => new X.ShapeGeometry(new X.Shape(puntos.map((p) => new X.Vector2(...p)))).rotateX(Math.PI / 2);
 
@@ -103,7 +104,7 @@ export function crear(caja, avisar, alFallar) {
   const hoja = el('div', 'vm-hoja'), medidor = el('div', 'vm-medidor');
   medidor.setAttribute('aria-hidden', 'true');
   medidor.inert = true;
-  let datos, encuadre, foco, quitado = false, R, malla, camara, sol, suelo3d, abierta = null;
+  let datos, encuadre, foco, ubicado = false, quitado = false, R, malla, camara, sol, suelo3d, abierta = null;
   const base = new Map(); // id del sitio → { grupo, x, z, publico }
   const modelos = new Map(); // id del sitio → su modelo, ya en unidades de la escena
   let dibujos = 0, turno = 0, tanda = 0, versiones = 0;
@@ -137,6 +138,7 @@ export function crear(caja, avisar, alFallar) {
     G.poste = new X.CylinderGeometry(.035, .05, 2.2, 10);
     G.flecha = plana(FLECHA);
     G.doble = plana(DOBLE);
+    G.rumbo = plana(RUMBO);
     G.losa = placa(...PLACA);
   }
   /** Una base de esquinas redondas: medio ancho y medio fondo. */
@@ -325,13 +327,13 @@ export function crear(caja, avisar, alFallar) {
   /** Dónde va la fila de afuera. */
   const fila = (s) => { const m = mod(s); return !m ? FILA : s.id === datos.elegido ? m.sur + 2.5 : base.get(s.id).media[1] + 2.5; };
   /**
-   * Dónde se dibuja cada guarda: en su puesto si el modelo lo tiene; si no, o si reportó afuera, en la fila de afuera, nunca
+   * Dónde se dibuja cada guarda: donde lo ubicó su teléfono, si es el que se está viendo; si no, en su puesto si el modelo lo tiene; si no, o si reportó afuera, en la fila de afuera, nunca
    * entre los edificios. Dos en el mismo puesto van uno al lado del otro.
    */
   function lugares(s) {
     const m = mod(s), k = escala(s), en = {};
     const sabe = (g) => (m && !g.fuera ? (g.aviso ? m.en(g.aviso.en) : m.puestos[g.puesto]) ?? null : null);
-    const r = abiertaDe(s), leyo = (g) => (r && g.id === r.quien ? andado(r).en : null);
+    const r = abiertaDe(s), u = suLugar(s), leyo = (g) => (r && g.id === r.quien ? andado(r).en : u && g.id === u.guarda ? u.c : null);
     const sueltos = s.guardas.filter((g) => !leyo(g) && !sabe(g)), paso = Math.min(3.4, 17.5 / Math.max(1, sueltos.length));
     return s.guardas.map((g) => {
       const ya = leyo(g);
@@ -359,15 +361,47 @@ export function crear(caja, avisar, alFallar) {
     if (tramo !== b.tramo) ponerRonda(s, b);
     R.shadowMap.needsUpdate = true;
   }
+  // ---------- dónde está el guarda elegido ----------
+  /** Su última ubicación, ya en la escena. */
+  function suLugar(s) {
+    const u = s && datos.elegido === s.id ? datos.lugar : null;
+    return u && { ...u, c: enEscena(s, u.en), r: u.margen * lugarDe(s).porMetro, antes: u.antes.map((q) => enEscena(s, q)) };
+  }
+  /** El círculo del margen de error, sus ubicaciones anteriores y la flecha de hacia dónde iba. */
+  function ponerLugar(s, b, d) {
+    const u = suLugar(s);
+    if (!u) return;
+    const k = crece(d), tinta = TINTES.piel, y = arriba ? 22 : 1.04;
+    const pon = (forma, [x, z], sube, material, e = 1, giro = 0, orden = 0) => {
+      const m = new X.Mesh(forma, material);
+      m.renderOrder = orden;
+      m.position.set(x, y + sube, z);
+      m.scale.setScalar(e);
+      m.rotation.y = giro;
+      b.ronda.add(m);
+    };
+    pon(suya(new X.CircleGeometry(u.r, 56).rotateX(-Math.PI / 2)), u.c, .01, liso(tinta, { transparent: true, opacity: .14, depthWrite: false }));
+    pon(suya(new X.RingGeometry(Math.max(0, u.r - .14 * k), u.r, 64).rotateX(-Math.PI / 2)), u.c, .02, liso(tinta, { transparent: true, opacity: .7, depthWrite: false }));
+    for (const q of u.antes) pon(G.punto, q, .03, liso(tinta), .42 * k);
+    if (u.rumbo == null) return;
+    const giro = miraDe(lugarDe(s), u.rumbo), en = [u.c[0] + Math.sin(giro) * 2.9 * k, u.c[1] + Math.cos(giro) * 2.9 * k];
+    // Una casa delante no tapa la flecha: a medias parece otra cosa.
+    for (const [color, e, orden] of [['#ffffff', .85, 5], [tinta, .65, 6]]) pon(G.rumbo, en, .05, liso(color, { transparent: true, depthTest: false }), e * k, giro, orden);
+  }
+
   // ---------- la ronda abierta ----------
   const kDesliza = 800; // lo que tarda la figura en ir de un punto al que sigue
-  let desliza = null, enCurso = 0; // { via, t0 }: la figura va por ahí
-  /** Los puntos de la ronda abierta en la escena, y por dónde pasa la línea que une los leídos. */
-  function abiertaDe(s) {
-    const r = s && datos.elegido === s.id ? datos.ronda : null;
+  let desliza = null, enCurso = 0; // { t0, desde }: la figura va del largo que llevaba al que lleva ahora
+  /**
+   * Los puntos de la ronda abierta en la escena, y su línea por tramos: el camino que se guardó, con sus huecos, o uno estimado que
+   * une los leídos.
+   */
+  function abiertaDe(s, r = datos.ronda) {
+    if (!s || datos.elegido !== s.id) return null;
     if (!r) return null;
     const puntos = r.puntos.map((p) => ({ ...p, c: enEscena(s, p.en) })), leidos = r.leidos.map((i) => puntos[i]).filter((p) => p.c);
-    return { ...r, puntos, leidos, vias: r.vias.map((v) => v.map((q) => enEscena(s, q))), ultimo: leidos.at(-1) ?? null };
+    const tramos = (r.camino ?? r.vias.map((via) => ({ via, hueco: true }))).map((t) => ({ ...t, via: t.via.map((q) => enEscena(s, q)) }));
+    return { ...r, puntos, leidos, tramos, largo: tramos.reduce((n, t) => n + largoDe(t.via), 0), ultimo: leidos.at(-1) ?? null };
   }
   const largoDe = (via) => via.slice(1).reduce((t, b, i) => t + Math.hypot(b[0] - via[i][0], b[1] - via[i][1]), 0);
   /** El punto de una línea que está a esa parte de su largo (0 a 1), y lo que lleva andado. */
@@ -385,15 +419,23 @@ export function crear(caja, avisar, alFallar) {
   const avance = () => (desliza ? Math.min(1, Math.max(0, (performance.now() - desliza.t0) / kDesliza)) : 1);
   /** Lo andado hasta ahora, y dónde está la figura. */
   function andado(r) {
-    const k = avance(), vias = r.vias.slice();
-    if (desliza && k < 1 && vias.length) vias[vias.length - 1] = hasta(vias.at(-1), k);
-    return { vias, en: vias.at(-1)?.at(-1) ?? r.ultimo?.c ?? null };
+    const k = avance(), van = [];
+    let falta = k < 1 ? desliza.desde + (r.largo - desliza.desde) * k : Infinity;
+    for (const t of r.tramos) {
+      const n = largoDe(t.via), corta = falta < n;
+      van.push(corta ? { ...t, via: hasta(t.via, falta / n) } : t);
+      if (corta) break;
+      falta -= n;
+    }
+    return { van, en: van.at(-1)?.via.at(-1) ?? r.ultimo?.c ?? null };
   }
   function ponerLinea(s, b, d = ojo.d) {
     const r = abiertaDe(s), k = mod(s) ? crece(d) : 1, alto = d * VISTA;
     vaciar(b.ronda);
     if (!r) return;
-    const t = arriba ? alto / 260 : .2 * k, van = andado(r).vias.flatMap((via) => pasos(via, arriba ? alto / 60 : .85 * k)).map(([x, z]) => [[x, arriba ? 22 : 1.02, z], [t, 1, t]]);
+    // Lo que caminó va seguido; lo estimado y los ratos sin lecturas, en puntos separados.
+    const t = arriba ? alto / 260 : .2 * k, cada = (hueco) => (hueco ? (arriba ? alto / 60 : .85 * k) : t);
+    const van = andado(r).van.flatMap(({ via, hueco }) => pasos(via, cada(hueco))).map(([x, z]) => [[x, arriba ? 22 : 1.02, z], [t, 1, t]]);
     if (van.length) repetir(b.ronda, G.punto, liso(TINTES.piel), van).castShadow = false;
   }
   /** La figura y su nombre, en el lugar que les toca ahora. */
@@ -407,10 +449,12 @@ export function crear(caja, avisar, alFallar) {
   }
   /** Avanzó la ronda y nada más cambió: no se vuelve a levantar la escena. */
   function pasoDeRonda(antes) {
-    const s = elegido(), b = base.get(s.id), r = abiertaDe(s), n = datos.ronda.leidos.length;
+    const s = elegido(), b = base.get(s.id), r = abiertaDe(s), desde = abiertaDe(s, antes).largo;
     desliza = null;
-    if (n === antes.leidos.length + 1 && r.vias.length && !quieto.matches) desliza = { t0: performance.now() };
-    if (antes.quien !== datos.ronda.quien || !n) ponerGente(s, b), aplanar();
+    // Sin camino, de un punto al que sigue: más de uno a la vez es que alguien movió la barra.
+    const sigue = r.camino ? !!antes.camino : r.leidos.length === abiertaDe(s, antes).leidos.length + 1;
+    if (sigue && r.largo > desde && !quieto.matches) desliza = { t0: performance.now(), desde };
+    if (antes.quien !== datos.ronda.quien || !andado(r).en) ponerGente(s, b), aplanar();
     ponerLinea(s, b);
     aplanar();
     rotular();
@@ -438,6 +482,7 @@ export function crear(caja, avisar, alFallar) {
     const r = ronda(s), k = mod(s) ? crece(d) : 1, alto = d * VISTA;
     vaciar(b.ronda);
     b.tramo = Math.round(Math.log2(k) * 1.5);
+    ponerLugar(s, b, d);
     if (!r) return;
     const t = arriba ? alto / 260 : .26 * k, puntos = pasos(r.camino, arriba ? alto / 60 : 1.1 * k).map(([x, z]) => [[x, arriba ? 22 : 1.02, z], [t, 1, t]]);
     if (puntos.length) repetir(b.ronda, G.punto, liso(r.color), puntos).castShadow = false;
@@ -604,7 +649,9 @@ export function crear(caja, avisar, alFallar) {
 
   /** La parte del sitio que hay que enseñar: [x, z, ancho, fondo], o [x, z, 0, 0, d]. */
   function parte(s, m) {
-    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? marcasDe(s).find((q) => q.id === datos.marca) : null, con = (abiertaDe(s) ?? ronda(s))?.puntos.filter((q) => q.c);
+    const i = s.guardas.findIndex((q) => q.id === datos.guarda), c = i < 0 ? marcasDe(s).find((q) => q.id === datos.marca) : null, con = (abiertaDe(s) ?? ronda(s))?.puntos.filter((q) => q.c), u = i < 0 || datos.ronda ? null : suLugar(s);
+    // Si se sabe dónde está, de cerca: el círculo entero, con la flecha y lo último que caminó.
+    if (u) return [...u.c, 0, 0, Math.max(48, (2 * u.r + 8) / Math.min(1, ancho() / alto()) / VISTA)];
     if (con?.length) {
       const xs = con.map((q) => q.c[0]), zs = con.map((q) => q.c[1]), a = Math.min(...xs), b = Math.max(...xs), e = Math.min(...zs), f = Math.max(...zs);
       return [(a + b) / 2, (e + f) / 2, b - a, f - e];
@@ -769,9 +816,9 @@ export function crear(caja, avisar, alFallar) {
         poner(e, `s${s.id}`, 'debajo', p.x, 0, p.z, { evita: true, pie: b.pie });
       }
     } else {
-      const b = base.get(uno.id), p = b.todo.position, m = mod(uno), r = ronda(uno), ab = abiertaDe(uno);
+      const b = base.get(uno.id), p = b.todo.position, m = mod(uno), r = ronda(uno), ab = datos.ronda && abiertaDe(uno), va = ab && andado(ab).en;
       uno.guardas.forEach((g, i) => {
-        if ((r && g.id !== datos.guarda) || (ab?.ultimo && g.id === ab.quien)) return;
+        if ((r && g.id !== datos.guarda) || (va && g.id === ab.quien)) return;
         const e = boton('vm-letrero vm-guarda', null, () => avisar('guarda', g.id));
         if (g.aviso) { e.append(el('b', null, `${g.nombre}, ${g.puesto}`), document.createTextNode(g.aviso.texto)); llenar(e, g.aviso); } else {
           const punto = el('i');
@@ -780,12 +827,12 @@ export function crear(caja, avisar, alFallar) {
         }
         e.setAttribute('aria-label', `${g.nombre}, ${g.puesto}${g.aviso ? `. ${g.aviso.texto}` : ''}`);
         e.setAttribute('aria-pressed', g.id === datos.guarda);
-        poner(e, `g${g.id}`, 'letrero', p.x + b.lugares[i][0], m ? (g.aviso ? 2.6 : 1.9) : SUELO, p.z + b.lugares[i][1], { evita: true, de: m ? null : uno, sube: m ? 10 : 0 });
+        poner(e, `g${g.id}`, 'letrero', p.x + b.lugares[i][0], m ? (g.aviso ? 2.6 : 1.9) : SUELO, p.z + b.lugares[i][1], { evita: true, de: m ? null : uno, sube: m ? 10 : 0, primero: g.id === datos.lugar?.guarda });
       });
-      if (ab?.ultimo) {
+      if (va) {
         const e = el('div', 'vm-letrero vm-guarda vm-ahora');
         e.append(el('b', null, ab.nombre), document.createTextNode(ab.hora));
-        poner(e, 'ronda', 'letrero', p.x + ab.ultimo.c[0], m ? 1.9 : SUELO, p.z + ab.ultimo.c[1], { evita: true, primero: true, sube: 18 });
+        poner(e, 'ronda', 'letrero', p.x + va[0], m ? 1.9 : SUELO, p.z + va[1], { evita: true, primero: true, sube: 18 });
       }
       if (!m && !ab && !datos.editando) datos.lecturas.forEach((l, i) => {
         const q = enBase(uno, l.en);
@@ -999,7 +1046,7 @@ export function crear(caja, avisar, alFallar) {
     leyenda.hidden = !r;
     if (!r) return;
     const hay = (e) => r.puntos.some((p) => p.estado === e);
-    leyenda.replaceChildren(...[['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ['linea', 'Estimado', true]].filter((x) => x[2]).map(([clase, texto]) => {
+    leyenda.replaceChildren(...[['leido', 'Leído', true], ['falta', 'Falta', hay('falta')], ['noLoLeyo', r.puntos.every((p) => p.estado !== 'noLoLeyo' || p.detalle === 'No contó') ? 'No contó' : 'No lo leyó', hay('noLoLeyo')], ...(r.camino ? [['camino', 'Camino', true], ['linea', 'Sin lecturas', r.camino.some((t) => t.hueco)]] : [['linea', 'Estimado', true]])].filter((x) => x[2]).map(([clase, texto]) => {
       const e = el('span');
       e.append(el('i', `vm-${clase}`), document.createTextNode(texto));
       return e;
@@ -1189,6 +1236,9 @@ export function crear(caja, avisar, alFallar) {
     ojo.az = giro; // el encuadre se mide ya con su giro
     const fin = datos.sitios.length ? meta() : { x: 0, z: 0, d: 200, alto: 1.5 };
     ojo.az = antes;
+    // Su ubicación llega después de abrir la ficha: se encuadra otra vez, si nadie ha movido el mapa.
+    const llega = !!datos.lugar && !ubicado && !movido;
+    ubicado = !!datos.lugar;
     contarLoQueVen(uno);
     for (const s of datos.sitios) {
       const b = base.get(s.id);
@@ -1210,7 +1260,7 @@ export function crear(caja, avisar, alFallar) {
     rotular();
     notas();
     sombra();
-    if (nuevo || cambio) ir(!nuevo, fin, giro);
+    if (nuevo || cambio || llega) ir(!nuevo, fin, giro);
     encuadre = datos.encuadre;
     foco = mira;
   }

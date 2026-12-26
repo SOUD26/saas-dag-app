@@ -227,6 +227,92 @@ class ReporteVista {
   static const sinReporte = 'Sin reportes en las últimas 24 horas.';
 }
 
+/// Por qué no hay ubicación de un guarda, o que sí la hay ([ok]).
+enum EstadoLugar { apagado, fueraDeTurno, cubre, sinVersion, sinAviso, sinLecturas, ok }
+
+/// Cómo estaba su internet en la última lectura.
+enum InternetVista { con, sin, apagado, noLlega }
+
+/// Qué tanto falla algo en esa zona. Lo decide la base, con las lecturas de todos.
+enum FallaZona { casiNunca, aVeces, seguido, sinDatos }
+
+/// Un punto por donde pasó un guarda, con su margen de error.
+class Pisada {
+  Pisada._(Fila f)
+      : hora = _hora(f['a'])!,
+        lat = _num(f['lat'])!,
+        lng = _num(f['lng'])!,
+        margen = _num(f['margen'])!,
+        floja = f['floja'] == true,
+        hueco = f['hueco'] == true;
+  final DateTime hora;
+  final double lat;
+  final double lng;
+  final double margen; // metros
+  final bool floja; // con demasiado margen para dibujar un camino con ella
+  final bool hueco; // antes de esta pasó demasiado tiempo sin lecturas
+}
+
+/// Dónde está un guarda de turno, según su teléfono (`guard_place`). La frase, la dirección y si es dentro o fuera las decide la base.
+class LugarVista {
+  LugarVista(this._f)
+      : estado = const {
+              'fuera_de_turno': EstadoLugar.fueraDeTurno,
+              'cubre': EstadoLugar.cubre,
+              'sin_version': EstadoLugar.sinVersion,
+              'sin_aviso': EstadoLugar.sinAviso,
+              'sin_lecturas': EstadoLugar.sinLecturas,
+              'ok': EstadoLugar.ok,
+            }[_f['estado']] ??
+            EstadoLugar.apagado;
+  final Fila _f;
+  final EstadoLugar estado;
+  late final Map _ultima = (_f['ultima'] as Map?) ?? const {}, _internet = (_f['internet'] as Map?) ?? const {}, _zona = (_f['zona'] as Map?) ?? const {};
+
+  /// La última lectura, haya dado ubicación o no.
+  late final DateTime? hora = _hora(_ultima['a']);
+
+  /// Cuándo llegó a la base, si llegó tarde por falta de internet.
+  late final DateTime? llego = _ultima['tarde'] == true ? _hora(_ultima['llego']) : null;
+  bool get falsa => _ultima['falsa'] == true;
+  bool get ubico => _ultima['ubico'] == true;
+
+  /// La última ubicación que sirve. Puede ser de antes de [hora]. Nula: no hay ninguna.
+  late final Pisada? donde = switch (_f['lugar']) { final Map m => Pisada._(Fila.from(m)), _ => null };
+  bool get fuera => (_f['lugar'] as Map?)?['lado'] == 'fuera';
+  late final List<Pisada> antes = [for (final p in _filas(_f['antes'])) Pisada._(p)];
+
+  /// Hacia dónde iba: en grados desde el norte, y en palabras ("hacia Portón"). Nulo si no se puede saber.
+  double? get rumbo => _num(_f['rumbo']);
+  String? get hacia => _texto(_f['hacia']);
+
+  InternetVista? get internet =>
+      const {'con': InternetVista.con, 'sin': InternetVista.sin, 'apagado': InternetVista.apagado, 'no_llega': InternetVista.noLlega}[_internet['estado']];
+  int? get barras => (_internet['barras'] as num?)?.toInt();
+  String? get compania => _texto(_internet['compania']);
+
+  /// Los ratos con el internet apagado a mano.
+  late final List<(DateTime, DateTime)> apagados = [for (final x in _filas(_f['apagados'])) (_hora(x['de'])!, _hora(x['a'])!)];
+  FallaZona get fallaGps => _falla(_zona['gps']);
+  FallaZona get fallaInternet => _falla(_zona['internet']);
+  static FallaZona _falla(Object? v) =>
+      const {'casi_nunca': FallaZona.casiNunca, 'a_veces': FallaZona.aVeces, 'seguido': FallaZona.seguido}[v] ?? FallaZona.sinDatos;
+  String? get frase => _texto(_f['frase']);
+}
+
+/// Lo que caminó una persona en una ronda, en orden.
+class TramoVista {
+  TramoVista(Fila f)
+      : guardaId = '${f['guarda']}',
+        nombre = _texto(f['nombre']),
+        desde = _hora(f['desde'])!,
+        pasos = [for (final p in _filas(f['puntos'])) Pisada._(p)];
+  final String guardaId;
+  final String? nombre;
+  final DateTime desde; // cuándo recibió el puesto
+  final List<Pisada> pasos;
+}
+
 /// Alguien que va en camino a un puesto (`relief_status`, lista `going`).
 class EnCaminoVista {
   EnCaminoVista(this.puesto, this._f);
@@ -367,7 +453,7 @@ String? _texto(Object? v) {
   return t.isEmpty ? null : t;
 }
 
-/// Las partes de la ficha de un sitio. Cada una se carga y falla por su cuenta.
+/// Las partes de una ficha. Cada una se carga y falla por su cuenta.
 enum ParteFicha {
   reportes('los reportes de los guardas'),
   enCamino('quién va en camino'),
@@ -375,7 +461,9 @@ enum ParteFicha {
   incidentes('los incidentes'),
   marcas('las entradas y cámaras'),
   nombres('los nombres'),
-  fotos('las fotos');
+  fotos('las fotos'),
+  ubicacion('la ubicación'),
+  camino('por dónde caminó');
 
   const ParteFicha(this.nombre);
   final String nombre;
@@ -607,6 +695,10 @@ abstract class FuenteVista {
   /// Las entradas y cámaras del sitio, y guardarlas. Contestan que no como las de recorridos.
   Future<Fila> marcas(String sitio);
   Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca);
+
+  /// La ubicación de un guarda, y el camino de una ronda. Lanzan [SinPermiso] si la base contestó que no.
+  Future<Fila> lugar(String guarda, String sitio);
+  Future<List<Fila>> camino(String ronda);
 }
 
 /// Lee una fuente y la convierte en lo que pinta la vista.
@@ -728,6 +820,24 @@ class VistaDatos {
       return RondasVista(await fuente.rondas(sitio));
     } on SinPermiso {
       return RondasVista.sinPermiso();
+    }
+  }
+
+  /// Nulo: quien mira no puede verla.
+  Future<LugarVista?> lugar(String guarda, String sitio) async {
+    try {
+      return LugarVista(await fuente.lugar(guarda, sitio));
+    } on SinPermiso {
+      return null;
+    }
+  }
+
+  /// Por dónde se caminó una ronda, un tramo por persona. Vacío: no se guardó.
+  Future<List<TramoVista>> camino(String ronda) async {
+    try {
+      return [for (final f in await fuente.camino(ronda)) TramoVista(f)];
+    } on SinPermiso {
+      return const [];
     }
   }
 
@@ -926,6 +1036,12 @@ class ServidorVista implements FuenteVista {
   Future<void> guardarMarcas(String sitio, List<Fila> marcas, bool sinCamaras, String marca) =>
       _pedir('save_site_marks', {'p_site': sitio, 'p_marks': marcas, 'p_no_cameras': sinCamaras, 'p_seen': marca});
 
+  @override
+  Future<Fila> lugar(String guarda, String sitio) async => Fila.from(await _pedir('guard_place', {'p_guard': guarda, 'p_site': sitio}) as Map);
+
+  @override
+  Future<List<Fila>> camino(String ronda) async => _filas(await _pedir('round_path', {'p_round': ronda}));
+
   /// Un "no" de la base se dice por su nombre; lo demás es una falla, y sigue como llegó.
   Future<Object?> _pedir(String funcion, Fila con) async {
     try {
@@ -1122,6 +1238,28 @@ abstract final class Respuesta {
         'range_m': alcance ?? (tipo == 'camara' ? 25 : null),
         'active': activa,
       };
+
+  /// Lo que contesta `guard_place`. [estado]: apagado, fuera_de_turno, cubre, sin_version, sin_aviso, sin_lecturas u ok.
+  static Fila sinUbicacion(String estado, {String? frase}) => {'estado': estado, if (frase != null) 'frase': frase};
+  static Fila ubicacion(DateTime hora,
+          {DateTime? llego, bool falsa = false, bool ubico = true, Fila? lugar, String lado = 'dentro', List<Fila> antes = const [], num? rumbo, String? hacia, String internet = 'con', int? barras, String? compania, List<(DateTime, DateTime)> apagados = const [], String gps = 'sin_datos', String red = 'sin_datos', String frase = 'Está dentro del sitio, contando el margen de error.'}) =>
+      {
+        'estado': 'ok',
+        'ultima': {'a': _iso(hora), 'llego': _iso(llego ?? hora), 'tarde': llego != null, 'falsa': falsa, 'ubico': ubico},
+        'lugar': lugar == null ? null : {...lugar, 'lado': lado},
+        'antes': antes,
+        'rumbo': rumbo,
+        'hacia': hacia,
+        'internet': {'estado': internet, 'barras': barras, 'compania': compania},
+        'apagados': [for (final (de, a) in apagados) {'de': _iso(de), 'a': _iso(a)}],
+        'zona': {'gps': gps, 'internet': red},
+        'frase': frase,
+      };
+  static Fila paso(DateTime hora, double lat, double lng, {num margen = 15, bool floja = false, bool hueco = false}) =>
+      {'a': _iso(hora), 'lat': lat, 'lng': lng, 'margen': margen, 'floja': floja, 'hueco': hueco};
+
+  /// Un tramo de lo que contesta `round_path`.
+  static Fila tramo(String guarda, String? nombre, DateTime desde, List<Fila> pasos) => {'guarda': guarda, 'nombre': nombre, 'desde': _iso(desde), 'puntos': pasos};
 
   static Fila lectura(String guarda, String punto, DateTime hora, double? lat, double? lng) =>
       {'guard_id': guarda, 'name': punto, 'scanned_at': _iso(hora), 'lat': lat, 'lng': lng};

@@ -48,6 +48,8 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/relief_status',
     '/rest/v1/rpc/person_photos',
     '/rest/v1/rpc/site_rounds',
+    '/rest/v1/rpc/guard_place',
+    '/rest/v1/rpc/round_path',
     '/rest/v1/rpc/patrol_editor',
     '/rest/v1/rpc/save_patrol_points', // escribe
     '/rest/v1/rpc/save_patrol_settings', // escribe

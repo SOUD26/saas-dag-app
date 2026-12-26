@@ -143,6 +143,8 @@ void contestar({
   // Copias nuevas en cada vuelta, como las de un servidor.
   Nube.respuestas['rpc/supervisor_overview'] = (_) => [for (final s in sitios) {...s}];
   Nube.respuestas['rpc/site_rounds'] = Respuesta.rondas();
+  Nube.respuestas['rpc/guard_place'] = Respuesta.sinUbicacion('apagado');
+  Nube.respuestas['rpc/round_path'] = const [];
   Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas(const [], puede: rol != 'monitoreo');
   darLugares(lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)], modelos);
 }

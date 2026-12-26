@@ -132,6 +132,38 @@ function rondasFalsas(puntos) {
   return { ...SIN_RONDAS, puntos, rondas, lecturas: rondas[0].points.filter((p) => p.at).map((p) => ({ guard_id: 'g2', name: p.name, scanned_at: p.at, lat: p.lat, lng: p.lng })) };
 }
 
+/**
+ * Un guarda que camina: una lectura cada 20 s por esa línea del modelo, hasta ahora. `hueco`: entre qué partes de la línea (0 a 1) no hubo.
+ * Con esto se arma lo que contestan `guard_place` y `round_path`.
+ */
+function caminando(modelo, linea, { desde = -.2, hasta = 0, hueco = null } = {}) {
+  const largos = linea.slice(1).map((b, i) => Math.hypot(b[0] - linea[i][0], b[1] - linea[i][1])), total = largos.reduce((a, b) => a + b, 0);
+  const a = (k) => {
+    let falta = total * k, i = 0;
+    while (i < largos.length - 1 && falta > largos[i]) falta -= largos[i++];
+    const [p, q] = [linea[i], linea[i + 1]], f = largos[i] ? falta / largos[i] : 0;
+    return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+  };
+  const n = Math.round((hasta - desde) * 180), pasos = [];
+  let salto = false;
+  for (let i = 0; i <= n; i++) {
+    const k = i / n;
+    if (hueco && k > hueco[0] && k < hueco[1]) { salto = true; continue; }
+    pasos.push({ a: en(desde + (hasta - desde) * k), ...enElMundo(modelo, a(k)), margen: 12, floja: false, hueco: salto });
+    salto = false;
+  }
+  return pasos;
+}
+/** Lo que contesta `guard_place` por alguien que venía por ahí. */
+function lugarFalso(pasos, mas = {}) {
+  const u = pasos.at(-1);
+  return {
+    estado: 'ok', ultima: { a: u.a, llego: u.a, tarde: false, falsa: false, ubico: true }, lugar: { a: u.a, lat: u.lat, lng: u.lng, margen: 15, lado: 'dentro', floja: false },
+    antes: pasos.slice(-10, -1).filter((_, i) => i % 3 === 0), rumbo: null, hacia: null, internet: { estado: 'con', barras: 3, compania: 'Tigo' }, apagados: [],
+    zona: { gps: 'casi_nunca', internet: 'a_veces' }, frase: 'Está dentro del sitio, contando el margen de error.', ...mas,
+  };
+}
+
 /** Lo que contesta la base simulada: la empresa Demo con los dos sitios, cinco guardas, sus rondas y sus incidentes. */
 function demoFalsa({ grande = residencial(), chico = bodegas(), nombres = ['Villas del Encino', 'Bodega Norte'], gente = [['Garita', 'Hugo', 'Berta'], ['Fase 1', 'Noemí', 'Karla'], ['Fase 2', 'Óscar', 'Raúl'], ['Fase 3', 'Delia', 'Saúl'], ['Portón', 'Abner', 'Rufino']], direcciones = ['Km 40, carretera inventada', 'Zona 12, bodega 4'] } = {}) {
   const turno = (dias = 1) => ({ shift: { starts_at: en(-6), ends_at: en(6), block_end: en(6 + 24 * (dias - 1)), block_days: dias } });
@@ -192,4 +224,4 @@ function demoMarcable(base = demoFalsa()) {
   return base;
 }
 
-module.exports = { demoMarcable, marcaFalsa, demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
+module.exports = { caminando, lugarFalso, demoMarcable, marcaFalsa, demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
