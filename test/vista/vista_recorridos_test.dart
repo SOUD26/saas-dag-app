@@ -23,7 +23,8 @@ extension on VistaEstado {
 /// Los puntos y ajustes de un sitio, como los guarda la base: guardar suma códigos y cambia la marca.
 class Base {
   List<Fila> puntos = [];
-  Map<String, String?> puestos = {'Garita': 'Juan', 'Patio': null};
+  /// Los puestos del sitio, con quien hizo la última ronda de cada uno: no es quien está hoy.
+  Map<String, String?> puestos = {'Garita': null, 'Patio': 'Beto'};
   bool encendidas = true, porPuesto = true;
   String? metodo = 'qr';
   int version = 1;
@@ -81,9 +82,11 @@ void main() {
     base = Base()..puntos = [punto('a', 'Cisterna', confirmado: true), punto('b', 'Portón'), punto('c', 'Muro', puesto: 'Patio')];
   });
 
-  void dar({String rol = 'company_admin', bool puede = true, List<Fila> rondas = const [], String estado = 'encendidas', List<Fila>? lugares}) {
+  void dar({String rol = 'company_admin', bool puede = true, List<Fila> rondas = const [], String estado = 'encendidas', List<Fila>? lugares, List<String> enGarita = const ['Juan']}) {
     contestar(rol: rol, lugares: lugares, sitios: [
-      Respuesta.sitio('s', 'Los Pinos', deTurno: [Respuesta.guarda('juan', 'Juan', 'Garita', DateTime.now().subtract(const Duration(hours: 1)))]),
+      Respuesta.sitio('s', 'Los Pinos', deTurno: [
+        for (final n in enGarita) Respuesta.guarda(n.toLowerCase(), n, 'Garita', DateTime.now().subtract(const Duration(hours: 1))),
+      ]),
     ]);
     Nube.respuestas['rpc/site_rounds'] = (_) => Respuesta.rondas(estado: estado, porPuesto: base.porPuesto, manages: puede, rondas: rondas, puntos: [
           for (final p in base.puntos)
@@ -157,6 +160,13 @@ void main() {
         await cerrarVista(t, e);
       });
     }
+
+    testWidgets('dos personas de turno en el mismo puesto: salen las dos', (t) async {
+      dar(enGarita: ['Juan', 'Beto']);
+      final e = await editar(t);
+      dice(t, ['Garita, hoy con Juan y Beto']);
+      await cerrarVista(t, e);
+    });
 
     testWidgets('la franja dice que no suena', (t) async {
       dar();

@@ -78,7 +78,8 @@ class _ReliefContactsState extends State<ReliefContacts> {
   Future<void> _cover(Map<String, dynamic> g) async {
     final ok = await showCoverDialog(context,
         shiftId: g['shift_id'] as String,
-        guardName: '${g['name']}');
+        guardName: '${g['name']}',
+        inPerson: true); // panel del administrador: todos los sitios son de los suyos
     if (ok) {
       widget.onChanged?.call();
       await _load();
