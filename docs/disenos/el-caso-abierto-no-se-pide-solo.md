@@ -10,68 +10,132 @@
 | El mismo caso, ya cerrado | 48,5 | 14 |
 | El caso cerrado, y cada respuesta tarda 5 s más | 45 | 26 |
 
-**Por qué.** Nace en la app. Es un circuito:
-1. La conversación (`alert_chat.dart`) se carga cada 10 s, también con el caso cerrado.
+**Por qué.** Para saber si algo cambió, la app vuelve a pedirlo todo. Nace en la pantalla y es un circuito:
+1. La conversación se carga entera cada 10 s, también con el caso cerrado.
 2. Cada carga marca "leído" y llama a `AlertLive.refresh()`.
-3. `refresh()` avisa "algo cambió" (`tick`) siempre, aunque no haya cambiado nada.
-4. Con ese aviso se vuelven a cargar el expediente (`case_panel.dart`, dos a la vez si se llegó desde la hoja de la alerta), la tarjeta del sitio y el panel completo que quedó debajo.
+3. `refresh()` avisa "algo cambió" siempre, aunque no haya cambiado nada.
+4. Con ese aviso se recargan el expediente (dos veces si se llegó desde la hoja de la alerta), la tarjeta del sitio y el panel de atrás.
 
-La conversación, el expediente y la tarjeta del sitio, además, piden de nuevo aunque lo anterior no haya terminado. Por eso, cuando la base tarda, los pedidos se enciman y crecen.
+Además, la conversación, el expediente y la tarjeta piden de nuevo aunque lo anterior no haya terminado. Si la base tarda, los pedidos se enciman.
 
 **Qué más sale de lo mismo.** Le pasa a supervisor y monitoreo con una conversación abierta. Una respuesta vieja que llega tarde puede pintar encima de una más nueva.
 
-**Qué no se afirma.** Esto es carga de sobra que empeora un rato lento. No es lo que inició el corte del 25 dic: empezó antes de abrir el caso, y con la base local limitada a una décima de procesador el caso abierto, solo, no la saturó.
+**Qué no se afirma.** Es carga de sobra que empeora un rato lento. No es lo que inició el corte del 25 dic.
+
+## Qué respaldaba ese reloj
+Quitarlo sin más haría que algunos datos llegaran tarde: es el único que trae lo que no llega en vivo. "Vivo" es la conexión en vivo de `alert_live.dart`.
+
+| Dato en pantalla | De dónde sale | ¿Llega en vivo hoy? |
+|---|---|---|
+| Estado, quién va, quién cubre, número, color y grupo | `alerts` y `alert_card` | Sí, salvo lo que cambia solo con la hora |
+| Mensajes | `alert_messages` | Sí |
+| Historia del caso | `alert_case_events` | No se escucha |
+| Consecuencia y su historia | `case_consequences`, `case_consequence_events` | No se escucha |
+| A quién se avisó | `push_outbox`, por `alert_rings` | **No** |
+| Cuenta de SMS del pánico | `panic_events` | No se escucha |
+| "¿Qué pasó?" y si coincide | `alert_returns`, por `alert_return_info` | No |
+| "Leído", que cierra el pedido de foto | `alert_mark_seen` | Se reintenta cada 10 s |
+| Enlace de la foto | Depósito, vence en 1 hora | Se renueva en cada carga |
+
+La conexión en vivo tampoco alcanza sola: un corte mudo tarda hasta 50 s en notarse y al volver no repite lo perdido. Por eso este diseño **no depende de saber si está buena**.
 
 ## Función dueña de la regla
-- ¿Cuándo se vuelve a pedir una lectura, y cuántas van a la vez?: `lib/util/lectura.dart`
-- ¿Cambió algo en las alertas que obligue a recargar?: `lib/alerts/alert_live.dart`
+- ¿Cambió algo en este caso?: `public.alert_case_stamp`
+- ¿Cuándo se pregunta por un caso abierto y cuándo se recarga?: `lib/alerts/case_watch.dart`
+- ¿Cambió algo en la lista de alertas?: `lib/alerts/alert_live.dart`
+- ¿Cuántas cargas de una pantalla van a la vez?: `lib/alerts/coalesced_loader.dart`
 
 ## Cómo decide
-**La lectura** nace de `CoalescedLoader`, que ya usan los tres inicios:
-- Una a la vez. Lo que se pida mientras tanto se junta en una sola vuelta al terminar.
-- Si falla, la siguiente espera el doble, hasta 60 s. Al primer acierto vuelve a su ritmo.
-- Una respuesta de una vuelta vieja no pinta sobre una más nueva, ni sobre una pantalla cerrada.
-- Una pantalla tapada por otra no pide. Al volver a verse, pide una vez si hubo un cambio.
-- "Reintentar", y lo que hace la persona (responder, cerrar), piden ya. Si hay una en camino, sale otra al terminar.
+**Se conserva el ritmo de 10 s, pero se pregunta una sola cosa: "¿cambió algo?".** `alert_case_stamp` devuelve una huella corta de todo lo de la tabla de arriba, salvo "leído" y el enlace. Si la huella es la misma, no se pide nada más. Si cambió, se recargan la conversación y el expediente.
 
-**El aviso de cambio** sube solo por tres cosas: llegó un cambio en vivo, cambió la lista de mensajes sin leer, o pasó un minuto (respaldo por si la conexión en vivo falla). Marcar "leído" actualiza la lista; si la lista queda igual, no avisa.
+Probado en base local: la huella no se mueve cuando nada cambia, ni cuando una alerta se reescribe igual. Sí cambia con un aviso que no se entregó, una cuenta de SMS, un mensaje y una nota. Tarda unos 4 ms y sale igual para administración, supervisor y monitoreo.
 
-**La conversación** se actualiza con la conexión en vivo. El respaldo es cada 60 s con la conexión buena y cada 10 s, como hoy, si se cae. "Leído" se marca al abrir y cuando llega un mensaje de otra persona, no en cada vuelta.
+**La huella** usa las mismas funciones que la pantalla (`alert_card`, `alert_rings`, `alert_return_info`): no repite ninguna regla. Corre con los permisos de quien pregunta. Quien no ve la alerta recibe vacío.
+
+**El vigilante del caso** (`case_watch.dart`), uno por caso aunque lo miren dos piezas:
+- Pregunta al abrir, cada 10 s, con cada aviso en vivo y al volver la app al frente. En segundo plano no pregunta.
+- Si a los 10 s la pregunta anterior no ha contestado, sale otra: hasta dos a la vez. Vale la que salió más tarde.
+- No alarga la espera cuando falla. Es una pregunta liviana, y así el dato vuelve a los 10 s de volver la señal.
+- Una huella se da por vista solo cuando la recarga terminó bien. Si la recarga falla, la siguiente vuelta la repite.
+- Huella igual = el dato es bueno a esta hora. Se actualizan la hora del último dato y los "hace 3 min".
+
+**Lo que hace la persona** (responder, cubrir, llegar, cerrar, pasar, reabrir, consecuencia), si el servidor lo aceptó, recarga ya la conversación, el expediente y la lista, sin preguntar la huella ni esperar la conexión en vivo.
+
+**"Leído"** se marca al abrir y con cada mensaje nuevo de otra persona. Si falla, se repite cada 10 s hasta que el servidor conteste. En un pedido de foto, el caso cerrado se muestra al momento, como hoy.
+
+**La lista de alertas** avisa por un cambio en vivo, por una acción propia, si cambió lo que está sin leer, o cada minuto. Marcar "leído" sin que cambie la lista no avisa.
+
+**Las cargas grandes** (conversación, expediente, tarjeta y los inicios):
+- Una a la vez por pieza. Lo que se pida mientras tanto se junta en una sola carga al terminar.
+- Conversación, expediente y tarjeta no esperan nada entre una y otra. Los inicios siguen con 8 s.
+- El enlace de la foto tiene 10 s: si no llega, se ve todo lo demás y se dice que falta la foto. El que ya se tenía se conserva, y se renueva a los 50 minutos.
+- Ninguna carga ocupa el turno más de 90 s: cuenta como fallo, se dice en pantalla y lo que conteste después no pinta.
+- "Reintentar" pide ya. Si hay una en camino, sale otra al terminar.
+
+**Hojas y diálogos** no detienen nada: sin cambios no hay carga, así que no hace falta saber qué pantalla tapa a cuál.
+
+## Cuánto tarda en verse
+| Situación | Hoy | Con el cambio |
+|---|---|---|
+| Conexión en vivo buena: mensaje o cambio de estado | Segundos | 3 s |
+| Aviso no entregado, cuenta de SMS, "¿Qué pasó?" | Hasta 10 s, más la carga | Hasta 10 s, más la carga |
+| Conexión en vivo caída, avisada o muda, con internet | Hasta 10 s, más la carga | Hasta 10 s, más la carga |
+| Sin internet: aparece "No se pudo actualizar", con la hora del último dato | Al fallar; si queda colgada, a los 25 s | Igual |
+| Vuelve el internet | Hasta 10 s, más la carga | Igual; hasta 25 s si las dos preguntas quedaron colgadas |
+| La base tarda 20 s y llega un mensaje con una carga en camino | Se enciman | Espera a que termine esa y sale otra |
 
 ## Qué se borra
-- `lib/alerts/coalesced_loader.dart`: su regla pasa a `lib/util/lectura.dart`.
-- El reloj propio de 10 s de `lib/screens/sites/alert_chat.dart`.
-- La carga directa con cada aviso de `lib/screens/sites/case_panel.dart` y `lib/screens/sites/site_alerts_card.dart`.
+- El reloj de 10 s y la conexión en vivo propia de `lib/screens/sites/alert_chat.dart`. Queda una sola, la de `alert_live.dart`.
 - El aviso sin cambio de `AlertLive.refresh()` en `lib/alerts/alert_live.dart`.
+- La recarga con cualquier aviso de `lib/screens/sites/case_panel.dart`: pasa a escuchar solo a su caso.
+- La recarga encimada de `lib/screens/sites/site_alerts_card.dart`.
 
 ## Qué más cambia
-- `lib/screens/admin/admin_home.dart`, `lib/screens/supervisor/supervisor_home.dart` y `lib/screens/monitor/monitor_home.dart`: usan la dueña nueva con el mismo mínimo de 8 s.
-- `lib/screens/admin/alert_views.dart`: el expediente de la hoja queda quieto mientras la conversación lo tapa.
-- `test/coalesced_loader_test.dart`: sus casos pasan a la prueba de la dueña.
-- No hay migración, permiso, función de servidor ni mensaje nuevo. No se toca el pánico: su lectura cada 20 s, su sirena y su cola siguen igual.
-- **Queda para otro diseño:** los demás relojes propios (pánico, alarmas de la página, cubrir, teléfonos, pantallas del guarda) y cancelar lo que ya nadie espera en `lib/util/timed_http.dart`. La prueba C16 lleva la lista de esos archivos y solo se puede achicar.
+- Una migración con `public.alert_case_stamp`: solo lee, no cambia tablas, permisos ni alertas. La base se publica antes que la app; la app vieja sigue igual.
+- `lib/alerts/coalesced_loader.dart`: gana el tope de 90 s. Los inicios no se tocan.
+- `lib/widgets/load_state.dart`: el enlace de la foto usa su límite de 10 s al pedir las partes.
+- `supabase/tests/una_regla_un_dueno.sql` y `docs/mapa-de-pantallas.md`.
+- La pantalla roja, la sirena, la lectura del pánico cada 20 s y las colas del teléfono siguen igual.
+- **Queda para otro diseño:** los demás relojes propios de la app.
+
+## Orden con otros PR
+Va **después del 269**: cambia los mismos tres archivos y ya tiene su diseño aprobado. Con el 270 no comparte archivos de código. El 226 sigue siendo dueño de escalar y cerrar: aquí solo se lee lo que esas funciones contesten.
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
-| C1 | Administración deja abierto un caso cerrado y nada cambia: los pedidos no pasan de 1,5 veces los del panel solo | `auditoria/locales/caso-abierto-pedidos.js` |
-| C2 | Lo mismo con el caso sin cerrar y nada cambiando | `auditoria/locales/caso-abierto-pedidos.js` |
-| C3 | Supervisor y monitoreo con la conversación abierta: el mismo tope | `auditoria/locales/caso-abierto-pedidos.js` |
-| C4 | La base tarda 5 s: hay una sola carga en camino por pantalla | `test/lectura_test.dart` |
-| C5 | Llegan diez avisos durante una carga: al terminar sale una sola más | `test/lectura_test.dart` |
-| C6 | La carga vieja contesta después de la nueva: no pinta encima | `test/lectura_test.dart` |
-| C7 | Falla varias veces: espera 20, 40 y 60 s; al acertar recupera su ritmo | `test/lectura_test.dart` |
-| C8 | La persona toca "Reintentar" en medio de la espera: pide ya | `test/lectura_test.dart` |
-| C9 | Se cierra la pantalla con una carga en camino: no pinta ni da error | `test/lectura_test.dart` |
-| C10 | El guarda escribe con la conversación abierta: se ve en segundos y queda leído | `auditoria/locales/caso-abierto-pedidos.js` |
-| C11 | Se cae la conexión en vivo y el guarda escribe: se ve en 10 s o menos, como hoy | `test/caso_abierto_test.dart` |
-| C12 | Otra persona cierra el caso que estoy mirando: cambia a "Cerrado" en segundos | `auditoria/locales/caso-abierto-pedidos.js` |
-| C13 | Cambia una alerta mientras el panel está tapado: al volver, el panel ya trae el cambio | `test/caso_abierto_test.dart` |
-| C14 | Marcar "leído" sin mensajes nuevos: nadie se recarga | `test/caso_abierto_test.dart` |
-| C15 | Entra un pánico con un caso abierto en pantalla: la pantalla roja sale y suena igual que hoy | `auditoria/locales/caso-abierto-pedidos.js` |
-| C16 | Alguien agrega una lectura con reloj propio: la prueba recorre `lib/` y falla | `test/lectura_test.dart` |
-| C17 | La app o la pestaña vuelve al frente: pide de una vez | `test/caso_abierto_test.dart` |
+| C1 | Un caso cerrado queda abierto en pantalla y nada cambia: no más de 1,5 veces los pedidos del panel solo. Con administración, supervisor y monitoreo | `auditoria/locales/caso-abierto-pedidos.js` |
+| C2 | Lo mismo con el pánico sin cerrar, mientras nada cambie | `auditoria/locales/caso-abierto-pedidos.js` |
+| C3 | Se llega desde la hoja de la alerta, con dos expedientes montados: una sola pregunta cada 10 s | `test/caso_abierto_test.dart` |
+| C4 | El guarda escribe: se ve en 3 s y queda leído. Los tres roles | `auditoria/locales/caso-abierto-pedidos.js` |
+| C5 | Otra persona cierra el caso que miro: cambia en 3 s. Los tres roles | `auditoria/locales/caso-abierto-pedidos.js` |
+| C6 | Pánico abierto y un aviso pasa a "NO se pudo entregar": se ve en 12 s | `auditoria/locales/caso-abierto-pedidos.js` |
+| C7 | Cambia la cuenta de SMS del pánico: se ve en 12 s | `auditoria/locales/caso-abierto-pedidos.js` |
+| C8 | La conexión en vivo se corta sin avisar y el guarda escribe: se ve en 12 s | `test/caso_abierto_test.dart` |
+| C9 | Un mensaje entra durante el corte y la conexión vuelve: aparece | `test/caso_abierto_test.dart` |
+| C10 | Sin internet 5 minutos: sale "No se pudo actualizar" con la hora del último dato; al volver se pone al día solo | `test/caso_abierto_test.dart` |
+| C11 | La base tarda 20 s: una carga por pieza y hasta dos preguntas a la vez | `test/caso_abierto_test.dart` |
+| C12 | La huella cambió y la recarga falló: la siguiente vuelta la repite | `test/caso_abierto_test.dart` |
+| C13 | El enlace de la foto no contesta nunca: se ve todo lo demás, se dice que falta la foto y el expediente sigue vivo | `test/caso_abierto_test.dart` |
+| C14 | Una carga no termina nunca: a los 90 s se dice y suelta el turno | `test/coalesced_loader_test.dart` |
+| C15 | La carga vieja contesta después del tope o de la nueva: no pinta encima | `test/coalesced_loader_test.dart` |
+| C16 | Llegan diez avisos durante una carga: al terminar sale una más | `test/coalesced_loader_test.dart` |
+| C17 | Respondo con la conexión en vivo caída: mi mensaje, el expediente y la lista se ponen al día ya | `test/caso_abierto_test.dart` |
+| C18 | El servidor rechaza lo que hice: se dice por qué y no se recarga nada | `test/caso_abierto_test.dart` |
+| C19 | "Leído" falla al ver la foto pedida: se repite y el caso se cierra | `test/caso_abierto_test.dart` |
+| C20 | Marcar "leído" sin nada nuevo: nadie se recarga | `test/caso_abierto_test.dart` |
+| C21 | Se abre el diálogo de cerrar o la hoja: lo de atrás sigue al día | `test/caso_abierto_test.dart` |
+| C22 | El caso queda abierto más de una hora: la foto se sigue viendo | `test/caso_abierto_test.dart` |
+| C23 | La app vuelve al frente: pregunta de una vez. En segundo plano no pregunta | `test/caso_abierto_test.dart` |
+| C24 | Entra otro pánico con un caso abierto en pantalla: la pantalla roja sale y suena igual que hoy | `auditoria/locales/caso-abierto-pedidos.js` |
+| C25 | Cada dato de la tabla cambia: la huella cambia. Nada cambia, o la alerta se reescribe igual: no cambia | `supabase/tests/huella_del_caso.sql` |
+| C26 | Otra empresa, un cliente sin permiso o alguien sin sesión pide la huella: vacío o rechazado | `supabase/tests/huella_del_caso.sql` |
+| C27 | Alguien agrega al expediente un dato que la huella no mira: la prueba lo detecta y falla | `test/caso_abierto_test.dart` |
 
 ## Decidido por Claude
-- Respaldo de la conversación cada 60 s cuando la conexión en vivo funciona. No cambia quién puede, a quién le suena ni quién responde.
-- Una pantalla tapada no se recarga hasta volver a verse. No cambia quién puede, a quién le suena ni quién responde.
+Nada de esto cambia quién puede, a quién le suena ni quién responde.
+- Se conserva el ritmo de 10 s, también en un caso cerrado, porque cada vuelta es una sola pregunta.
+- Con la base lenta, un mensaje espera a que termine la carga en camino, hasta 25 s por consulta.
+- Si vuelve el internet con las dos preguntas colgadas, puede tardar hasta 25 s y no 10.
+- Topes: 10 s para el enlace de la foto y 90 s para una carga completa.
+- "Leído" se marca al abrir y con mensaje ajeno, no en cada vuelta.
