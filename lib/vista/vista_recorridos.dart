@@ -118,7 +118,7 @@ class PartesRecorridos extends PartesPanel {
       if (s.enMapa)
         BotonPanel('Poner puntos', x.editable ? () => x.poner(true) : null, fuerte: true, alto: 62)
       else
-        Text(noSePuedePoner('un punto', leida: estado.conLugares, rol: estado.quien?.rol), style: kApagadoEstilo),
+        Text(noSePuedePoner('un punto', leida: estado.conLugares, rol: estado.papel), style: kApagadoEstilo),
       if (puntos.isNotEmpty)
         Parte('En este orden', [
           for (final (i, q) in puntos.indexed)
