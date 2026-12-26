@@ -209,7 +209,7 @@ class _AdminHomeState extends State<AdminHome> {
                           _data = null;
                           _state.reset();
                         });
-                        _load();
+                        _list.renew(); // lo que venía es de la empresa anterior
                       },
                     ),
                   )

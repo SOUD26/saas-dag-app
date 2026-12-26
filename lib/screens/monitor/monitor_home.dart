@@ -100,6 +100,8 @@ class _MonitorHomeState extends State<MonitorHome> {
 
   /// Al día ya: al abrir, "Reintentar" o por algo que hizo la propia persona.
   Future<void> _load() => _statusList.now();
+  /// Empezó o terminó el turno: lo que venía en camino todavía dice lo de antes.
+  Future<void> _dutyChanged() => _statusList.renew();
   Future<void> _loadSites() => _sitesList.now();
 
   int get _presMin => (_status?['presence_minutes'] as num?)?.toInt() ?? 20;
@@ -294,7 +296,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         _stopTimers();
         setState(() => _onDuty = false);
         toast(context, 'Su turno ya no está activo.');
-        await _load();
+        await _dutyChanged();
         return;
       }
       if (_offline) setState(() => _offline = false);
@@ -321,7 +323,7 @@ class _MonitorHomeState extends State<MonitorHome> {
       _prompt = false;
       _lastActive = DateTime.now();
       _activeSinceBeat = true;
-      await _load();
+      await _dutyChanged();
     } catch (e) {
       if (mounted) toast(context, 'No se pudo iniciar el turno. ${_err(e)}');
     } finally {
@@ -396,7 +398,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         if (mounted) Navigator.of(context).pop();
         return;
       }
-      await _load();
+      await _dutyChanged();
     } catch (e) {
       if (mounted) toast(context, 'No se pudo terminar. ${_err(e)}');
     } finally {

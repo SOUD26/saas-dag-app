@@ -41,7 +41,8 @@ const kSlowest = Duration(minutes: 1);
 ///   Es solo para lo que puede dejar a alguien sin ayuda, y es una sola consulta.
 ///
 /// Se pide de tres formas: [beat] (el reloj), [notice] (un aviso en vivo) y [now] (la persona hizo algo, tocó "Reintentar" o volvió
-/// a la app). Solo [now] se salta el espaciado. [ask] solo lee (`kReads`): lo que haya que enviar va en [got].
+/// a la app). Solo [now] se salta el espaciado. Si lo que hizo la persona cambia la pregunta o ya se ve en pantalla, es [renew]:
+/// una respuesta que salió antes nunca le gana a la persona. [ask] solo lee (`kReads`): lo que haya que enviar va en [got].
 class Ritmo<T> {
   /// [every] es su ritmo. Con [clock] pregunta sola a ese ritmo; sin él, cuando se le pide. [gap] es lo mínimo entre dos preguntas por aviso.
   Ritmo(this._ask, {required this.every, required this.got, this.failed, this.onBeat, this.clock = true, this.gap = Duration.zero})
@@ -74,7 +75,7 @@ class Ritmo<T> {
   Timer? _rest; // mientras corre, un aviso o el reloj esperan
   bool _noted = false; // llegó un aviso y todavía no se pregunta
   int _fails = 0;
-  DateTime? _startedAt, _outsideBeat;
+  DateTime? _startedAt, _lastBeat;
   DateTime _heardAt = time();
   bool _closed = false;
 
@@ -84,14 +85,17 @@ class Ritmo<T> {
   bool get beating => _clock != null;
 
   /// Hace cuánto no contesta.
-  Duration get silence => time().difference(_heardAt);
+  Duration get silence => _ago(_heardAt);
+
+  /// Sin signo: si al teléfono le corrigen la hora hacia atrás, nada se queda esperando a que el reloj la alcance.
+  static Duration _ago(DateTime at) => time().difference(at).abs();
 
   /// Empieza: pregunta ya y echa a andar el reloj. También al volver de una pausa.
   Future<bool> start() {
     if (_closed) return Future.value(false);
     if (clock && _clock == null) {
       _heardAt = time();
-      _clock = Timer.periodic(every, (_) => _ownBeat());
+      _wind();
     }
     return now();
   }
@@ -102,20 +106,23 @@ class Ritmo<T> {
     _clock = null;
   }
 
-  /// Un golpe de afuera: "ya tocaba". Lo da un reloj que el navegador no frena. Dos golpes casi juntos cuentan como uno.
+  /// Echa a andar el reloj propio desde ahora.
+  void _wind() {
+    _clock?.cancel();
+    _clock = Timer.periodic(every, (_) => _count());
+  }
+
+  /// Un golpe de afuera: "ya tocaba". Lo da un reloj que el navegador no frena. Si acaba de contar otro, suyo o propio, es el mismo;
+  /// si cuenta, el reloj propio empieza de nuevo desde aquí. Así dos golpes casi juntos son uno en cualquier orden.
   void beat() {
-    final last = _outsideBeat;
-    if (_closed || (last != null && time().difference(last) < every ~/ 2)) return;
-    _outsideBeat = time();
-    _beat();
+    final last = _lastBeat;
+    if (_closed || (last != null && _ago(last) < every ~/ 2)) return;
+    if (beating) _wind();
+    _count();
   }
 
-  void _ownBeat() {
-    final last = _outsideBeat;
-    if (last == null || time().difference(last) >= every ~/ 2) _beat();
-  }
-
-  void _beat() {
+  void _count() {
+    _lastBeat = time();
     onBeat?.call();
     if (!_loader.full && _rest == null) unawaited(_loader.load());
   }
@@ -137,6 +144,10 @@ class Ritmo<T> {
     final done = _loader.load();
     return _urgent ? done.timeout(kReadWait, onTimeout: () => false) : done;
   }
+
+  /// La persona cambió lo que se pregunta, o hizo algo que ya se ve en pantalla: lo que venía en camino salió antes, así que se
+  /// cancela y no pinta. Pregunta ya, y contesta como esa.
+  Future<bool> renew() => _loader.renew();
 
   Future<bool> _run(LoadTurn turn) async {
     _startedAt = time();
@@ -161,7 +172,7 @@ class Ritmo<T> {
       return;
     }
     _fails = ok ? 0 : _fails + 1;
-    final wait = _wait - time().difference(_startedAt!);
+    final wait = _wait - _ago(_startedAt!);
     if (wait > Duration.zero) {
       _rest = Timer(wait, _rested);
     } else {

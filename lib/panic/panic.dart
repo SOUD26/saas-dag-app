@@ -639,16 +639,21 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
 
   /// Los pánicos sin atender. Sin señal se queda lo que había, y sigue sonando.
   late final _list = Ritmo.urgent(
-    () async => _maps(await supabase
-        .from('panic_events')
-        .select('*, sites(name, lat, lng)')
-        .isFilter('attended_at', null)
-        .gt('created_at', _since)
-        .primeroLoMasNuevo('created_at')
-        .limit(kMaxRows)),
+    () async {
+      final knows = {..._taken}; // sale después de contestarlos: lo que diga de ellos ya es lo nuevo
+      final rows = await supabase
+          .from('panic_events')
+          .select('*, sites(name, lat, lng)')
+          .isFilter('attended_at', null)
+          .gt('created_at', _since)
+          .primeroLoMasNuevo('created_at')
+          .limit(kMaxRows);
+      return (knows: knows, rows: _maps(rows));
+    },
     every: Every.panics,
-    got: (rows) {
-      _rows = rows;
+    got: (r) {
+      _rows = r.rows;
+      _taken.removeAll(r.knows);
       _decide();
       if (_unsure.isNotEmpty) _turnMine.notice();
       final acted = _acted;
@@ -710,10 +715,12 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// tiene supervisor (el servidor marca escalated_at). Cerrado o propio no es alarma para esta persona. Se filtra aquí y no en la
   /// consulta para que la pantalla siga sirviendo si la base aún no tiene la columna `closed_at`.
   /// [sure]: solo lo que le toca sin preguntar nada más.
-  List<Map<String, dynamic>> _alarms({required bool sure}) => panicAlarmRows(_rows,
-      me: _me,
-      adminWave: sure && _isAdmin,
-      offDutyMine: sure && widget.profile.role == AppRole.supervisor ? const {} : null);
+  List<Map<String, dynamic>> _alarms({required bool sure}) => panicAlarmRows(
+        [for (final e in _rows) if (!_taken.contains(e['id'])) e],
+        me: _me,
+        adminWave: sure && _isAdmin,
+        offDutyMine: sure && widget.profile.role == AppRole.supervisor ? const {} : null,
+      );
 
   /// Los que solo le tocan si [_turnMine] lo dice.
   Set<String> get _unsure {
@@ -728,7 +735,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     _answered.retainAll(unsure);
     setState(() => _open = [
           for (final e in _alarms(sure: false))
-            if (!_taken.contains(e['id']) && (!unsure.contains(e['id']) || _toldMine.contains(e['id']))) e,
+            if (!unsure.contains(e['id']) || _toldMine.contains(e['id'])) e,
         ]);
     // Si nadie marcó "Llegué al sitio" a tiempo, el servidor lo reabre: vuelve a sonar para todos.
     for (final e in _open) {
@@ -1040,7 +1047,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// En qué va la respuesta a cada pánico que esta persona tocó atender. Qué se calla y qué se dice: [PanicAnswer].
   final Map<String, PanicStep> _answers = {};
 
-  /// Contestados aquí, mientras la lista se pone al día.
+  /// Contestados aquí. Dejan de ser alarma hasta que conteste una lista que salió después: tarde lo que tarde, y falle lo que falle.
   final Set<String> _taken = {};
 
   /// Avisa primero y calla después: la sirena sigue hasta que el servidor conteste.
@@ -1068,7 +1075,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       if (r.answer == true) _mine[id] = e;
       _open.removeWhere((x) => x['id'] == id);
     });
-    _taken.add(id); // una lectura que salió antes de esta respuesta todavía lo trae abierto
+    _taken.add(id);
+    if (r.answer == true) unawaited(_mineList.renew()); // la que venía en camino todavía no lo trae como suyo
     _syncAlarm();
     if (r.answer == false) {
       final who = await _whoAttends(id);
@@ -1076,7 +1084,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       if (!mounted) return;
     }
     await _load();
-    _taken.remove(id);
   }
 
   /// Quién tiene el pánico que no pudo tomar esta persona. Solo es para el texto: si no se sabe, "otra persona".
@@ -1107,6 +1114,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       if (m['closed'] == true) await _load(); // ya se cerró: la pantalla se va sola
       if (m['ok'] == true) {
         _arrived.add(e['id'] as String);
+        unawaited(_mineList.renew()); // la que venía en camino todavía no trae la llegada
       } else {
         // Sin lectura, el motivo del teléfono (permiso, GPS apagado) es más útil que el genérico del servidor.
         _say(e, gps.problem ?? '${m['message'] ?? 'No se pudo marcar la llegada.'}');

@@ -175,11 +175,14 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         child: MonitorHome(profile: widget.profile, covering: true),
       ),
     ));
-    if (mounted) await _load();
+    if (mounted) await _reliefChanged();
   }
 
+  /// Pudo dejar de cubrir: lo que venía en camino todavía dice que cubre.
+  Future<void> _reliefChanged() => _list.renew();
+
   Future<void> _endRelief() async {
-    if (await endMonitorRelief(context) && mounted) await _load();
+    if (await endMonitorRelief(context) && mounted) await _reliefChanged();
   }
 
   /// Franja de Inicio mientras el relevo sigue vigente, también tras salir con "atrás" o reabrir la app.

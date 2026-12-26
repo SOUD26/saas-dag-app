@@ -76,16 +76,35 @@ class CoalescedLoader {
     turn._done.complete(ok);
   }
 
+  /// Lo que venía en camino ya no vale: se cancela, no pinta, y sale otra ya. Quien esperaba se entera de esta.
+  Future<bool> renew() {
+    if (_disposed) return Future.value(false);
+    final drop = _drop();
+    final done = load();
+    drop(done);
+    return done;
+  }
+
   /// Al cerrar la pantalla: lo que venía en camino se cancela y no pinta.
   void dispose() {
     _disposed = true;
-    for (final turn in _flying) {
+    _drop()(false);
+  }
+
+  /// Cancela lo que venía y suelta sus lugares. Devuelve cómo contestarle a quien esperaba.
+  void Function(FutureOr<bool> answer) _drop() {
+    final waiting = [for (final turn in _flying) turn._done, if (_next != null) _next!];
+    final dropped = [..._flying];
+    _flying.clear();
+    _next = null;
+    for (final turn in dropped) {
       turn._cap.cancel();
       turn._scope.cancel();
-      turn._done.complete(false);
     }
-    _flying.clear();
-    _next?.complete(false);
-    _next = null;
+    return (answer) {
+      for (final c in waiting) {
+        c.complete(answer);
+      }
+    };
   }
 }

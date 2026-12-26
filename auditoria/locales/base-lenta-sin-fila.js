@@ -76,6 +76,15 @@ module.exports = async (aud) => {
     await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
     await dormir(30e3);
 
+    await paso('C20 Con la base sana, 2 min: cada página pregunta por sus alarmas cada 15 s, aunque tenga dos relojes', todos, async () => {
+      limpia(todos);
+      await dormir(120e3);
+      const veces = todos.map((p) => p.salidas.filter(([, k]) => /^rpc\/web_listen/.test(k)).length);
+      const texto = todos.map((p, i) => `${p.role} ${veces[i]}`).join(', ');
+      if (veces.some((n) => n < 7 || n > 9)) throw new Error(`tocaban 8: ${texto}`);
+      return texto;
+    });
+
     await paso(`C20 Cada respuesta tarda 20 s, durante ${LENTA} min: nada hace fila y lo que espera cada página no crece`, todos, async () => {
       freno.demora = DEMORA;
       await dormir(30e3); // lo que ya venía en camino con la base sana

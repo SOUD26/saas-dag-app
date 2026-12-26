@@ -13,6 +13,8 @@ import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_track.dart';
 import 'package:saas_dag_app/place.dart';
+import 'package:saas_dag_app/screens/admin/admin_home.dart';
+import 'package:saas_dag_app/screens/monitor/monitor_home.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 import 'package:saas_dag_app/util/ritmo.dart';
 import 'package:saas_dag_app/util/timed_http.dart';
@@ -20,7 +22,7 @@ import 'package:saas_dag_app/widgets/top_layer.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
 
 import 'support/fake_supabase.dart';
-import 'support/load_fail.dart' show notUpdated;
+import 'support/load_fail.dart' show healthy, notUpdated, person, settle, show;
 
 /// Una consulta lenta no se amontona (docs/disenos/una-consulta-lenta-no-se-amontona.md; los números C son los de sus casos).
 /// C19 está en caso_abierto_test.dart y C20 en auditoria/locales/base-lenta-sin-fila.js.
@@ -313,6 +315,32 @@ void main() {
       expect(s.llegaron, hasLength(1));
     });
 
+    testWidgets('C15: la persona cambia lo que se pregunta: lo que venía se cancela, no pinta, y sale otra ya aunque esté espaciada', (t) async {
+      reloj(t);
+      final l = Lectura();
+      final r = Ritmo<String>(l.call, every: Every.panics, got: l.ve, failed: (_, __) => l.fallas++, clock: false);
+      final quienes = <String>[];
+      unawaited(r.now().then((ok) => quienes.add('primera $ok')));
+      unawaited(r.now().then((ok) => quienes.add('segunda $ok')));
+      await t.pump();
+      unawaited(r.renew().then((ok) => quienes.add('nueva $ok')));
+      expect(l.preguntas, hasLength(2), reason: 'sale ya, y lo que esperaba turno queda contestado con esta');
+      l.preguntas[0].complete('vieja');
+      await t.pump();
+      expect([...l.vistos, ...quienes], isEmpty);
+      l.preguntas[1].complete('nueva');
+      await t.pump();
+      expect(l.vistos, ['nueva']);
+      expect(quienes, unorderedEquals(['primera true', 'segunda true', 'nueva true']));
+      unawaited(r.now());
+      l.preguntas[2].completeError('no');
+      await t.pump();
+      expect((l.preguntas.length, l.fallas), (3, 1));
+      unawaited(r.renew());
+      expect(l.preguntas, hasLength(4));
+      r.dispose();
+    });
+
     testWidgets('C24: diez avisos mientras una lista está espaciada: una sola carga, a su turno', (t) async {
       reloj(t);
       final l = Lectura();
@@ -420,8 +448,46 @@ void main() {
         r.beat();
         await t.pump(Every.alarms);
       }
-      expect(n, 5);
+      expect(n, 6, reason: 'al abrir y cada 15 s: a los 14.9, 29.9, 44.9, 59.9 y 74.9');
       r.dispose();
+    });
+
+    testWidgets('con los dos relojes, dé primero el que dé y a la distancia que sea, se pregunta a su ritmo', (t) async {
+      reloj(t);
+      for (var ms = 1; ms < Every.alarms.inMilliseconds; ms += 499) {
+        var n = 0;
+        final r = Ritmo<String>.urgent(() async => '${n++}', every: Every.alarms, got: (_) => true);
+        unawaited(r.start());
+        await t.pump(Duration(milliseconds: ms)); // el hilo aparte arrancó después que el reloj de la página
+        final hilo = Timer.periodic(Every.alarms, (_) => r.beat());
+        await t.pump(const Duration(seconds: 120) - Duration(milliseconds: ms));
+        // La primera y sus 8 vueltas. Si el hilo va más de media vuelta atrás, la primera de él cuenta y de ahí en adelante van juntos.
+        expect(n, ms < Every.alarms.inMilliseconds ~/ 2 ? 9 : lessThanOrEqualTo(10), reason: 'a $ms ms');
+        hilo.cancel();
+        r.dispose();
+      }
+    });
+
+    testWidgets('si al teléfono le corrigen la hora dos horas atrás, nada se queda esperando a que el reloj la alcance', (t) async {
+      var atras = Duration.zero;
+      reloj(t);
+      Ritmo.time = () => t.binding.clock.now().subtract(atras);
+      final l = Lectura();
+      final r = Ritmo<String>(l.call, every: Every.panics, got: l.ve, clock: false);
+      var golpes = 0;
+      final u = Ritmo<String>.urgent(() async => 'bien', every: Every.alarms, got: (_) => true, onBeat: () => golpes++, clock: false);
+      u.beat();
+      unawaited(r.now());
+      await t.pump(const Duration(seconds: 5));
+      atras = const Duration(hours: 2);
+      l.preguntas[0].completeError('no');
+      await t.pump();
+      r.notice();
+      u.beat();
+      await t.pump(const Duration(minutes: 1));
+      expect((l.preguntas.length, golpes), (2, 2));
+      r.dispose();
+      u.dispose();
     });
 
     testWidgets('C31: 45 s sin respuesta de las alarmas se dice; con respuestas que tardan 15 s, no', (t) async {
@@ -727,6 +793,49 @@ void main() {
       }
     });
 
+    testWidgets('C9: el pánico que ya atendió no vuelve a sonar aunque la lista falle después y "¿le toca?" conteste tarde', (t) async {
+      final turno = Completer<Object?>();
+      FakeSupabase.answers['monitor_shifts'] = (Uri _) => turno.future;
+      FakeSupabase.answers['rpc/attend_panic'] = true;
+      base(lista: () => [panico('p1', subio: true), panico('p2')], demas: nunca);
+      await abre(t, AppRole.companyAdmin);
+      await suena(t);
+      FakeSupabase.failures['panic_events'] = {'code': '57014', 'message': 'lenta'};
+      await t.tap(roja.first);
+      await pasan(t, 5);
+      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      turno.complete(<Object>[]);
+      await pasan(t, 45);
+      await suena(t, si: false);
+      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      // Solo una lista que salió después lo suelta: si el servidor lo reabrió, vuelve a sonar.
+      FakeSupabase.failures.clear();
+      await pasan(t, 20);
+      await suena(t);
+      await FakeSupabase.closeScreen(t);
+    });
+
+    testWidgets('C9: una respuesta que salió antes de atender no le quita "Ayuda en camino"', (t) async {
+      final vieja = Completer<Object?>();
+      FakeSupabase.answers['rpc/attend_panic'] = true;
+      base(lista: () => [panico('p1')], demas: () => vieja.future);
+      await abre(t, AppRole.supervisor);
+      await suena(t);
+      final mio = {...panico('p1'), 'attended_at': hora(), 'attended_by': FakeSupabase.uid};
+      base(lista: () => <Object>[], demas: nunca);
+      await t.tap(roja.first);
+      await pasan(t, 1);
+      vieja.complete(<Object>[]);
+      for (var i = 0; i < 20; i++) {
+        await pasan(t, 1);
+        expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      }
+      base(lista: () => <Object>[], demas: () => [mio]);
+      await pasan(t, 30);
+      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      await FakeSupabase.closeScreen(t);
+    });
+
     testWidgets('C26: un pánico reducido cumple 2 min con la base sin contestar: una pregunta, y a los 25 s vuelve a sonar', (t) async {
       base(lista: () => [panico('p1')]);
       FakeSupabase.answers['alerts'] = <Object>[];
@@ -875,6 +984,62 @@ void main() {
     'lib/panic/panic_lane.dart': (1, 'insiste por su cuenta: si ya atendieron, antes del SMS'),
     'lib/panic/panic_outbox.dart': (2, 'insiste por su cuenta: si ya atendieron, antes del SMS; y el nombre de quien pide auxilio, con lo guardado en el teléfono'),
   };
+
+  group('C15: una respuesta que salió antes no le gana a lo que la persona acaba de hacer', () {
+    setUp(() {
+      FakeSupabase.answers
+        ..clear()
+        ..addAll(healthy());
+      FakeSupabase.failures.clear();
+      FakeSupabase.asked.clear();
+    });
+    tearDown(FakeSupabase.answers.clear);
+
+    testWidgets('el súper administrador cambia de empresa con una carga en camino: se queda en la que eligió', (t) async {
+      const empresas = [{'id': 'c1', 'name': 'Empresa Uno'}, {'id': 'c2', 'name': 'Empresa Dos'}];
+      FakeSupabase.answers['profiles'] =
+          (Uri u) => u.queryParameters['id'] == 'eq.${FakeSupabase.uid}' ? [{'company_id': null, 'role': 'super_admin'}] : <Object>[];
+      FakeSupabase.answers['companies'] = empresas;
+      await show(t, AdminHome(profile: person(AppRole.superAdmin)), size: const Size(900, 3000));
+      String? elegida() => t.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first).value;
+      expect(elegida(), 'c1');
+      final vieja = Completer<Object?>();
+      FakeSupabase.answers['companies'] = (Uri _) => vieja.future;
+      FakeSupabase.asked.clear();
+      await t.tap(find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Actualizar')));
+      await settle(t);
+      expect(FakeSupabase.asked, contains('companies'));
+      FakeSupabase.answers['companies'] = empresas;
+      t.widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first).onChanged!('c2');
+      vieja.complete(empresas);
+      await settle(t);
+      await settle(t);
+      expect(elegida(), 'c2');
+      await FakeSupabase.closeScreen(t);
+    });
+
+    testWidgets('monitoreo termina su turno: la respuesta vieja no lo vuelve a poner de turno', (t) async {
+      FakeSupabase.answers['monitor_shifts'] = [{'id': 'm1', 'started_at': '2026-12-26T12:00:00Z'}];
+      await show(t, MonitorHome(profile: person(AppRole.monitoreo)), size: const Size(900, 3000));
+      final vieja = Completer<Object?>();
+      FakeSupabase.answers['rpc/monitor_status'] = (Uri _) => vieja.future;
+      await t.pump(const Duration(seconds: 61));
+      await settle(t);
+      FakeSupabase.answers['rpc/monitor_status'] = (Uri _) => Completer<Object?>().future;
+      FakeSupabase.answers['monitor_shifts'] = <Object>[];
+      await t.tap(find.text('Terminar turno').first);
+      await settle(t);
+      await t.tap(find.text('Terminar').last);
+      await settle(t);
+      expect(FakeSupabase.asked, contains('rpc/monitor_end'));
+      FakeSupabase.asked.clear();
+      vieja.complete({'on_duty': <Object>[], 'required': false, 'presence_minutes': 20});
+      await settle(t);
+      await t.pump(const Duration(seconds: 46));
+      expect(FakeSupabase.asked, isNot(contains('rpc/monitor_beat')));
+      await FakeSupabase.closeScreen(t);
+    });
+  });
 
   test('C35: ninguna lectura de pánico se pide una sola vez y calla', () {
     final hay = <String, int>{};
