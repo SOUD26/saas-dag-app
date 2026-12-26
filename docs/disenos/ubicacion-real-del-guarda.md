@@ -60,7 +60,7 @@ Esa función contesta siempre alguna hora, y dos de sus respuestas aquí harían
 |---|---|---|
 | De turno, sin ronda y dentro del sitio | Nada nuevo: guarda la posición del latido de 3 min | No gasta más GPS |
 | Con una ronda abierta y puntos por leer | Lee cada 20 s mientras camina y manda cada 60 s, hasta que la ronda cierra | "cada 15 a 30 s mientras camina" |
-| Última lectura fuera del sitio | Lo mismo, hasta 30 min desde que salió; después, vuelve al latido | Saber hacia dónde salió |
+| Última lectura fuera del sitio, dentro de su horario | Lo mismo, hasta 30 min desde que salió o hasta el fin de su horario, lo primero; después, vuelve al latido | Saber hacia dónde salió |
 | Quieto 2 min, en cualquiera de las dos | Apaga el GPS. Lo despierta el sensor de movimiento, sin permiso nuevo; si el teléfono no lo tiene, una lectura por minuto | "casi nada quieto" |
 | Batería en el mínimo o menos y sin cargar | Solo la del latido | La carga que queda es para el pánico |
 
@@ -87,17 +87,20 @@ Lo que diga "hacia" es un nombre solo si hay un punto de ronda del sitio a menos
 ### La frase
 `private.place_advice` es la única que la decide. La usan esta ficha, la tarjeta del supervisor y las capas. Gana el primer renglón que se cumpla, y entre todos cubren cualquier combinación (C530 las recorre completas).
 
+**"La anterior"** es la última lectura del mismo recibo con ubicación y que no es falsa. Las falsas y las que no dieron ubicación se saltan: de una falsa no se dice dónde estaba.
+
 "Callado" es más tiempo sin reportar que el de "Sin señales" de ese sitio, `private.presence_rule('silent', sitio)`: si el administrador lo pone en 10 minutos, la frase espera 10.
 
 | | Qué pasa | Frase |
 |---|---|---|
+| 0 | Terminó su horario, no ha entregado, y su última señal es más nueva que su última lectura guardada | "Su turno terminó a las 6:00 PM y no ha entregado el puesto. Si salió del sitio, ya no se guarda dónde está. Llámelo." |
 | 1 | La última lectura es falsa | "El teléfono manda una ubicación falsa. Llámelo." |
 | 2 | Callado, y ahí su internet casi nunca falla | "Aquí el internet casi nunca falla y dejó de reportar. Llámelo ya." |
 | 3 | Callado, y ahí a veces falla o falla seguido | "Dejó de reportar, y aquí el internet a veces falla." (o "falla seguido") "Confírmelo con una llamada." |
 | 4 | Callado, zona sin datos de internet | "Dejó de reportar, y de esta zona faltan datos de internet. Confírmelo con una llamada." |
-| 5 | Reporta, y el GPS no ha dado ninguna ubicación en el turno | "El GPS no ha dado su ubicación en este turno. Llámelo." |
+| 5 | Reporta, la última no dio ubicación, y no hay ninguna anterior (ninguna dio ubicación, o las que dieron eran falsas) | "El GPS no ha dado una ubicación confiable en este turno. Llámelo." |
 | 6 | Reporta, la última no dio ubicación, y la anterior quedó dentro | "Ahora el GPS no da su ubicación. A las 4:08 PM estaba dentro del sitio." |
-| 7 | Lo mismo, y la anterior quedó fuera o no se sabe | "Ahora el GPS no da su ubicación. A las 4:08 PM estaba fuera del sitio." (o "en la orilla del sitio") "Confírmelo con una llamada." |
+| 7 | Lo mismo, y la anterior quedó fuera, o su margen cruzaba la orilla | "Ahora el GPS no da su ubicación. A las 4:08 PM estaba fuera del sitio." (o "en la orilla del sitio") "Confírmelo con una llamada." |
 | 8 | Dentro | "Está dentro del sitio, contando el margen de error." |
 | 9 | No se sabe: el margen cruza la orilla | "El margen de error cruza la orilla del sitio: puede estar dentro o fuera. Confírmelo con una llamada." |
 | 10 | Fuera, y ahí el GPS a veces falla o falla seguido | "Aquí el GPS a veces falla." (o "falla seguido") "Confírmelo con una llamada." |
@@ -128,6 +131,12 @@ El teléfono lee solo con el servicio de turno encendido. El servidor lo comprue
 | Termina porque entregó, o recibió otro puesto | La de ese toque |
 | Termina porque otro recibió su puesto | La del toque del que recibió, no `post_holder_ends.ended_at`, que lleva la hora de llegada. Si ese toque es anterior al suyo (el otro recibió primero y se supo después), `ended_at`: hasta ahí estuvo él |
 | Termina porque lo cerraron desde la web o desactivaron la cuenta | `post_holder_ends.ended_at` |
+| Termina porque se fue sin entregar y el sistema liberó el puesto (`abandoned`) | `post_holder_ends.ended_at`, con el límite de abajo: esa hora llega dos horas o más después de que se fue |
+
+**Terminó su horario y no ha entregado.** Marvin termina a las 6:00 PM, olvida entregar y se va con el teléfono. La base lo cree con el puesto hasta pasadas las 8:00. Por eso, desde el fin de su horario **solo se guarda lo que está dentro del sitio** (`private.track_side` contesta "dentro"): puede estar esperando al relevo. Lo de fuera, lo que no se sabe y lo que no dio ubicación se descarta para siempre, y no manda seguir. La orden de seguir por estar fuera nunca pasa del fin del horario, así que sin internet tampoco sigue.
+- Su horario es el turno cargado en ese sitio, suyo o el que cubre, que empezó de último antes de la lectura. Si otro turno suyo sigue pegado, cuenta ese.
+- Sin turno cargado no hay hora de fin: vale hasta que deja el puesto.
+- Si se va **antes** de terminar su horario, se sigue como dice este diseño: es el caso que Isaac pidió.
 
 **El relevo que se supo tarde.** Beto recibe sin señal a las 6:00 y su aviso llega a las 8:00. Entre las 6:00 y las 8:00 la base creía que Marvin seguía, y guardó lo suyo. Cada lectura lleva de qué recibo es. Al leer, `public.guard_place` y `public.round_path` cortan en el fin de ese recibo, así que su camino a casa no se ve desde el momento en que se supo. `private.track_cleanup_tick` borra esas lecturas en la pasada de cada hora.
 
@@ -136,8 +145,8 @@ El teléfono lee solo con el servicio de turno encendido. El servidor lo comprue
 | Respuesta | Cuándo |
 |---|---|
 | Guardada | Vale. También si ya estaba: repetir el envío contesta lo mismo |
-| Descartada para siempre | Más de 24 horas, hora que no se puede comprobar, del futuro, datos imposibles, módulo apagado, o tomada en un teléfono que no llevaba el turno a esa hora |
-| Todavía no | Ningún recibo suyo cubre esa hora, o falta el primer latido que dice qué teléfono lleva el turno. Puede estar por llegar en otra cola |
+| Descartada para siempre | Más de 24 horas, hora que no se puede comprobar, del futuro, datos imposibles, módulo apagado, terminado su horario y no estaba dentro del sitio, o tomada en un teléfono que no llevaba el turno a esa hora |
+| Todavía no | Ningún recibo suyo cubre esa hora, o el recibo sigue abierto y falta el primer latido que dice qué teléfono lleva el turno. Puede estar por llegar en otra cola |
 
 Las que esperan se vuelven a mandar cada 15 minutos y no frenan a las nuevas. **Mientras esperan no se guarda nada en la base.** A las 24 horas se descartan y el teléfono las borra.
 
@@ -145,7 +154,11 @@ Las que esperan se vuelven a mandar cada 15 minutos y no frenan a las nuevas. **
 
 **Un teléfono de la empresa que usan dos.** Cada lectura se guarda con el guarda que la caminó y sale con la llave de él. Si esa llave ya no vale, espera a que él vuelva a entrar en ese teléfono, y a las 24 horas se borra. Nunca sale con la llave de otro.
 
-**El turno que siguió en otro teléfono.** `private.guard_duty_phone` guarda solo el de ahora y desde cuándo. `private.track_phone_ok` acepta el de ahora, y también el de antes si la lectura es anterior al cambio y ese teléfono tiene latidos guardados de ese mismo turno. No abre ninguna alerta: de eso avisa el latido.
+**El turno que siguió en otro teléfono.** `private.guard_duty_phone` guarda solo el de ahora y desde cuándo. `private.track_phone_ok` acepta el de ahora, y también el de antes si la lectura es anterior al cambio y ese teléfono tiene latidos guardados de ese mismo turno.
+
+**Un turno entero sin internet.** Recibió y entregó sin señal, y el servicio ya está apagado cuando vuelve: el primer latido no llega nunca y ningún teléfono queda anotado. Si ese recibo **ya terminó** y no hay ningún latido suyo entre recibir y dejar, vale el teléfono que manda las lecturas. Si dos mandan, vale el que ya tiene lecturas guardadas de ese recibo y lo del otro se descarta. Mientras el recibo siga abierto, espera el latido.
+
+`private.track_phone_ok` no abre ninguna alerta: de eso avisa el latido.
 
 **Quien cubre.** Se sigue a quien **recibió el puesto**, también si lo recibió para cubrir. A quien cubre sin recibirlo (guarda, supervisor o administrador) no: su llave recibe la orden de no seguir, no se guarda nada suyo, y su ficha dice "Está cubriendo sin haber recibido el puesto. Su recorrido no se guarda." Seguir a un supervisor es otra decisión y la toma Isaac.
 
@@ -155,7 +168,7 @@ La ronda es del puesto, no de la persona. `private.track_round` da la ronda abie
 **Con un relevo a la mitad,** `public.round_path` devuelve un tramo por persona, con su nombre. La línea no une el uno con el otro: entre los dos se lee "Cambio de guarda a las 4:10 PM".
 
 ### Cuánto se guarda
-La lectura completa, 90 días (Isaac, 2026-12-25). Si es de un turno con un pánico o un caso todavía abierto, se queda hasta que cierre. Al cumplirse, `private.track_cleanup_tick` la suma al resumen del mes y la borra en el mismo paso: o pasan las dos cosas o ninguna.
+La lectura completa, 90 días (Isaac, 2026-12-25). Si es de un turno con un pánico o un caso todavía abierto, se queda hasta que cierre, y con ella **toda la ronda** a la que pertenece, también lo que caminó otro guarda. Así una ronda con relevo pasa al resumen una sola vez y completa, nunca una mitad hoy y la otra al cerrar el caso. Al cumplirse, `private.track_cleanup_tick` la suma al resumen del mes y la borra en el mismo paso: o pasan las dos cosas o ninguna.
 
 - **Se cuenta por día, con la zona horaria de la empresa.** Las lecturas de una ronda van todas con el día en que **se abrió**: la de 11:50 PM a 12:10 AM se suma una sola vez.
 - **El resumen es por cuadros de 10 m:** cuántas lecturas, cuántas sin buen GPS, cuántas sin internet y cuántas rondas pasaron. Los cuadros se cuentan desde el ecuador y el meridiano cero, no desde el pin del sitio: si alguien mueve el pin, el resumen viejo no se corre.
@@ -208,12 +221,12 @@ Cabe en el plan de hoy de la base con el primer cliente, no con cien puestos.
 ## Mensajes
 | Quién | Cuándo | Qué se lee |
 |---|---|---|
-| Guarda | Una vez, antes de la primera lectura | "**Su teléfono guarda por dónde camina.** Desde que recibe el puesto hasta que lo entrega se guarda su ubicación cada 3 minutos. En las rondas, o si sale del sitio, cada 20 segundos. También se guarda si tenía internet o lo apagó, cuánta señal había y su compañía telefónica. Lo ven su supervisor, monitoreo y la administración. A los 90 días se borra, o cuando cierre el caso si hay uno abierto. Queda un resumen de las zonas, sin su nombre. Fuera del turno no se guarda nada." Botón "Entendido" |
+| Guarda | Una vez, antes de la primera lectura | "**Su teléfono guarda por dónde camina.** Desde que recibe el puesto hasta que lo entrega se guarda su ubicación cada 3 minutos. En las rondas, o si sale del sitio, cada 20 segundos. También se guarda si tenía internet o lo apagó, cuánta señal había y su compañía telefónica. Lo ven su supervisor, monitoreo y la administración. A los 90 días se borra, o cuando cierre el caso si hay uno abierto. Queda un resumen de las zonas, sin su nombre. Si su horario ya terminó, fuera del sitio no se guarda nada, aunque no haya entregado. Fuera del turno, tampoco." Botón "Entendido" |
 | Guarda | Cada vez que abre la app, hasta que toque "Entendido" | El mismo aviso |
 | Guarda | Mientras sigue el camino | La notificación fija suma: "Guardando su recorrido" |
 | Quien puede verlo | Hay ubicación | "4:11 PM, margen de 15 m. Es aproximado." |
 | | No hay dirección | "Dirección desconocida" |
-| | La lectura no dio ubicación | "A las 4:11 PM el GPS no dio ubicación. La última es de las 4:08 PM." |
+| | La lectura no dio ubicación | "A las 4:11 PM el GPS no dio ubicación. La última es de las 4:08 PM." Si no hay ninguna anterior, solo la primera parte |
 | | Llegó tarde | "Tomada sin internet a las 4:11 PM. Llegó a las 4:40 PM." |
 | | No ha tocado "Entendido" | "Marvin no ha aceptado el aviso de ubicación. Pídale que abra la app y toque Entendido." |
 | | Cubre sin haber recibido el puesto | "Está cubriendo sin haber recibido el puesto. Su recorrido no se guarda." |
@@ -264,7 +277,7 @@ Con este diseño los dos que faltan se ubican por la hora: la lectura del guarda
 | C527 | Lugar donde el GPS no da ubicación: sale que falla, no "sin datos" | `supabase/tests/ubicacion_real.sql` |
 | C528 | Internet apagado a mano: no cuenta contra la zona | `supabase/tests/ubicacion_real.sql` |
 | C529 | Buena con una compañía y mala con otra: contesta la del guarda | `supabase/tests/ubicacion_real.sql` |
-| C530 | Todas las combinaciones de lectura, lugar, zona e internet: siempre hay una frase y es la de la tabla. "Señal buena" nunca sale con el internet malo o sin datos, ni "dentro" con el margen cruzando la orilla | `supabase/tests/ubicacion_real.sql` |
+| C530 | Todas las combinaciones de lectura, lugar, zona e internet: siempre hay una frase y es la de la tabla. "Señal buena" nunca sale con el internet malo o sin datos, ni "dentro" con el margen cruzando la orilla. Con la anterior falsa: se salta y habla de la buena de antes; si solo hubo falsas o ninguna, el renglón 5; nunca "en la orilla" | `supabase/tests/ubicacion_real.sql` |
 | C531 | La misma jornada con y sin lecturas: mismas alertas, colores, avisos y cierres | `supabase/tests/ubicacion_real.sql` |
 | C532 | Administrador, súper admin, supervisor del sitio y monitoreo ven; supervisor de otro sitio, otra empresa, guarda, cliente y condómino, no | `supabase/tests/ubicacion_real.sql` |
 | C533 | Nadie con sesión lee ni escribe las tablas directo | `supabase/tests/ubicacion_real.sql` |
@@ -277,16 +290,19 @@ Con este diseño los dos que faltan se ubican por la hora: la lectura del guarda
 | C540 | El guarda que aceptó el aviso anterior ve el nuevo. Sin "Entendido" no se guarda ninguna lectura, el latido y el turno siguen, y su supervisor lee por qué no hay recorrido | `test/guard_track_notice_test.dart` |
 | C541 | De qué ronda es: la del puesto que tenía a esa hora; en sitio de una sola ronda, la de quien recibió de último. Para "ahora" dice lo mismo que `private.patrol_people` | `supabase/tests/ubicacion_real.sql` |
 | C542 | Relevo a mitad de ronda: dos tramos, cada uno con su persona, y la línea no los une | `supabase/tests/ubicacion_real.sql` |
-| C543 | El relevo recibió sin señal a las 6:00 y se supo a las 8:00: lo del anterior después de las 6:00 no se ve desde que se supo, y en una hora ya no está. Si el toque del otro es anterior al suyo, lo suyo se queda | `supabase/tests/ubicacion_real.sql` |
+| C543 | El relevo recibió sin señal a las 6:00 y se supo a las 8:00: lo del anterior después de las 6:00 no se ve desde que se supo, y en una hora ya no está. Si el toque del otro es anterior al suyo, lo suyo se queda. Durante esa hora, la flecha y las zonas tampoco usan las cortadas | `supabase/tests/ubicacion_real.sql` |
 | C544 | La lectura llega antes que su recibo: "todavía no", nada guardado; llega el recibo: entra con su hora. Si nunca llega, a las 24 h se descarta | `supabase/tests/ubicacion_real.sql` |
 | C545 | Entrega sin señal con lecturas pendientes y la app cerrada: salen al volver el internet, sin leer el GPS ni una vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/TrackLaneServiceTest.kt` |
 | C546 | Dos guardas en el mismo teléfono: lo de cada uno sale con su llave; con la llave vencida espera y no sale con la del otro | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/TrackLaneServiceTest.kt` |
 | C547 | Las que esperan no frenan a las nuevas, ni se mandan más de una vez cada 15 min | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/TrackRuleTest.kt` |
 | C548 | Cubre un guarda, un supervisor o un administrador sin recibir el puesto: orden de no seguir, nada guardado y su mensaje. Si recibe el puesto, se sigue | `supabase/tests/ubicacion_real.sql` |
-| C549 | "Sin señales" del sitio en 10 min: a los 7 min la frase todavía no lo da por callado; a los 11, sí | `supabase/tests/ubicacion_real.sql` |
+| C549 | "Sin señales" del sitio en 10 min: a los 7 min la frase todavía no lo da por callado; a los 11, sí. Con esa alerta apagada en el sitio, vale el mismo tiempo: la frase no es la alerta | `supabase/tests/ubicacion_real.sql` |
 | C550 | Ronda de 11:50 PM a 12:10 AM: cuenta una vez en cada cuadro, en el día en que se abrió, con la zona horaria de la empresa | `supabase/tests/ubicacion_real.sql` |
 | C551 | Mueven el pin del sitio: los cuadros viejos quedan donde estaban y los nuevos caen en la misma cuadrícula | `supabase/tests/ubicacion_real.sql` |
 | C552 | A los 91 días, con un pánico o un caso de ese turno abierto: se queda; al cerrarlo, pasa al resumen y se borra | `supabase/tests/ubicacion_real.sql` |
+| C553 | Termina a las 6:00 PM, no entrega y se va: nada de fuera entra ni manda seguir, y lo de dentro sí. Sale "Su turno terminó", nunca "Está dentro". El sistema libera el puesto a las 8:30: nada cambia. Con otro turno pegado, se sigue. Sin turno cargado, hasta que deja el puesto. Se va a las 5:00 PM: se sigue hasta las 5:30; a las 5:50: hasta las 6:00 | `supabase/tests/ubicacion_real.sql` |
+| C554 | Recibe y entrega sin internet, y todo llega después: entran sus lecturas aunque no haya ningún latido. Con el recibo abierto, "todavía no". Si un segundo teléfono manda del mismo recibo, se descarta. Con latidos de otro teléfono, manda ese | `supabase/tests/ubicacion_real.sql` |
+| C555 | Relevo a mitad de ronda y solo uno con el caso abierto: a los 91 días se queda la ronda entera; al cerrar el caso cuenta una vez en cada cuadro. Las otras rondas del que no tiene caso sí pasan | `supabase/tests/ubicacion_real.sql` |
 
 Además, en el Redmi y antes de encenderlo a una empresa: batería, pantalla apagada, app fuera de recientes, una hora sin señal y una salida caminando.
 
@@ -299,6 +315,7 @@ Además, en el Redmi y antes de encenderlo a una empresa: batería, pantalla apa
 - **Los 90 días cubren todo el turno y la salida del sitio.** Isaac los aprobó para el recorrido de la ronda.
 - **Lo de un pánico o un caso abierto no se borra hasta que cierre,** aunque pasen los 90 días.
 - Seguir cada 20 s también al salir del sitio, hasta 30 min.
+- Terminado su horario, si no ha entregado, solo se guarda lo que está dentro del sitio.
 - No seguir con la batería en 20 % o menos.
 - Guardar barras y compañía telefónica.
 - A quien cubre sin recibir el puesto no se le guarda el recorrido.
