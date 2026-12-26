@@ -38,7 +38,7 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 **Mientras sube,** Android obliga a mostrar un aviso fijo y mudo: "Una alerta roja está timbrando. Al terminar, el volumen vuelve a como estaba."
 
 ## El timbre
-Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por uno moderno que él elige entre dos muestras. No cambian la duración (un minuto), el ritmo (1 segundo suena, medio calla, igual que la vibración) ni el nombre del archivo. El canal busca el sonido por su nombre, así que el teléfono ya instalado usa el nuevo al actualizar, sin otro canal. No puede quedar más bajo que el de hoy: una prueba compara la fuerza de los dos.
+Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por el digital (muestra B), que él eligió el 26 de diciembre entre dos. No cambian la duración (un minuto), el ritmo (1 segundo suena, medio calla, igual que la vibración) ni el nombre del archivo. El canal busca el sonido por su nombre, así que el teléfono ya instalado usa el nuevo al actualizar, sin otro canal. No puede quedar más bajo que el de hoy: una prueba compara la fuerza de los dos.
 
 ## Qué se borra
 - El aviso de la ventana de prueba que dice que la roja se calla con «Alarma» en cero, en `lib/push/native_alarm.dart`: deja de ser verdad.
@@ -60,12 +60,26 @@ Isaac oyó la roja en el Redmi y le suena "como teléfono viejo". Se cambia por 
 - **«Alarma» en cero:** se sube antes de sonar, suena y vuelve a cero.
 - **«No molestar»:** en silencio total no se sube nada: Android calla todo y mover el volumen podría cambiarle ese modo a la persona. Si solo permite alarmas o prioridades, se sube y suena. Si la persona bloqueó también las alarmas, no suena: es un límite del teléfono, y el aviso queda en pantalla.
 - **Audífonos conectados:** el mínimo baja a 50 %, para no lastimar el oído.
-- **Llamada en curso:** no se sube, porque iría al oído. Android decide cómo avisa durante la llamada, igual que hoy, y la roja se repite a los 5 minutos si nadie la atiende.
+- **Llamada en curso:** no se sube el volumen, porque no es lo que la calla (abajo, "En plena llamada").
+- **Hablando con una app que usa el micrófono:** lo mismo; subir «Alarma» no la haría sonar.
 - **Dos rojas seguidas:** el volumen se sube una vez y vuelve al de la persona cuando termina la última.
 - **La persona baja el volumen mientras timbra:** se respeta, no se vuelve a subir en ese timbre y no se le "devuelve" nada. La siguiente roja sí lo sube.
 - **Entra un pánico mientras timbra:** la sirena sube al máximo como hoy y la app no se lo baja.
 - **Tiene su propio SOS abierto:** la roja solo vibra y el volumen no se toca.
 - **El canal "Alerta roja" está apagado en los ajustes:** no suena, y subir el volumen no lo arregla: no se sube.
+
+## En plena llamada
+Leído en el código de Android 16 ([avisos](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/notification/NotificationAttentionHelper.java), [audio](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/audio/AudioService.java)). HyperOS puede variar: sin comprobar en el Redmi.
+
+| Situación | Naranja y roja hoy | Sirena de pánico |
+|---|---|---|
+| Llamada de teléfono, o de una app que se declara como llamada | Un pitido corto y bajo en lugar de su sonido, y **sin vibrar**. En silencio o vibración, ni el pitido | Suena y vibra también en la llamada, y al colgar vuelve a asomar |
+| App que graba con el micrófono y pide el audio solo para ella | **Solo vibra**: Android no toca el sonido, tampoco el de la roja | La toca la app, no el aviso: esta regla de Android no la calla |
+
+- **Al colgar no vuelven a sonar.** Android decide una sola vez, al mostrar el aviso. La roja se repite a los 5 minutos si nadie la atiende. La naranja no se le repite al supervisor: sube a monitoreo a los 16 minutos.
+- **La naranja del 26 de diciembre:** salió a las 4:37:14 PM, 12 segundos después de una roja, así que le tocaba sonar cerca de las 4:38, con Isaac hablando con una app de voz. Vibró y no la oyó. Coincide con la segunda fila, pero no está probado: con el volumen de notificaciones en cero también vibraría sin sonar.
+
+**Propuesta, sin decidir (cambia cuándo suena; necesita el sí de Isaac):** que en la llamada la naranja y la roja vibren sin meter sonido en la conversación, y que al colgar suenen una vez con su sonido, si la persona no las ha abierto ni quitado. No cambia a quién le suena ni los minutos de la escalera. Si dice que sí, se escriben aquí sus casos y su prueba antes de pedir la revisión.
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
