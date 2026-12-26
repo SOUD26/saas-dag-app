@@ -28,6 +28,7 @@ Es un rediseño. Las dos versiones anteriores cayeron por la misma causa: contes
 ## Lo que decidió Isaac
 El 26 de diciembre, en el chat del proyecto:
 - Apagar las rondas con una a medias: **"Termina, y si falta algo avisa"**. El cambio vale desde la ronda siguiente. Si Beto no la completa, suena "Ronda incompleta" como siempre y dice quién apagó las rondas. La tarjeta decía también que cambiar entre foto y QR hoy la borra.
+- Si una ronda a medias avisa siempre, aunque Beto entregue el puesto: **"Sí, avisa siempre"**. Si entrega sin terminar o quitan su puesto, suena "Ronda incompleta". Si el puesto quedó solo, va en esa alerta. Solo apagar el sitio o el módulo la cancela.
 - **"Quien quita las rondas le debe salir un mensaje del sistema que alguien está realizando esa ronda."**
 
 ## Cómo decide
@@ -84,16 +85,6 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias. Juan tiene Patio.
 **Puesto fuera de horario:** no nace una ronda para un puesto que no pide guarda ahora o no lo pedirá al vencer. En uno contratado hasta las 6:00 PM no nace a las 5:50 ni a las 6:05. Un puesto de 24 horas pide guarda siempre, con o sin turnos cargados.
 
 **Comprobado con un prototipo** en base local, sobre las estancias del PR 224: 13 situaciones, por puesto y por sitio, dan el dueño, el plazo y el lugar del aviso de esta sección; y quien cubre, antes y después de su turno, da lo que dice la tabla. Faltan para quién nace, "Sin señales", quitar el puesto y apagar: van en C7, C8 y C21.
-
-## Las dos respuestas posibles de Isaac
-Falta que conteste si una ronda a medias avisa siempre. Las dos caben y solo cambian el punto 1 de la dueña:
-
-| Isaac contesta | Punto 1 |
-|---|---|
-| **"Sí, avisa siempre"** (recomendado) | Como está escrito |
-| **"No, como hoy"** | Se agrega: "y si al vencer no es de nadie, se cancela" |
-
-El resto no cambia. Con el "no", las filas de la tabla que dicen "De nadie" terminan canceladas y sin aviso. Con cualquiera de las dos, este documento se ajusta y se aprueba **antes** de programar.
 
 ## Lo demás del cambio
 **La ronda guarda cómo se hace.** Al nacer, el mismo disparador que anota sus puntos anota si es con foto o con QR y su puesto de origen. El teléfono y los avisos leen eso.
@@ -171,12 +162,11 @@ El aviso a quien cambia tiene un título según cómo está la ronda, un rengló
 | Los mismos | Igual, pero sin esa alerta abierta | "Ronda incompleta", "… 1 de 3 puntos · faltan: Patio, Bodega · escanearon: Beto 1 · nadie tenía el puesto al vencer" |
 
 ## Decidido por Claude
-Se le muestran a Isaac antes de fusionar. Las seis primeras cambian a quién le suena algo y necesitan su sí:
+Se le muestran a Isaac antes de fusionar. Las cinco primeras cambian a quién le suena algo y necesitan su sí:
 - En sitios de una sola ronda, si quien la hacía se va, la ronda y su recordatorio pasan a quien recibe su puesto o, si nadie lo recibe, al otro guarda que esté en el sitio.
 - En esos sitios, si el puesto de quien entró de último ya está por cerrar, la ronda nace para otro guarda cuyo puesto siga abierto.
 - En esos sitios, a quien llegó a cubrir también le tocan rondas, como ya pasa por puesto.
 - Quien cubre y se queda esperando al relevo después de terminar ese turno sigue con su ronda y le tocan las siguientes, mientras el puesto pida guarda.
-- Si el puesto quedó solo, la ronda se anota en la alerta que ya existe y no suena otra.
 - Un guarda que sigue en su puesto pasadas las 14 horas, sin turno cargado, sigue recibiendo rondas por puesto. En sitios de una sola ronda ya es así.
 - No nace una ronda con el puesto fuera de horario o solo, ni una que vencería fuera de horario.
 - Lo que Isaac decidió para apagar y para foto o QR se aplica igual al modo por puesto y al horario fijo o al azar: hoy los cuatro cancelan en la misma línea.
