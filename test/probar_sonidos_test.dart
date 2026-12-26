@@ -53,7 +53,8 @@ void main() {
       await t.tap(find.byTooltip('Probar los sonidos'));
       await t.pumpAndSettle();
       expect(find.textContaining('Dirá "PRUEBA"'), findsOneWidget);
-      expect(find.textContaining('volumen de «Alarma» está en cero'), findsOneWidget);
+      expect(find.textContaining('sube sola el volumen de «Alarma»'), findsOneWidget);
+      expect(find.textContaining('En una llamada vibra y suena al colgar'), findsOneWidget);
       expect(narrowTexts(t), isEmpty);
       await t.tap(find.text('Cancelar'));
       await t.pumpAndSettle();

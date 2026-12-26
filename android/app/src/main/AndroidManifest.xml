@@ -87,9 +87,12 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Ubicación de quien envió un botón de pánico, hasta que la ayuda llega o el caso se cierra"/>
         </service>
-        <!-- Una alerta naranja que llegó mientras timbraba una roja: espera a que termine y suena. Menos de 3 minutos. -->
-        <service android:name=".AlertWaitService" android:exported="false"
-            android:foregroundServiceType="shortService"/>
+        <!-- Una alerta que espera para sonar (a que termine una roja o a que cuelguen) y el volumen subido para una roja. -->
+        <service android:name=".AlertSoundService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hace sonar una alerta de seguridad al terminar una llamada y devuelve el volumen de alarma al terminar una alerta roja"/>
+        </service>
         <!-- Avisa que alguien va a un pánico, aunque apague la pantalla o salga de ella. Hasta 25 segundos. -->
         <service android:name=".PanicAnswerService" android:exported="false"
             android:foregroundServiceType="shortService"/>

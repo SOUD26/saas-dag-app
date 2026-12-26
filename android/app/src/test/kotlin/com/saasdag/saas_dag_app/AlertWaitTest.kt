@@ -30,7 +30,8 @@ import java.time.Duration
 
 /**
  * La naranja que llega mientras timbra una roja suena al terminar la roja (Isaac, 2026-12-26). Casos C48 a C56 de
- * docs/disenos/avisos-de-las-pruebas-6-y-7.md. Que Android lo cumpla con la pantalla apagada se ve en el Redmi.
+ * docs/disenos/avisos-de-las-pruebas-6-y-7.md; espera hasta 1 s después de la roja (C27 de
+ * docs/disenos/la-roja-se-oye-con-la-alarma-baja.md). Que Android lo cumpla con la pantalla apagada se ve en el Redmi.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -38,7 +39,7 @@ class AlertWaitTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val nm get() = app.getSystemService(NotificationManager::class.java)
     private val vib get() = shadowOf(app.getSystemService(Vibrator::class.java))
-    private var espera: ServiceController<AlertWaitService>? = null
+    private var espera: ServiceController<AlertSoundService>? = null
     private val suena = AlertSoundRule.channel(Tone.ORANGE)
     private val roja = AlertSoundRule.channel(Tone.RED)
     private val callada = AlertSoundRule.QUIET_CHANNEL
@@ -49,6 +50,8 @@ class AlertWaitTest {
         val am = app.getSystemService(AudioManager::class.java)
         am.ringerMode = AudioManager.RINGER_MODE_NORMAL
         am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 5, 0)
+        // Alta: aquí solo se mira la espera. Lo de subirla está en AlertVolumeTest.
+        am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
         nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
     }
 
@@ -64,9 +67,9 @@ class AlertWaitTest {
         // Robolectric anota que se pidió el servicio y no lo arranca: aquí se arranca con lo que se pidió.
         while (true) {
             val i = shadowOf(app).nextStartedService ?: break
-            if (i.component?.className != AlertWaitService::class.java.name) continue
+            if (i.component?.className != AlertSoundService::class.java.name) continue
             espera?.destroy()
-            espera = Robolectric.buildService(AlertWaitService::class.java, i).create().startCommand(0, 1)
+            espera = Robolectric.buildService(AlertSoundService::class.java, i).create().startCommand(0, 1)
         }
     }
 
@@ -83,7 +86,7 @@ class AlertWaitTest {
         llega("n", "orange")
         assertEquals(callada, canal("n"))
         assertEquals("la roja sigue", roja, canal("r"))
-        pasan(39)
+        pasan(40)
         assertEquals("todavía timbra la roja", callada, canal("n"))
         assertFalse(apagado())
         pasan(1)
@@ -143,7 +146,7 @@ class AlertWaitTest {
         llega("n1", "orange")
         pasan(5)
         llega("n2", "orange")
-        pasan(50)
+        pasan(51)
         assertEquals("suena por la última", suena, canal("n2"))
         assertEquals("la otra sigue a la vista", callada, canal("n1"))
         pasan(11)
@@ -161,7 +164,7 @@ class AlertWaitTest {
         pasan(11)
         assertEquals("terminó la primera, sigue la segunda", callada, canal("n"))
         assertEquals(roja, canal("r2"))
-        pasan(49)
+        pasan(50)
         assertEquals(suena, canal("n"))
     }
 
@@ -251,7 +254,7 @@ class AlertWaitTest {
         llega("n1", "orange") // arranque 1
         val s = espera!!.get()
         GuardNotice.show(app, mapOf("kind" to "alert", "key" to "alert:n2", "alert_id" to "n2", "title" to "Alerta n2", "sev" to "orange"))
-        val segundo = generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == AlertWaitService::class.java.name }
+        val segundo = generateSequence { shadowOf(app).nextStartedService }.first { it.component?.className == AlertSoundService::class.java.name }
         AlertSound.silence(app) // abre la app antes de que el servicio reciba el arranque 2
         assertEquals("se apaga con el 1: Android lo ignora, porque hay uno más nuevo", 1, shadowOf(s).stopSelfId)
         s.onStartCommand(segundo, 0, 2)
@@ -271,15 +274,6 @@ class AlertWaitTest {
         assertTrue(PanicTrackService.start(sinAvisos, "sos-1", "llave", "https://x", "k"))
         assertEquals(PanicTrackService::class.java.name, shadowOf(app).nextStartedService.component?.className)
         assertNotNull("queda su alarma", shadowOf(app.getSystemService(AlarmManager::class.java)).nextScheduledAlarm)
-    }
-
-    // C56
-    @Test
-    fun c56AndroidLeAvisaQueSeAcaboElTiempoYSeApaga() {
-        llega("r", "red")
-        llega("n", "orange")
-        espera!!.get().onTimeout(1)
-        assertTrue(apagado())
     }
 
     // C56

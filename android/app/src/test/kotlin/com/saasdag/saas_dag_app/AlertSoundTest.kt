@@ -162,9 +162,9 @@ class AlertSoundTest {
         assertEquals("avisos_sin_sonido", canal("corto"))
         assertEquals("la roja sigue", AlertSoundRule.channel(Tone.RED), canal("roja"))
         assertFalse("callado es callado: tampoco vibra", vib.isVibrating)
-        pasan(60_001)
+        pasan(61_001)
         alerta("naranja2", "orange")
-        assertEquals("pasado el minuto, suena", AlertSoundRule.channel(Tone.ORANGE), canal("naranja2"))
+        assertEquals("terminada la roja, suena", AlertSoundRule.channel(Tone.ORANGE), canal("naranja2"))
         alerta("roja2", "red")
         assertEquals("la roja sí corta a la naranja", AlertSoundRule.channel(Tone.RED), canal("roja2"))
     }

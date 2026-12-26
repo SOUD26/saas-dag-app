@@ -76,7 +76,6 @@ object GuardNotice {
                 .setContentTitle(data["title"] ?: "Aviso")
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
-                .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
