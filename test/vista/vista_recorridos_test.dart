@@ -185,7 +185,7 @@ void main() {
     testWidgets('hay una ronda en curso ahí, y no en el otro puesto', (t) async {
       dar(rondas: [Respuesta.ronda('r', 'juan', DateTime.now(), puesto: 'Garita', puntos: [Respuesta.deRonda('Cisterna')])]);
       final e = await editar(t);
-      dice(t, ['Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo.']);
+      dice(t, ['Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente.']);
       await toca(t, 'Patio');
       dice(t, [], ['Hay una ronda en curso']);
       await cerrarVista(t, e);
@@ -292,7 +292,7 @@ void main() {
       await toca(t, 'Patio');
       await toca(t, 'Muro');
       await toca(t, 'Quitar');
-      dice(t, ['Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará.', 'Este puesto no tiene recorrido.']);
+      dice(t, ['Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará.', 'Este puesto no tiene recorrido.']);
       await toca(t, 'Volver a poner');
       dice(t, ['1 punto'], ['Sin puntos nadie']);
       await cerrarVista(t, e);

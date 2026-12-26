@@ -29,7 +29,7 @@ class EdicionRecorridos extends Edicion<EditorVista, PuntoEditado, Borrador> {
   List<PuntoEditado> get recorrido => lista ? borrador.de(puesto) : const [];
   PuestoVista? get deQuien => lista ? ajustes.puestos.where((p) => p.id == puesto).firstOrNull : null;
 
-  /// Quien está haciendo ahora el recorrido en pantalla recibe lo que se guarde.
+  /// Alguien está haciendo ahora el recorrido en pantalla.
   bool get hayRonda => lista && (ficha.rondas?.rondas.any((r) => r.abierta && (!ajustes.porPuesto || r.puestoId == puesto)) ?? false);
 
   // ─────────── Lo suyo de editar ───────────
