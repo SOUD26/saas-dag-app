@@ -25,40 +25,94 @@ En lo peor, 95 de cada 100 consultas ya no las esperaba nadie. La base nunca tra
 - ¿Cuándo se vuelve a preguntar?: `lib/util/ritmo.dart`
 - ¿Cuántas cargas de una pantalla van a la vez?: `lib/alerts/coalesced_loader.dart`
 
+## Qué entra aquí y qué queda para después
+La fila nace de preguntar otra vez **antes** de que venza la anterior, y eso solo lo hacen las lecturas con ritmo menor a los 25 s de espera: pánicos (20 s, y 5 s con uno reducido), quien pidió auxilio (8 s), alertas (20 s, y con ellas cada lista que se recarga por avisos), alarmas de la página (15 s) y el caso abierto (10 s). Todas entran aquí, junto con cancelar lo vencido.
+
+Quedan para un segundo PR las que repiten cada 30, 45 o 60 s: su pregunta vence antes de la vuelta siguiente, así que no hacen fila (la tarjeta de teléfonos, que hace dos seguidas, llega a dos como mucho). Ganan la cancelación desde ahora; les falta espaciarse cuando fallan. Son la fila "Segundo PR" de la tabla de relojes. El sistema queda completo entre uno y otro.
+
 ## Cómo decide
-- **Lectura normal:** una a la vez; lo pedido mientras tanto se junta en una sola al terminar. Si falla, la siguiente espera el doble, hasta 60 s. Al primer acierto vuelve a su ritmo.
-- **Lectura urgente** (pánicos abiertos, la pantalla de quien pidió auxilio, alarmas de la página y "¿cambió algo?" del caso): nunca se espacia. Si a la siguiente vuelta la anterior no contestó, sale otra, y nunca hay más de dos. Vale la que salió más tarde. Es la regla que el PR 272 ya aprobó para el caso; aquí queda en un solo lugar.
-- **Un aviso no se pierde:** si llega con las dos preguntas colgadas, queda anotado y se pregunta apenas contesta o vence una.
-- **Con la página oculta o la app en pausa**, cada lectura dice si sigue o no. El caso abierto no pregunta y al volver pregunta de una vez, como en el PR 272. Pánicos y alarmas siguen preguntando.
-- **Un aviso en vivo no se salta el ritmo de una lectura normal.** Las listas que se recargan cuando algo cambia (inicio del supervisor, panel del administrador, sitios de monitoreo y alertas del sitio) pasan por el mismo ritmo: si la base no contesta, el aviso espera su turno.
-- **Lo que se envía en la vuelta no se espacia.** Quien cubre reporta su ubicación y sus llegadas pendientes cada 45 s con la misma vuelta que lee: se espacia la lectura, nunca ese envío.
-- **Con la pestaña oculta** el navegador frena los relojes de la página. Las alarmas conservan su hilo aparte (`_startClock` de `web_alarm_web.dart`), que solo le dice al ritmo "ya tocaba". Dos golpes casi juntos cuentan como uno.
-- **La vuelta avisa aunque no haya nada nuevo:** con ella el caso abierto repite solo las partes que fallaron (foto, teléfono del guarda, consecuencia), sin pedir las demás.
-- **La urgente espera los mismos 25 s:** con menos, una base que contesta en 15 s nunca le avisaría a nadie.
-- **Un envío no se cancela nunca.** Toda función de la base cuenta como envío, salvo las de una lista cerrada de lecturas. A esa lista solo entra una función que la base declara de solo lectura (`stable`), y la prueba lo comprueba en las migraciones. Del caso abierto entran `alert_case_stamp`, `alert_unread`, `alert_rings`, `alert_return_info` y `alert_guard_location`. `alert_mark_seen` no entra: es un envío y puede cerrar un pedido de foto. `web_listen` tampoco: anota que la página está escuchando. El error posible es esperar de más, nunca perder un pánico.
-- **"Reintentar"** pregunta ya. Si hay una en camino, sale otra al terminar.
-- Al cerrar la pantalla, su lectura se cancela.
-- Con la base lenta se ve el último dato con su hora, como hoy (`LoadState`).
+Una lectura es **normal** o **urgente**. Todas las que se repiten entran por el ritmo: la vuelta del reloj, un aviso en vivo, volver a la app, volver de un caso o el pánico reducido. Ninguna pantalla llama a su lectura por fuera.
 
-Cancelar en el navegador puede no detener la consulta dentro de la base. Por eso lo que quita el amontonamiento es no repetir encima; cancelar es la segunda defensa.
+**Normal:** una a la vez; lo pedido mientras tanto se junta en una sola al terminar. Si falla, la siguiente espera el doble, hasta 60 s. Al primer acierto vuelve a su ritmo.
 
-**Si la base pasa de 25 s**, una lectura normal pregunta una vez por minuto como mucho, y una urgente sigue a su ritmo. O sea que las urgentes todavía suman, a propósito: es preferible a que un pánico no se vea. Son tres preguntas chicas por página, no todas las listas.
+**Urgente:** nunca se espacia. Si a la siguiente vuelta la anterior no contestó, sale otra, y nunca hay más de dos. Vale la que salió más tarde. Espera los mismos 25 s: con menos, una base que contesta en 15 s nunca le avisaría a nadie. Es la regla que el PR 272 ya aprobó para el caso. Son cinco, y cada una es una sola consulta:
+1. la lista de pánicos sin atender;
+2. si le toca a esta persona: `monitor_shifts` para el administrador, `panic_off_duty_mine` para el supervisor cuando hay un SOS fuera de turno;
+3. la pantalla de quien pidió auxilio;
+4. las alarmas de la página (`web_listen`);
+5. "¿cambió algo?" del caso (`alert_case_stamp`).
+
+**La sirena no espera a lo que acompaña.** Se decide apenas contesta la lista:
+- Lo que ya es seguro suena ya: el pánico de un sitio para el supervisor y monitoreo, y el que el servidor ya subió para el administrador.
+- Solo lo que depende de "¿le toca?" espera esa respuesta, y suena apenas llega. Si falla, igual que hoy: el SOS fuera de turno se le muestra al supervisor (de más, nunca de menos), y el administrador cuenta como administrador.
+- "Ayuda en camino", la franja roja y quién dijo "Voy" son lecturas normales aparte. Si se cuelgan, no detienen nada.
+
+**Quién se salta el espaciado de una lectura normal:**
+- "Reintentar", volver a la app y **lo que hace la propia persona** (atender, cerrar, comentar, mandar a cubrir, llegar): se pregunta ya. Si hay una en camino, salió antes de la acción y no alcanza: al terminar sale otra.
+- Un aviso en vivo no se lo salta: si la base no contesta, espera su turno.
+
+**El aviso en vivo no espera a la cuenta de mensajes sin leer.** Llega de una vez a las listas y al caso abierto; `alert_unread` se pide aparte.
+
+**Quien espera una lectura recibe "contestó" o "no se pudo"**, siempre de una pregunta que salió después de pedirla. Nunca "nada" como si fuera una respuesta. De ahí salen dos reglas:
+- **"ATENDER" desde la pantalla bloqueada.** Si la app ya tiene ese pánico a la vista, lo envía sin leer antes: `attend_panic` decide y ya contesta si otro va o si se cerró. Si no lo tiene, lo busca. "Ya lo atiende otra persona o ya se cerró" solo se dice con una respuesta. Con "no se pudo", la persona lee: "No se pudo registrar que usted va: el sistema no responde. El pánico sigue abierto para los demás. Toque REINTENTAR o llame al sitio.", con el botón REINTENTAR. Nada se marca solo más tarde: al volver la respuesta sale la pantalla roja, sonando, con su botón.
+- **Pánico reducido que cumple sus 2 minutos.** Se pregunta una vez, no cada 5 s. Si sigue abierto, vuelve a la pantalla grande y a sonar. Si no se pudo saber en 25 s, también vuelve, como hoy. Solo una respuesta que diga que ya no está lo quita.
+
+**Un aviso no se pierde:** si llega con las dos preguntas urgentes colgadas, queda anotado y se pregunta apenas contesta o vence una.
+
+**La vuelta avisa aunque no haya nada nuevo:** con ella el caso abierto repite solo las partes que fallaron (foto, teléfono del guarda, consecuencia), sin pedir las demás.
+
+**Con la página oculta o la app en pausa**, cada lectura dice si sigue o no. El caso abierto no pregunta y al volver pregunta de una vez, como en el PR 272. Pánicos y alarmas siguen. El navegador frena los relojes de una pestaña oculta: las alarmas conservan su hilo aparte (`_startClock` de `web_alarm_web.dart`), que solo le dice al ritmo "ya tocaba". Dos golpes casi juntos cuentan como uno.
+
+**Qué se cancela.** Un envío, nunca. Cuenta como envío toda escritura directa a una tabla y toda función de la base, salvo las de una lista cerrada de lecturas. El error posible es esperar de más, nunca perder un pánico. A la lista entra:
+- una función que la base declara de solo lectura (`stable`); la prueba lo comprueba en las migraciones. Del caso abierto: `alert_case_stamp`, `alert_unread`, `alert_rings`, `alert_return_info` y `alert_guard_location`. `alert_mark_seen` no: puede cerrar un pedido de foto;
+- `web_listen`, por su nombre: anota que la página escucha, y si la página no recibió la respuesta es cierto que no escuchó. La vuelta siguiente lo anota otra vez.
+
+`patrol_guard_state` y `photo_guard_tasks` no son de solo lectura (crean la ronda o la foto que ya tocaba) y no entran: siguen como hoy hasta el segundo PR.
+
+El ritmo solo acepta lecturas de esa lista o de tablas. Así toda lectura repetida se puede cancelar: a los 25 s se da por fallida, suelta su lugar y sigue la regla de arriba. Al cerrar la pantalla, su lectura se cancela. Con la base lenta se ve el último dato con su hora, como hoy (`LoadState`).
+
+**Cancelar en el navegador puede no detener la consulta dentro de la base.** Por eso lo que quita el amontonamiento es no repetir encima; cancelar es la segunda defensa. Si la base pasa de 25 s, una lectura normal pregunta una vez por minuto como mucho, y las urgentes siguen a su ritmo. Esas todavía suman, a propósito: es preferible a que un pánico no se vea.
+
+**"No se están recibiendo alarmas"** se mide por tiempo: 45 s desde la última respuesta. Hoy cuenta tres fallas seguidas, que con 25 s de espera ya no darían 45 s.
+
+**Dónde queda cada número**
+
+| Número | Dueña |
+|---|---|
+| 25 s de espera y la lista de lecturas | `timed_http.dart` |
+| Ritmo de cada lectura, espaciado hasta 60 s y los 8 s entre recargas por avisos (hoy `minGap`) | `ritmo.dart` |
+| Una a la vez, o dos si es urgente (hoy `_atOnce` en `case_watch.dart`), y los 90 s que puede ocupar una carga de varias consultas | `coalesced_loader.dart` |
 
 ## Qué se borra
-- El reloj propio de cada lectura repetida en `lib/panic/panic.dart`, `lib/panic/emergency_calls.dart`, `lib/alerts/alert_live.dart`, `lib/alerts/web_alarm_web.dart`, `lib/alerts/case_watch.dart`, `lib/screens/monitor/monitor_home.dart`, `lib/screens/supervisor/cover_active.dart`, `lib/screens/supervisor/cover_off_card.dart`, `lib/screens/admin/supervisors_status_card.dart`, `lib/screens/admin/phones_card.dart`, `lib/vista/vista_estado.dart`, `lib/screens/guard/guard_patrol.dart`, `lib/screens/guard/guard_relief.dart`, `lib/screens/guard/guard_alert_chat.dart`, `lib/screens/guard/guard_reports.dart` y `lib/screens/guard/que_paso.dart`. En `web_alarm_web.dart` se va el reloj de respaldo; el hilo aparte se queda.
-- Las esperas cortas escritas a mano en esas lecturas.
+- El reloj propio de cada lectura repetida en `lib/panic/panic.dart`, `lib/panic/emergency_calls.dart`, `lib/alerts/alert_live.dart`, `lib/alerts/web_alarm_web.dart` y `lib/alerts/case_watch.dart`. En `web_alarm_web.dart` se va el reloj de respaldo; el hilo aparte se queda.
+- Las llamadas directas a la lectura de pánicos dentro de `lib/panic/panic.dart`: pasan por el ritmo.
+- Las esperas de 10 s escritas a mano en `lib/alerts/web_alarm_web.dart`.
+- La pausa `minGap` de `lib/alerts/coalesced_loader.dart` y el `_atOnce` de `lib/alerts/case_watch.dart`: pasan a su dueña.
+- La cuenta de tres fallas (`_fails`) de `lib/alerts/web_alarm_web.dart`.
 
 ## Qué más cambia
 - `lib/screens/supervisor/supervisor_home.dart`, `lib/screens/admin/admin_home.dart`, `lib/screens/sites/site_alerts_card.dart` y `lib/screens/monitor/monitor_home.dart`: sus listas preguntan por medio del ritmo.
 - `lib/alerts/case_watch.dart` sigue decidiendo qué se recarga de un caso; cuándo se pregunta pasa a la dueña.
 - `pubspec.yaml`: versión mínima de `http`.
+- `docs/estabilidad.md` (la regla de "Ninguna consulta espera para siempre") y las filas de `docs/mapa-de-pantallas.md` de las pantallas nombradas aquí.
 - Sin migración, sin función de servidor. Necesita web y APK nuevos.
 
 ## Lo que sigue igual
 - El envío del pánico, su cola y su SMS, con sus 8 s por intento. "Voy en camino" y "Llegué".
-- La cola del guarda, el latido y la garita, con sus relojes (`guard_home.dart`, `gate_session.dart`), y los de la sesión y la ficha guardada (`auth_gate.dart`). Son la lista corta de excepciones de C23, cada una con su motivo.
-- El aviso "no se está recibiendo" de las alarmas de la página sale a los 45 s sin respuesta, como hoy.
+- La cola del guarda, el latido, la garita y la sesión, con sus relojes (abajo).
 - A quién le suena, cada cuánto sube una alerta y los relojes que solo repintan la pantalla.
+
+## Relojes que se quedan (C23)
+Una prueba no puede adivinar qué hace un reloj. Por eso `test/ritmo_test.dart` lleva la tabla completa: archivo, cuántos relojes, tipo y motivo. Busca `Timer(`, `Timer.periodic`, `Stream.periodic` y `setInterval` en `lib/`. Uno que no esté en la tabla, o uno de más en un archivo, sale en rojo, y quien lo agregue tiene que decir su tipo. Leer la base solo se acepta en las dos últimas filas, y esa lista solo se achica.
+
+| Tipo | Relojes |
+|---|---|
+| Envía | `monitor_home.dart` (`monitor_beat`), `supervisor_home.dart` (`supervisor_beat`), `login_screen.dart` (pánico guardado), `panic_outbox.dart`, `panic_voy.dart`, `panic_track.dart`, `panic_lane.dart` |
+| Repinta o suena, sin base | `panic.dart` (cuenta de 1 s, sonido de 2 s, y el de 5 s del pánico reducido, que pregunta por el ritmo), `guard_patrol.dart` y `guard_reports.dart` (20 s, solo repintan), `monitor_home.dart` (1 s), `beep_web.dart`, `breathing.dart`, `vista_estado.dart` (reproducir la ronda) |
+| Espera corta, una vez | `alert_live.dart` (400 ms), `client_visits.dart` y `visit_history.dart` (búsqueda), `guard_beat.dart` (confirmar GPS), `guard_home.dart` (15 min tras el pánico), `coalesced_loader.dart` (tope de una carga) |
+| Da el golpe al ritmo | `ritmo.dart`, y el hilo aparte de `web_alarm_web.dart` |
+| Segundo PR: leen cada 30, 45 o 60 s | `monitor_home.dart` (60 s), `cover_active.dart`, `cover_off_card.dart`, `supervisors_status_card.dart`, `phones_card.dart` (dos), `vista_estado.dart`, `guard_patrol.dart` (60 s), `guard_relief.dart`, `guard_alert_chat.dart`, `guard_reports.dart` (60 s), `que_paso.dart` |
+| Lee la base con su propio orden | `guard_home.dart` (45 s: envía la cola del guarda, que ya va de una en una, y relee el turno cada 10 min), `gate_session.dart` (30 s: garita, envía su cola en la misma vuelta), `auth_gate.dart` (sesión cada 5 min y ficha guardada) |
 
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
@@ -68,9 +122,9 @@ Cancelar en el navegador puede no detener la consulta dentro de la base. Por eso
 | C3 | "Voy en camino" y "Llegué" con la base lenta: no se cancelan | `test/ritmo_test.dart` |
 | C4 | La lectura de pánicos se cuelga y entra un pánico: la vuelta siguiente, a los 20 s, lo trae | `test/ritmo_test.dart` |
 | C5 | Dos lecturas de pánicos en camino: no sale una tercera | `test/ritmo_test.dart` |
-| C6 | La base contesta siempre en 15 s: el pánico y la alarma de la página se ven y suenan | `test/ritmo_test.dart` |
+| C6 | La base contesta siempre en 15 s: la sirena arranca con la primera respuesta de la lista, a los 15 s, sin esperar a las que acompañan; la alarma de la página también suena | `test/ritmo_test.dart` |
 | C7 | La lectura vieja contesta después de la nueva: no borra el pánico que ya se ve | `test/ritmo_test.dart` |
-| C8 | Falla lo que acompaña al pánico (quién va, la franja): los pánicos se siguen leyendo a su ritmo | `test/ritmo_test.dart` |
+| C8 | Falla o se cuelga lo que acompaña al pánico (quién va, la franja, "Ayuda en camino"): la sirena suena igual y los pánicos se siguen leyendo a su ritmo | `test/ritmo_test.dart` |
 | C9 | La base no contesta: la pantalla roja que ya estaba sigue ahí y sonando | `test/ritmo_test.dart` |
 | C10 | La base tarda más que el ritmo de la pantalla: una sola consulta en camino por lectura normal | `test/ritmo_test.dart` |
 | C11 | Pasa de 25 s: se cancela y dice "No se pudo actualizar" con la hora del último dato | `test/ritmo_test.dart` |
@@ -80,22 +134,29 @@ Cancelar en el navegador puede no detener la consulta dentro de la base. Por eso
 | C15 | Cierra la pantalla o cambia de sitio: lo que venía se cancela y no pinta | `test/ritmo_test.dart` |
 | C16 | La app vuelve al frente: pregunta de una vez | `test/ritmo_test.dart` |
 | C17 | Una lectura de varias consultas se cuelga en la segunda: la vuelta termina, no queda trabada | `test/ritmo_test.dart` |
-| C18 | Una función que no está en la lista de lecturas tarda 30 s: no se cancela. Toda función de la lista es `stable` en su última migración | `test/ritmo_test.dart` |
+| C18 | Una función que no está en la lista de lecturas tarda 30 s: no se cancela. Toda función de la lista es `stable` en su última migración, salvo `web_listen` | `test/ritmo_test.dart` |
 | C19 | Un caso abierto sigue cumpliendo todo lo del PR 272 | `test/caso_abierto_test.dart` |
-| C20 | Tres personas con la web abierta 10 min. Con cada respuesta retrasada 20 s: nunca hay dos lecturas normales iguales en camino ni tres urgentes iguales, y lo que espera cada página en los últimos 5 min no pasa de lo que esperó en los primeros. Sin ninguna respuesta: desde el minuto 3, cada lectura normal sale como mucho una vez por minuto | `auditoria/locales/base-lenta-sin-fila.js` |
+| C20 | Tres personas con la web abierta 10 min. Con cada respuesta retrasada 20 s: nunca hay dos lecturas normales iguales en camino ni tres urgentes iguales, de las que pasan por el ritmo, y lo que espera cada página en los últimos 5 min no pasa de lo que esperó en los primeros. Sin ninguna respuesta: desde el minuto 3, cada una de las normales sale como mucho una vez por minuto | `auditoria/locales/base-lenta-sin-fila.js` |
 | C21 | Llega un aviso con las dos preguntas colgadas: se pregunta apenas se libera una | `test/ritmo_test.dart` |
 | C22 | Página oculta: el caso abierto no pregunta; pánicos y alarmas sí. Al volver, el caso pregunta de una vez | `test/ritmo_test.dart` |
-| C23 | Ninguna pantalla repite una lectura con reloj propio: la prueba recorre `lib/` y falla si aparece uno fuera de la lista de excepciones | `test/ritmo_test.dart` |
-| C24 | Quien cubre, con la lectura fallando: su ubicación y su llegada pendiente siguen saliendo cada 45 s | `test/ritmo_test.dart` |
-| C25 | Llegan diez avisos en vivo mientras una lista está espaciada: sale una sola carga, a su turno | `test/ritmo_test.dart` |
+| C23 | Ninguna pantalla repite una lectura con reloj propio de menos de 25 s: la prueba recorre `lib/` y falla si aparece uno fuera de la tabla de arriba | `test/ritmo_test.dart` |
+| C24 | Llegan diez avisos en vivo mientras una lista está espaciada: sale una sola carga, a su turno | `test/ritmo_test.dart` |
+| C25 | "¿Le toca?" se cuelga: el pánico de un sitio suena ya; el SOS fuera de turno se le muestra al supervisor al vencer; al administrador le suena el que el servidor ya subió, y si cubre monitoreo, los demás apenas contesta | `test/ritmo_test.dart` |
+| C26 | Un pánico reducido cumple 2 min con la base sin contestar: sale una sola pregunta, y a los 25 s vuelve a la pantalla grande y a sonar. Si contesta que ya se cerró, no vuelve | `test/ritmo_test.dart` |
+| C27 | "ATENDER" desde la pantalla bloqueada con el pánico ya a la vista: se envía sin leer antes | `test/ritmo_test.dart` |
+| C28 | "ATENDER" sin tenerlo a la vista y la base no contesta: dice que no se pudo registrar y ofrece REINTENTAR; no dice que otro lo atiende ni lo marca solo después | `test/ritmo_test.dart` |
+| C29 | Cierra una alerta desde su caso con la lista espaciada: la lista pregunta ya | `test/ritmo_test.dart` |
+| C30 | Aviso en vivo con `alert_unread` colgada: el caso abierto pregunta y las listas se enteran sin esperarla | `test/ritmo_test.dart` |
+| C31 | La página pasa 45 s sin respuesta de las alarmas: lo dice. Con respuestas que tardan 15 s: no lo dice | `test/ritmo_test.dart` |
 
 C20 no lleva un número escrito a mano: el tope sale de la regla (una igual, o dos si es urgente). Hoy, en staging, una sola página llegó a 223 esperando.
 
 ## Decidido por Claude
 Nada cambia quién puede, a quién le suena ni quién responde.
 - Una pantalla que no logra actualizarse pregunta más espaciado, hasta un minuto. Pánicos, alarmas y caso abierto no se espacian.
-- Con la base sin contestar, una lista que cambia puede tardar hasta un minuto en ponerse al día al volver. El sonido de la alarma no depende de ella.
+- Con la base sin contestar, una lista que cambia puede tardar hasta un minuto en ponerse al día al volver. Ni la sirena ni las alarmas dependen de ella.
 - La página espera hasta 25 s la respuesta de las alarmas, en vez de 10 s.
+- El texto de "ATENDER" cuando el sistema no responde, y que nada se marque solo después.
 
 ## Aparte: la primera ráfaga (sin diseñar)
 Falta medir en una base propia qué lecturas gastan más procesador al nacer una alerta. En la base real, desde el 26 nov, las más caras de las que hoy se usan seguido son `supervisor_overview` (292 ms de media) y la lista de `alerts` (244 ms). Es una pista, no la causa probada.
