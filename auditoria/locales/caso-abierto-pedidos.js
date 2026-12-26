@@ -45,9 +45,11 @@ module.exports = async (aud) => {
     const lineas = [], pasados = [];
     for (const rol of Object.keys(panel)) {
       const a = panel[rol].length, b = caso[rol].length;
-      const veces = {};
-      for (const x of caso[rol]) veces[x] = (veces[x] || 0) + 1;
-      aud.anota(`  - ${rol}, con el caso abierto: ${Object.entries(veces).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+      const porTipo = (lista) => lista.reduce((n, x) => ({ ...n, [x]: (n[x] || 0) + 1 }), {});
+      const decir = (n) => Object.entries(n).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join(', ');
+      const veces = porTipo(caso[rol]);
+      aud.anota(`  - ${rol}, con el panel solo: ${decir(porTipo(panel[rol]))}`);
+      aud.anota(`  - ${rol}, con el caso abierto: ${decir(veces)}`);
       if (!veces['rpc/alert_case_stamp']) pasados.push(`${rol} no preguntó por el caso: no lo tenía abierto`);
       if (b > a * TOPE) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}`);
       lineas.push(`${rol} ${b} contra ${a}`);
