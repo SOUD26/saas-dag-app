@@ -166,6 +166,12 @@ begin
   -- "sitio_sin_guarda" lleva el mismo título que "puesto_sin_guarda" (lo decide private.site_unguarded): por el título no se distinguen.
   r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título', v = 'sitio_sin_guarda', v);
 
+  -- La app instalada solo conoce "puesto_sin_guarda": con el nombre nuevo el administrador perdía a quién llamar y "Conversación del caso".
+  select private.alert_kind_card(jsonb_populate_record(null::public.alerts, f || '{"kind": "sitio_sin_guarda"}'))
+         || jsonb_build_object('igual', private.alert_kind_card(jsonb_populate_record(null::public.alerts, f || '{"kind": "puesto_sin_guarda"}'))) into v
+    from (select jsonb_build_object('source', 'relief', 'title', 'Puesto sin guarda', 'site_id', s) as f) q;
+  r := pg_temp.t(r, 'C129 sin ningún guarda en el sitio la app recibe lo mismo que con un puesto sin guarda',
+    v::jsonb - 'igual' = v::jsonb -> 'igual' and v::jsonb ->> 'kind' = 'puesto_sin_guarda' and (v::jsonb ->> 'needs_cover')::boolean, v);
   select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where k2.saved_only;
   for k in select * from private.alert_kinds k2 where k2.saved_only loop
     begin perform private.alert_open(k.kind, emp, 'other', gen_random_uuid(), 'red', 'Algo'); v := replace(v, k.kind, k.kind || ' ENTRÓ');

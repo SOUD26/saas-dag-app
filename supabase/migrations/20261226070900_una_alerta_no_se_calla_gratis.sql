@@ -291,7 +291,7 @@ end $$;
 --   decidir   el puesto quedó cubierto: solo falta decidir (no suena)
 -- Devuelve si se movió o sonó.
 create function private.alert_climb(p_alert uuid, p_why text, p_note text default null, p_title text default null,
-                                    p_body text default null, p_by uuid default null)
+                                    p_body text default null, p_by uuid default null, p_now text default null)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   a public.alerts%rowtype;
@@ -392,7 +392,7 @@ begin
   if v_was is not null and v_to is not null or v_note is not null then
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     values (a.company_id, a.id, a.site_id, 'Sistema', 'system', case when v_to = 3 then 'escalated' else 'timeline' end,
-            left(coalesce(v_note, case when v_heard then 'Nadie la atendió en ' || v_mins || ' minutos.' else 'Quien debía atenderla no tiene dónde recibirla.' end)
+            left(coalesce(v_note, case when v_heard then 'Nadie la atendió en ' || v_mins || ' minutos.' else 'Quien debía atenderla no tiene dónde recibirla.' end) || coalesce(p_now, '')
                  || case when v_to > coalesce(v_was, 0) and v_steps then ' ' || v_aud else '' end, 600));
   end if;
   return private.alert_ring(a.id,
@@ -497,9 +497,10 @@ language sql stable security definer rows 1 set search_path = '' as $$
 $$;
 
 -- De qué paso es quien toca, en ese sitio: quien cubre monitoreo decide como monitoreo donde no lleva el sitio (private.acting_role).
+-- Vacío = no decide en ningún paso, tampoco en una alerta que todavía no tiene paso.
 create function private.step_of(p_site uuid)
 returns int language sql stable security definer set search_path = '' as $$
-  select case private.acting_role(p_site) when 'supervisor' then 1 when 'monitor' then 2 when 'admin' then 3 else 0 end
+  select case private.acting_role(p_site) when 'supervisor' then 1 when 'monitor' then 2 when 'admin' then 3 end
 $$;
 
 -- ¿Quien toca puede decidir que se espere otra vez a [p_who]? Quien va en ese paso o en uno más alto, y no quien va; en administración sí.
@@ -549,6 +550,7 @@ declare
   v_title text;
   v_why text;
   v_gap text;
+  v_ask text;
   v_counted boolean := false;  -- esa misma promesa ya había fallado
 begin
   if p_act not in ('va', 'llamada', 'llego', 'cubre', 'vence', 'no_puede', 'sin_poder', 'cubierto', 'suelta') then
@@ -672,7 +674,7 @@ begin
         values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', left(v_text || v_gap, 600));
         perform private.alert_ring(v_id, left(v_title, 120), v_text || v_gap);
       else
-        perform private.alert_climb(v_id, 'falla', v_text || case when p_event is not null then v_gap else '' end, left(v_title, 120), v_text || v_gap);
+        perform private.alert_climb(v_id, 'falla', v_text, left(v_title, 120), v_text || v_gap, p_now => case when p_event is not null then v_gap end);
       end if;
       -- Si a ese puesto va otra persona y va a tiempo, desde aquí vale su hora: ya sonó, y ahora la espera a ella.
       if w.event_id is not null then perform private.alert_commit_write(v_id, 'cubre', w.user_id, w.name, w.deadline, null, w.event_id, w.shift_id); end if;
@@ -784,8 +786,9 @@ begin
              cover_shift = coalesce(e.shift_id, x.cover_shift), cover_state = case when p_event is not null then 'tarde' else x.cover_state end,
              cover_by = case when p_event is not null then v_who else x.cover_by end, cover_name = case when p_event is not null then v_name else x.cover_name end
        where x.id = v_id;
-      v_text := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place);
-      perform private.alert_climb(v_id, 'falla', v_text, '🔴 ' || v_name || ' llega más tarde: decida', v_text);
+      v_text := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place, false);
+      v_ask := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place);
+      perform private.alert_climb(v_id, 'falla', v_text, '🔴 ' || v_name || ' llega más tarde: decida', v_ask, p_now => substr(v_ask, length(v_text) + 1));
     end if;
   end loop;
   if v_ans = 'suena' and p_event is not null and cardinality(v_ids) = 0 then
@@ -807,15 +810,16 @@ returns void language sql security definer set search_path = '' as $$
    where x.id = p_alert
 $$;
 
--- Lo que lee quien decide.
-create function private.commit_ask_text(p_event uuid, p_alert uuid, p_first text, p_name text, p_old timestamptz, p_new timestamptz, p_note text, p_by text, p_place text)
+-- Lo que lee quien decide. Con p_ask falso, solo lo que pasó: es lo que queda como motivo de que la tenga administración.
+create function private.commit_ask_text(p_event uuid, p_alert uuid, p_first text, p_name text, p_old timestamptz, p_new timestamptz, p_note text, p_by text, p_place text,
+                                        p_ask boolean default true)
 returns text language sql stable security definer set search_path = '' as $$
   select case when p_first is not distinct from p_name
     then p_name || ' iba a llegar a las ' || private.hora(k.co, p_old) || ' y ahora dice que a las ' || private.hora(k.co, p_new)
-         || coalesce('. Motivo: ' || p_note, '') || '. Decida: esperar a ' || p_name || ' o mandar a otra persona.'
+         || coalesce('. Motivo: ' || p_note, '')
     else p_name || ' va a ' || p_place || ' en lugar de ' || p_first || ' y llega a las ' || private.hora(k.co, p_new) || ', más tarde que lo prometido ('
-         || private.hora(k.co, p_old) || ')' || coalesce('. La mandó ' || p_by, '') || coalesce('. Motivo: ' || p_note, '')
-         || '. Decida: esperar a ' || p_name || ' o mandar a otra persona.' end
+         || private.hora(k.co, p_old) || ')' || coalesce('. La mandó ' || p_by, '') || coalesce('. Motivo: ' || p_note, '') end
+         || case when p_ask then '. Decida: esperar a ' || p_name || ' o mandar a otra persona.' else '.' end
     from (select coalesce((select company_id from public.shift_events where id = p_event), (select company_id from public.alerts where id = p_alert)) as co) k
 $$;
 
@@ -1824,6 +1828,9 @@ $$;
 --   unattended: nadie la lleva, le suena a quien le toca. who: la persona; valid dice si todavía se le espera.
 --   call_max: hasta cuántos minutos se puede esperar si se confirma por llamada; vacío, esta alerta no se confirma así.
 --   wait: quien mira puede decidir esperarla; decides, quién puede si no. next: a quién le suena si no se cumple.
+--   Resuelta o cerrada, nadie va en camino: no hay who.
+--   passed: por qué la tiene la administración si la pasó el sistema. Cubierta: qué falta. Si no, lo que dejó escrito quien la pasó, que es
+--   de esa hora; si nació ahí, viene de la anterior.
 create function private.alert_card_who(a public.alerts)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('unattended', private.alert_unattended(a), 'step', a.step, 'next', private.alert_next(a.id),
@@ -1831,7 +1838,12 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       'close_warning', private.alert_close_warning(a),
       'call_max', (select r.call_max_min from public.alert_rules r
                     where r.kind = private.alert_kind(a) and a.guard_id is not null and a.severity in ('red', 'orange') and a.resolved_at is null and a.case_state <> 'closed'))
-    || case when a.attend_by is null or a.attend_state is null or a.attend_state = 'cumplido' then '{}'::jsonb else jsonb_build_object(
+    || case when a.case_state = 'escalated' and a.escalated_auto then jsonb_build_object('passed', case
+        when a.attend_state = 'cumplido' then case when a.source in ('relief', 'late_start') then 'Puesto cubierto' else 'Lo urgente ya terminó' end || ': falta decidir si fue falta.'
+        else coalesce((select nullif(e.note, '') from public.alert_case_events e where e.alert_id = a.id and e.kind = 'auto_escalated' order by e.created_at desc limit 1),
+        case when a.step_from is not null then 'Viene de otra alerta del mismo problema, que ya tenía la administración.'
+             else 'Pasó sola a administración: nadie la atendió a tiempo.' end) end) else '{}'::jsonb end
+    || case when a.attend_by is null or a.attend_state is null or a.attend_state = 'cumplido' or not private.relief_case_open(a) then '{}'::jsonb else jsonb_build_object(
       'who', jsonb_build_object('id', a.attend_by, 'name', a.attend_name, 'how', a.attend_how, 'until', a.attend_eta, 'note', a.attend_note,
                                 'moved', a.attend_moved, 'valid', a.attend_state <> 'tarde' and not private.alert_overdue(a),
                                 'asked', t.asked_eta, 'asked_note', t.asked_note, 'mine', a.attend_by = (select auth.uid())),
@@ -1842,6 +1854,16 @@ $$;
 revoke all on function private.case_admin_only_text(public.alerts), private.alert_close_warning(public.alerts), private.alert_card_who(public.alerts)
   from public, anon, authenticated;
 grant execute on function private.alert_card_who(public.alerts) to authenticated;
+
+-- Lo que la pantalla necesita saber del hecho. Que no quede nadie en el sitio cambia a quién le suena y cuándo, no lo que se hace: la
+-- app recibe "puesto_sin_guarda" en los dos, el único nombre que conoce la ya instalada.
+create or replace function private.alert_kind_card(a public.alerts)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('kind', case a.kind when 'sitio_sin_guarda' then 'puesto_sin_guarda' else a.kind end,
+    'needs_cover', a.site_id is not null and (a.source = 'late_start' or a.source = 'relief' and k.needs_guard),
+    'phone_grant', k.phone_grant)
+    from private.alert_kinds k where k.kind = a.kind
+$$;
 
 CREATE OR REPLACE FUNCTION public.alert_card(a alerts)
  RETURNS jsonb
@@ -3552,7 +3574,7 @@ begin
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   return jsonb_build_object(
-    'cover', case when a.attend_how = 'cubre' or a.attend_state = 'cumplido' and a.source <> 'presence' then (
+    'cover', case when a.attend_how = 'cubre' and private.relief_case_open(a) or a.attend_state = 'cumplido' and a.source <> 'presence' then (
       select jsonb_build_object('id', a.attend_by, 'name', coalesce(a.attend_name, p.full_name), 'phone', p.phone,
                                 'state', case a.attend_state when 'cumplido' then 'cubierto' when 'tarde' then 'tarde' else 'en_camino' end,
                                 'eta', a.attend_eta, 'since', a.attend_since,
@@ -4110,6 +4132,10 @@ begin
   -- pero lo decide él (R15, R19). Si no, se cierra sola.
   if a.source = 'late_start' or a.review_pending or p_fault or a.case_state = 'escalated' or private.case_admin_only(a) or private.case_missing_guard(a, p_by) then
     perform private.fault_to_decide(a.id, p_what || ' Falta decidir si fue falta.', p_who);
+    -- El puesto ya lo tiene otro: a quien iba no se le espera más, y queda escrito quién lo tiene de verdad.
+    if a.attend_state is distinct from 'cumplido' and (a.attend_state is not null or a.case_state = 'escalated') then
+      perform private.alert_commit('cubierto', a.id, p_who => p_by, p_note => p_who);
+    end if;
   else
     update public.alerts set reviewed_at = now(), review_outcome = 'justified', review_note = p_note where id = a.id;
   end if;

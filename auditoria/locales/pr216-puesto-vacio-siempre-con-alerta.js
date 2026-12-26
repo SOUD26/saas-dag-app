@@ -24,7 +24,7 @@ module.exports = async (aud) => {
   const min = (a, desde) => ((new Date(a.created_at).getTime() - desde) / 60000).toFixed(1);
   const vivas = (lista) => lista.filter((a) => a.case_state !== 'closed' && !a.resolved_at && !a.reviewed_at);
   const delPuesto = async (post) => vivas(await alertas(admin, S)).filter((a) => a.post_id === post);
-  const rojaDe = async (post, desde = 0) => (await delPuesto(post)).find((a) => a.severity === 'red' && /Puesto sin guarda|sigue sin guarda/.test(a.title) && new Date(a.created_at).getTime() >= desde);
+  const rojaDe = async (post, desde = 0) => (await delPuesto(post)).find((a) => a.color === 'rojo' && /Puesto sin guarda|sigue sin guarda/.test(a.title) && new Date(a.created_at).getTime() >= desde);
   const corto = (a) => `${a.severity} "${a.title}"${a.case_no ? ` #${a.case_no}` : ''} · ${(a.detail || '').replace(/\s+/g, ' ').slice(0, 200)}`;
   // Latido del guarda desde fuera del sitio (a más de 1 km), cada minuto, como hace el teléfono cuando se va con la app abierta.
   let afuera = null;
@@ -118,7 +118,7 @@ module.exports = async (aud) => {
       if (mr < 9.5 || mr > 14) throw new Error(`la roja salió a los ${mr} min (debe ser entre 10 y 13)`);
       // R19: si la naranja ya la tenía el administrador cuando nace la roja (sube sola si a nadie más le puede sonar), no se
       // cierra: queda solo para decidir la falta, sin sonar. No es una segunda alerta, pero él debe verla en "Por decidir falta".
-      const porDecidir = ab.filter((a) => a.review_pending && a.severity === 'yellow');
+      const porDecidir = ab.filter((a) => a.review_pending && a.grupo === 'por_decidir');
       const piden = ab.filter((a) => !porDecidir.includes(a));
       if (piden.length !== 1) throw new Error(`quedaron ${piden.length} alertas que piden acción por la misma salida (debe ser una): ${piden.map(corto).join(' | ')}`);
       for (const a of porDecidir) {
@@ -140,7 +140,7 @@ module.exports = async (aud) => {
       await pantalla(mon, null);
       if (m < 5.5 || m > 8.5) throw new Error(`volvió a los ${m} min (el plazo es 6): ${corto(nueva)}`);
       if (nueva.related_alert_id !== roja.id) throw new Error(`la nueva no está ligada a la que se cerró: ${corto(nueva)}`);
-      if (!/\S+ la cerró a las \d/.test(nueva.detail || '') || /Una persona la cerró/.test(nueva.detail || '')) throw new Error(`la nueva no dice quién la cerró y a qué hora: ${corto(nueva)}`);
+      if (!/\S+ cerró esta alerta a las \d/.test(nueva.detail || '') || /Una persona cerró/.test(nueva.detail || '')) throw new Error(`la nueva no dice quién la cerró y a qué hora: ${corto(nueva)}`);
       roja = nueva;
       return `volvió a los ${m} min · ${corto(nueva)}`;
     });
@@ -165,7 +165,7 @@ module.exports = async (aud) => {
         await esperar(`se apaga la de ${n}`, async () => !(await rojaDe(post)), { max: 300, cada: 6 })
           .catch(async () => { throw new Error(`5 min después de recibir ${n} sigue la roja: ${(await delPuesto(post)).map(corto).join(' | ')}`); });
       }
-      const quedan = vivas(await alertas(admin, S)).filter((a) => a.severity === 'red');
+      const quedan = vivas(await alertas(admin, S)).filter((a) => a.color === 'rojo');
       await pantalla(sup, /Alertas/); await pantalla(mon, null);
       return `rojas abiertas del sitio después: ${quedan.map(corto).join(' | ') || 'ninguna'}`;
     });

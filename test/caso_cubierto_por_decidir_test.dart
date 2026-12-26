@@ -13,7 +13,7 @@ void main() {
     await FakeSupabase.signIn();
   });
 
-  Future<void> open(WidgetTester t, String? cover) async {
+  Future<void> open(WidgetTester t, String? cover, {String? passed}) async {
     final at = DateTime.now().toUtc().toIso8601String();
     FakeSupabase.answers.addAll({
       'profiles': [
@@ -23,7 +23,7 @@ void main() {
         {
           'id': 'a1', 'alert_view_role': 'admin', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
           'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': at, 'reopen_count': 0, 'alert_admin_only': false,
-          'review_pending': true, 'suggested_fault': 'off_site', 'attend_state': cover,
+          'review_pending': true, 'suggested_fault': 'off_site', 'attend_state': cover, 'alert_card': {'passed': passed},
         },
       ],
     });
@@ -55,4 +55,19 @@ void main() {
     expect(hint, findsNothing);
     await close(t);
   });
+
+  // C131: por qué la tiene la administración lo dice la base; la pantalla no lo adivina.
+  for (final why in [
+    'Viene de otra alerta del mismo problema, que ya tenía la administración.',
+    'Puesto cubierto: falta decidir si fue falta.',
+    'Pasó sola a administración: nadie la atendió a tiempo.',
+  ]) {
+    testWidgets('C131 el caso dice por qué lo tiene la administración: $why', (t) async {
+      await open(t, null, passed: why);
+      expect(find.textContaining(' · $why'), findsOneWidget); // con la hora en que pasó
+      expect(find.text('Expediente #7 · Con el administrador'), findsOneWidget);
+      if (!why.contains('nadie')) expect(find.textContaining(RegExp('nadie la atendió|sin atender', caseSensitive: false)), findsNothing);
+      await close(t);
+    });
+  }
 }

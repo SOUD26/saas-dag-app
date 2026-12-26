@@ -293,5 +293,91 @@ begin
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 
+  -- La administración le cierra el turno a quien se fue (naranja por decidir, sin pasar a administración), mandan a Guarda Dos y otro recibe.
+  foreach q in array array['g1', 'g3'] loop
+    begin
+      insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')) on conflict do nothing;
+      v := pg_temp.haz(format('adm: select public.duty_close_by_admin(%L, ''Se fue sin entregar'')', (select h.id from public.post_handovers h
+             where h.post_id = prueba.u('garita') and h.actor_id = prueba.u('g1') and h.kind = 'reception' order by h.created_at desc limit 1)));
+      perform pg_temp.minutos(1); v := v || pg_temp.manda('mon', 'g2', 15); perform pg_temp.minutos(1);
+      select count(*) into n from public.alerts z where z.post_id = prueba.u('garita') and z.attend_state = 'en_camino' and z.case_state = 'open';
+      r := pg_temp.t(r, 'C130 mandan a uno a cubrir un puesto cuya alerta no ha pasado a administración: va en camino', v !~ 'ERROR' and n > 0, v || n);
+      v := pg_temp.haz(q || ': ' || prueba.inicia(q, 'garita-sitio', 'inicia-c130')) || pg_temp.recibe(q); perform pg_temp.minutos(1);
+      select string_agg(concat_ws(' ', z.kind, z.case_state, z.attend_state, z.cover_state, z.attend_name), ' / ') into w from public.alerts z where z.post_id = prueba.u('garita');
+      r := pg_temp.t(r, 'C130 ... otro recibe (' || q || '): resuelta o cerrada, nadie va en camino, ni en la tarjeta ni en los contactos',
+        v !~ 'ERROR' and not exists (select 1 from public.alerts z where z.post_id = prueba.u('garita') and not private.relief_case_open(z)
+          and (pg_temp.tarjeta('adm', z.id, 'who') is not null or (pg_temp.haz(format('adm: select public.alert_contacts(%L) -> ''cover'' ->> ''state'' as v', z.id))::jsonb -> 0 ->> 'v') is not distinct from 'en_camino')), v || w);
+      r := pg_temp.t(r, 'C130 ... y la que queda por decidir dice que lo cubre quien recibió, con su teléfono y no el de quien iba',
+        exists (select 1 from public.alerts z where z.post_id = prueba.u('garita') and z.review_pending and z.attend_state = 'cumplido')
+        and not exists (select 1 from public.alerts z where z.post_id = prueba.u('garita') and z.review_pending and z.case_state <> 'closed'
+          and (z.attend_state = 'en_camino' or z.cover_state = 'en_camino' or z.attend_state = 'cumplido' and (z.attend_by is distinct from prueba.u(q) or z.attend_name is distinct from (select f.full_name from public.profiles f where f.id = prueba.u(q))))), w);
+      raise exception using errcode = 'P0F02';
+    exception when sqlstate 'P0F02' then null; end;
+  end loop;
+
+  -- Por qué la tiene la administración, cuando la pasó el sistema.
+  begin
+    a := pg_temp.vacia(); perform pg_temp.minutos(30); v := pg_temp.tarjeta('adm', a, 'passed'); x := pg_temp.al(a);
+    r := pg_temp.t(r, 'C131 nadie la atiende y sube: dice que nadie la atendió a tiempo', x.step = 3 and v = 'Pasó sola a administración: nadie la atendió a tiempo.', x.step || coalesce(v, '-'));
+    v := pg_temp.manda('sup', 'g2', 20); v := v || pg_temp.llega('g2'); v := v || pg_temp.recibe('g2'); perform pg_temp.minutos(1); v := v || pg_temp.entrega('g2'); w := pg_temp.minutos(8); y := pg_temp.ultima();
+    r := pg_temp.t(r, 'C131 ... la cubren, el puesto vuelve a quedar vacío y nace otra ya con administración: dice que sigue la anterior, no que nadie la atendió',
+      v !~ 'ERROR' and y.id <> a and y.case_state = 'escalated' and pg_temp.tarjeta('adm', y.id, 'passed') = 'Viene de otra alerta del mismo problema, que ya tenía la administración.', v || w || y.case_state || coalesce(pg_temp.tarjeta('adm', y.id, 'passed'), '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.vacia(); v := pg_temp.manda('sup', 'sup', 20); v := v || pg_temp.llega('sup'); w := pg_temp.minutos(1); x := pg_temp.al(a);
+    r := pg_temp.t(r, 'C131 el supervisor va y llega: pasó a administración para decidir, porque el puesto ya está cubierto',
+      v !~ 'ERROR' and x.case_state = 'escalated' and pg_temp.tarjeta('adm', a, 'passed') = 'Puesto cubierto: falta decidir si fue falta.', v || w || x.case_state || coalesce(pg_temp.tarjeta('adm', a, 'passed'), '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.vacia(); v := pg_temp.manda('mon', 'g2', 10); perform pg_temp.minutos(13); q := pg_temp.tarjeta('adm', a, 'passed'); w := (pg_temp.al(a)).case_state;
+    if w = 'open' then v := v || pg_temp.manda('mon', 'g2', 5); perform pg_temp.minutos(7); q := pg_temp.tarjeta('adm', a, 'passed'); w := (pg_temp.al(a)).case_state; end if;
+    r := pg_temp.t(r, 'C131 subió porque quien iba no llegó: dice quién y a qué hora', w = 'escalated' and q ~ 'iba a llegar a Garita a las .* y no llegó\.$', v || w || coalesce(q, '-'));
+    insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')) on conflict do nothing;
+    v := pg_temp.recibe('g3'); perform pg_temp.minutos(1); q := pg_temp.tarjeta('adm', a, 'passed');
+    r := pg_temp.t(r, 'C131 ... y cuando otro recibe el puesto deja de decir que sigue sin guarda', v !~ 'ERROR' and q = 'Puesto cubierto: falta decidir si fue falta.', v || coalesce(q, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  -- Sube a administración porque piden la segunda hora, o porque cambian a quien va por alguien que llega más tarde.
+  foreach q in array array['g2', 'g3'] loop
+    begin
+      insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')) on conflict do nothing;
+      a := pg_temp.vacia(); perform pg_temp.minutos(9); v := pg_temp.manda('mon', 'g2', 10); v := v || pg_temp.atrasa('g2', 20); perform pg_temp.suena();
+      v := v || case q when 'g2' then pg_temp.atrasa('g2', 40) else pg_temp.manda('mon', 'g3', 40) end; x := pg_temp.al(a); w := pg_temp.tarjeta('adm', a, 'passed');
+      r := pg_temp.t(r, 'C131 subió por la hora (' || q || '): el motivo dice qué pasó y no manda decidir', v !~ 'ERROR' and x.case_state = 'escalated' and w ~ 'a las .*Motivo: ' and w !~ 'Decida|mande', v || x.step || coalesce(w, '-'));
+      select count(*) into n from public.alert_messages m where m.alert_id = a and m.body ~ 'Decida: esperar a ';
+      r := pg_temp.t(r, 'C131 ... el "Decida" sale una vez en la conversación y en el aviso', n = 1 and exists (select 1 from public.push_outbox o where o.data ->> 'alert_id' = a::text and o.body ~ 'Decida: esperar a '), n::text);
+      v := pg_temp.manda('adm', q, 40); y := pg_temp.al(a);
+      r := pg_temp.t(r, 'C131 ... la administración decide esperar: el motivo sigue siendo verdad', v !~ 'ERROR' and y.attend_state = 'en_camino' and pg_temp.tarjeta('adm', a, 'passed') = w, v || coalesce(y.attend_state, '-'));
+      raise exception using errcode = 'P0F02';
+    exception when sqlstate 'P0F02' then null; end;
+  end loop;
+  begin
+    a := pg_temp.vacia(); perform pg_temp.minutos(30); v := pg_temp.manda('adm', 'g2', 10); perform pg_temp.minutos(13); x := pg_temp.al(a); q := pg_temp.tarjeta('adm', a, 'passed');
+    r := pg_temp.t(r, 'C131 pasó sola y después falló quien mandó la administración: el motivo sigue siendo verdad', v !~ 'ERROR' and x.attend_state = 'tarde' and q = 'Pasó sola a administración: nadie la atendió a tiempo.', v || x.attend_state || coalesce(q, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.vacia(); perform pg_temp.minutos(1); insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')) on conflict do nothing;
+    v := pg_temp.recibe('g3'); perform pg_temp.minutos(1); v := v || pg_temp.entrega('g3'); perform pg_temp.minutos(6); y := pg_temp.ultima(); n := y.step; perform pg_temp.minutos(25); x := pg_temp.al(y.id); q := pg_temp.tarjeta('adm', y.id, 'passed');
+    r := pg_temp.t(r, 'C131 nació siguiendo a otra antes de administración y subió por tiempo: dice que nadie la atendió', v !~ 'ERROR' and y.id <> a and y.step_from is not null and n < 3 and x.case_state = 'escalated' and q = 'Pasó sola a administración: nadie la atendió a tiempo.', v || n || x.case_state || coalesce(q, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  -- Se cierra sola porque alguien recibió, sin falta por decidir, con otro en camino. Y reabierta después.
+  begin
+    insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')) on conflict do nothing;
+    a := pg_temp.vacia(); v := pg_temp.manda('mon', 'g2', 15); perform pg_temp.minutos(1); v := v || pg_temp.recibe('g3'); perform pg_temp.minutos(1); x := pg_temp.al(a);
+    r := pg_temp.t(r, 'C130 se cierra sola porque otro recibió: nadie va en camino', v !~ 'ERROR' and x.case_state = 'closed' and pg_temp.tarjeta('adm', a, 'who') is null, v || x.case_state);
+    v := pg_temp.reabre(a); x := pg_temp.al(a);
+    r := pg_temp.t(r, 'C130 ... y reabierta tampoco: la tiene quien recibió', v !~ 'ERROR' and x.case_state = 'escalated' and pg_temp.tarjeta('adm', a, 'who') is null and x.attend_state = 'cumplido' and x.attend_by = prueba.u('g3'), v || x.case_state || coalesce(x.attend_state, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.vacia(); v := pg_temp.haz(format('mon: select public.case_escalate(%L, ''Decida usted'')', a));
+    r := pg_temp.t(r, 'C131 la pasó una persona: el servidor no da motivo, la pantalla dice quién', v !~ 'ERROR' and (pg_temp.al(a)).case_state = 'escalated' and pg_temp.tarjeta('adm', a, 'passed') is null, v || (pg_temp.al(a)).case_state);
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+
   raise exception E'\nINFORME:%', r;
 end $$;

@@ -52,7 +52,7 @@ module.exports = async (aud) => {
     await paso('213-1 El turno termina sin entregar y el guarda se va: roja "Puesto sin guarda · Garita principal"', [sup, adm], async () => {
       await dormir(Math.max(0, fin - Date.now()) + 20e3);
       ga.sinSenal(); await seVa(ga);
-      const a = await esperar('nace la roja', async () => { const x = await una(garita); return x && x.severity === 'red' && x; }, { max: 420 });
+      const a = await esperar('nace la roja', async () => { const x = await una(garita); return x && x.color === 'rojo' && x; }, { max: 420 });
       for (const p of [sup, adm]) { await pantalla(p, /Alertas/); await ui.see(p, FILA('Garita principal'), { timeout: 30000 }); }
       return `${a.title} · ${a.detail || ''}`.slice(0, 200);
     });
@@ -72,17 +72,17 @@ module.exports = async (aud) => {
       await sup.page.getByRole('textbox').last().click(); await sup.page.keyboard.type('Prueba de Claude: voy', { delay: 15 });
       await ui.tap(sup, /^Guardar$/, { wait: 5000 });
       const a = await esperar('queda en camino', async () => { const x = await una(garita); return x && x.cover_state === 'en_camino' && x; }, { max: 30 });
-      if (a.severity !== 'yellow') throw new Error(`quedó ${a.severity}`);
+      if (a.color !== 'amarillo') throw new Error(`quedó ${a.color}`);
       for (const p of [adm, mon]) { const t = await abrir(p, 'Garita principal'); if (!new RegExp(`${nomSup} (ya )?va en camino a cubrir el puesto|En camino: ${nomSup}`).test(t)) throw mal(`${p.role} no lee quién va`, t); if (/^(Voy a cubrir|Mandar a alguien)$/m.test(t)) throw mal(`a ${p.role} se le ofrece cubrir encima`, t); await cerrarHoja(p); }
-      return `${a.severity}/${a.cover_state}`;
+      return `${a.color}/${a.cover_state}`;
     });
 
     // ---- 5 y 6: llega, se va, y la roja nueva trae el botón ----
-    await paso('213-5a Llega: la alerta dice "El puesto ya tiene quien lo cubre"', [sup, adm], async () => {
+    await paso('213-5a Llega: la alerta dice que ya está en el puesto', [sup, adm], async () => {
       await pantalla(sup, /Inicio/); await mover(sup, GEO);
       await ui.see(sup, /Está cubriendo Garita principal/, { timeout: 200000 });
       const t = await abrir(adm, 'Garita principal');
-      if (!/El puesto ya tiene quien lo cubre|ya llegó y el puesto está cubierto/.test(t)) throw mal('no lo dice', t);
+      if (!new RegExp(`Cubierto: ${nomSup} ya está en el puesto`).test(t)) throw mal('no lo dice', t);
       if (/^(Voy a cubrir|Cambiar a quien va)$/m.test(t)) throw mal('ofrece cubrir o cambiar a quien ya llegó', t);
       await cerrarHoja(adm);
     });
@@ -91,7 +91,7 @@ module.exports = async (aud) => {
       const viejas = (await alertas(admin, S)).map((a) => a.id);
       await pantalla(sup, /Inicio/); await ui.tap(sup, 'Me voy', { wait: 1500 }); await ui.tap(sup, 'Me voy', { wait: 2000 }); const t0 = Date.now();
       await mover(sup, LEJOS);
-      nueva = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.severity === 'red' && a.title === 'Puesto sin guarda' && !viejas.includes(a.id)), { max: 720, cada: 5 });
+      nueva = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.color === 'rojo' && a.title === 'Puesto sin guarda' && !viejas.includes(a.id)), { max: 720, cada: 5 });
       const m = (Date.now() - t0) / 60e3;
       for (const x of await alertas(admin, S, '&case_state=neq.closed')) if (viejas.includes(x.id)) await admin.rpc('case_close', { p_alert_id: x.id, p_outcome: 'justified', p_note: 'Prueba de Claude: caso anterior' }).catch((e) => aud.anota(`  - cierre del caso anterior: ${e.message.slice(0, 120)}`));
       for (const p of [sup, adm]) { const t = await abrirCubrir(p, 'Garita principal'); if (!/Voy a cubrir/.test(t)) throw mal(`a ${p.role} la roja nueva no le trae "Voy a cubrir"`, t); await cerrarHoja(p); }
@@ -129,7 +129,7 @@ module.exports = async (aud) => {
     // ---- 7: cambiar a quien va ----
     await paso('213-7 Administrador abre la alerta: lee que Guarda Dos ya va, sin "Voy a cubrir", con "Cambiar a quien va"; confirma y manda a Guarda Tres; a Guarda Dos se le avisa "Ya no vaya"', [adm], async () => {
       const t = await abrirCubrir(adm, 'Garita principal');
-      if (!new RegExp(`${gb.nombre} ya va en camino a cubrir el puesto \\(lo mandó ${nomMon}\\)|En camino: ${gb.nombre}[^\\n]*lo mandó ${nomMon}|Monitoreo · ${nomMon}\\s+${gb.nombre} va en camino`).test(t)) throw mal('no dice quién va ni quién lo mandó', t);
+      if (!new RegExp(`${gb.nombre} ya va en camino a cubrir el puesto \\(lo mandó ${nomMon}\\)|En camino: ${gb.nombre}[^\\n]*lo mandó ${nomMon}|${gb.nombre} va en camino a cubrir el puesto[\\s\\S]{0,60}Lo mandó ${nomMon}`).test(t)) throw mal('no dice quién va ni quién lo mandó', t);
       if (/^Voy a cubrir$/m.test(t)) throw mal('ofrece "Voy a cubrir" encima de quien va', t);
       await ui.tap(adm, 'Cambiar a quien va', { wait: 3000 });
       const q = await ui.see(adm, /¿Quiere reemplazarlo\?/);
@@ -142,7 +142,7 @@ module.exports = async (aud) => {
       await ui.tap(adm, /^Guardar$/, { wait: 5000 });
       await esperar('va Guarda Tres', async () => (await gc.rpc('my_cover_pending', {})).length === 1, { max: 30 });
       if ((await gb.rpc('my_cover_pending', {})).length) throw new Error('a Guarda Dos le sigue figurando "Va a cubrir"');
-      const n = avisos(gb.id, 'Ya no vaya a PRUEBA Pendientes'); if (n !== 1) throw new Error(`avisos "Ya no vaya" a Guarda Dos: ${n}`);
+      const n = avisos(gb.id, 'Ya no vaya a Garita principal'); if (n !== 1) throw new Error(`avisos "Ya no vaya" a Guarda Dos: ${n}`);
       return 'aviso "Ya no vaya" en la cola de Guarda Dos: 1';
     });
     await paso('213-10b Monitoreo intenta "Cambiar a quien va" sobre quien mandó la administración: le dice que no puede', [mon], async () => {
@@ -162,7 +162,7 @@ module.exports = async (aud) => {
       const [p] = await gc.rpc('my_cover_pending', {}); const t0 = Date.now();
       const r = await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'averia', p_happened_at: new Date().toISOString() });
       caso = await una(garita);
-      if (caso.severity !== 'red' || caso.cover_state !== 'tarde' || caso.case_state !== 'escalated') throw new Error(`la alerta quedó ${caso.severity}/${caso.cover_state}/${caso.case_state}`);
+      if (caso.color !== 'rojo' || caso.cover_state !== 'tarde' || caso.case_state !== 'escalated') throw new Error(`la alerta quedó ${caso.color}/${caso.cover_state}/${caso.case_state}`);
       const r2 = await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'averia' });
       if (!r2.already) throw new Error(`repetirlo no dice "ya": ${JSON.stringify(r2)}`);
       const ms = Date.now() - t0;
@@ -179,7 +179,7 @@ module.exports = async (aud) => {
       await monitoreo.rpc('site_cover_open', { p_site: S.id, p_covered_by: gb.id, p_until: hasta(120), p_note: 'Prueba de Claude: otra vez', p_eta: hasta(10), p_post: garita, p_replace: false });
       const [p] = await gb.rpc('my_cover_pending', {});
       await gb.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'se ponchó la moto' });
-      const a = await una(garita); if (a.severity !== 'red' || a.cover_state !== 'tarde') throw new Error(`quedó ${a.severity}/${a.cover_state}`);
+      const a = await una(garita); if (a.color !== 'rojo' || a.cover_state !== 'tarde') throw new Error(`quedó ${a.color}/${a.cover_state}`);
       const sono = JSON.stringify(await admin.rpc('alert_rings', { p_alert: a.id }));
       const idMon = (await monitoreo.ya()).id;
       if (!sono.includes(idMon) && !sono.includes(nomMon) && !avisos(idMon, 'no puede llegar')) throw new Error(`a monitoreo no le quedó ningún aviso: ${sono.slice(0, 400)}`);
@@ -192,8 +192,8 @@ module.exports = async (aud) => {
       const acaba = Date.now() + 3 * 60e3;
       const id = await turno(ga, garita, Date.now() - 90e3, acaba);
       await esperar('el supervisor lo manda', async () => { try { await supervisor.rpc('shift_cover', { p_shift: id, p_covered_by: gb.id, p_from: new Date().toISOString(), p_note: 'Prueba de Claude: quedan minutos', p_eta: hasta(2.5), p_replace: false }); return true; } catch (e) { if (/no ha empezado|todavía/i.test(e.message)) return false; throw e; } }, { max: 60 });
-      const a0 = await una(garita); if (a0.cover_state !== 'en_camino') throw new Error(`no quedó en camino: ${a0.severity}/${a0.cover_state}`);
-      const a = await esperar('vuelve a rojo', async () => { const x = await una(garita); return x && x.severity === 'red' && x.cover_state !== 'en_camino' && x; }, { max: 6 * 60, cada: 5 });
+      const a0 = await una(garita); if (a0.cover_state !== 'en_camino') throw new Error(`no quedó en camino: ${a0.color}/${a0.cover_state}`);
+      const a = await esperar('vuelve a rojo', async () => { const x = await una(garita); return x && x.color === 'rojo' && x.cover_state !== 'en_camino' && x; }, { max: 6 * 60, cada: 5 });
       const tarde = (Date.now() - acaba) / 1000;
       const n = await esperar('aviso al guarda', async () => avisos(gb.id, 'ya no cuenta'), { max: 90 }).catch(() => 0);
       for (const x of [sup, mon, adm]) { const t = await abrirCubrir(x, 'Garita principal'); if (!new RegExp(x === mon ? 'Mandar a alguien' : 'Voy a cubrir').test(t)) throw mal(`a ${x.role} no le vuelve el botón`, t); await cerrarHoja(x); }

@@ -58,7 +58,7 @@ class AlertWho {
 class AlertCard {
   const AlertCard({
     this.serverGroup, this.serverLevel, this.post, this.rings = false, this.kind, this.needsCover, this.phoneGrant,
-    this.who, this.unattended, this.step, this.next, this.adminOnly, this.closeWarning, this.callMax, this.canWait = false, this.decides,
+    this.who, this.unattended, this.step, this.next, this.adminOnly, this.closeWarning, this.callMax, this.canWait = false, this.decides, this.passed,
   });
 
   factory AlertCard.parse(Object? json) {
@@ -80,6 +80,7 @@ class AlertCard {
       callMax: (json['call_max'] as num?)?.toInt(),
       canWait: json['wait'] == true,
       decides: json['decides'] as String?,
+      passed: json['passed'] as String?,
     );
   }
 
@@ -120,6 +121,10 @@ class AlertCard {
   /// Quien mira puede decidir que se espere a [who]; si no, [decides] dice quién.
   final bool canWait;
   final String? decides;
+
+  /// Por qué la tiene la administración, si la pasó el sistema: nadie la atendió, sigue a otra que ya la tenía o el puesto ya está cubierto.
+  /// Vacío = no está con administración, o la pasó una persona.
+  final String? passed;
 
   /// "a monitoreo", "a la administración", "al supervisor".
   String get toNext => alertToNext(next);

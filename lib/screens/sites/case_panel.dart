@@ -746,7 +746,7 @@ class _CasePanelState extends State<CasePanel> {
 
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
-      'escalated' => (auto && !forPerson ? 'Escalado solo (sin atender)' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
     };
@@ -793,7 +793,7 @@ class _CasePanelState extends State<CasePanel> {
               auto && forPerson
                   ? 'Pasó al administrador ${chatTime(a['escalated_at'] as String?)} porque ${byHand ? 'el teléfono se cortó a mano.' : 'el resultado lo decide una persona.'}'
                   : auto
-                  ? 'Nadie la atendió a tiempo y pasó sola a administración.'
+                  ? '${chatTime(a['escalated_at'] as String?)} · ${card.passed ?? 'Pasó sola a administración.'}'
                   : 'Lo pasó ${a['escalated_name'] ?? 'el supervisor'} · ${chatTime(a['escalated_at'] as String?)}.',
               style: const TextStyle(fontSize: 14)),
         ],

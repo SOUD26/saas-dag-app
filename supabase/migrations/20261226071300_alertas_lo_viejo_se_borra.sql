@@ -118,6 +118,7 @@ declare
   v_title text;
   v_why text;
   v_gap text;
+  v_ask text;
   v_counted boolean := false;  -- esa misma promesa ya había fallado
 begin
   if p_act not in ('va', 'llamada', 'llego', 'cubre', 'vence', 'no_puede', 'sin_poder', 'cubierto', 'suelta') then
@@ -239,7 +240,7 @@ begin
         values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', left(v_text || v_gap, 600));
         perform private.alert_ring(v_id, left(v_title, 120), v_text || v_gap);
       else
-        perform private.alert_climb(v_id, 'falla', v_text || case when p_event is not null then v_gap else '' end, left(v_title, 120), v_text || v_gap);
+        perform private.alert_climb(v_id, 'falla', v_text, left(v_title, 120), v_text || v_gap, p_now => case when p_event is not null then v_gap end);
       end if;
       -- Si a ese puesto va otra persona y va a tiempo, desde aquí vale su hora: ya sonó, y ahora la espera a ella.
       if w.event_id is not null then perform private.alert_commit_write(v_id, 'cubre', w.user_id, w.name, w.deadline, null, w.event_id, w.shift_id); end if;
@@ -351,8 +352,9 @@ begin
              cover_shift = coalesce(e.shift_id, x.cover_shift), cover_state = case when p_event is not null then 'tarde' else x.cover_state end,
              cover_by = case when p_event is not null then v_who else x.cover_by end, cover_name = case when p_event is not null then v_name else x.cover_name end
        where x.id = v_id;
-      v_text := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place);
-      perform private.alert_climb(v_id, 'falla', v_text, '🔴 ' || v_name || ' llega más tarde: decida', v_text);
+      v_text := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place, false);
+      v_ask := private.commit_ask_text(p_event, v_id, coalesce(v_first, v_name), v_name, v_old, v_till, p_note, v_by, v_place);
+      perform private.alert_climb(v_id, 'falla', v_text, '🔴 ' || v_name || ' llega más tarde: decida', v_ask, p_now => substr(v_ask, length(v_text) + 1));
     end if;
   end loop;
   if v_ans = 'suena' and p_event is not null and cardinality(v_ids) = 0 then
