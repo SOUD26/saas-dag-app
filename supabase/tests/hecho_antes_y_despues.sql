@@ -222,8 +222,10 @@ begin
     union all select 3, 0, 'caso ' || e.alert_id || ' · ' || prueba.corto(to_jsonb(e) - 'id' - 'alert_id' - 'company_id' - 'site_id') from public.alert_case_events e
     union all select 4, 0, 'sumada · ' || prueba.corto(to_jsonb(s) - 'company_id') from public.alert_merged s
     union all select 5, 0, 'sonó ' || k1.subject_id || ' · ' || prueba.corto(to_jsonb(k1) - 'subject_id') from private.alarm_rings k1
+    -- answer_key y answer_role: lo que la alarma del pánico gana en el PR 283, por nombre; lo que llevan lo mira atender_avisa_antes.sql.
     union all select 6, 0, 'aviso a ' || string_agg(q.para, ', ' order by q.para collate "C") || ' · ' || q.x from (
-        select '[' || coalesce(n.nombre, p.user_id::text) || ']' as para, prueba.corto((to_jsonb(p) - 'id' - 'user_id' - 'company_id') || jsonb_build_object('dedupe_key', replace(p.dedupe_key, p.user_id::text, 'quien'))) as x
+        select '[' || coalesce(n.nombre, p.user_id::text) || ']' as para, prueba.corto((to_jsonb(p) - 'id' - 'user_id' - 'company_id') || jsonb_build_object('dedupe_key', replace(p.dedupe_key, p.user_id::text, 'quien'),
+          'data', p.data - 'answer_key' - 'answer_role')) as x
           from public.push_outbox p left join prueba.nombres n on n.id = p.user_id) q group by q.x
     union all select 7, 0, 'falla anotada · ' || e.area || ' · ' || e.message from public.app_errors e
     union all select 8, 0, 'orden de los avisos de pánico: ' || string_agg('[' || n.nombre || ']', ', ' order by o.n) from prueba.orden o join prueba.nombres n on n.id = o.para where o.clase like '%panic%' having count(*) > 0;

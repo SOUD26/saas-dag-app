@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.media.AudioAttributes
-import android.net.Uri
 import android.os.Build
 import android.service.notification.StatusBarNotification
 
@@ -17,16 +16,20 @@ object PanicAlarm {
     // Canal nuevo (v2) y SIN sonido propio: el sonido lo pone PanicAlarmService en bucle.
     // Los canales de Android no se pueden cambiar una vez creados, por eso cambia el nombre.
     const val CHANNEL = "panic_alarm_v2"
+    const val ANSWER_TITLE = "Pánico"
     // Respaldo si el teléfono no deja arrancar la sirena: aquí el sonido lo pone la notificación.
-    private const val FALLBACK_CHANNEL = "panic_alarm_fallback"
-    private const val OLD_CHANNEL = "panic_alarm"
+    private const val FALLBACK_CHANNEL = "panic_alarm_fallback_v2"
+    // Los que ya no se usan. El de respaldo guardaba la sirena por número, y al agregar sonidos quedó apuntando a otro.
+    private val OLD_CHANNELS = listOf("panic_alarm", "panic_alarm_fallback")
     private const val INFO_CHANNEL = "panic_info"
+    // Mientras se avisa que alguien va, y cuando quedó registrado: se lee, no suena.
+    private const val ANSWER_CHANNEL = "panic_answer"
     const val ACTION_STOP = "com.saasdag.saas_dag_app.PANIC_STOP"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(OLD_CHANNEL) != null) nm.deleteNotificationChannel(OLD_CHANNEL)
+        OLD_CHANNELS.filter { nm.getNotificationChannel(it) != null }.forEach { nm.deleteNotificationChannel(it) }
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Alarma de pánico", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -44,7 +47,7 @@ object PanicAlarm {
             nm.createNotificationChannel(
                 NotificationChannel(FALLBACK_CHANNEL, "Alarma de pánico (respaldo)", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(
-                        Uri.parse("android.resource://${context.packageName}/${R.raw.siren}"),
+                        AlertSound.uri(context, AlertSoundRule.Tone.SIREN),
                         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
                     )
                     enableVibration(true)
@@ -57,6 +60,16 @@ object PanicAlarm {
         if (nm.getNotificationChannel(INFO_CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(INFO_CHANNEL, "Pánico atendido", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        if (nm.getNotificationChannel(ANSWER_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(ANSWER_CHANNEL, "Su respuesta a un pánico", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Mientras se registra que usted va, y cuando quedó registrado"
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
             )
         }
     }
@@ -79,17 +92,8 @@ object PanicAlarm {
     fun alarmIntent(context: Context, data: Map<String, String>): Intent {
         return Intent(context, PanicAlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("event_id", data["event_id"])
-            putExtra("body", bodyFor(data))
-            putExtra("phone", data["sender_phone"])
-            // Compañero en turno del mismo sitio: botón "Voy" y su última ubicación.
-            putExtra("peer", data["peer"])
-            putExtra("sender_name", data["sender_name"])
-            putExtra("post_name", data["post_name"])
-            putExtra("site_id", data["site_id"])
-            putExtra("lat", data["lat"])
-            putExtra("lng", data["lng"])
-            putExtra("pos_at", data["pos_at"])
+            // Todo lo que trae la alarma: quién, dónde, y con qué contesta esta persona sin desbloquear.
+            data.forEach { (k, v) -> putExtra(k, v) }
         }
     }
 
@@ -121,9 +125,29 @@ object PanicAlarm {
             .build()
     }
 
+    /** Aviso que no suena: "Avisando que usted va…" y "QUEDÓ REGISTRADO". */
+    fun answerNotice(context: Context, text: String, open: PendingIntent): Notification {
+        ensureChannels(context)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, ANSWER_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
+        }
+        return builder.setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(ANSWER_TITLE)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+    }
+
     /** Llega un pánico: arranca la sirena (servicio en primer plano) y la pantalla roja. */
     fun show(context: Context, data: Map<String, String>) {
         ensureChannels(context)
+        PanicAnswerRun.rings(context, data["event_id"])
         val i = Intent(context, PanicAlarmService::class.java)
         data.forEach { (k, v) -> i.putExtra(k, v) }
         try {
@@ -140,6 +164,7 @@ object PanicAlarm {
     fun attended(context: Context, data: Map<String, String>) {
         ensureChannels(context)
         stopAll(context)
+        PanicAnswerRun.over(context, data["event_id"])
         val who = data["attended_name"] ?: "Otra persona"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, INFO_CHANNEL)
@@ -158,8 +183,9 @@ object PanicAlarm {
     }
 
     /** El pánico se cerró: la sirena y la pantalla roja se apagan en silencio (sin aviso nuevo). */
-    fun closed(context: Context) {
+    fun closed(context: Context, data: Map<String, String>) {
         stopAll(context)
+        PanicAnswerRun.over(context, data["event_id"])
     }
 
     /** Detiene la sirena y la pantalla roja en este teléfono. */

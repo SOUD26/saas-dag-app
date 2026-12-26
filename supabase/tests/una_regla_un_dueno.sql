@@ -415,6 +415,15 @@ create function pg_temp.entradas_y_camaras() returns text language sql as $f$
     'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
     'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
        where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R23: quién toca el secreto, la llave y la pregunta "¿tiene un teléfono con la sesión abierta?" del pánico contestado desde la pantalla
+-- bloqueada. public.push_outbox_tokens repite esa condición porque necesita las filas de los teléfonos, no un sí o un no: queda anotada.
+create function pg_temp.llave_del_panico() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as x, pg_temp.limpio(p.prosrc) as q from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
+  select concat('secreto: ', (select string_agg(x, ', ' order by x) from f where q ~ 'panic_answer_secret'),
+    '; llave: ', (select string_agg(x, ', ' order by x) from f where q ~ 'panic_answer_key\('),
+    '; teléfono: ', (select string_agg(x, ', ' order by x) from f where q ~ 'has_live_phone\('),
+    '; lo miran aparte: ', (select string_agg(x, ', ' order by x) from f where x <> 'private.has_live_phone'
+       and q ~ 'device_tokens' and q ~* 'session_id\s+is\s+not\s+null' and q ~ 'platform\s*=\s*''android''')) $f$;
 -- R24: quién escribe los latidos y la última ubicación, quién mira de qué teléfono es el turno, quién termina un latido y quién corre al escribir.
 create function pg_temp.latidos() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -544,7 +553,8 @@ declare
   pat_vacio constant text := '\malert_open\s*\(.*''(puesto|sitio)_sin_guarda''|''(puesto|sitio)_sin_guarda''.*\malert_open\s*\(';
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
   -- R18: el porqué de cada una, por grupo, en docs/disenos/sitios-al-cubrir-monitoreo.md; las dos que suma la escalera, en
-  -- docs/disenos/una-alerta-no-se-calla-gratis.md. Aquí están además las dos dueñas.
+  -- docs/disenos/una-alerta-no-se-calla-gratis.md. Aquí están además las dos dueñas. private.panic_ring lo manda en la alarma solo para el
+  -- texto de la pantalla, y public.panic_answer no lo lee: "role" es parte de la sesión que arma (R23).
   leen_rol constant text[] := array[
     'private.acting_role', 'private.alert_case_sync', 'private.alert_rings_data', 'private.can_manage_shifts',
     'private.can_upload_incident_photo', 'private.can_upload_photo_report', 'private.can_upload_visitor_doc',
@@ -555,7 +565,7 @@ declare
     'private.cover_people', 'private.cover_release', 'private.cover_release_from_handover', 'private.cover_what_now',
     'private.fault_reply_recipients', 'private.guard_beat_store', 'private.manages_residents', 'private.monitor_gap_tick',
     'private.my_sites', 'private.my_supervised_guards', 'private.my_supervised_sites', 'private.novelty_can_manage',
-    'private.panic_audience', 'private.panic_by_ticket', 'private.panic_helper_role', 'private.panic_peers',
+    'private.panic_audience', 'private.panic_by_ticket', 'private.panic_helper_role', 'private.panic_peers', 'private.panic_ring',
     'private.panic_sms_chain', 'private.photo_asker', 'private.photo_client_requests_today', 'private.photo_guard_site',
     'private.photo_manages_site', 'private.photo_requester_kind', 'private.register_verification_do',
     'private.relief_decision_to_case', 'private.sees_site', 'private.shift_apply', 'private.shift_cover_do',
@@ -569,7 +579,7 @@ declare
     'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended', 'public.guard_log_detail',
     'public.guard_phone_claim', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
     'public.monitor_status', 'public.my_alert_counts', 'public.my_client_sites', 'public.my_entry_qr',
-    'public.novelty_to_incident', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
+    'public.novelty_to_incident', 'public.panic_answer', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
     'public.panic_sms_contacts', 'public.panic_sms_report', 'public.panic_ticket_issue', 'public.password_reset_effects',
     'public.phone_check', 'public.phone_key_link', 'public.post_checklist', 'public.presence_justifications_list',
     'public.recognize_plate', 'public.record_handover', 'public.record_location_evidence', 'public.redeem_member_invite',
@@ -1137,6 +1147,22 @@ begin
       'private.guard_beat_store, public.guard_phone_claim', 'private.guard_beat_store, private.zz_telefono, public.guard_phone_claim'),
       'private.guard_beat_store; al escribir', 'private.guard_beat_store, private.zz_termina_latidos; al escribir'), 'trg_hand_cut_after_close', 'trg_hand_cut_after_close, zz_colgado'), '  ', ' '));
   drop trigger zz_colgado on public.guard_presence; drop procedure private.zz_termina_latidos(); drop function private.zz_latido(uuid); drop function private.zz_telefono(uuid, uuid);
+
+  -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
+  -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.
+  v := pg_temp.llave_del_panico();
+  r := pg_temp.t(r, 'R23 C43 el secreto lo lee solo su dueña, la llave la usan la alarma y la puerta, y el teléfono con sesión lo contesta una sola (' || v || ')',
+    v = 'secreto: private.panic_answer_key; llave: private.panic_ring, public.panic_answer; teléfono: private.can_hear, public.panic_answer; '
+      || 'lo miran aparte: public.push_outbox_tokens');
+  create function private.zz_r23_firma(p uuid) returns text language sql as $f$ select s.secret || p::text from private.panic_answer_secret s $f$;
+  create function private.zz_r23_pide(p uuid) returns text language sql as $f$ select private.panic_answer_key(p, p) $f$;
+  create function private.zz_r23_vivo(p uuid) returns boolean language sql as $f$
+    select exists (select 1 from public.device_tokens t where t.session_id is not null and t.user_id = p and t.platform = 'android') $f$;
+  v := pg_temp.llave_del_panico();
+  r := pg_temp.t(r, 'S23 C43 detecta a quien lee el secreto, pide la llave o decide por su cuenta si hay teléfono  [' || v || ']',
+    v = 'secreto: private.panic_answer_key, private.zz_r23_firma; llave: private.panic_ring, private.zz_r23_pide, public.panic_answer; '
+      || 'teléfono: private.can_hear, public.panic_answer; lo miran aparte: private.zz_r23_vivo, public.push_outbox_tokens');
+  drop function private.zz_r23_firma(uuid); drop function private.zz_r23_pide(uuid); drop function private.zz_r23_vivo(uuid);
 
   raise exception E'\nINFORME:%', r;
 end $$;

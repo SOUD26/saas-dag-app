@@ -83,6 +83,7 @@ object AlertSoundRule {
     fun sound(tone: Tone): String? = when (tone) {
         Tone.RED -> "alerta_roja"
         Tone.ORANGE, Tone.SOS -> "alerta_naranja"
+        Tone.SIREN -> "siren"
         else -> null
     }
 
@@ -187,7 +188,8 @@ object AlertSound {
         )
     }
 
-    private fun uri(c: Context, tone: AlertSoundRule.Tone): Uri =
+    /** La dirección de un sonido nuestro para un canal. Se arma solo aquí; la sirena de respaldo (PanicAlarm) también la pide. */
+    fun uri(c: Context, tone: AlertSoundRule.Tone): Uri =
         AlertSoundRule.sound(tone)?.let { Uri.parse("android.resource://${c.packageName}/raw/$it") }
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
