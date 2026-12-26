@@ -80,6 +80,9 @@
 --   R21 "¿Quién está en este puesto, desde cuándo y hasta cuándo?", guardado (docs/disenos/estancias-en-el-puesto.md, C19): si una
 --      estancia ya terminó lo decide solo private.post_stay_over; la escriben solo private.post_stay_open y private.post_stay_close.
 --      Hasta el paso 2 de ese rumbo ninguna función decide con public.post_stays: la leen solo las que la mantienen y el candado.
+--   R22 "¿Cambió algo en este caso?" (docs/disenos/el-caso-abierto-no-se-pide-solo.md, C25): dueña public.alert_case_stamp. Arma la huella
+--      preguntando a las mismas funciones que la pantalla (alert_card, alert_view_role, alert_admin_only, alert_own_panic, alert_rings y
+--      alert_return_info): no copia sus reglas, y del pánico no mira la posición. Nadie más arma una huella de una alerta.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -178,6 +181,16 @@ create function pg_temp.deciden_cupo(lista text[]) returns text language sql as 
                where c.conrelid = 'public.site_posts'::regclass and a.attname = 'guards_on_duty' and c.contype <> 'n'
     union all select 3, 'ya no lee y sigue en la lista: ' || string_agg(l, ', ' order by l) from unnest(lista) l where l not in (select quien from leen)) y(n, x)
    where x is not null $f$;
+-- R20: qué le falta preguntar a la huella del caso, qué lee de más, y quién más arma una huella de una alerta.
+create function pg_temp.huella_mal(src text) returns text language sql as $f$
+  select nullif(concat_ws('; ',
+    'no pregunta: ' || (select string_agg(f, ', ' order by f) from unnest(array['alert_card', 'alert_view_role', 'alert_admin_only', 'alert_own_panic', 'alert_rings', 'alert_return_info']) f
+                         where pg_temp.limpio(src) !~ ('\mpublic\.' || f || '\(')),
+    case when pg_temp.limpio(src) !~ '\mto_jsonb\s*\(\s*a\s*\)' then 'no mira la fila de la alerta' end,
+    'lee de más: ' || (select string_agg(x[1], ', ') from regexp_matches(pg_temp.limpio(src), '\m(pos_\w+|push_outbox|alert_returns|to_jsonb\(p\))', 'g') x),
+    'otra huella: ' || (select string_agg(n.nspname || '.' || p.proname, ', ' order by 1) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                         where n.nspname in ('public', 'private') and p.proname <> 'alert_case_stamp'
+                           and pg_temp.limpio(p.prosrc) ~* '\mmd5\s*\(\s*(\(?\s*select\M|(pg_catalog\.)?(jsonb?_|to_jsonb?|string_agg|array_to_string|concat))' and pg_temp.limpio(p.prosrc) ~ '\malert_messages\M|\malert_case_events\M|to_jsonb\s*\(\s*a\s*\)')), '') $f$;
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
@@ -1069,6 +1082,16 @@ begin
   r := pg_temp.t(r, 'S20 C19 detecta a quien las escribe, las lee para decidir (también una vista) o pregunta por su cuenta  [' || v || ']',
     v like 'escribe: %, private.zz_termina; lee: %, private.zz_estan, private.zz_quien; pregunta si terminó: %, private.zz_termino');
   drop view private.zz_estan; drop function private.zz_termina(uuid); drop function private.zz_quien(uuid); drop function private.zz_termino(uuid);
+  -- R22 (C25 de docs/disenos/el-caso-abierto-no-se-pide-solo.md): si cambió algo en un caso lo contesta public.alert_case_stamp.
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'alert_case_stamp';
+  v := pg_temp.huella_mal(w);
+  r := pg_temp.t(r, 'R22 C25 la huella del caso le pregunta a las funciones de la pantalla y nadie más arma otra' || coalesce(' (' || v || ')', ''), w is not null and v is null);
+  create function private.zz_huella(p uuid) returns text language sql as $f$ select md5(string_agg(m.body, '')) from public.alert_messages m where m.alert_id = p $f$;
+  v := pg_temp.huella_mal(replace(replace(w, 'public.alert_rings(a.id)', '(select count(*) from public.push_outbox)'), 'p.sms_total', 'p.pos_at'));
+  r := pg_temp.t(r, 'S22 C25 detecta a quien deja de preguntar, mira la posición o arma otra huella  [' || coalesce(v, 'nada') || ']',
+    v = 'no pregunta: alert_rings; lee de más: push_outbox, pos_at; otra huella: private.zz_huella');
+  r := pg_temp.t(r, 'S22 C25 detecta que la huella deje de mirar la fila de la alerta', pg_temp.huella_mal(replace(w, 'to_jsonb(a)', 'null')) like 'no mira la fila de la alerta%');
+  drop function private.zz_huella(uuid);
 
   raise exception E'\nINFORME:%', r;
 end $$;
