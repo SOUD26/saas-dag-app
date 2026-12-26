@@ -132,9 +132,9 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Punto sin confirmar | "Sin confirmar con GPS: por ahora se acepta dentro del sitio o cerca de donde lo puso. Para exigir 30 m, párese en el punto con la app de pruebas (saas-dag-staging.pages.dev) y toque Marcar el lugar, en Rondas." |
 | Punto confirmado | "Confirmado con GPS. Se acepta a 30 m o menos." |
 | Se mueve uno confirmado | "Lo movió: hay que confirmarlo otra vez con GPS. El QR sigue siendo el mismo." |
-| Se quita uno | "Se quita del recorrido al guardar. Su historial queda, y su QR deja de aceptarse." Con Deshacer |
-| Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. Si hay una en curso, saldrá como no hecha y se avisará." |
-| Hay una ronda en curso ahí | "Hay una ronda en curso. Lo que guarde le toca ya a quien la está haciendo." |
+| Se quita uno | "Al guardar, ya no sale en rondas nuevas. Su QR solo sirve para terminar una ronda que ya lo tenía. Su historial queda." Con Deshacer |
+| Quita el último, con las rondas encendidas | "Sin puntos no habrá rondas nuevas aquí. La que está en curso termina con los puntos que tenía y, si falta alguno, se avisará." |
+| Hay una ronda en curso ahí | "Hay una ronda en curso: termina con los puntos que tenía. Agregar o quitar vale desde la siguiente." |
 | Cambia entre foto y QR, o el modo por puesto, con las rondas encendidas | "La ronda en curso se cancela sin alerta. La siguiente ya sale con el cambio." Cambiar o Cancelar |
 | Pasa a foto | "El guarda toma una foto en cada punto. No hay nada que imprimir." |
 | Pasa a QR | "Cada punto necesita su QR impreso y pegado. Hasta entonces nadie podrá marcarlos." |
@@ -181,8 +181,8 @@ La vista puede salir unos minutos antes que la migración en staging. En ese rat
 | C114 | Administrador de la empresa, supervisor del sitio y súper admin editan. Monitoreo, supervisor de otro sitio (también si cubre monitoreo), guarda, cliente, residente y otra empresa: no leen `patrol_editor` ni guardan. Sin sesión ninguna de las dos se puede llamar | `supabase/tests/vista_editar_recorridos.sql` |
 | C115 | `site_rounds` da el lugar del mapa, y el del GPS cuando lo hay; nunca el código, a ningún rol | `supabase/tests/vista_editar_recorridos.sql` |
 | C116 | Ronda cerrada y después se mueve un punto: la ronda lo da donde estaba. El que solo se puso en el mapa, donde se puso. Una cerrada antes de este cambio: donde está hoy, y dice que se movió | `supabase/tests/vista_editar_recorridos.sql` |
-| C117 | Quitar uno: sale de la ronda siguiente, su QR ya no se acepta y sus lecturas siguen. Volver a ponerlo: mismo código | `supabase/tests/vista_editar_recorridos.sql` |
-| C118 | Se quitan todos los puntos con una ronda abierta, por puesto y con una sola por sitio: no se cancela; al vencer sale como no hecha, con su alerta, igual que hoy. Si queda uno, la ronda sigue. En `audit_log` queda quién los quitó y cuándo | `supabase/tests/vista_editar_recorridos.sql` |
+| C117 | Quitar uno: sale de la ronda siguiente; la que está en curso lo conserva y su QR sirve para terminarla (`docs/disenos/ronda-completa.md`). Sus lecturas siguen. Volver a ponerlo: mismo código | `supabase/tests/vista_editar_recorridos.sql` |
+| C118 | Se quitan todos los puntos con una ronda abierta, por puesto y con una sola por sitio: no se cancela y conserva los puntos con los que nació; al vencer, si le falta alguno, sale con su alerta (`docs/disenos/ronda-completa.md`). Si queda uno, la ronda sigue. En `audit_log` queda quién los quitó y cuándo | `supabase/tests/vista_editar_recorridos.sql` |
 | C119 | Con 60 activos: agregar uno se rechaza; quitar uno y agregar otro entra; volver a poner uno quitado se rechaza. Un sitio que ya tenía más de 60 puede corregir un nombre, pero no agregar | `supabase/tests/vista_editar_recorridos.sql` |
 | C120 | Módulo apagado: no guarda y lo dice | `supabase/tests/vista_editar_recorridos.sql` |
 | C121 | Queda en `audit_log` cuántos se crearon, movieron y quitaron, sin coordenadas | `supabase/tests/vista_editar_recorridos.sql` |
@@ -217,4 +217,4 @@ Ninguno cambia quién puede, a quién le suena ni quién responde.
 
 ## Fuera de este diseño
 - Apagar las rondas de un sitio, o cambiar entre foto y QR, cancela sin alerta la ronda abierta (`public.save_patrol_settings`). Existe hoy en la app de siempre y puede tapar una ronda no hecha. Va en su propio PR, y lo decide Isaac.
-- Si se quita un punto ya leído con la ronda abierta, el reloj de rondas (`private.patrol_tick`) puede darla por hecha con otro sin leer. Existe hoy con la app de siempre y va en su propio PR. Aquí se avisa que hay una ronda en curso.
+- Si se quita un punto ya leído con la ronda abierta, el reloj de rondas (`private.patrol_tick`) puede darla por hecha con otro sin leer. Corregido en `docs/disenos/ronda-completa.md`: la ronda guarda sus puntos al abrirse.

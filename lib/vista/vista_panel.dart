@@ -203,7 +203,7 @@ class PanelDeEditar extends StatelessWidget {
                 kEspacio,
                 Text('Ya no tiene permiso para editar ${p.losDelSitio} de este sitio. Si debe hacerlo, pídaselo al administrador.', style: kApagadoEstilo),
               ],
-            PasoEdicion.sinModulo => [...arriba, kEspacio, Text(sinModuloRondas(e.quien?.rol), style: kApagadoEstilo)],
+            PasoEdicion.sinModulo => [...arriba, kEspacio, Text(sinModuloRondas(e.papel), style: kApagadoEstilo)],
             PasoEdicion.lista when x.poniendo => [...p.poniendo(s), arriba.first],
             PasoEdicion.lista => [...arriba, ...p.lista(s)],
           },
