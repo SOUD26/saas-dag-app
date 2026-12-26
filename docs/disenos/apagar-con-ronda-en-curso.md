@@ -42,11 +42,11 @@ El 26 de diciembre, en el chat del proyecto:
 4. si no, de nadie.
 
 **3. ¿A dónde va el aviso si vence sin terminar?** Se mira el puesto de quien la tenía al vencer, o el de origen si no era de nadie:
-- **Ese puesto quedó vacío antes de vencer y su alerta "Puesto sin guarda" sigue abierta:** se anota en la historia de esa alerta y no suena otra. Desde cuándo está vacío lo dice `private.post_empty`, y cuál es su alerta, `private.post_empty_case`: ya son las dueñas, y ya saben de quien se va sin entregar. Si esa alerta está por salir en ese minuto, la ronda espera a la vuelta siguiente del reloj.
+- **Ese puesto quedó vacío antes de vencer y su alerta "Puesto sin guarda" sigue abierta:** se anota en la historia de esa alerta y no suena otra, tampoco "Ronda no hecha" en el teléfono de quien la tenía. Desde cuándo está vacío lo dice `private.post_empty`, y cuál es su alerta, `private.post_empty_case`: ya son las dueñas, y ya saben de quien se va sin entregar. Si esa alerta está por salir en ese minuto, la ronda espera a la vuelta siguiente del reloj.
 - **En cualquier otro caso:** suena la alerta de la ronda, como hoy, a nombre de quien la tenía al vencer.
 - **El teléfono de quien la tenía está "Sin señales":** espera, como hoy, hasta 12 horas.
 
-Todo lo demás le pregunta: el recordatorio, la alerta, la alarma del guarda, el nombre en el aviso a quien cambia los ajustes y la cancelación. Quién tenía o cubría un puesto a una hora lo contesta `private.post_people_at`, la única que lee las estancias. **Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina ese turno**, como hoy: si Sahir llega a las 5:00 para el turno de las 6:00, hasta las 6:00 el puesto es de Beto; y si se va callado, deja de contar al terminar el turno. Esa regla vive ahí y en ningún otro lugar. Es general: el paso 2 del PR 224 la reutiliza para la alarma y la tarjeta, así no nacen dos.
+Todo lo demás le pregunta: el recordatorio, la alerta, la alarma del guarda, el nombre en el aviso a quien cambia los ajustes y la cancelación. Quién tenía o cubría un puesto a una hora lo contesta `private.post_people_at`, la única que lee las estancias. **Quien cubre cuenta desde la hora en que empieza lo que cubre, aunque llegue antes, y hasta que termina su estancia.** Si Sahir llega a las 5:00 para el turno de las 6:00, hasta las 6:00 el puesto es de Beto. Si el turno termina y el relevo no llega, Sahir sigue ahí y la ronda sigue siendo suya. Si se fue callado, lo sabe `private.post_empty`. Esa regla vive ahí y en ningún otro lugar. Es general: el paso 2 del PR 224 la reutiliza para la alarma y la tarjeta, así no nacen dos.
 
 **"Tener" no es "estar ahí".** La ronda es de quien responde por el puesto. Si Beto sale a la calle a hacerla, sigue siendo suya y la puede leer; si se fue, lo dice la alerta del puesto.
 
@@ -65,7 +65,9 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias. Juan tiene Patio.
 | La administración le cierra el turno, desactivan su cuenta o el sistema libera el puesto | Igual que si entregara | Igual que si entregara | Igual que si entregara |
 | Sahir llega a cubrir Garita | De Sahir | De Sahir | Ronda, a nombre de Sahir |
 | Sahir llega a cubrir, pero el turno que cubre empieza a las 3:00 | De Beto | De Beto | Ronda, a nombre de Beto |
-| A las 2:10 termina el turno que Sahir cubría, y se fue callado | Igual que si dejara de cubrir | Igual que si dejara de cubrir | Igual que si dejara de cubrir |
+| A las 2:10 termina el turno que Sahir cubría y se queda esperando al relevo | De Sahir | De Sahir | Ronda, a nombre de Sahir |
+| A las 2:10 termina el turno que Sahir cubría y se fue callado | De Sahir | De Sahir | "Puesto sin guarda" |
+| Cancelan el turno que Sahir está cubriendo, y él sigue ahí | De Sahir | De Sahir | Ronda, a nombre de Sahir |
 | Eva tiene Portón y llega a cubrir Garita | Las dos son de Eva: ve primero la que vence antes | De Eva | Ronda, a nombre de Eva: una por cada una que quede sin terminar |
 | Sahir deja de cubrir y nadie llega | De nadie, o de quien aún lo tenga | De Juan | Por puesto: "Puesto sin guarda". Sitio: ronda, a nombre de Juan |
 | Llega Ana a un tercer puesto | No cambia | No cambia | Ronda, a nombre de Beto |
@@ -81,7 +83,7 @@ Beto tiene Garita y una ronda de 2:00 a 2:30 a medias. Juan tiene Patio.
 
 **Puesto fuera de horario:** no nace una ronda para un puesto que no pide guarda ahora o no lo pedirá al vencer. En uno contratado hasta las 6:00 PM no nace a las 5:50 ni a las 6:05. Un puesto de 24 horas pide guarda siempre, con o sin turnos cargados.
 
-**Comprobado con un prototipo** en base local, sobre las estancias del PR 224: 13 situaciones, por puesto y por sitio, dan el dueño, el plazo y el lugar del aviso de esta sección; y quien cubre antes y después de su turno da lo mismo que hoy. Faltan para quién nace, "Sin señales", quitar el puesto y apagar: van en C7, C8 y C21.
+**Comprobado con un prototipo** en base local, sobre las estancias del PR 224: 13 situaciones, por puesto y por sitio, dan el dueño, el plazo y el lugar del aviso de esta sección; y quien cubre, antes y después de su turno, da lo que dice la tabla. Faltan para quién nace, "Sin señales", quitar el puesto y apagar: van en C7, C8 y C21.
 
 ## Las dos respuestas posibles de Isaac
 Falta que conteste si una ronda a medias avisa siempre. Las dos caben y solo cambian el punto 1 de la dueña:
@@ -169,10 +171,11 @@ El aviso a quien cambia tiene un título según cómo está la ronda, un rengló
 | Los mismos | Igual, pero sin esa alerta abierta | "Ronda incompleta", "… 1 de 3 puntos · faltan: Patio, Bodega · escanearon: Beto 1 · nadie tenía el puesto al vencer" |
 
 ## Decidido por Claude
-Se le muestran a Isaac antes de fusionar. Las cinco primeras cambian a quién le suena algo y necesitan su sí:
+Se le muestran a Isaac antes de fusionar. Las seis primeras cambian a quién le suena algo y necesitan su sí:
 - En sitios de una sola ronda, si quien la hacía se va, la ronda y su recordatorio pasan a quien recibe su puesto o, si nadie lo recibe, al otro guarda que esté en el sitio.
 - En esos sitios, si el puesto de quien entró de último ya está por cerrar, la ronda nace para otro guarda cuyo puesto siga abierto.
 - En esos sitios, a quien llegó a cubrir también le tocan rondas, como ya pasa por puesto.
+- Quien cubre y se queda esperando al relevo después de terminar ese turno sigue con su ronda y le tocan las siguientes, mientras el puesto pida guarda.
 - Si el puesto quedó solo, la ronda se anota en la alerta que ya existe y no suena otra.
 - Un guarda que sigue en su puesto pasadas las 14 horas, sin turno cargado, sigue recibiendo rondas por puesto. En sitios de una sola ronda ya es así.
 - No nace una ronda con el puesto fuera de horario o solo, ni una que vencería fuera de horario.
@@ -182,7 +185,7 @@ Se le muestran a Isaac antes de fusionar. Las cinco primeras cambian a quién le
 
 ## Límites
 - La estancia usa la hora en que el hecho **entró** a la base. Si Pedro recibe sin señal a las 2:12 y su acta entra a las 2:40, a la hora de vencer el puesto figura vacío. Es como cuenta hoy; se corrige en el paso 2 del PR 224.
-- Quien cubría y se fue callado antes de terminar el turno que cubre conserva la ronda hasta esa hora. No le nacen otras, porque `private.post_empty` sabe que el puesto está solo.
+- Quien cubría y se fue callado conserva la ronda en curso, igual que quien se va sin entregar. No le nacen otras, porque `private.post_empty` sabe que el puesto está solo, y la que tenía se anota en la alerta del puesto.
 - Si alguien se va caminando en los últimos minutos del plazo, la roja del puesto tarda 10 minutos y la ronda se juzga a los 5: salen las dos. No se retrasa la ronda por eso; C8 lo admite como única excepción.
 - Un guarda que marcó "Llegué" en dos sitios figura en los dos, como hoy, y le tocan las rondas de los dos.
 
@@ -203,7 +206,7 @@ Una migración, después de la parte 1 del PR 224. Toma `public.patrol_rounds` y
 | C4 | Cambian de foto a QR y al revés: la termina como empezó, sus avisos lo dicen así y cuenta. La siguiente sale con lo nuevo | `supabase/tests/apagar_con_ronda.sql` |
 | C5 | De una sola a por puesto, y al revés: la que está en curso se termina; las nuevas nacen cuando cierra. Con una vencida en espera nacen todas, también la de "Todo el sitio" | `supabase/tests/apagar_con_ronda.sql` |
 | C6 | De fijo a al azar y al revés: la ronda en curso sigue | `supabase/tests/apagar_con_ronda.sql` |
-| C7 | **Cada fila de "Qué pasa si"**, por puesto y por sitio: de quién es antes, durante y al vencer, a quién le llega el recordatorio, y que salga exactamente una alerta, la que dice la tabla | `supabase/tests/apagar_con_ronda.sql` |
+| C7 | **Cada fila de "Qué pasa si"**, por puesto y por sitio: de quién es antes, durante y al vencer, a quién le llega el recordatorio, y que la ronda salga una sola vez, donde dice la tabla. Quien cubre: llega antes, se queda esperando al relevo, se va callado y le cancelan el turno. Si se anotó en "Puesto sin guarda", a nadie le suena "Ronda no hecha" | `supabase/tests/apagar_con_ronda.sql` |
 | C8 | **Todos los órdenes:** un guion arma las combinaciones de hasta tres hechos (recibir, entregar, cambiar de puesto, cerrar el turno, liberar, llegar a cubrir, dejar de cubrir, irse sin entregar) antes y después de vencer, con el reloj pasando en cada minuto posible. Siempre: a lo sumo un dueño, que tenía o cubría un puesto a esa hora; el aviso de la ronda sale una sola vez, salvo quien se va caminando justo antes de vencer (Límites); y preguntar después da el mismo dueño y el mismo plazo | `supabase/tests/apagar_con_ronda.sql` |
 | C9 | Cierran "Puesto sin guarda" antes de juzgar la ronda, o ese puesto no la pide: suena la de la ronda. Vuelve a rojo la del puesto: lo anotado en su historia sigue ahí | `supabase/tests/apagar_con_ronda.sql` |
 | C10 | Beto entrega tres minutos antes de vencer: una sola alerta, la del puesto. Entrega un minuto después de vencer: suena la de la ronda, y la del puesto por su lado | `supabase/tests/apagar_con_ronda.sql` |
