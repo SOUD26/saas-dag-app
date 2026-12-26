@@ -10,7 +10,7 @@ create function solo_local.sin_direccion_de_la_nube() returns event_trigger lang
 declare r record;
 begin
   for r in select objid, object_identity from pg_event_trigger_ddl_commands() where object_type in ('function', 'procedure') loop
-    if (select prosrc from pg_catalog.pg_proc where oid = r.objid) ~ '[a-z0-9]{20}\.supabase\.(co|in)\M' then
+    if (select prosrc from pg_catalog.pg_proc where oid = r.objid) ~ '[a-z0-9]{20}\.([a-z]+\.)?supabase\.(co|in)\M' then
       raise exception 'La función % lleva la dirección de una base de la nube y esta es una base de prueba: levántela con ci/supabase-local.sh.', r.object_identity;
     end if;
   end loop;

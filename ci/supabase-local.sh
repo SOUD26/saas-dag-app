@@ -32,7 +32,7 @@ fi
 # Las migraciones se cambian solo mientras se levanta la base; al salir quedan como estaban, también si algo falla.
 guardadas="$(mktemp -d)"; cp -a supabase/migrations "$guardadas/"
 trap 'rm -rf supabase/migrations && mv "$guardadas/migrations" supabase/migrations && rmdir "$guardadas"' EXIT
-sed -i -E 's#[a-z0-9]{20}\.supabase\.(co|in)#base-de-prueba.invalid#g' supabase/migrations/*.sql
+bash "$(dirname "$0")/direccion-de-las-migraciones.sh" supabase/migrations
 # Lo que la nube ya trae y las migraciones dan por existente (primera migración, solo en este equipo).
 cp supabase/local/prelude.sql supabase/migrations/20200101000000_local_prelude.sql
 supabase start -x "$fuera"

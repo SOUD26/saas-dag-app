@@ -18,7 +18,7 @@ begin
     union all
     select 'reloj ' || coalesce(jobname, jobid::text), command from cron.job
   ) x
-  cross join lateral regexp_matches(x.texto, '([a-z0-9]{20})\.supabase\.(?:co|in)\M', 'g') as m
+  cross join lateral regexp_matches(x.texto, '([a-z0-9]{20})\.(?:[a-z]+\.)?supabase\.(?:co|in)\M', 'g') as m
   where m[1] <> v_permitida;
   if v_malas is not null then
     raise exception 'Esta base de prueba lleva escrita la dirección de otra base de la nube y le llamaría: %', v_malas;

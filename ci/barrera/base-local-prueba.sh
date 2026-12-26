@@ -26,6 +26,53 @@ caso pasa $F '          supabase db reset --linked --no-seed --yes' 'vaciar el s
 caso pasa $F '        image: postgres:16' 'un Postgres común no tiene pg_net'
 caso pasa $F '          supabase db push --yes' 'aplicar migraciones al staging'
 # Y el camino bueno sigue haciendo lo suyo, en este orden: cambia la dirección, levanta y comprueba.
-orden="$(grep -nE '^sed -i .*base-de-prueba\.invalid.* supabase/migrations/\*\.sql$|^cp supabase/local/prelude\.sql|^supabase start |sin-direccion-ajena\.sql' "$AQUI/../supabase-local.sh" | grep -v ':#' | sed -E 's/^[0-9]+:(sed|cp|supabase|psql).*/\1/; s/^[0-9]+:.*sin-direccion.*/psql/' | tr '\n' ' ')"
-n=$((n+1)); [ "$orden" = "sed cp supabase psql " ] && echo "ok    supabase-local.sh cambia la dirección, levanta y comprueba, en ese orden" || { echo "FALLA orden de supabase-local.sh: $orden"; mal=1; }
+# Se corre de verdad, con un `supabase` y un `psql` de mentira que anotan lo que ven.
+REAL=tkjgavqmiyinhnvvckvo; OTRA=aaaaaaaaaaaaaaaaaaaa
+mkdir -p "$T/bin"
+cat > "$T/bin/supabase" <<'FALSO'
+#!/usr/bin/env bash
+case "$1" in
+  init) mkdir -p supabase; printf 'jwt_expiry = 1\nmajor_version = 1\n' > supabase/config.toml ;;
+  start) echo start >> "$ANOTA"; mkdir -p "$VISTAS"; cp supabase/migrations/*.sql "$VISTAS/"
+         [ "$CASO" = corte ] && { kill -TERM "$PPID"; sleep 1; }
+         [ "$CASO" != no-levanta ] ;;
+  status) echo 'DB_URL="postgresql://de-mentira"' ;;
+  stop) echo stop >> "$ANOTA" ;;
+esac
+FALSO
+cat > "$T/bin/psql" <<'FALSO'
+#!/usr/bin/env bash
+case "$*" in *permitida=\ *sin-direccion-ajena.sql*) echo comprueba >> "$ANOTA" ;; esac
+[ "$CASO" != apunta-a-la-nube ]
+FALSO
+chmod +x "$T/bin/supabase" "$T/bin/psql"
+dice() { n=$((n+1)); if eval "$2"; then echo "ok    $1"; else echo "FALLA $1"; mal=1; fi; }
+levantar() { # <caso>: corre el guion en un repositorio de mentira; deja la salida en $rc y lo anotado en $T/anota
+  rm -rf "$T/g" "$T/vistas" "$T/antes" "$T/anota"; mkdir -p "$T/g/ci" "$T/g/supabase/local" "$T/g/supabase/migrations"
+  cp "$AQUI/../supabase-local.sh" "$AQUI/../direccion-de-las-migraciones.sh" "$AQUI/../sin-direccion-ajena.sql" "$T/g/ci/"
+  echo '-- prelude' > "$T/g/supabase/local/prelude.sql"
+  printf "select 'https://%s.supabase.co/functions/v1/send-push';\nselect 'https://%s.functions.supabase.co/x';\n" $REAL $REAL > "$T/g/supabase/migrations/20260101000000_una.sql"
+  cp -a "$T/g/supabase/migrations" "$T/antes"; : > "$T/anota"
+  (cd "$T/g" && PATH="$T/bin:$PATH" CASO="$1" ANOTA="$T/anota" VISTAS="$T/vistas" bash ci/supabase-local.sh) >"$T/salida" 2>&1; rc=$?
+}
+iguales() { diff -r "$T/antes" "$T/g/supabase/migrations" >/dev/null; }
+levantar bien
+dice 'levanta y comprueba después, y termina bien' '[ $rc = 0 ] && [ "$(tr "\n" " " < "$T/anota")" = "start comprueba " ]'
+dice 'al levantar, ninguna migración lleva una dirección de la nube' '[ -f "$T/vistas/20260101000000_una.sql" ] && ! grep -rqE "supabase\.(co|in)" "$T/vistas"'
+dice 'el candado de la base local entra antes que toda migración' '[ "$(ls "$T/vistas" | head -1)" = 20200101000000_local_prelude.sql ]'
+dice 'al terminar, las migraciones quedan como estaban' iguales
+levantar no-levanta
+dice 'si la base no levanta: sale en rojo y las migraciones quedan como estaban' '[ $rc != 0 ] && iguales'
+levantar apunta-a-la-nube
+dice 'si la comprobación falla: sale en rojo, apaga la base y las migraciones quedan como estaban' '[ $rc != 0 ] && [ "$(tr "\n" " " < "$T/anota")" = "start comprueba stop " ] && iguales'
+levantar corte
+dice 'si lo cortan a la mitad: sale en rojo y las migraciones quedan como estaban' '[ $rc != 0 ] && iguales'
+# La dueña de la regla, para el staging: dirección y llave.
+D="$AQUI/../direccion-de-las-migraciones.sh"
+migra() { rm -rf "$T/s"; mkdir "$T/s"; printf "'https://%s.supabase.co/a' 'https://%s.functions.supabase.co/b' 'Bearer eyJabc.DEF-1_2'\n" $REAL $REAL > "$T/s/1.sql"; }
+migra; LLAVE=llave-stg bash "$D" "$T/s" $OTRA >/dev/null
+dice 'staging: la dirección, en sus dos formas, y la llave quedan las del staging' '[ "$(cat "$T/s/1.sql")" = "'"'https://$OTRA.supabase.co/a' 'https://$OTRA.functions.supabase.co/b' 'Bearer llave-stg'"'" ]'
+migra; dice 'staging: sin la llave, frena' '! LLAVE= bash "$D" "$T/s" $OTRA >/dev/null 2>&1'
+migra; dice 'staging: con una referencia mal escrita, frena' '! LLAVE=x bash "$D" "$T/s" otra >/dev/null 2>&1'
+rm -f "$T/s/1.sql"; dice 'sin migraciones en la carpeta, frena' '! bash "$D" "$T/s" >/dev/null 2>&1'
 echo "$n casos."; exit "$mal"
