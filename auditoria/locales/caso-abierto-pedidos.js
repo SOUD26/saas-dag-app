@@ -47,7 +47,7 @@ module.exports = async (aud) => {
       const a = panel[rol].length, b = caso[rol].length;
       const veces = {};
       for (const x of caso[rol]) veces[x] = (veces[x] || 0) + 1;
-      aud.anota(`  - ${rol}, con el caso abierto: ${Object.entries(veces).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+      aud.anota(`  - ${rol}, con el caso abierto: ${Object.entries(veces).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ')}`);
       if (!veces['rpc/alert_case_stamp']) pasados.push(`${rol} no preguntó por el caso: no lo tenía abierto`);
       if (b > a * TOPE) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}`);
       lineas.push(`${rol} ${b} contra ${a}`);
