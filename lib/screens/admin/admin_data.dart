@@ -1007,7 +1007,7 @@ ShiftError _shiftError(PostgrestException e) {
     return const ShiftError('Ese guarda ya tiene un turno que se cruza con ese horario.');
   }
   if (e.code == '42501') {
-    return const ShiftError('No tienes permiso para cambiar turnos de ese sitio.');
+    return const ShiftError('Su cuenta no tiene permiso para cambiar turnos de ese sitio. Si lo necesita, pídalo a quien le creó la cuenta.');
   }
   return const ShiftError('No se pudo guardar el turno.');
 }

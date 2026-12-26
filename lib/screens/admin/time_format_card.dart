@@ -63,9 +63,9 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
       toast(context, format == '24h' ? 'Las horas se verán en 24 horas' : 'Las horas se verán en 12 horas');
       widget.onChanged?.call();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -85,7 +85,7 @@ class _TimeFormatCardState extends State<TimeFormatCard> {
             Expanded(child: Text('Formato de hora', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
           ]),
           const SizedBox(height: 4),
-          const Text('Así ven la hora todos en tu empresa: administración, supervisores, guardas, monitoreo y clientes.',
+          const Text('Así ven la hora todos en su empresa: administración, supervisores, guardas, monitoreo y clientes.',
               style: TextStyle(color: AppColors.muted, fontSize: 13)),
           const SizedBox(height: 10),
           LoadGate.card(

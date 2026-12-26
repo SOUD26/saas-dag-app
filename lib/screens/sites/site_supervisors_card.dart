@@ -57,7 +57,7 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
           .eq('role', 'supervisor')
           .alfabetico('full_name').limit(kMaxRows);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo cargar la lista. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo cargar la lista. Revise su conexión.');
       return;
     }
     if (!mounted) return;
@@ -100,9 +100,9 @@ class _SiteSupervisorsCardState extends State<SiteSupervisorsCard> {
       if (mounted) toast(context, 'Supervisores guardados');
       await _load();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

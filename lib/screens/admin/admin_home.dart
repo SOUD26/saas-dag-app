@@ -14,7 +14,6 @@ import '../../widgets/company_code_line.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
-import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'alert_catalog_card.dart';
@@ -42,6 +41,7 @@ import 'admin_ui.dart';
 import 'admin_views.dart';
 import 'sites_view.dart';
 import 'staff_form.dart';
+import '../../widgets/sign_out.dart';
 
 /// Pantalla del administrador de empresa: centro de mando + secciones.
 class AdminHome extends StatefulWidget {
@@ -238,7 +238,7 @@ class _AdminHomeState extends State<AdminHome> {
                 IconButton(
                   tooltip: 'Cerrar sesión',
                   icon: const Icon(Icons.logout_rounded),
-                  onPressed: () => supabase.auth.signOut(),
+                  onPressed: () => confirmSignOut(context),
                 ),
             ],
           ),
@@ -266,7 +266,7 @@ class _AdminHomeState extends State<AdminHome> {
                   color: AppColors.amber,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                   child: const Text(
-                    'Súper admin · lo que hagas queda a tu nombre',
+                    'Súper admin · lo que haga queda a su nombre',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
@@ -456,7 +456,7 @@ class _Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Toca cualquier tarjeta, alerta o sitio para ir directo al detalle.',
+          'Toque cualquier tarjeta, alerta o sitio para ir directo al detalle.',
           style: TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 12),
