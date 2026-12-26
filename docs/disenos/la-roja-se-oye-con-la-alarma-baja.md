@@ -2,7 +2,7 @@
 
 Regla base 29: la roja timbra como una llamada, aunque el teléfono esté en silencio. No cambia a quién le suena, a los cuántos minutos ni quién responde.
 
-**Estado: solo diseño. No se programa hasta tener probada la causa de lo que pasó el 26 de diciembre** (abajo, "Qué falta probar").
+**Estado: solo diseño, listo para revisión.** Que «Alarma» estuviera baja el 26 de diciembre es la causa **probable, no probada**. El hueco existe en el código sea o no la de ese día, y por eso se corrige.
 
 ## Causa raíz
 El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oyó y las rojas reales no.
@@ -12,10 +12,13 @@ El 26 de diciembre, en el Redmi con la versión 1691, "Probar los sonidos" se oy
 - **Por qué no lo vio ninguna prueba:** miran canal, tono y duración; ninguna mira a qué volumen sale.
 - **Lo mismo en otros avisos:** la naranja y el aviso corto usan el volumen de notificaciones, y ahí callar en silencio es lo decidido. El despertador de la ronda también usa «Alarma» sin subirla: va en otro PR.
 
-**Qué falta probar.** Que ese día «Alarma» estaba baja. La roja de las 4:37 PM sí timbró, después de borrar los avisos de la barra y de pedirle a Isaac que subiera el volumen: dos cambios a la vez, así que todavía no separa la causa. Se sabe con "Probar los sonidos", Roja, y el teléfono bloqueado, con el volumen bajo y después alto. Si con «Alarma» alta la prueba se oye y la alerta real no, la causa es otra: se lee por cable el canal, el volumen y los permisos del canal, y este diseño se revisa antes de programar.
+**Qué es probable y qué no se sabe.** Isaac escribió "Creo que estaba en sonido bajo" y las rojas siguientes, de las 4:37 y las 4:43 PM, sí timbraron. Antes de la primera se le pidió subir el volumen y borrar los avisos de la barra, y no consta cuál de las dos hizo. Otra explicación posible es que Android no vuelva a sonar cuando la alerta se repite sobre un aviso que sigue en la barra; en el código no hay nada que lo cause y la prueba C7 de `AlertSoundTest` cubre esa repetición.
+
+**Cómo se sabrá.** Al probar en el Redmi, la misma roja se deja repetir sin borrar su aviso, con «Alarma» baja. Si no se oye, este diseño no alcanza: se lee por cable el canal, el volumen y los permisos, y se abre su propio diseño.
 
 ## Función dueña de la regla
 - A qué volumen timbra una roja y cuándo se devuelve: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
+- Qué hace un aviso que llega en una llamada y cuándo suena: `AlertSoundRule` en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`
 
 ## Cómo decide
 `AlertSoundRule` ya dice qué suena y cuánto dura. Se le agregan dos preguntas, sin Android, para poder probarlas:
