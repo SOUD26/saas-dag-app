@@ -11,6 +11,8 @@ Nace en el teléfono, por dos cosas juntas:
 1. **El orden está al revés.** `PanicAlarmActivity.attend`, `voy` y `stopAndOpen` empiezan por `PanicAlarm.stopAll`. Dentro de la app pasa igual: `_attend` de `lib/panic/panic.dart` calla las dos sirenas antes de llamar al servidor, y si falla no las vuelve a encender en el teléfono.
 2. **La pantalla roja no tiene cómo avisar.** Le pasa el encargo a la app de Flutter, que con el teléfono bloqueado no abre. La pantalla roja no tiene sesión ni ninguna otra manera de decirle al servidor quién contestó.
 
+Visto el mismo día al abrir la app: la sirena calló, la base estaba lenta y `attend_panic` contestó error 500 a los 11 segundos. Nadie quedó atendiendo hasta que la persona tocó otra vez, 45 segundos después, y el mensaje salió en inglés.
+
 De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABRIR LA APP", que calla sin que nadie haya respondido; y el teléfono que sigue mudo cuando atender falla por falta de señal.
 
 ## Función dueña de la regla
@@ -27,8 +29,9 @@ De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABR
 - **Quién contesta desde una pantalla bloqueada:** la alarma trae una llave, `answer_key`, que hace `private.panic_answer_key(pánico, persona)`. Es la persona más una firma con un secreto que solo está en la base. Sirve para una cosa: que **esa** persona diga "voy" en **ese** pánico. No lee nada, no marca llegada y no cierra.
 - **La puerta:** `public.panic_answer(pánico, llave, respuesta)`. Comprueba la firma y que la persona tenga la cuenta activa y todavía un teléfono con sesión viva, que es la condición con que se le mandó la alarma. Después hace, solo dentro de esa llamada, lo mismo que hace Supabase con una sesión: dice quién pregunta (`request.jwt.claims`), llama a `attend_panic` o a `panic_coming` y lo deja como estaba. Así valen los mismos permisos, disparadores y mensajes de siempre. Llave falsa, de otro pánico o de otra persona: rechazada, sin decir cuál.
 - **Qué contesta:** `registrado` (con el nombre de quien pidió auxilio y si la persona va o atiende a distancia), `otro` (con el nombre de quien lo atiende) o `cerrado`. Un rechazo trae el texto del servidor.
+- **Qué es un rechazo y qué es una falla:** rechazo es solo lo que nuestras funciones niegan a propósito, con su frase en español (códigos 42501 y 22023, los que levantan `attend_panic` y `panic_coming`). Todo lo demás, como un error 500 o la base que corta por lenta, es una falla: se reintenta y nunca se enseña su texto, que viene en inglés.
 - **Cuándo se calla el teléfono:** solo por una respuesta del servidor, `registrado`, `otro` o `cerrado`, o porque la persona tocó "SOLO CALLAR ESTE TELÉFONO", "DETENER" o "LLAMAR". Sin respuesta, con error o con rechazo, **sigue sonando**. En la pantalla roja lo decide `PanicAnswer.kt`; dentro de la app y en la web, `lib/panic/panic_answer.dart`. Es la misma regla en los dos lados y la misma lista de frases las compara (`test/fixtures/panico_respuesta_frases.txt`), como ya se hace con las palabras del SMS.
-- **Cuánto espera:** hasta 25 segundos desde el toque, con la sirena sonando. Si un intento falla o tarda 8 segundos, repite. Repetir es seguro: a quien ya quedó atendiendo, `attend_panic` le contesta que sí. A los 25 segundos dice que no quedó y ofrece "REINTENTAR". Sin internet lo dice de una vez, sin esperar. Después de decir que no quedó, **nada se marca solo más tarde**.
+- **Cuánto espera:** hasta 25 segundos desde el toque, con la sirena sonando. Si un intento falla o tarda 8 segundos, repite. Vale igual en la pantalla roja, dentro de la app y en la web. Repetir es seguro: a quien ya quedó atendiendo, `attend_panic` le contesta que sí. A los 25 segundos dice que no quedó y ofrece "REINTENTAR". Sin internet lo dice de una vez, sin esperar. Después de decir que no quedó, **nada se marca solo más tarde**.
 - **El aviso no depende de la pantalla:** corre en `PanicAnswer.kt`, fuera de la pantalla roja, con la sirena manteniendo viva la app. Si Ana aprieta el botón de encender o sale, sigue, y al volver ve en qué quedó. El estado es de ese pánico y de esa vez que sonó: si la ayuda no llega y vuelve a sonar, empieza de cero.
 - **La dirección del servidor:** la app la deja en el teléfono al abrirse, con cualquier rol (`PanicLaneStore`, donde ya la deja el guarda). No es secreta. La llave no se guarda: vive en la alarma que está sonando.
 - **"ABRIR LA APP" no es una respuesta:** abre la app y la sirena sigue hasta que atienda o calle. La pantalla roja se cierra cuando el teléfono de verdad se desbloqueó; si Ana cancela la huella, sigue ahí.
@@ -69,6 +72,7 @@ De la misma causa salen: "VOY" del compañero, que bloqueado tampoco llega; "ABR
 | Todos | El servidor no contesta | "No se pudo registrar que usted va: el sistema no responde. Toque REINTENTAR o llame al sitio." |
 | Todos | Sin internet | "No se pudo registrar que usted va: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame al sitio." |
 | Todos | El servidor lo rechaza | Lo que diga el servidor, por ejemplo: "Este pánico lo envió usted: no puede atenderlo." |
+| Todos | Rechazo sin explicación (hoy el servidor solo dice "no autorizado") | "Usted ya no puede atender este pánico: cambió su sitio o su cuenta. Llame a la central o a la administración." |
 | Todos | La alarma llegó sin llave o la app no se ha abierto desde que se actualizó | "No se pudo registrar que usted va desde esta pantalla. Toque ABRIR LA APP y atiéndalo ahí." |
 | Todos | Es la prueba de sonido | "Era una prueba: la alarma de pánico funciona en este teléfono." |
 | Todos | Debajo de "ABRIR LA APP" | "Abrir la app no calla la sirena: sigue hasta que atienda o la calle." |
@@ -111,6 +115,8 @@ Con un SOS sin sitio, "llame al sitio" dice "llame a la persona". Para Carlos, "
 | C28 | Dentro de la app o en la web, atender queda: la sirena se calla con la respuesta. Mientras tanto el botón dice "AVISANDO…" y no se puede tocar otra vez | `test/atender_avisa_antes_test.dart` |
 | C29 | Prueba de sonido: ATENDER y VOY dicen que era una prueba, callan y no llaman al servidor | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
 | C30 | Las frases son las mismas en la pantalla roja y en la app; sin sitio no dicen "llame al sitio" | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` y `test/atender_avisa_antes_test.dart` |
+| C31 | Base lenta, pantalla roja: contesta error 500 a los pocos segundos. Se reintenta solo con la sirena sonando; si el segundo entra, queda registrado sin tocar otra vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` |
+| C32 | Lo mismo dentro de la app y en la web. Si a los 25 s no entró: mensaje en español con REINTENTAR, sin el texto en inglés, y la sirena sigue | `test/atender_avisa_antes_test.dart` |
 
 ## Decidido por Claude
 
@@ -122,5 +128,6 @@ Con un SOS sin sitio, "llame al sitio" dice "llame a la persona". Para Carlos, "
 ## Aparte, no entra aquí
 
 - "LLAMAR" sigue callando la sirena para poder hablar, sin atender el pánico. Queda anotado; a los 5 minutos vuelve a sonar.
+- Si alguien baja el volumen con la sirena sonando, la repetición no lo vuelve a subir: lo decide `PanicAlarmService.startSiren`, que es otra función y otra causa. Queda en el tablero.
 - Con dos pánicos sonando, callar uno calla los dos. Tiene su propio diseño pendiente.
 - El diseño pendiente de "qué respondió cada quien" preveía una llave propia para anotar respuestas. Cuando se construya, usa esta.
