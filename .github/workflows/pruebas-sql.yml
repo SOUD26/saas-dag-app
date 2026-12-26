@@ -58,21 +58,36 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
     steps:
       - uses: actions/checkout@v4
+      # Si solo cambiaron documentos y este trabajo ya pasó hoy con este mismo código, no se repite (ci/ya-paso.sh).
+      - name: ¿Ya pasó con este mismo código?
+        id: ya
+        uses: ./.github/actions/ya-paso
+        with:
+          trabajo: sql-${{ matrix.parte }}
       - name: Migraciones y pruebas SQL en la réplica
+        if: ${{ steps.ya.outputs.paso != 'true' }}
         env:
           PGURL: postgresql://postgres:prueba@localhost:5432/postgres
           PARTE: ${{ matrix.parte }}/3
-          ANOTAR: ${{ runner.temp }}/parte-${{ matrix.parte }}.txt
+          ANOTAR: ${{ runner.temp }}/ya-paso/parte-${{ matrix.parte }}.txt
         run: bash supabase/tests/replica/correr_todo.sh
+      # Si no se repitió, entrega la lista de la corrida que sí lo probó: el trabajo final la revisa igual.
       - name: Entregar qué corrió esta parte
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: pruebas-sql-parte-${{ matrix.parte }}
-          path: ${{ runner.temp }}/parte-${{ matrix.parte }}.txt
+          path: ${{ runner.temp }}/ya-paso/parte-${{ matrix.parte }}.txt
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+      # Siempre al final: solo si todo lo de arriba pasó.
+      - name: Anotar que pasó
+        if: ${{ steps.ya.outputs.anotar == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ya-paso
+          key: ${{ steps.ya.outputs.llave }}
 
   todas-las-pruebas:
     # El chequeo obligatorio. Corre SIEMPRE, también si una parte falla, se cancela o se salta: un chequeo saltado cuenta
