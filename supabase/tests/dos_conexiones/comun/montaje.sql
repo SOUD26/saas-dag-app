@@ -193,6 +193,8 @@ begin
     when 'recorrido' then perform public.save_patrol_points(c.s, (select jsonb_agg(x) from (  -- lo que ya había, un punto nuevo en cada puesto
       select jsonb_build_object('id', id, 'name', name, 'post_id', post_id) x from public.patrol_points where site_id = c.s and active
       union all select jsonb_build_object('id', gen_random_uuid(), 'name', 'Punto', 'post_id', sp.id, 'map_lat', 14.6, 'map_lng', -90.5) from public.site_posts sp where sp.id in (c.p1, c.p2)) y));
+    when 'marcas' then perform public.save_site_marks(c.s, jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'kind', 'entrada', 'name', 'Portón', 'lat', 14.6, 'lng', -90.5, 'heading', 0)),
+      null, public.site_marks_view(c.s) ->> 'marca');  -- la segunda de dos a la vez recibe "Otra persona cambió…": es la respuesta, no un choque
     when 'guardas' then perform public.set_site_guards(c.s, (select jsonb_agg(jsonb_build_object('guard_id', g, 'post_id', null)) from unnest(array[c.titular, c.beto, c.ana, c.nuevo]) g));
     when 'quitar' then perform public.set_site_guards(c.s, (select jsonb_agg(jsonb_build_object('guard_id', g, 'post_id', null)) from unnest(array[c.titular, c.ana]) g));
     when 'supervisores' then perform public.set_site_supervisors(c.s, array[c.sup2]);

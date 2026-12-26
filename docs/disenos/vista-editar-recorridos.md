@@ -154,7 +154,7 @@ Iguales para administrador, supervisor de ese sitio y súper admin. Monitoreo, y
 | Nombre de menos de 2 letras | "Póngale un nombre de 2 letras o más, para que el guarda sepa cuál es." |
 | Punto muy lejos | "Ese lugar queda a 2,400 m del sitio. Póngalo más cerca." |
 | Llega a 60 puntos | "Un sitio puede tener hasta 60 puntos." |
-| El sitio no tiene ubicación | "Este sitio no tiene ubicación guardada, y sin ella un punto no tiene coordenada. Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio." Sin Poner puntos |
+| El sitio no tiene ubicación | "Este sitio no tiene ubicación guardada, y sin ella un punto no tiene coordenada. Póngala en la app de pruebas (saas-dag-staging.pages.dev), en la ficha del sitio." Al supervisor, que no puede cambiarla: "Avise a la administración." Si lo que falló fue leerla: "No se pudo leer la ubicación de este sitio." Sin Poner puntos |
 | La empresa no tiene el módulo | "Esta empresa no tiene el módulo Rondas." Al súper admin: "Se enciende en Súper admin, en los módulos de la empresa." Al administrador: "Pídalo a SaaS-DAG." Al supervisor: "Pídaselo al administrador." |
 | Sale con cambios | "Tiene cambios sin guardar." Seguir editando o Salir sin guardar |
 | QR en el APK | "Para imprimirlos, abra la vista en una computadora." |

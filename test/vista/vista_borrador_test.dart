@@ -3,7 +3,9 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/vista/vista_borrador.dart';
 import 'package:saas_dag_app/vista/vista_datos.dart';
-import 'package:saas_dag_app/vista/vista_mapa.dart';
+import 'package:saas_dag_app/vista/vista_lugares.dart';
+import 'package:saas_dag_app/vista/vista_marcas.dart';
+import 'package:saas_dag_app/vista/vista_modelo.dart' show TipoMarca;
 
 /// Lo que se lleva cambiado en un recorrido, y cómo se junta con lo que cambió otra persona (docs/disenos/vista-editar-recorridos.md).
 void main() {
@@ -368,6 +370,15 @@ void main() {
       final r = b.sobre([p('a', puesto: null)], vivos: const {'garita'}).borrador;
       expect(r.punto(n.id)!.puestoId, isNull);
     });
+  });
+
+  test('C228 el rumbo y el alcance que la otra no tocó y yo tampoco quedan como los tiene la base, sin redondear', () {
+    MarcaEditada fina({double rumbo = 10.1234, String nombre = 'Patio'}) =>
+        MarcaEditada(id: 'c', nombre: nombre, tipo: TipoMarca.camara, rumbo: rumbo, alcance: 25.4321, lat: 14.6, lng: -90.5);
+    final mio = BorradorMarcas([fina()], sinCamaras: false)..mover('c', (14.7, -90.6));
+    final r = mio.juntar(BorradorMarcas([fina(nombre: 'Fondo')], sinCamaras: false)).borrador;
+    expect((r.punto('c')!.rumbo, r.punto('c')!.alcance, r.punto('c')!.nombre, r.punto('c')!.lat), (10.1234, 25.4321, 'Fondo', 14.7));
+    expect(r.cambios, 1, reason: 'solo el lugar');
   });
 
   test('C127 de metros a coordenada y de vuelta da el mismo lugar, a menos de 10 cm', () {

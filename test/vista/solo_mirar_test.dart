@@ -89,6 +89,19 @@ void main() {
     }
   });
 
+  test('C212 entradas y cámaras: salen sus dos funciones, y leer o escribir las tablas directo no', () async {
+    for (final f in ['site_marks_view', 'save_site_marks']) {
+      await pasa('POST', '$rest/rpc/$f');
+      await corta('GET', '$rest/rpc/$f');
+    }
+    await corta('POST', '$rest/rpc/save_site_marks_todos');
+    for (final t in ['site_marks', 'site_marks_sheets']) {
+      for (final m in ['GET', 'POST', 'PATCH', 'PUT', 'DELETE']) {
+        await corta(m, '$rest/$t?select=id&site_id=eq.1');
+      }
+    }
+  });
+
   test('M5c de `survey` solo sale el modelo, con su renglón exacto y solo de los sitios', () async {
     await pasa('GET', '$rest/sites?select=${Uri.encodeQueryComponent(kColumnasDelModelo)}&id=in.(s)');
     for (final s in ['survey', 'id,survey', 'id,updated_at,modelo:survey', 'id,survey->modelo', 'id,updated_at,modelo:survey->contactos', '$kColumnasDelModelo,survey', '$kColumnasDelModelo,name']) {
