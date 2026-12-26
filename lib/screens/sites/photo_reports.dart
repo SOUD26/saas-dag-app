@@ -264,7 +264,7 @@ class _PhotoReportsSiteCardState extends State<PhotoReportsSiteCard> {
                   Text(
                     _state.waiting
                         ? 'Cargando…'
-                        : (!_state.good ? 'No se pudo actualizar' : (st == null ? 'Apagado · toca para configurar' : st.line)),
+                        : (!_state.good ? 'No se pudo actualizar' : (st == null ? 'Apagado · toque para configurar' : st.line)),
                     style: TextStyle(
                         color: st == null || st.level == 'ok' || st.level == 'off' ? AppColors.muted : levelColor(st.level)),
                   ),
@@ -432,7 +432,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     for (final f in _numFields) {
       final n = int.tryParse(_num[f.$1]!.text.trim());
       if (n == null) {
-        toast(context, 'Revisa: ${f.$2}');
+        toast(context, 'Revise: ${f.$2}');
         return;
       }
       data[f.$1] = n;
@@ -442,11 +442,11 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
       return;
     }
     if (_restOn && (_cfg['rest_from'] == null || _cfg['rest_to'] == null)) {
-      toast(context, 'Elige el horario de descanso.');
+      toast(context, 'Elija el horario de descanso.');
       return;
     }
     if (_enabled && !_points.any((p) => p.id != null && p.active)) {
-      toast(context, 'Primero agrega y guarda al menos un punto.');
+      toast(context, 'Primero agregue y guarde al menos un punto.');
       return;
     }
     await _do(() => supabase.rpc('save_photo_settings', params: {'p_site': widget.siteId, 'p_data': data}), 'Ajustes guardados');
@@ -484,7 +484,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -706,7 +706,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           builder: (_) => AlertChatPage(alertId: r['id'] as String, title: r['title'] as String?, onChanged: _load)));
       if (mounted) _load();
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo abrir la conversación. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo abrir la conversación. Revise su conexión.');
     }
   }
 

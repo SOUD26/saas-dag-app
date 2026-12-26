@@ -11,11 +11,12 @@ import '../../widgets/line_icons.dart';
 ///
 /// `tab` usa la numeración de las pantallas: 0 Inicio, 1 Dentro, 2 Bitácora, 3 Supervisor.
 class GuardNavBar extends StatelessWidget {
-  const GuardNavBar({super.key, required this.tab, required this.onTab, this.inside = 0, this.docs = 0});
+  const GuardNavBar({super.key, required this.tab, required this.onTab, this.inside = 0, this.docs = 0, this.visits = true});
   final int tab;
   final ValueChanged<int> onTab;
   final int inside; // personas dentro (número sobre "Dentro")
   final int docs; // documentos pendientes (número sobre "Supervisor")
+  final bool visits; // el sitio lleva control de visitas: sin él, "Dentro" no se muestra
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +25,7 @@ class GuardNavBar extends StatelessWidget {
       onSelect: onTab,
       leading: const SosNavItem(role: AppRole.guard),
       items: [
-        AppNavItem(id: 1, icon: LineIcons.inside, label: 'Dentro', badge: inside),
+        if (visits) AppNavItem(id: 1, icon: LineIcons.inside, label: 'Dentro', badge: inside),
         const AppNavItem(id: 0, icon: LineIcons.home, label: 'Inicio', flex: 12),
         const AppNavItem(id: 2, icon: LineIcons.log, label: 'Bitácora'),
         AppNavItem(id: 3, icon: LineIcons.supervisor, label: 'Supervisor', badge: docs),
