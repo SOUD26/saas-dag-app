@@ -37,9 +37,9 @@ Map<String, dynamic> mensaje(String body, String at, {String kind = 'text'}) => 
     };
 
 /// Ana lleva la alerta: va a verla ('ve') o a cubrir el puesto ('cubre').
-Map<String, dynamic> quienVa({required String how, required bool valid}) => {
+Map<String, dynamic> quienVa({required String how, required bool valid, bool mine = false}) => {
       'needs_cover': how == 'cubre', 'wait': true, 'step': 1, 'next': 'monitoreo',
-      'who': {'id': 'u1', 'name': 'Ana', 'how': how, 'until': '2026-12-24T10:30:00Z', 'valid': valid, 'mine': false},
+      'who': {'id': 'u1', 'name': 'Ana', 'how': how, 'until': '2026-12-24T10:30:00Z', 'valid': valid, 'mine': mine},
     };
 
 int veces(String path) => FakeSupabase.asked.where((p) => p == path).length;
@@ -52,6 +52,11 @@ Future<void> pasan(WidgetTester t, int seconds) async {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
   }
   await t.pump();
+}
+
+Future<void> conSesion(WidgetTester t) async {
+  await t.runAsync(FakeSupabase.signIn);
+  addTearDown(() => t.runAsync(() => Supabase.instance.client.auth.signOut(scope: SignOutScope.local)));
 }
 
 Future<void> abrir(WidgetTester t, Widget w, {bool page = true}) async {
@@ -803,6 +808,72 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  testWidgets('C17: "Llegué al sitio" de quien cubre recarga la conversación, el expediente y la lista ya', (t) async {
+    await conSesion(t);
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'source': 'relief', 'site_id': 's1', 'attend_state': 'en_camino', 'cover_shift': 't1', 'alert_card': quienVa(how: 'cubre', valid: true, mine: true)})],
+      'rpc/shift_cover_arrive': {'ok': true},
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    final antes = AlertLive.instance.tick.value;
+    FakeSupabase.asked.clear();
+    await t.tap(find.text('Llegué al sitio'));
+    await pasan(t, 1);
+    expect(veces('rpc/shift_cover_arrive'), 1);
+    expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
+    expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C17: "Voy a cubrir" recarga la conversación, el expediente y la lista ya', (t) async {
+    await conSesion(t);
+    FakeSupabase.answers.addAll({
+      'alerts': [alerta({'source': 'relief', 'site_id': 's1', 'post_id': 'p1', 'alert_view_role': 'supervisor', 'alert_card': const {'needs_cover': true}})],
+      'profiles': [{'company_id': 'c1'}],
+      'rpc/site_cover_options': {'sender': 'manager', 'posts': [{'id': 'p1', 'name': 'Garita'}], 'shifts': <Object>[]},
+      'rpc/site_cover_candidates': <Object>[],
+      'rpc/cover_arrival_minutes': 45,
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    await t.tap(find.text('Voy a cubrir'));
+    await pasan(t, 1);
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'No llegó el relevo');
+    final antes = AlertLive.instance.tick.value;
+    FakeSupabase.asked.clear();
+    await t.tap(find.text('Guardar'));
+    await pasan(t, 1);
+    expect(veces('rpc/site_cover_open'), 1);
+    expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
+    expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('llega un mensaje y el caso cambia de estado: la conversación baja hasta el mensaje, y arriba está lo nuevo', (t) async {
+    Map<String, dynamic> caso(String state, String attend, Map<String, dynamic> card) => alerta({
+          'source': 'late_start', 'guard_id': 'g1', 'site_id': 's1', 'case_state': state, 'escalated_auto': true, 'attend_state': attend,
+          'attend_name': 'Ana', 'alert_view_role': 'supervisor', 'alert_card': card,
+        });
+    final viejos = [for (var i = 0; i < 3; i++) mensaje('Mensaje $i', '2026-12-24T10:0$i:00Z')];
+    FakeSupabase.answers.addAll({
+      'alerts': [caso('open', 'tarde', quienVa(how: 'cubre', valid: false))],
+      'alert_messages': viejos.reversed.toList(),
+    });
+    await abrir(t, const AlertChatPage(alertId: 'a1'));
+    t.view.physicalSize = const Size(1100, 900);
+    await pasan(t, 1);
+    FakeSupabase.answers.addAll({
+      _stamp: 'h2',
+      'alerts': [caso('escalated', 'cumplido', const {'needs_cover': true, 'step': 3})],
+      'alert_messages': [mensaje('Ana llegó al sitio', '2026-12-24T10:05:00Z'), mensaje('Puesto cubierto', '2026-12-24T10:04:00Z'), ...viejos.reversed],
+    });
+    await pasan(t, 12);
+    expect(find.text('Ana llegó al sitio').hitTestable(), findsOneWidget, reason: 'lo último que se escribió queda a la vista');
+    await t.drag(find.byType(ListView).first, const Offset(0, 3000));
+    await pasan(t, 1);
+    expect(find.text('Cubierto: Ana ya está en el puesto.').hitTestable(), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('si el caso cambia de estado, lo abierto con "Resolverla sin esperar al guarda" se vuelve a esconder', (t) async {
     const abre = 'Resolverla sin esperar al guarda';
     Map<String, dynamic> caso(String state) => alerta({'source': 'presence', 'guard_id': 'g1', 'case_state': state});
@@ -868,8 +939,7 @@ void main() {
   });
 
   testWidgets('C4: "leído" se marca otra vez con un mensaje de otra persona, y no con uno mío', (t) async {
-    await t.runAsync(FakeSupabase.signIn);
-    addTearDown(() => t.runAsync(() => Supabase.instance.client.auth.signOut(scope: SignOutScope.local)));
+    await conSesion(t);
     final uno = mensaje('Hola', '2026-12-24T10:01:00Z');
     final mio = {...mensaje('Voy', '2026-12-24T10:02:00Z'), 'author_id': FakeSupabase.uid};
     final otro = mensaje('Gracias', '2026-12-24T10:03:00Z');
