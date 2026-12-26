@@ -47,7 +47,7 @@ begin
     perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
     set local role authenticated;
     select count(*) into n from public.alerts where id in (a1, a2);
-    select count(*) into m from public.alert_messages where alert_id in (a1, a2);
+    select count(*) into m from public.alert_messages where alert_id in (a1, a2) and kind = 'text'; -- las notas del sistema (por qué subió) no son de esta prueba
     select count(*) into e from public.alert_case_events where alert_id in (a1, a2) and kind = 'changed';
     select count(*) into p from public.panic_events where id = pe;
     reset role;

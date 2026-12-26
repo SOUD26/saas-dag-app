@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../util/orden.dart';
 import 'emergency_calls.dart';
 import 'panic_alarm_rows.dart';
+import 'panic_answer.dart';
 import 'panic_lane.dart';
 import 'panic_outbox.dart';
 import 'panic_route_view.dart';
@@ -539,7 +540,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     TopLayer.attach(this, _layer);
     WidgetsBinding.instance.addObserver(this);
     NoticeRouter.instance.start();
-    NoticeRouter.instance.pending.addListener(_attendNotice);
     // En la web, la página pregunta al servidor qué le toca sonar; si llega algo de un pánico, se lee la base ya
     // (con la pestaña en segundo plano el navegador frena el sondeo de 20 s).
     if (_listensOnWeb) {
@@ -547,7 +547,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       WebAlarm.instance.panicSignal.addListener(_onWebPanic);
       WebAlarm.instance.state.addListener(_onWebSound);
     }
-    _load().then((_) => _attendNotice());
+    unawaited(_load());
     if (widget.profile.role != AppRole.monitoreo) {
       unawaited(PanicOutbox.resume());
       // Su propio SOS en ruta sigue abierto: su posición se sigue mandando (también tras recargar la página).
@@ -608,7 +608,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       // Igual que detach: se llama desde dispose(), no se puede redibujar en este mismo cuadro.
       WidgetsBinding.instance.addPostFrameCallback((_) => TopLayer.topInset.value = 0);
       WidgetsBinding.instance.removeObserver(this);
-      NoticeRouter.instance.pending.removeListener(_attendNotice);
       if (_listensOnWeb) {
         WebAlarm.instance.panicSignal.removeListener(_onWebPanic);
         WebAlarm.instance.state.removeListener(_onWebSound);
@@ -675,6 +674,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         _arrived.remove(e['id']);
         _mineHidden.remove(e['id']);
       }
+      // Lo que ya no está abierto y vuelva a sonar empieza de cero.
+      _answers.removeWhere((id, s) => s != PanicStep.sending && !_open.any((e) => e['id'] == id));
       await _loadMine(since);
       await _loadBanner();
       _syncAlarm();
@@ -754,32 +755,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       builder: (_) => AlertChatPage(alertId: id, title: 'PÁNICO', site: PanicRouteView(e).place, onChanged: _load),
     ));
     if (mounted) await _load();
-  }
-
-  /// "ATENDER: VOY EN CAMINO" desde la pantalla roja del teléfono bloqueado (nativa): la app lo envía aquí.
-  Future<void> _attendNotice() async {
-    final m = NoticeRouter.instance.take((m) => m['kind'] == 'panic_attend');
-    if (m == null || !mounted) return;
-    final id = m['event_id'] ?? '';
-    if (id.isEmpty) return;
-    if (id == 'prueba') {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Era una prueba: la alarma de pánico funciona en este teléfono.')));
-      return;
-    }
-    await _load();
-    if (!mounted) return;
-    Map<String, dynamic>? e;
-    for (final x in _open) {
-      if (x['id'] == id) e = x;
-    }
-    if (e == null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Ese pánico ya lo atiende otra persona o ya se cerró.')));
-      return;
-    }
-    _minimized.remove(id);
-    await _attend(e);
   }
 
   /// Quién dijo "Voy" en los pánicos que se están mostrando. Consulta aparte: si falla, la alarma sigue igual.
@@ -955,23 +930,51 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// En qué va la respuesta a cada pánico que esta persona tocó atender. Qué se calla y qué se dice: [PanicAnswer].
+  final Map<String, PanicStep> _answers = {};
+
+  /// Avisa primero y calla después: la sirena sigue hasta que el servidor conteste.
   Future<void> _attend(Map<String, dynamic> e) async {
-    setState(() => _notice = null);
-    unawaited(NativeAlarm.stopAll());
-    sirenStop();
-    try {
-      final first = await supabase.rpc('attend_panic', params: {'p_id': e['id']}).timeout(const Duration(seconds: 15)) as bool;
-      if (first) {
-        _mine[e['id'] as String] = e;
-      } else {
-        _say(e, 'Ese pánico ya lo atiende otra persona o ya se cerró.');
-      }
-    } catch (err) {
-      // El servidor dice por qué no (permiso, ya cerrado); sin respuesta, se dice que NO quedó marcado.
-      _say(e, panicActionError(err, 'No quedó marcado: no hubo respuesta. Toque de nuevo o llame.'));
+    final id = e['id'] as String;
+    if (_answers[id] == PanicStep.sending) return;
+    String words(PanicStep s, [String name = '']) => PanicAnswer.text(s, remote: _remote, site: e['site_id'] != null, name: name);
+    setState(() {
+      _answers[id] = PanicStep.sending;
+      _notice = (id: id, text: words(PanicStep.sending));
+    });
+    final r = await PanicAnswer.insist(() async => await supabase.rpc('attend_panic', params: {'p_id': id}) as bool);
+    // Primero se calla, aunque la pantalla ya se haya cerrado: el servidor contestó, y lo que sigue es solo el texto.
+    if (r.answer != null) unawaited(NativeAlarm.stopAll());
+    if (!mounted) return;
+    if (r.answer == null) {
+      _answers[id] = r.step;
+      _say(e, words(r.step));
       return;
     }
+    // Deja de ser alarma aquí, aunque la siguiente lectura de la base falle.
+    setState(() {
+      _answers.remove(id);
+      _notice = null;
+      if (r.answer == true) _mine[id] = e;
+      _open.removeWhere((x) => x['id'] == id);
+    });
+    _syncAlarm();
+    if (r.answer == false) {
+      final who = await _whoAttends(id);
+      _say(e, who.closed ? words(PanicStep.closed) : words(PanicStep.other, who.name));
+      if (!mounted) return;
+    }
     await _load();
+  }
+
+  /// Quién tiene el pánico que no pudo tomar esta persona. Solo es para el texto: si no se sabe, "otra persona".
+  Future<({bool closed, String name})> _whoAttends(String id) async {
+    try {
+      final r = await supabase.from('panic_events').select('attended_name, closed_at').eq('id', id).maybeSingle().timeout(const Duration(seconds: 4));
+      return (closed: r?['closed_at'] != null, name: r?['attended_name'] as String? ?? '');
+    } catch (_) {
+      return (closed: false, name: '');
+    }
   }
 
   /// "Llegué" del pánico: GPS dentro del sitio o, en el SOS en ruta, junto a la posición más reciente de la persona
@@ -1128,18 +1131,23 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     final more = _open.length > 1 ? _open.length - 1 : 0;
     Widget big(String t, double s, {FontWeight w = FontWeight.w700}) =>
         Text(t, textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: s, fontWeight: w));
-    Widget btn(String label, VoidCallback onTap, {bool solid = true}) => Padding(
+    final step = _answers[e['id']];
+    // [onTap] nulo solo mientras se avisa: arriba se lee por qué.
+    Widget btn(String label, VoidCallback? onTap, {bool solid = true}) => Padding(
           padding: const EdgeInsets.only(top: 12),
           child: FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: solid ? Colors.white : _darkRed,
               foregroundColor: solid ? _red : Colors.white,
+              disabledBackgroundColor: _darkRed,
+              disabledForegroundColor: Colors.white70,
               minimumSize: const Size.fromHeight(66),
             ),
             onPressed: onTap,
             child: Text(label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           ),
         );
+    final hushes = Padding(padding: const EdgeInsets.only(top: 6), child: big(PanicAnswer.hushes, 15, w: FontWeight.w600));
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(22),
@@ -1200,8 +1208,13 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                       style: const TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.w800)),
                 ),
               // Si quien lo envió marcó "fue un error": primero confirmar llamándolo y cerrar como falsa alarma.
-              if (!mine && e['guard_cancel_at'] != null) btn('LLAMÉ Y ES FALSA ALARMA', () => _falseAlarm(e)),
-              if (!mine)
+              if (!mine && e['guard_cancel_at'] != null) ...[
+                btn('LLAMÉ Y ES FALSA ALARMA', () => _falseAlarm(e)),
+                hushes,
+              ],
+              if (!mine && step == PanicStep.sending) btn('AVISANDO…', null),
+              if (!mine && (step?.again ?? false)) btn('REINTENTAR', () => _attend(e)),
+              if (!mine && step == null)
                 btn(
                   e['guard_cancel_at'] != null
                       ? 'SIGUE EN PELIGRO · ${widget.profile.role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'}'
@@ -1223,7 +1236,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                 LocationButton(lat: target.lat, lng: target.lng, big: true, light: true),
               ],
               for (final n in _numsFor(e['site_id'] as String?)) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
-              if (!mine) btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada
+              if (!mine) ...[
+                btn('VER CASO Y MÁS OPCIONES', () => _openCase(e), solid: false), // no cierra ni atiende nada
+                hushes,
+              ],
               // No cierra el caso. Sin llegada marcada queda como pastilla naranja (no se pierde el "Llegué al sitio").
               if (mine)
                 btn('OCULTAR', () => setState(() {

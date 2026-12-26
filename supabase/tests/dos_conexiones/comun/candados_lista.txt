@@ -41,9 +41,9 @@ mide puesto: cover_cant_arrive > cover_lock
 mide puesto: cover_delay > cover_link > alert_commit > cover_lock
 mide puesto: cover_delay > cover_lock
 mide puesto: guard_beat > cover_beat_store > cover_arrive_lock > sites_lock
-mide puesto: guard_beat > guard_beat_store > cover_arrive_lock > sites_lock
+mide puesto: guard_beat > guard_beat_store > beat_settle > cover_arrive_lock > sites_lock
 mide puesto: guard_beat_ticket > cover_beat_store > cover_arrive_lock > sites_lock
-mide puesto: guard_beat_ticket > guard_beat_store > cover_arrive_lock > sites_lock
+mide puesto: guard_beat_ticket > guard_beat_store > beat_settle > cover_arrive_lock > sites_lock
 mide puesto: la app: update profiles > «trg_account_deactivated» > on_account_deactivated > close_duty_on_deactivation > duty_end > posts_lock
 mide puesto: la app: update sites > «trg_sites_off_keep_post» > trg_site_off_keep_post > cover_lock
 mide puesto: my_cover_off_close > cover_lock

@@ -35,8 +35,8 @@ begin
   -- N+5: "Puesto sin guarda" (relief-tick, 5 min tras una entrega sin relevo o un "Me voy", contrato de turnos R15 y R17)
   -- salía entre los 5 y los 10 (falla 3 de fallas-pantalla-pr199-206); "El guarda no ha iniciado su turno" (start-tick),
   -- "Solicitud de foto no atendida" (photo-tick; alertas v2: "El reloj de fotos pasa a revisar cada minuto") y "Ronda no
-  -- hecha" (patrol-tick) salían hasta 5 min tarde. Y ninguno cae en el mismo intervalo que otro reloj.
-  foreach faltan in array array['relief-tick', 'start-tick', 'photo-tick', 'patrol-tick'] loop
+  -- hecha" (patrol-tick) salían hasta 5 min tarde. beat-finish termina los latidos que quedaron a medias. Y ninguno cae en el mismo intervalo que otro reloj.
+  foreach faltan in array array['relief-tick', 'start-tick', 'photo-tick', 'patrol-tick', 'beat-finish'] loop
     if not coalesce((select j.schedule ~ '^[1-5]?[0-9] seconds$' from cron.job j where j.jobname = faltan), false) then
       raise exception 'FALLA: % no corre cada minuto o menos (%): su aviso saldría hasta 5 min tarde', faltan,
         (select schedule from cron.job where jobname = faltan); end if;

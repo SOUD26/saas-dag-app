@@ -32,7 +32,7 @@ COBERTURA = ("covered", "cover_arrived", "cover_ended")  # los hechos de shift_e
 # Candados propios de otro tema: qué funciones piden cada nombre, y su paso en el orden. "primero": antes que todo. Lo del mapa de un sitio
 # (recorridos, entradas y cámaras) comparte uno: son sus dos puertas de guardar.
 TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("public.admin_action_attempt",), "primero"), "dnd:": (("public.report_phone_setup",), "primero"),
-         "panic-ticket:": (("private.panic_by_ticket",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
+         "panic-ticket:": (("private.panic_by_ticket",), "primero"), "beat:": (("private.guard_beat_store",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
          "patrol-points:": (("public.save_patrol_points", "public.save_site_marks"), "primero")}
 # Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
@@ -141,9 +141,9 @@ class Base:
     def __init__(self, url, raiz):
         def q(s): return json.loads(subprocess.run(["psql", url, "-qAt", "-v", "ON_ERROR_STOP=1", "-c", s], capture_output=True, text=True, check=True).stdout.strip() or "null") or []
         self.f, self.trg, self.ilegible = {}, collections.defaultdict(list), []
-        for x in q("""select json_agg(json_build_object('n', n.nspname || '.' || p.proname, 's', p.prosrc, 'a', coalesce(p.proargnames[1:p.pronargs], '{}'), 'l', l.lanname, 'd', pg_get_function_arguments(p.oid), 'h', split_part(pg_get_functiondef(p.oid), E'\\nAS $', 1),
+        for x in q("""select json_agg(json_build_object('n', n.nspname || '.' || p.proname, 's', p.prosrc, 'k', p.prokind, 'a', coalesce(p.proargnames[1:p.pronargs], '{}'), 'l', l.lanname, 'd', pg_get_function_arguments(p.oid), 'h', split_part(pg_get_functiondef(p.oid), E'\\nAS $', 1),
                        't', p.prorettype = 'trigger'::regtype, 'app', has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute')) order by p.oid)
-                     from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_language l on l.oid = p.prolang where n.nspname in ('public', 'private') and p.prokind = 'f' and l.lanname in ('sql', 'plpgsql') and p.prosqlbody is null"""):
+                     from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_language l on l.oid = p.prolang where n.nspname in ('public', 'private') and p.prokind in ('f', 'p') and l.lanname in ('sql', 'plpgsql') and p.prosqlbody is null"""):
             lx = lexico(x["s"]); L = Lector(lx)
             x["c"] = [L.sentencia()] if x["l"] == "plpgsql" else [("simple", y) for y in partir(lx, ";") if y]
             if x["l"] == "plpgsql" and L.i < len(lx): self.ilegible.append((x["n"], "quedó texto sin leer"))
@@ -216,7 +216,7 @@ class Formas:
     def funcion(self, x):
         
         if re.search(r'(?i)\bu&["\']', x["s"]): self.no("usa letras escritas con código")
-        self.vistos = collections.Counter(); self.cola = False; self.sql = x["l"] == "sql"
+        self.vistos = collections.Counter(); self.cola = False; self.sql = x["l"] == "sql"; self.proc = x["k"] == "p"
         for s in x["c"]: self.sentencia(s)
         for t, k in (self.marcas(x["lx"]) - self.vistos).items(): self.no("hay algo en un lugar que no se sabe leer", [t])
 
@@ -250,6 +250,7 @@ class Formas:
             self.mira(s[1], "vuelta"); self.varias(s[2], cola)
         elif s[1]:
             t = s[1]
+            if t == ["commit"] and self.proc: return  # un procedimiento guarda lo hecho: suelta todo, no toma nada
             if t[0] not in self.EMPIEZA and not (":=" in t and re.match(r"[a-z_]", t[0])) and not self.sql: self.no("sentencia desconocida", t)
             if self.sql and t[0] not in ("select", "insert", "update", "delete", "with", "values") and t[:2] != ["(", "select"]: self.no("sentencia desconocida", t)
             self.mira(t, "simple")
@@ -308,12 +309,12 @@ class Formas:
         return sorted(r)
 
     def base(self):
-        for x in self.b.q("""select json_agg(json_build_object('n', n.nspname || '.' || p.proname, 's', p.prosrc, 'e', n.nspname, 'p', p.prokind <> 'f' or p.prosqlbody is not null or l.lanname not in ('sql', 'plpgsql')))
+        for x in self.b.q("""select json_agg(json_build_object('n', n.nspname || '.' || p.proname, 's', p.prosrc, 'e', n.nspname, 'p', p.prokind not in ('f', 'p') or p.prosqlbody is not null or l.lanname not in ('sql', 'plpgsql')))
                                from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_language l on l.oid = p.prolang
                               where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_' and not exists (select 1 from pg_depend d where d.objid = p.oid and d.classid = 'pg_proc'::regclass and d.deptype = 'e')"""):
             self.n = x["n"]
             if x["e"] in ("public", "private"):
-                if x["p"]: self.no("es un procedimiento, o está en un lenguaje que no se lee")
+                if x["p"]: self.no("no es una función ni un procedimiento, o está en un lenguaje que no se lee")
             elif any(y.split(".")[0] in ("public", "private") or y.split(".")[-1] in VIGILADAS for y in lexico(x["s"] or "")): self.no("está fuera de public y private y toca sus tablas o funciones")
         for x in self.b.q("select json_agg(json_build_object('g', t.tgname, 'q', json_build_array(n.nspname || '.' || c.relname, t.tgfoid::regproc::text, t.tginitdeferred))) from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where t.tgdeferrable and not t.tgisinternal and n.nspname in ('public', 'private')"):
             self.n = x["g"]
@@ -326,7 +327,7 @@ class Formas:
             if any(y in DUENAS or ADVISORY.fullmatch(y) for y in lexico(x["x"] or "")): self.no("pide un candado")
         for c in self.b.q("select json_agg(command) from cron.job"):
             t = lexico(c.rstrip("; \n")); self.n = "reloj"
-            if not (t[:1] == ["select"] and len(t) == 4 and t[1] in self.b.f and t[2:] == ["(", ")"]): self.no("corre algo que no es una sola función sin datos", [c])
+            if not (t[:1] in (["select"], ["call"]) and len(t) == 4 and t[1] in self.b.f and t[2:] == ["(", ")"]): self.no("corre algo que no es una sola función sin datos", [c])
 
     def app(self):
         """La app y las funciones de servidor: la tabla se escribe con su nombre, en la misma orden."""

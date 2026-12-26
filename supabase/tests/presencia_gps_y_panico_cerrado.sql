@@ -32,7 +32,6 @@ begin
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g, now() - interval '1 hour');
   delete from public.push_outbox where company_id = co;
   -- G1..G9 mueven el reloj a mano: el disparador de cada latido se apaga aquí y se prueba aparte (I1..I4)
-  alter table public.guard_presence disable trigger trg_presence_on_beat;
 
   -- G1 GPS apagado: el servidor anota desde cuándo; a los 6 min nace UNA alerta naranja
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
@@ -139,8 +138,7 @@ begin
   n := private.presence_tick();
   r := r || ' | G9 recién recibió el puesto: nada que reclamar: ' || case when not exists (select 1 from public.alerts where source = 'presence') then 'ok' else 'FALLA' end;
 
-  -- I1..I4 GPS apagado inmediato: el disparador de cada latido revisa al instante
-  alter table public.guard_presence enable trigger trg_presence_on_beat;
+  -- I1..I4 GPS apagado inmediato: cada latido revisa al instante
   delete from public.post_handovers where kind = 'delivery' and actor_id = g;   -- vuelve a estar de turno
   update public.post_handovers set created_at = now() - interval '1 hour' where kind = 'reception' and actor_id = g;
   delete from public.alerts where source = 'presence';
@@ -154,6 +152,10 @@ begin
   r := r || ' | I1 apenas se apaga (<30 s) no hay alerta aún: ' || case when not exists (select 1 from public.alerts where source = 'presence') then 'ok' else 'FALLA' end;
   -- el latido de confirmación llega ~35 s después, con el GPS todavía apagado
   update public.guard_presence set no_gps_since = now() - interval '35 seconds' where guard_id = g;
+  perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.guard_beat(gen_random_uuid(), now(), null, null, null, 70, false, off_perms::jsonb);
+  reset role;
   r := r || ' | I2 a los 35 s nace la alerta naranja sin esperar el reloj, y avisa al supervisor: ' ||
        case when (select count(*) = 1 and bool_and(severity = 'orange' and title = 'Guarda sin ubicación') from public.alerts where source = 'presence' and guard_id = g)
                  and exists (select 1 from public.push_outbox where company_id = co and user_id = sup) then 'ok' else 'FALLA' end;
@@ -168,7 +170,6 @@ begin
   r := r || ' | I4 sin duplicados y sin alerta abierta: ' ||
        case when (select count(*) from public.alerts where source = 'presence' and guard_id = g) = 1
                  and not exists (select 1 from public.alerts where source = 'presence' and guard_id = g and reviewed_at is null) then 'ok' else 'FALLA' end;
-  alter table public.guard_presence disable trigger trg_presence_on_beat;
 
   -- P1 pánico: atender, vuelve a sonar sin llegada, el admin cierra el caso => el pánico se cierra y no suena más
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);

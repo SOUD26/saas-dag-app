@@ -8,6 +8,7 @@ import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/case_watch.dart' show kCaseLoadCap;
 import '../../alerts/coalesced_loader.dart';
+import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
@@ -33,16 +34,7 @@ import '../../util/clock.dart';
 
 String _hm(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
-  if (d == null) return '';
-  final now = DateTime.now();
-  final t =
-      timeOf(d);
-  if (d.year == now.year && d.month == now.month && d.day == now.day)
-    return 'hoy $t';
-  final y = now.subtract(const Duration(days: 1));
-  if (d.year == y.year && d.month == y.month && d.day == y.day)
-    return 'ayer $t';
-  return '${d.day}/${d.month} $t';
+  return d == null ? '' : fmtNear(d);
 }
 
 const _respLabel = {
@@ -60,8 +52,8 @@ String emptyPendingText({required int held, required int decide, int back = 0, i
   final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
-      ? 'Nada por atender por ti, pero 1 sigue abierta.'
-      : 'Nada por atender por ti, pero $open siguen abiertas.';
+      ? 'Nada por atender por usted, pero 1 sigue abierta.'
+      : 'Nada por atender por usted, pero $open siguen abiertas.';
 }
 
 const kRingingTitle = 'Sin atender, también la tiene el administrador';
@@ -192,6 +184,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   static String _level(Map<String, dynamic> a) => _card(a).level((a['severity'] as String?) ?? 'yellow');
   static String _title(Map<String, dynamic> a) => _card(a).title((a['title'] as String?) ?? '');
 
+  static String _since(Map<String, dynamic> a) => _card(a).sinceText(DateTime.tryParse('${a['created_at']}'));
+
   static AlertReturn? _ret(Map<String, dynamic> a) => AlertReturn.parse(a['alert_return_card']);
 
   int get pendingCount => _rows.where(_pending).length;
@@ -263,7 +257,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     } catch (e) {
       if (mounted)
         toast(context,
-            'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+            'No se envió: ${e is PostgrestException ? e.message : 'revise su conexión'}');
     } finally {
       if (mounted) setState(() => _busy.remove(id));
     }
@@ -277,6 +271,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       if (!mounted) return;
       a = _rows.firstWhere((r) => r['id'] == a['id'], orElse: () => a);
     }
+    NativeAlarm.seen(a['id'] as String);
     final red = _level(a) == 'red' && !_notMine(a);
     final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
@@ -313,9 +308,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               ]),
               const SizedBox(height: 4),
               Text(
-                  [if (site != null) site, _hm(a['created_at'] as String?)]
+                  [if (site != null) site, _since(a)]
                       .join(' · '),
                   style: const TextStyle(color: AppColors.muted)),
+              if (_card(a).quiet case final quiet?) Text(quiet, style: const TextStyle(fontWeight: FontWeight.w700)),
               if ((a['detail'] as String?)?.isNotEmpty == true) ...[
                 const SizedBox(height: 10),
                 Text(a['detail'] as String,
@@ -449,7 +445,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
         await reload();
         widget.onChanged?.call();
       } catch (e) {
-        if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+        if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revise su conexión'}');
       } finally {
         if (mounted) setState(() => _busy.remove(id));
       }
@@ -478,7 +474,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
       if (widget.siteId == null && site != null) site,
-      _hm(a['created_at'] as String?),
+      _since(a),
     ].join(' · ');
     final resp = a['response_kind'] as String?;
     final unread = done ? 0 : AlertLive.instance.unreadOf(id);
@@ -543,6 +539,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                           style: const TextStyle(
                               color: AppColors.muted, fontSize: 13),
                         ),
+                        if (!done && _card(a).quiet != null)
+                          Text(_card(a).quiet!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                       ]),
                 ),
                 if (unread > 0)

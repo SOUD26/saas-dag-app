@@ -177,6 +177,9 @@ class AAlert {
   final String? guardId;
   final String? relatedGuardId;
   final DateTime createdAt;
+
+  /// Desde cuándo dice lo que dice (`alert_card.since`). El orden y el historial siguen con [createdAt], que es cuándo nació.
+  DateTime get since => card.since ?? createdAt;
   final DateTime? reviewedAt;
   final String? outcome;
   final String? note;

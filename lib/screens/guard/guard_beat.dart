@@ -49,6 +49,30 @@ class GuardBeat {
   /// La llave con la que quedó configurado el servicio (null = el latido lo manda esta clase).
   String? _serviceTicket;
 
+  Future<bool>? _starting;
+
+  /// La única puerta que enciende el servicio de turno del guarda. Responde si este teléfono puede reportar.
+  /// Si el servidor lo apagó porque ya no hay turno (`endedAt`), la copia de la sesión no alcanza: relee el turno antes.
+  /// Sin señal para releer responde que no, y se vuelve a preguntar en la vuelta siguiente (45 s).
+  /// Releer avisa a la pantalla y ella vuelve a llamar aquí: mientras haya una en curso, todas esperan la misma.
+  Future<bool> start() => _starting ??= _start().whenComplete(() => _starting = null);
+
+  Future<bool> _start() async {
+    if (!session.reports) return false;
+    if (!NativeAlarm.available) return true; // en la web no hay servicio: manda esta clase
+    final st = await NativeAlarm.beatStatus();
+    if (st?['running'] == true) return true;
+    final ended = st?['endedAt'];
+    if (ended is int && ended > 0) {
+      final since = session.store.dutySince;
+      final another = session.onDuty && since != null && since.millisecondsSinceEpoch > ended;
+      if (!another && !await session.refresh()) return false;
+      if (!session.reports) return false;
+    }
+    await NativeAlarm.dutyStart(session.reportsAt);
+    return true;
+  }
+
   /// El estado de la ubicación del teléfono cambió (se apagó, se reactivó, se quitó el permiso): avisa YA.
   /// Si quedó sin ubicación, vuelve a avisar a los 35 s para que el servidor confirme que no fue un parpadeo.
   Future<void> locationChanged({required bool ok}) async {
@@ -66,7 +90,7 @@ class GuardBeat {
 
   /// Manda un latido ya, sin esperar los 3 min.
   Future<void> sendNow() async {
-    if (_busy || !enabled || !session.reports) return;
+    if (_busy || !enabled || !await start()) return;
     if (await _useService()) {
       await NativeAlarm.beatNow(); // también lo enciende si Android lo había cerrado
       if (await _serviceRunning()) return;
@@ -82,15 +106,11 @@ class GuardBeat {
       missing = const [];
       return;
     }
-    if (await _useService()) {
-      if (await _serviceRunning()) {
-        await _readService();
-        return;
-      }
-      // El servicio tiene la llave pero no está corriendo (Android no lo dejó arrancar, o se apagó solo porque el
-      // servidor todavía no sabía de este turno: se inició sin señal y la cola aún no había salido). La sesión dice
-      // que hay turno: se vuelve a encender y, mientras tanto, el latido lo manda la app.
-      await NativeAlarm.dutyStart(session.reportsAt);
+    if (!await start()) return;
+    // Si tiene la llave pero todavía no corre (Android no lo dejó arrancar), mientras tanto el latido lo manda la app.
+    if (await _useService() && await _serviceRunning()) {
+      await _readService();
+      return;
     }
     final due = _lastAt == null || DateTime.now().difference(_lastAt!) >= every;
     if (!due) {
