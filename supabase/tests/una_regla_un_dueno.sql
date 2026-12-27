@@ -72,7 +72,8 @@
 --      diseño dice por qué. Una nueva se suma ahí con su motivo, o mejor: pregunta a la dueña.
 --   R19 "¿Está completa esta ronda?" (docs/disenos/ronda-completa.md, C16): qué puntos lleva una nueva, private.patrol_points_for, y solo
 --      le pregunta el disparador; si le falta alguno, private.patrol_round_left; para qué ronda es una lectura, private.patrol_round_for;
---      qué rondas hay en curso, private.patrol_open_rounds. Quien cuenta lo leído solo para mostrarlo está en una lista cerrada.
+--      qué rondas hay en curso, private.patrol_open_rounds. En qué ronda caminaba, private.track_round, es otra pregunta: la lectura del GPS
+--      no trae punto, así que decide el puesto de su turno (docs/disenos/ubicacion-real-del-guarda.md, C541). Quien cuenta lo leído solo para mostrarlo está en una lista cerrada.
 --   R20 "¿A quién le suena una alerta, en qué paso va y cuándo sube?" (docs/disenos/una-alerta-no-se-calla-gratis.md, C32 y C83): los pasos y
 --      minutos los dice private.alert_alarm_plan; sube solo private.alert_climb (al nacer, el paso heredado lo pone private.alert_problem);
 --      suena solo private.alert_ring; el único reloj es private.alert_ladder_tick. Las columnas cover_* de la alerta son un espejo para las
@@ -90,6 +91,8 @@
 --      (docs/disenos/el-latido-se-guarda-primero.md, C20): guarda el latido y la última ubicación solo private.guard_beat_store; de qué
 --      teléfono es el turno lo contesta solo private.duty_phone_says; lo termina solo private.beat_settle, que llaman la que guarda y el
 --      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
+--   R25 "¿En qué reloj va cada tarea automática, y cómo queda anotada la que falla?" (docs/disenos/relojes-que-comparten-conexion.md, C11 y C18):
+--      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -415,6 +418,19 @@ create function pg_temp.entradas_y_camaras() returns text language sql as $f$
     'pide el resumen: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'private\.site_marks_stamp\s*\('),
     'escribe sin medir: ' || (select string_agg(q, ', ' order by q) from f
        where c ~* '\m(insert\s+into|update)\s+(only\s+)?(public\.)?"?site_marks\M' and c !~* 'private\.patrol_check_place\s*\(')) $f$;
+-- R19: la ubicación del guarda. Quién la lee y la escribe, quién arma la frase, quién escribe un límite que es de private.track_limits y quién
+-- decide con la regla del latido, que cuenta media hora antes y después del turno.
+create function pg_temp.ubicacion() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname in ('public', 'private') and p.prosrc ~* 'guard_track|site_track_month|track_|zone_quality|place_advice|casi nunca falla|Confírmelo con una llamada'),
+  t as (select * from f where q <> 'private.track_limits')
+  select concat_ws('; ',
+    'lee: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(from|join)\s+(private\.)?"?guard_track\M' and c !~* 'delete\s+from\s+private\.guard_track\M'),
+    'escribe: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\m(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?(private\.)?"?(guard_track|site_track_month)\M'),
+    'arma la frase: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'casi nunca falla|Confírmelo con una llamada'),
+    'escribe un límite: ' || (select string_agg(q, ', ' order by q) from t
+       where regexp_replace(c, '''[^'']*''', '''''', 'g') ~ '(?<![\d.\w])(20|25|30|40|60|90|100|120|150|300|900|1800|3000|3600|86400)(?![\d.\w])'),
+    'usa la regla del latido: ' || (select string_agg(q, ', ' order by q) from t where c ~* 'private\.guard_turn_site\s*\(')) $f$;
 -- R19: el contorno. Quién lo lee, quién lo escribe, quién lo pide (ninguna de llegada, latido o alerta), y quién cuenta si un lugar queda dentro.
 create function pg_temp.contorno() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
@@ -447,6 +463,26 @@ create function pg_temp.latidos() returns text language sql as $f$
     'terminado: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\msettled\M|\mbeat_settle"?\s*\('),
     'al escribir: ' || (select string_agg(t.tgname, ', ' order by t.tgname) from pg_trigger t
                          where not t.tgisinternal and t.tgrelid in ('public.guard_beats'::regclass, 'public.guard_presence'::regclass))) $f$;
+-- R25: las tareas que están dos veces, las que nadie corre y las que apuntan a algo que no existe; quién arma la anotación de una falla y quién
+-- lee la tabla; y qué puede tocar de eso alguien de la app. Una tarea es una función private.…_tick sin datos. panic_escalate_tick (las llamadas
+-- de pánico, en pausa) y storage_orphans_tick están escritas y sin reloj a propósito.
+create function pg_temp.relojes() returns text language sql as $f$
+  with r as (select 'private.' || step as f, clock as reloj from private.clock_steps
+             union all select m[1], j.jobname from cron.job j, regexp_matches(j.command, '(private\.\w+)\s*\(') m),
+  f as (select 'private.' || p.proname as q, p.oid, pg_temp.limpio(p.prosrc) as c, p.pronargs from pg_proc p where p.pronamespace = 'private'::regnamespace)
+  select concat_ws('; ',
+    'dos veces: ' || (select string_agg(x, ', ' order by x) from (select f || ' en ' || string_agg(reloj, ' y ' order by reloj) as x from r where f <> 'private.clock_lap' group by f having count(*) > 1) z),
+    'sin reloj: ' || (select string_agg(q, ', ' order by q) from f where q ~ '_tick$' and pronargs = 0 and q not in (select r.f from r)
+       and not exists (select 1 from f o where o.oid <> f.oid and strpos(o.c, f.q || '(') > 0) and q not in ('private.panic_escalate_tick', 'private.storage_orphans_tick')),
+    'no existe: ' || (select string_agg(r.f, ', ' order by r.f) from r where not exists (select 1 from f where f.q = r.f and f.pronargs = 0) and r.f <> 'private.clock_lap'),
+    'reloj apagado: ' || (select string_agg(distinct s.clock, ', ') from private.clock_steps s
+       where not exists (select 1 from cron.job j where j.jobname = s.clock and j.active and j.command = 'call private.clock_lap(''' || s.clock || ''')')),
+    'arma la anotación: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'Falló la tarea automática|sin arrancar' and q <> 'private.cron_note'),
+    'usa la tabla: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mclock_steps\M' and q <> 'private.clock_lap'),
+    'abierto: ' || (select string_agg(x, ', ' order by x) from (
+       select rol || ' ' || t as x from unnest(array['anon', 'authenticated']) rol, unnest(array['select', 'insert', 'update', 'delete']) t where has_table_privilege(rol, 'private.clock_steps', t)
+       union all select rol || ' ' || p from unnest(array['anon', 'authenticated']) rol, unnest(array['private.clock_lap(text)', 'private.cron_note(text,text,text)']) p
+        where has_function_privilege(rol, p::regprocedure, 'execute')) z)) $f$;
 -- R21: las estancias. Quién las escribe, quién las lee (función, vista o política) y quién pregunta si terminaron.
 create function pg_temp.estancias() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -589,7 +625,7 @@ declare
     'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member', 'public.gate_devices_list',
     'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates', 'public.guard_app_info',
     'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended', 'public.guard_log_detail',
-    'public.guard_phone_claim', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
+    'public.guard_phone_claim', 'public.guard_track_send', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
     'public.monitor_status', 'public.my_alert_counts', 'public.my_client_sites', 'public.my_entry_qr',
     'public.novelty_to_incident', 'public.panic_answer', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
     'public.panic_sms_contacts', 'public.panic_sms_report', 'public.panic_ticket_issue', 'public.password_reset_effects',
@@ -1013,7 +1049,7 @@ begin
   r := pg_temp.t(r, 'R19 C16 cada pregunta sobre una ronda tiene una sola dueña, y quien cuenta para mostrar está en la lista (' || v || ')',
     v = 'escribe el total: private.trg_patrol_round_points; '
       || 'mira lo leído en una ronda: private.patrol_my_missed, private.patrol_round_left, private.patrol_tick, public.client_patrol_day, public.patrol_guard_state, public.patrol_status, public.site_rounds; '
-      || 'busca la ronda de una lectura: private.patrol_round_for; pide los de una nueva: private.trg_patrol_round_points; '
+      || 'busca la ronda de una lectura: private.patrol_round_for, private.track_round; pide los de una nueva: private.trg_patrol_round_points; '
       || 'pide lo que falta: private.patrol_notify, private.patrol_open_rounds, private.patrol_record, private.patrol_tick; '
       || 'pide la ronda de una lectura: private.patrol_record; pide las que hay en curso: public.patrol_status');
   create function private.zz_total(p uuid) returns void language sql as $f$ update public.patrol_rounds set held_at = null, points_total = 2 where id = p $f$;
@@ -1049,13 +1085,27 @@ begin
   -- R18 (C210 de docs/disenos/vista-entradas-y-camaras.md): entradas y cámaras.
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'R18 C210 entradas y cámaras: cada regla tiene una sola dueña (' || v || ')',
-    v = 'lee: private.site_marks_stamp, public.save_site_marks, public.site_marks_view, public.site_outline_outside; escribe: public.save_site_marks; '
+    v = 'lee: private.site_marks_stamp, private.track_heading, public.save_site_marks, public.site_marks_view, public.site_outline_outside; escribe: public.save_site_marks; '
       || 'pide el resumen: public.save_site_marks, public.site_marks_view');
   create function private.zz_ve_camaras(p uuid) returns bigint language sql as $f$ select count(*) from public.site_marks where site_id = p $f$;
   create function private.zz_mueve_camara(p uuid) returns void language sql as $f$ update public.site_marks set lat = 14, lng = -90 where id = p $f$;
   v := pg_temp.entradas_y_camaras();
   r := pg_temp.t(r, 'S18 C210 detecta a quien las lee, las escribe o las mueve sin medir por su cuenta  [' || v || ']',
-    v like 'lee: private.site_marks_stamp, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
+    v like 'lee: private.site_marks_stamp, private.track_heading, private.zz_ve_camaras, %; escribe: private.zz_mueve_camara, %; %; escribe sin medir: private.zz_mueve_camara');
+  -- R19 (docs/disenos/ubicacion-real-del-guarda.md): la ubicación del guarda. Ninguna función de alertas, turnos o pánico la lee.
+  v := pg_temp.ubicacion();
+  w := 'lee: private.track_heading, private.track_mode, private.track_phone_ok, private.track_store, private.zone_quality, public.guard_place, public.round_path; '
+    || 'escribe: private.track_cleanup_tick, private.track_store; arma la frase: private.place_advice';
+  r := pg_temp.t(r, 'R19 la ubicación del guarda: cada regla tiene una sola dueña (' || v || ')', v = w);
+  create function private.zz_lee_camino(p uuid) returns bigint language sql as $f$ select count(*) from private.guard_track where guard_id = p $f$;
+  create function private.zz_pone_camino(p uuid) returns void language sql as $f$ update private.guard_track set lat = 1 where id = p $f$;
+  create function private.zz_frase() returns text language sql as $f$ select 'Aquí el GPS a veces falla. Confírmelo con una llamada.' $f$;
+  create function private.zz_limite(p uuid) returns boolean language sql as $f$ select t.since > now() - make_interval(days => 90) from private.track_turn(p, now()) t $f$;
+  create function private.zz_regla_latido(p uuid) returns boolean language sql as $f$ select private.guard_turn_site(p, now()) = t.site_id from private.track_turn(p, now()) t $f$;
+  v := pg_temp.ubicacion();
+  r := pg_temp.t(r, 'S19 detecta a quien la lee, la cambia, arma otra frase, escribe un límite o decide con la regla del latido  [' || v || ']',
+    v like '%private.zone_quality, private.zz_lee_camino, %' and v like '%escribe: private.track_cleanup_tick, private.track_store, private.zz_pone_camino; %'
+      and v like '%arma la frase: private.place_advice, private.zz_frase; escribe un límite: private.zz_limite; usa la regla del latido: private.zz_regla_latido');
   -- R19 (C312 de docs/disenos/vista-contorno.md): el contorno, que por ahora no decide nada.
   v := pg_temp.contorno();
   r := pg_temp.t(r, 'R19 C312 contorno: cada regla tiene una sola dueña, y ni la llegada, ni el latido, ni las alertas lo miran (' || v || ')',
@@ -1172,6 +1222,20 @@ begin
       'private.guard_beat_store, public.guard_phone_claim', 'private.guard_beat_store, private.zz_telefono, public.guard_phone_claim'),
       'private.guard_beat_store; al escribir', 'private.guard_beat_store, private.zz_termina_latidos; al escribir'), 'trg_hand_cut_after_close', 'trg_hand_cut_after_close, zz_colgado'), '  ', ' '));
   drop trigger zz_colgado on public.guard_presence; drop procedure private.zz_termina_latidos(); drop function private.zz_latido(uuid); drop function private.zz_telefono(uuid, uuid);
+
+  -- R25 (C11 y C18 de docs/disenos/relojes-que-comparten-conexion.md): cada tarea automática en un solo reloj, y nada de eso al alcance de la app.
+  v := pg_temp.relojes();
+  r := pg_temp.t(r, 'R25 C11 C18 cada tarea está una sola vez, con un reloj que corre, y nadie de la app llega a la tabla, la vuelta ni la anotación' || case when v <> '' then ' (' || v || ')' else '' end, v = '');
+  create function private.zz_nueva_tick() returns int language sql as $f$ select count(*)::int from private.clock_steps $f$;
+  create function private.zz_anota() returns text language sql as $f$ select 'Falló la tarea automática' $f$;
+  insert into private.clock_steps (step, clock) values ('panic_admin_tick', 'reloj-minuto'), ('zz_nadie_tick', 'reloj-minuto'), ('zz_anota', 'reloj-zz');
+  grant select on private.clock_steps to authenticated; grant execute on procedure private.clock_lap(text) to anon; grant execute on function private.cron_note(text, text, text) to authenticated;
+  v := pg_temp.relojes();
+  r := pg_temp.t(r, 'S25 C11 C18 detecta la que está dos veces, la nueva sin reloj, la que no existe, el reloj que no corre, otra anotación y una puerta abierta  [' || v || ']',
+    v = 'dos veces: private.panic_admin_tick en panic-admin y reloj-minuto; sin reloj: private.zz_nueva_tick; no existe: private.zz_nadie_tick; reloj apagado: reloj-zz; '
+      || 'arma la anotación: private.zz_anota; usa la tabla: private.zz_nueva_tick; abierto: anon private.clock_lap(text), authenticated private.cron_note(text,text,text), authenticated select');
+  revoke select on private.clock_steps from authenticated; revoke execute on procedure private.clock_lap(text) from anon; revoke execute on function private.cron_note(text, text, text) from authenticated;
+  delete from private.clock_steps where step in ('panic_admin_tick', 'zz_nadie_tick', 'zz_anota'); drop function private.zz_nueva_tick(); drop function private.zz_anota();
 
   -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
   -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.

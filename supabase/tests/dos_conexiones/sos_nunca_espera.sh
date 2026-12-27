@@ -15,6 +15,11 @@ RELOJES="$(SOLO_RELOJES=1 python3 "$COMUN/orden_de_candados.py" "$DB" "$RAIZ")"
 # Un reloj se corre con "select reloj()": lo que lleva datos no es un reloj de verdad. private.beat_finish es un procedimiento, que guarda
 # latido por latido: se prueba aparte con lo que hace por cada uno, que es lo más largo que retiene algo.
 RELOJES="$(for x in $RELOJES; do [ "$(q -c "select count(*) from pg_proc p where p.oid = '$x'::regproc and p.prokind = 'f' and p.pronargs - p.pronargdefaults = 0")" = 1 ] && echo "$x"; done)"
+# C15 de docs/disenos/relojes-que-comparten-conexion.md: juntar relojes no le quita al SOS ninguna prueba. Son los que había antes de juntarlos.
+SIEMPRE="alert_ladder_tick alert_number_tick app_errors_cleanup cover_arrival_tick cron_history_cleanup cron_watch emergency_gap_tick location_marks_tick monitor_gap_tick
+  overstay_tick panic_admin_tick panic_finish_tick panic_help_tick patrol_tick photo_cleanup_tick photo_tick presence_tick push_tick relief_tick shift_rules_tick start_tick supervisor_idle_tick"
+faltan="$(for x in $SIEMPRE; do grep -qx "private.$x" <<<"$RELOJES" || echo "$x"; done)"
+t "C15 están todos los relojes que se probaban antes de que compartieran conexión $faltan" "$([ -z "$faltan" ] && echo 1)"
 t "C129 hay acciones y relojes que probar ($(wc -w <<<"$ACCIONES") y $(wc -w <<<"$RELOJES"))" "$([ "$(wc -w <<<"$ACCIONES")" -ge 40 ] && [ "$(wc -w <<<"$RELOJES")" -ge 20 ] && echo 1)"
 
 # Los cuatro SOS, uno tras otro, cada uno en su propia operación.

@@ -287,9 +287,9 @@ begin
     and not exists (select 1 from private.panic_todo where event_id = p7));
 
   -- ===== 6. Reloj, plazo y dueñas =====
-  r := pg_temp.t(r, 'D1 el reloj propio está programado cada 20 s',
-    exists (select 1 from cron.job where jobname = 'panic-finish' and schedule = '20 seconds'
-               and command = 'select private.panic_finish_tick()'));
+  r := pg_temp.t(r, 'D1 su revisión corre cada 20 s, en el reloj de lo urgente',
+    exists (select 1 from cron.job j join private.clock_steps s on s.clock = j.jobname and s.step = 'panic_finish_tick'
+             where j.jobname = 'reloj-urgente' and j.active and j.schedule = '20 seconds' and j.command = 'call private.clock_lap(''reloj-urgente'')'));
   r := pg_temp.t(r, 'D2 el pánico con la llave del teléfono declara 8 s de plazo (las dos puertas)',
     (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
         and p.proname in ('panic_lane', 'trigger_panic_ticket') and p.proconfig @> array['statement_timeout=8s']) = 2);

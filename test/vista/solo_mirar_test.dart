@@ -75,6 +75,14 @@ void main() {
     }
   });
 
+  test('la ubicación y el camino se piden por su función, y su tabla no sale', () async {
+    for (final f in ['guard_place', 'round_path']) {
+      await pasa('POST', '$rest/rpc/$f');
+      await corta('GET', '$rest/rpc/$f');
+    }
+    await corta('GET', '$rest/guard_track?select=id');
+  });
+
   test('C124 editar recorridos: salen las tres suyas, y ninguna otra que escriba', () async {
     for (final f in ['patrol_editor', 'save_patrol_points', 'save_patrol_settings']) {
       await pasa('POST', '$rest/rpc/$f');

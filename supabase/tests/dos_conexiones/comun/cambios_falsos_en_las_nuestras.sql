@@ -44,6 +44,9 @@ select pg_temp.cambia('private.hand_cut_note()', '''system'', ''note''', '''staf
 -- falso: private.alert_number_tick · el reloj del número espera a quien tiene la alerta
 select pg_temp.cambia('private.alert_number_tick()', 'where a.id = t.alert_id for no key update skip locked', 'where a.id = t.alert_id for no key update');
 
+-- falso: private.clock_lap sentencia desconocida · la vuelta corre algo que no es una revisión sin datos
+select pg_temp.cambia('private.clock_lap(text)', 'execute format(''select private.%I()'', v_step);', 'execute format(''select %s'', v_step);');
+
 -- falso: trg_alert_number · el disparador aceptado, sin esperar al final
 drop trigger trg_alert_number on public.alerts;
 create constraint trigger trg_alert_number after insert or update on public.alerts deferrable initially immediate

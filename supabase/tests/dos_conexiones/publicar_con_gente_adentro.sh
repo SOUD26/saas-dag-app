@@ -69,10 +69,24 @@ if [ "${SIGUEN/20261226071300_alertas_lo_viejo_se_borra/}" != "$SIGUEN" ]; then
   t "C106 si la cuarta no entra, las ocho acciones dejan lo mismo que con todo publicado $(errores) $(diff "$TMP/calma" "$TMP/quedo" | head -6)" "$([ -z "$(errores)" ] && cmp -s "$TMP/calma" "$TMP/quedo" && echo 1)"
 fi
 
+# Las funciones y tareas que ya se estaban usando, y las que llaman a una que la migración borró. Una tarea es un reloj de cron.job o una revisión
+# de private.clock_steps, que corre por su nombre (C17 de docs/disenos/relojes-que-comparten-conexion.md): antes de esa migración no hay tabla.
+habia() {
+  local pasos=""; [ -n "$(b -c "select to_regclass('private.clock_steps')")" ] && pasos="union all select 'la tarea ' || step, 'select private.' || step || '()' from private.clock_steps"
+  b -c "create table prueba.habia as select n.nspname || '.' || p.proname as nombre, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as texto from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private')
+    union all select 'la tarea ' || jobname, command from cron.job $pasos" > /dev/null
+}
+colgadas() {
+  b -c "with hay as (select n.nspname || '.' || p.proname as nombre from pg_proc p join pg_namespace n on n.oid = p.pronamespace)
+    select string_agg(distinct q.nombre || ' llama a ' || f.nombre, ', ') from prueba.habia f join prueba.habia q on q.nombre <> f.nombre and q.texto ~ ('\m' || replace(f.nombre, '.', '\.') || '\s*\(')
+     where f.nombre like 'p%.%' and f.nombre not in (select nombre from hay) and (q.nombre in (select nombre from hay) or q.nombre like 'la tarea %')"
+}
+nueva $N; for x in $SIGUEN; do aplica "$x"; done; habia; b -c "drop function private.photo_tick()" > /dev/null; colgadas="$(colgadas)"
+t "Relojes que comparten conexión, C17: borrar una función que corre un reloj compartido sale en rojo [$colgadas]" "$([ "$colgadas" = "la tarea photo_tick llama a private.photo_tick" ] && echo 1)"
+
 for m in $TOCAN; do
   n="$(basename "$m" .sql)"; nueva $N; for x in $SIGUEN; do [ "$x" = "$m" ] && break; aplica "$x"; done
-  b -c "create table prueba.habia as select n.nspname || '.' || p.proname as nombre, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as texto from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private')
-    union all select 'la tarea ' || jobname, command from cron.job" > /dev/null
+  habia
   ( b -1 -f "$m" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
   for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
   # Las tablas que ya existían y que la migración no deja usar mientras se publica.
@@ -84,9 +98,7 @@ for m in $TOCAN; do
     "$([ "$(b -c "select count(*) from public.guard_beats b where b.id = prueba.u('b2') and coalesce((to_jsonb(b) ->> 'settled')::boolean, true)")" = 1 ] && echo 1)"
   t "C44 $n: el pánico que empieza mientras se publica entra al primer intento, y los avisos y el latido también $(errores)" \
     "$([ -z "$(errores)" ] && [ "$(b -c "select (select count(*) from public.panic_events) || ' ' || (select count(*) from public.guard_beats where id = prueba.u('b2'))")" = "1 1" ] && echo 1)"
-  colgadas="$(b -c "with hay as (select n.nspname || '.' || p.proname as nombre from pg_proc p join pg_namespace n on n.oid = p.pronamespace)
-    select string_agg(distinct q.nombre || ' llama a ' || f.nombre, ', ') from prueba.habia f join prueba.habia q on q.nombre <> f.nombre and q.texto ~ ('\m' || replace(f.nombre, '.', '\.') || '\s*\(')
-     where f.nombre like 'p%.%' and f.nombre not in (select nombre from hay) and (q.nombre in (select nombre from hay) or q.nombre like 'la tarea %')")"
+  colgadas="$(colgadas)"
   sigue=""; for x in $SIGUEN; do [ -n "$sigue" ] && aplica "$x"; [ "$x" = "$m" ] && sigue=1; done
   quedo > "$TMP/quedo"; mal="$(igual)"; [ -z "$mal" ] || { antes_de "$m"; mal="$(igual "$TMP/antes")"; }
   t "C112 $n: no borra ninguna función que todavía llame algo que ya se estaba usando: quien empezó antes la llama al seguir $colgadas" "$([ -z "$colgadas" ] && echo 1)"

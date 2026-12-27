@@ -5,6 +5,7 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
+import 'vista_lugar.dart';
 import 'vista_mapa.dart' show textoRecorrido;
 import 'vista_modelo.dart';
 import 'vista_piezas.dart';
@@ -89,6 +90,8 @@ class FichaGuarda extends StatelessWidget {
     final r = e.ficha.reportes[g.id], sabido = r != null || e.confirmada(ParteFicha.reportes), turno = horario(g), modelo = s.modelo, a = m?.aviso;
     return [
       if (a != null) _CajaAviso(a, e.ahora()),
+      // Con un aviso de muestra, lo que se lee y lo que se ve son de la muestra.
+      if (a == null) SuUbicacion(e, s, g),
       // El dibujo de muestra está en lugar de su foto: no se le pide a nadie que la suba.
       if (avisoDeFoto(e, g) case final texto? when m == null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(texto, style: kChico)),
       if (g.cubriendo) Dato('Cubre', g.cubreA ?? 'El puesto'),
