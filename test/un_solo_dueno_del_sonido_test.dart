@@ -20,6 +20,9 @@ const _silent = {'DutyService.kt', 'PanicLaneService.kt', 'PanicTrackService.kt'
 final _sound = RegExp(r'setSound|vibrationPattern|enableVibration|RingtoneManager|VibrationEffect|setDefaults|setVibrate|\.vibrate\(');
 /// C14: quien mueve el volumen o le pone a un aviso la categoría de alarma o de recordatorio.
 final _volume = RegExp(r'setStreamVolume|adjust\w*Volume|setRingerMode|ringerMode\s*=[^=]|CATEGORY_(?:ALARM|REMINDER)');
+/// C16 de la-roja-suena-despues-de-un-panico.md: deducir por su cuenta si suena la sirena, por su canal, su marca, su
+/// servicio o su aviso. La respuesta es PanicAlarm.sounding.
+final _siren = RegExp(r'PanicAlarmService|panic_alarm|saasdag\.siren|EXTRA_SIREN|FALLBACK_CHANNEL|PanicAlarm\.(?:CHANNEL|isAlarm|buildNotification)');
 final _channel = RegExp(r'(?<![A-Za-z])NotificationChannel\([^)]*\)');
 
 /// Qué hace mal un archivo que no es dueño del sonido.
@@ -54,6 +57,20 @@ void main() {
     expect(chooses('GuardNotice.kt', 'am.setStreamVolume(AudioManager.STREAM_ALARM, 7, 0)'), isNotEmpty);
     expect(chooses('GuardNotice.kt', 'b.setCategory(Notification.CATEGORY_REMINDER)'), isNotEmpty);
     expect(chooses('PanicTrackService.kt', 'b.setCategory(Notification.CATEGORY_SERVICE)'), isEmpty);
+  });
+
+  test('C16: si suena la sirena lo contesta solo PanicAlarm.sounding', () {
+    final files = Directory(_dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.kt'));
+    final code = {for (final f in files) f.uri.pathSegments.last: f.readAsStringSync()};
+    final guess = [
+      for (final e in code.entries)
+        if (!e.key.startsWith('PanicAlarm'))
+          for (final m in _siren.allMatches(e.value)) '${e.key} mira ${m[0]}',
+    ];
+    expect(guess, isEmpty, reason: '${guess.join('\n')}\nPregúntele a PanicAlarm.sounding.');
+    expect([for (final e in code.entries) if (e.value.contains('PanicAlarm.sounding(')) e.key], ['AlertSound.kt']);
+    expect(_siren.hasMatch('sbn.notification.channelId == PanicAlarm.CHANNEL'), isTrue);
+    expect(_siren.hasMatch('PanicAlarmService.sounding'), isTrue);
   });
 
   test('la guardiana ve lo que se había escapado', () {

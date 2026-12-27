@@ -9,7 +9,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.media.AudioAttributes
 import android.os.Build
-import android.service.notification.StatusBarNotification
+import android.os.Bundle
+import android.os.SystemClock
 
 /** Alarma de pánico tipo despertador: suena en bucle hasta que alguien la detiene. */
 object PanicAlarm {
@@ -25,6 +26,15 @@ object PanicAlarm {
     // Mientras se avisa que alguien va, y cuando quedó registrado: se lee, no suena.
     private const val ANSWER_CHANNEL = "panic_answer"
     const val ACTION_STOP = "com.saasdag.saas_dag_app.PANIC_STOP"
+
+    // Todo aviso de la sirena lleva una de estas dos: la normal (el sonido lo pone el servicio) o la de respaldo (lo pone el aviso).
+    private const val EXTRA_SIREN = "saasdag.siren"
+    private const val BY_SERVICE = "servicio"
+    private const val BY_NOTICE = "respaldo"
+    private const val EXTRA_SIREN_AT = "saasdag.siren_at"
+    // Los avisos de respaldo puestos hasta aquí ya se callaron, aunque Android los siga listando un instante.
+    @Volatile private var quietedAt = -1L
+    @Volatile private var shownAt = -1L
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -74,10 +84,16 @@ object PanicAlarm {
         }
     }
 
-    /** ¿Ese aviso de la barra es la sirena? Mientras siga ahí, está sonando. */
-    fun isAlarm(sbn: StatusBarNotification): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) sbn.notification.channelId.let { it == CHANNEL || it == FALLBACK_CHANNEL }
-        else sbn.notification.category == Notification.CATEGORY_ALARM && !RoundAlarm.isAlarm(sbn)
+    /**
+     * ¿Está sonando la sirena en este teléfono? Lo dice la sirena, no la barra: la persona puede deslizar "PÁNICO" y la
+     * sirena sigue, y al callarla puede quedar un resumen de Android con su canal. Solo la de respaldo se mira en la barra,
+     * porque ahí el que suena es el aviso.
+     */
+    fun sounding(context: Context): Boolean = PanicAlarmService.sounding ||
+        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().any {
+            val x = it.notification.extras
+            x.getString(EXTRA_SIREN) == BY_NOTICE && x.getLong(EXTRA_SIREN_AT) > quietedAt
+        }
 
     fun idFor(eventId: String?) = (eventId ?: "panic").hashCode()
 
@@ -111,7 +127,14 @@ object PanicAlarm {
             @Suppress("DEPRECATION")
             Notification.Builder(context).setPriority(Notification.PRIORITY_MAX)
         }
+        val marks = Bundle().apply {
+            putString(EXTRA_SIREN, if (channel == FALLBACK_CHANNEL) BY_NOTICE else BY_SERVICE)
+            // Siempre después de lo último que se calló, aunque sea en el mismo milisegundo.
+            shownAt = maxOf(SystemClock.elapsedRealtime(), quietedAt + 1)
+            putLong(EXTRA_SIREN_AT, shownAt)
+        }
         return builder
+            .addExtras(marks)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(if (data["peer"] == "1") "PÁNICO DE UN COMPAÑERO" else "PÁNICO")
             .setContentText("$body · toque para abrir")
@@ -188,15 +211,17 @@ object PanicAlarm {
         PanicAnswerRun.over(context, data["event_id"])
     }
 
-    /** Detiene la sirena y la pantalla roja en este teléfono. */
+    /** Detiene la sirena y la pantalla roja en este teléfono. Al volver, la sirena ya no suena ni cuenta como que suena. */
     fun stopAll(context: Context) {
+        quietedAt = maxOf(SystemClock.elapsedRealtime(), shownAt)
+        PanicAlarmService.hush()
         try {
             context.stopService(Intent(context, PanicAlarmService::class.java))
         } catch (_: Exception) {
         }
         val nm = context.getSystemService(NotificationManager::class.java)
         nm?.activeNotifications?.forEach { sbn ->
-            if (isAlarm(sbn)) nm.cancel(sbn.id)
+            if (sbn.notification.extras.containsKey(EXTRA_SIREN)) nm.cancel(sbn.id)
         }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName))
     }
