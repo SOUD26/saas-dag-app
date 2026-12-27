@@ -1,4 +1,4 @@
--- De quién es la falta en un caso de puesto (docs/disenos/de-quien-es-la-falta.md, casos C1 a C85; contrato de turnos R15, R16, R17 y R19).
+-- De quién es la falta en un caso de puesto (docs/disenos/de-quien-es-la-falta.md, casos C1 a C89; contrato de turnos R15, R16, R17 y R19).
 -- Cada escena es un sitio con su Garita. Beto está de turno hasta las 6:00 PM y Juan tiene el turno siguiente; Ana, Eva y Luis son los demás guardas,
 -- Sahir el supervisor. Cada quien hace lo suyo a su minuto (contado desde las 6:00 PM) por las mismas funciones que llama la app, con los teléfonos
 -- reportando y todos los relojes del servidor. Lo esperado está escrito aquí a mano, no se le pregunta al servidor.
@@ -936,9 +936,9 @@ insert into pg_temp.guiones (nombre, guion, sin_relevo, doble, nunca) values
  ('C69 Beto le entregó a Juan a las 6:20', '-2 inicia Juan; 20 entrega Beto; 21 recibe Juan; 25 mira nadie', false, false, false),
  ('C69b el puesto estaba libre desde las 6:00', '-2 inicia Juan; 0 entrega Beto; 20 recibe Juan; 25 mira Juan late', false, false, false),
  ('C70 turno doble que no hace el segundo', '0 entrega Beto; 60 recibe Ana; 65 mira Beto absent; 200 mira Beto absent', false, true, false),
- ('C71 Ana recibió sin turno y se fue antes', '0 entrega Beto; 30 recibe Ana; 90 entrega Ana; 120 recibe Eva; 125 mira Ana off_site + Juan absent', false, false, false),
- ('C71b no corría ningún turno y entregó', '0 entrega Beto; 30 recibe Ana; 90 entrega Ana; 120 recibe Eva; 125 mira nadie', true, false, false),
- ('C71c no corría ningún turno y se fue sin entregar', '0 entrega Beto; 30 recibe Ana; 90 cierran Ana; 120 recibe Eva; 125 mira Ana off_site', true, false, false),
+ ('C71 Ana recibió sin turno y se fue antes', '0 entrega Beto; 30 recibe Ana; 90 entrega Ana; 135 recibe Eva; 140 mira Ana off_site + Juan absent', false, false, false),
+ ('C71b no corría ningún turno y entregó', '0 entrega Beto; 30 recibe Ana; 90 entrega Ana; 135 recibe Eva; 140 mira nadie', true, false, false),
+ ('C71c no corría ningún turno y se fue sin entregar', '0 entrega Beto; 30 recibe Ana; 90 cierran Ana; 135 recibe Eva; 140 mira Ana off_site', true, false, false),
  ('C72 Juan llegó tarde y después dejó el puesto', '0 entrega Beto; 20 inicia Juan; 20 recibe Juan; 180 entrega Juan; 210 recibe Ana; 215 prueba c72', false, false, false),
  ('C72b se fue sin entregar', '0 entrega Beto; 20 inicia Juan; 20 recibe Juan; 150 sale Juan; 210 recibe Ana; 215 prueba c72', false, false, false),
  ('C72c le cerraron el turno', '0 entrega Beto; 20 inicia Juan; 20 recibe Juan; 180 cierran Juan; 210 recibe Ana; 215 prueba c72', false, false, false),
@@ -952,7 +952,7 @@ insert into pg_temp.guiones (nombre, guion, sin_relevo, doble, nunca) values
  ('C79 en cuál caso queda', '0 entrega Beto; 30 recibe Ana; 35 prueba c79', false, false, false),
  ('C80 llegada marcada con el aviso abierto', '1 recibe Ana; 15 mira Juan absent; 25 prueba c80; 30 mira Juan late', false, false, false),
  ('C81 ausencia decidida antes de que sonara', '11 sql select pg_temp.c20b(:s); 15 entrega Beto; 22 prueba c81a', false, false, false),
- ('C81b ausencia decidida cuando ya había sonado y subido', '28 prueba c81_cierra; 29 entrega Beto; 36 prueba c81b', false, false, false),
+ ('C81b ausencia decidida cuando ya había sonado y subido', '11 sql select 1; 28 prueba c81_cierra; 29 entrega Beto; 36 prueba c81b', false, false, false),
  ('C82 dejó de ser falta mientras se miraba', '0 entrega Beto; 30 recibe Ana; 35 prueba c82', false, false, false),
  ('C82b y ya pasó el reloj', '0 entrega Beto; 30 recibe Ana; 35 prueba c82b', false, false, false),
  ('C86 falta puesta en contra de los registros', '0 entrega Beto; 30 recibe Ana; 35 mira nadie; 35 prueba c86', true, false, false),
