@@ -75,6 +75,9 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Reporte periódico del guarda durante su turno (latido, envío de registros y alarma de pánico)"/>
         </service>
+        <!-- Manda lo que faltó del recorrido después de entregar el puesto. No lee la ubicación. -->
+        <service android:name=".TrackJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Carril propio del pánico: lo envía (con reintento y SMS de respaldo) aunque la app se cierre. -->
         <service android:name=".PanicLaneService" android:exported="false"
             android:foregroundServiceType="specialUse">
