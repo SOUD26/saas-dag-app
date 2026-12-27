@@ -131,7 +131,7 @@ Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo c
 - **Sitio sin puestos:** no es una excepción. "No ha iniciado su turno" ya trae su turno, y no hay puesto que dejar.
 - **Juan encontró el puesto ocupado:** un puesto es de un solo guarda, así que no podía recibirlo. No es falta suya, y el caso dice quién lo tenía. Si esperaba a que Beto le entregara, tampoco cuenta como tarde.
 - Un turno cancelado o de "Cobertura:" no tiene ausente. Un turno sin guarda asignado no existe hoy en la base (regla base 26, sin construir).
-- **Inició tarde, nunca recibió y otro llenó el puesto:** el caso queda por decidir, "No recibió el puesto". Antes se cerraba solo.
+- **Inició tarde con el puesto libre, nunca recibió y después otro lo llenó:** el caso queda por decidir, "No recibió el puesto". Antes se cerraba solo.
 - **Quien llega enviado a cubrir ese mismo puesto** ya lo tiene, aunque no haya firmado: cuenta su llegada, igual que en `public.post_stays`. Si es su mismo turno de siempre, la hora que cuenta es la del turno, no la que prometió al salir: dentro de la tolerancia del turno no hay falta; después de la tolerancia es llegada tarde, y los minutos se cuentan desde la hora del turno, como a cualquiera (C76).
 - **Enviado que llegó, no recibió y se fue; o que otro relevó cuando el puesto ya se había quedado solo:** `off_site`, renglón 5. Si había vuelto antes de que lo relevaran, no.
 - **Le desactivaron la cuenta mientras tenía el puesto:** no se propone falta, y el caso lo dice.
@@ -165,12 +165,22 @@ Hoy el cambio de guarda de un turno solo queda como texto en la bitácora. Tabla
 Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 
 ## Al cerrar
-`public.case_close` y `public.case_change` reciben un dato nuevo, `p_guard_id`: la persona que se vio en pantalla.
+`public.case_close` y `public.case_change` reciben dos datos nuevos con **lo que la pantalla mostraba**: `p_guard_id`, la persona, y `p_seen_fault`, la posible falta que proponía, o `none` si decía que nadie faltó. No es lo que se eligió: quien ve "llegada tarde" puede registrar otra.
+
+`private.fault_person_check` compara eso con lo que la dueña dice **en ese momento**. No mira lo que está escrito en el caso ni si ya pasó el reloj, así que contesta lo mismo antes y después de cada vuelta. Vale igual en un caso abierto y en uno cerrado que se corrige.
+
+| La pantalla mostraba | Ahora la dueña dice | Registrar la falta |
+|---|---|---|
+| Ausencia de Juan | Lo mismo | Se guarda |
+| Ausencia de Juan | Nadie faltó | No guarda: ya no es falta de Juan |
+| Ausencia de Juan | Otra persona | No guarda: dice de quién es ahora |
+| Ausencia de Juan | Llegada tarde de Juan | No guarda: dice cuál es ahora |
+| Nadie faltó | Nadie faltó | Se guarda, porque la administración puede no estar de acuerdo: a la persona de quien habla el caso o, si ya estaba cerrado, a quien ya la tenía. A nadie más |
+| Nadie faltó | Una falta | No guarda: dice de quién y cuál |
+
 - **Como justificada: nunca se rechaza.**
-- **Como falta:** se registra a la persona que diga la dueña en ese momento. Si no es la que se vio, no guarda y dice de quién es ahora.
-- **Dejó de ser falta mientras se miraba** (Juan recibió sin señal y su aviso entró): mientras el caso siga escrito a nombre de alguien y los registros ya digan que nadie faltó, no guarda la falta y lo dice. El reloj lo pone al día en un minuto; desde ahí vale el punto siguiente.
-- **Nadie faltó según los registros:** la administración puede no estar de acuerdo. El cuadro ofrece la falta de la persona de quien habla el caso, con su nombre.
-- **APK o página vieja** (no manda el dato): guarda si la persona escrita en el caso sigue siendo la de la dueña. Como `case_faults_tick` la pone al día, también en los casos por decidir y en los amarillos, la siguiente vuelta del reloj (un minuto) la corrige. Si según los registros nadie faltó, o en un caso ya cerrado no hay persona escrita, no registra la falta y manda a la web.
+- **"Cerrar ausencia"** pasa por la misma comparación, con la persona y la falta que la dueña le dio en esa misma acción.
+- **APK o página vieja** (no manda ninguno de los dos datos): es la única que se compara con lo escrito en el caso, que es lo único que mostraba. Guarda si la persona escrita en el caso sigue siendo la de la dueña. Como `case_faults_tick` la pone al día, también en los casos por decidir y en los amarillos, la siguiente vuelta del reloj (un minuto) la corrige. Si según los registros nadie faltó, o en un caso ya cerrado no hay persona escrita, no registra la falta y manda a la web.
 
 ## Qué se borra
 - `private.case_missing_guard`: la reemplaza la dueña.
@@ -239,6 +249,9 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Quien cierra | No se sabe el puesto | "Juan tenía turno y no llegó, pero su turno no dice a qué puesto iba. Asígnele un puesto para saberlo la próxima vez." |
 | Quien cierra | Cambió la persona | "No se guardó: ahora la posible falta es de Juan, no de Beto. Revise el caso y vuelva a cerrarlo." |
 | Quien cierra | Dejó de ser falta mientras lo miraba | "No se guardó: según los registros ya no es falta de Juan. Revise el caso y vuelva a cerrarlo." |
+| Quien cierra | Cambió la falta de la misma persona | "No se guardó: la posible falta de Juan ahora es llegada tarde, no ausencia. Revise el caso y vuelva a cerrarlo." |
+| Quien cierra | Decía que nadie faltó y ahora hay una propuesta | "No se guardó: ahora los registros sí muestran una posible falta de Juan: ausencia. Revise el caso y vuelva a cerrarlo." |
+| Quien cierra | En contra de los registros, a alguien que no es del caso (ninguna pantalla lo ofrece) | "No se guardó: este caso no es de Juan. Revíselo y vuelva a cerrarlo." |
 | Quien cierra | No cargó de quién es | "No se pudo saber de quién es la posible falta. Puede cerrarlo como justificada; para registrar una falta, revise la señal y toque Reintentar." |
 | Quien cierra | Turno dado a otro antes de vencer la tolerancia | "A las 6:05 PM le dieron este turno a Luis, cuando ya había empezado. Antes era de Juan. No se le propone falta a ninguno de los dos." |
 | Quien cierra | Le desactivaron la cuenta | "A Beto le desactivaron la cuenta a las 3:10 PM y dejó de tener Garita. No se le propone falta." |
@@ -356,17 +369,21 @@ Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantall
 | C72 | Juan recibe a las 6:20, tarde, y a las 9 PM deja Garita sola: el caso propone que dejó el puesto, no la tardanza. Igual si se va antes, si se va sin entregar y si le cierran el turno | `supabase/tests/de_quien_es_la_falta.sql` |
 | C73 | Juan inicia a las 6:20 con el puesto libre y nunca recibe: "No recibió el puesto", una sola falta, y la explicación dice que inició 20 min tarde | `supabase/tests/de_quien_es_la_falta.sql` |
 | C74 | La tardanza de Juan ya se decidió en su aviso y después se cierra el caso del puesto: no se le propone otra vez, y dice en qué caso está. Igual si se decidió "No recibió el puesto" | `supabase/tests/de_quien_es_la_falta.sql` |
-| C75 | Juan inicia a las 6:20, Ana ya tenía el puesto desde las 6:01 y Juan nunca lo recibe: llegada tarde, no "No recibió", y dice que ya lo tenía Ana (con el puesto libre es C73) | `supabase/tests/de_quien_es_la_falta.sql` |
+| C75 | Ana recibe Garita a las 6:01. Juan inicia a las 6:20, cuando ella ya la tenía, y nunca la recibe: llegada tarde, no "No recibió", y dice que ya lo tenía Ana (con el puesto libre es C73) | `supabase/tests/de_quien_es_la_falta.sql` |
 | C76 | A Juan lo mandan antes de su hora a cubrir el mismo puesto de su turno, que nadie tiene. Llega a las 6:05: sin falta. Llega a las 6:15: tarde, 15 min desde la hora del turno. No llega: ausencia | `supabase/tests/de_quien_es_la_falta.sql` |
 | C77 | Eva, enviada, llega, se va, vuelve y después la relevan: sin falta de Eva. Si se fue, no volvió y otro la relevó con el puesto solo, es C31 | `supabase/tests/de_quien_es_la_falta.sql` |
 | C78 | A Beto le desactivan la cuenta con el puesto en la mano: no se le propone falta, y el caso dice a qué hora fue | `supabase/tests/de_quien_es_la_falta.sql` |
 | C79 | La misma ausencia en varios casos a la vez: vive donde una persona ya decidió; si no, en su caso propio; si no, donde ya está escrita; si no, en su aviso; si no, en el más antiguo. El que cerró el sistema no cuenta | `supabase/tests/de_quien_es_la_falta.sql` |
 | C80 | Supervisión marca la llegada de Juan con su aviso abierto: el aviso se cierra diciendo llegada tarde, no ausencia, sin esperar al reloj | `supabase/tests/de_quien_es_la_falta.sql` |
 | C81 | Ausencia decidida antes de que suene la naranja: ya no nace, y la roja del puesto sale a su hora y empieza por supervisión. Decidida cuando la naranja ya había sonado y subido: la roja sigue en ese paso | `supabase/tests/de_quien_es_la_falta.sql` |
-| C82 | El aviso de que Juan recibió a tiempo entra mientras la administración mira el caso: no guarda la falta y dice por qué | `supabase/tests/de_quien_es_la_falta.sql` |
+| C82 | El aviso de que Juan recibió a tiempo entra mientras la administración mira el caso: no guarda la falta y dice por qué, igual si guarda antes de la vuelta del reloj que después, cuando el caso ya no dice a nadie | `supabase/tests/de_quien_es_la_falta.sql` |
 | C83 | Turno dado a Luis: administración y supervisión ven lo mismo, con foto guardada o sin ella; lo guardado no lleva el nombre de Juan; la puntualidad del sitio no cuenta tarde a Luis; quien no puede ver a Juan no ve su nombre | `supabase/tests/de_quien_es_la_falta.sql` |
 | C84 | El recuadro "Puesto sin guarda", con alguien que debía llegar o sin nadie programado: dice que el puesto sigue solo y qué hacer, no afirma que alguien entregó y no pide llamar al supervisor | `test/de_quien_es_la_falta_test.dart` |
 | C85 | "Cerrar ausencia" antes de vencer la tolerancia, o cuando no fue ausencia: da error, dice por qué y no abre ningún caso | `supabase/tests/de_quien_es_la_falta.sql` |
+| C86 | El caso dice que nadie faltó y la administración registra la falta de Beto igual: queda. Ya cerrado, y con el reloj pasado, se le puede cambiar el tipo. A Juan, que no es del caso, no se le puede poner | `supabase/tests/de_quien_es_la_falta.sql` |
+| C87 | La pantalla decía que nadie faltó y, antes de guardar, los registros ya proponen la ausencia de Juan: no guarda y dice cuál, antes y después del reloj | `supabase/tests/de_quien_es_la_falta.sql` |
+| C88 | La pantalla proponía ausencia de Juan y entra que recibió a las 6:20: no guarda y dice que ahora es llegada tarde, antes y después del reloj. Si vio llegada tarde y elige ausencia, vale lo que eligió | `supabase/tests/de_quien_es_la_falta.sql` |
+| C89 | El cuadro manda la falta que mostraba, no la que se eligió, y `none` si decía que nadie faltó | `test/de_quien_es_la_falta_test.dart` |
 
 **Lo que se midió al probar.** El caso de Juan en C8 y C31 nace en una de dos alertas según cuál sonó antes; las pruebas miran de quién es cada falta y cuántas hay, no en cuál quedó. En C39, ninguna pantalla deja hoy apagar "no ha iniciado su turno": la prueba lo apaga en la base.
 
