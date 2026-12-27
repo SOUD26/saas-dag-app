@@ -7,9 +7,9 @@
 
 | Medido en base local | Hoy | Con este cambio |
 |---|---|---|
-| Conexiones por minuto | 24 | 6 |
-| Memoria con todas vivas a la vez | 70 MB | 22 MB |
-| Procesador por minuto | 143 ms | 73 ms |
+| Conexiones por minuto | 24 | 8 |
+| Memoria con todas vivas a la vez | 70 MB | 26 MB |
+| Procesador por minuto | 143 ms | 78 ms |
 
 **Qué más sale de lo mismo.** Relojes que "no arrancan", avisos tarde, guardados que fallan. **Lo que este diseño NO arregla:** las conexiones de la app y las recargas completas (otro PR), y que la máquina sea pequeña. No se promete que la base no se vuelva a atascar.
 
@@ -17,11 +17,11 @@
 - ¿Qué revisión va en qué reloj, y a cuál le toca primero?: `private.clock_lap`
 
 ## Cómo decide
-Dos relojes en vez de quince. `private.clock_steps` tiene un renglón por revisión: su nombre, en qué reloj va, cuándo empezó y cuándo terminó bien por última vez.
+Dos relojes en vez de catorce. `private.clock_steps` tiene un renglón por revisión: su nombre, en qué reloj va, cuándo empezó y cuándo terminó bien por última vez.
 
 | Reloj | Cada cuánto | Revisiones |
 |---|---|---|
-| `reloj-urgente` | 20 s | `private.panic_admin_tick`, `private.panic_help_tick`, `private.panic_finish_tick`, `private.alert_number_tick`, `private.monitor_gap_tick` |
+| `reloj-urgente` | 20 s | `private.panic_help_tick`, `private.panic_finish_tick`, `private.alert_number_tick`, `private.monitor_gap_tick` |
 | `reloj-minuto` | 50 s | `private.alert_ladder_tick`, `private.push_tick`, `private.cover_arrival_tick`, `private.presence_tick`, `private.relief_tick`, `private.start_tick`, `private.shift_rules_tick`, `private.supervisor_idle_tick`, `private.photo_tick`, `private.patrol_tick` |
 
 En cada vuelta, `private.clock_lap`:
@@ -33,14 +33,14 @@ En cada vuelta, `private.clock_lap`:
 6. Si a la vuelta se le acaba el plazo de la base, no empieza otra: ya correría sin plazo.
 7. Si alguna falló, la vuelta termina en error con el nombre de cada una y su motivo. Lo hecho ya quedó guardado.
 
-El pánico va en otro reloj a propósito: nada de `reloj-minuto` lo puede atrasar.
+`panic-admin` se queda sola en su reloj de hoy, cada 30 s y sin ningún cambio. Es la que hace sonar un pánico, lo repite y lo sube a administración: ninguna otra revisión, trabada o no, la puede atrasar. Cuesta 2 conexiones más por minuto que juntarla.
 
-`cron-watch` y `beat-finish` siguen con su propio reloj. El primero vigila a los demás. El segundo ya guarda latido por latido y puede ocupar 20 s. Los de cada 5 minutos o más tampoco cambian.
+`cron-watch` y `beat-finish` también siguen con su propio reloj. El primero vigila a los demás. El segundo ya guarda latido por latido y puede ocupar 20 s. Los de cada 5 minutos o más tampoco cambian.
 
 **El vigilante sigue sirviendo sin tocarlo.** Mira si un reloj falla o se para. Ahora el aviso dice `Falló la tarea automática "reloj-minuto": presence_tick: motivo`.
 
 ## Qué se borra
-- Los quince relojes sueltos de `cron.job`: `panic-admin`, `panic-help`, `panic-finish`, `alert-number`, `monitor-gap`, `alert-ladder`, `push-tick`, `cover-arrival`, `presence-tick`, `relief-tick`, `start-tick`, `shift-rules-tick`, `supervisor-idle`, `photo-tick` y `patrol-tick`. Sus funciones quedan iguales.
+- Los catorce relojes sueltos de `cron.job`: `panic-help`, `panic-finish`, `alert-number`, `monitor-gap`, `alert-ladder`, `push-tick`, `cover-arrival`, `presence-tick`, `relief-tick`, `start-tick`, `shift-rules-tick`, `supervisor-idle`, `photo-tick` y `patrol-tick`. Sus funciones quedan iguales.
 
 ## Qué más cambia
 - `private.clock_steps`: tabla nueva, sin permisos para nadie de la app.
@@ -60,10 +60,10 @@ Qué revisa cada una, a quién le suena, quién responde y los minutos de cada r
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
 | C1 | Una vuelta de cada reloj corre todas sus revisiones y anota cuándo terminó cada una | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
-| C2 | Beto pide auxilio y nadie atiende: a los 2 minutos le suena a Josselyn, en la vuelta siguiente de `reloj-urgente` | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
+| C2 | Beto pide auxilio y nadie atiende: a los 2 minutos le suena a Josselyn, en la vuelta siguiente de `panic-admin`, igual que hoy | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
 | C3 | Una revisión falla: las demás corren igual, su trabajo queda guardado y la vuelta termina en error con el nombre de la que falló | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
 | C4 | Una se traba hasta que se acaba el plazo: en esa vuelta o en la siguiente corren todas las demás, y se repite así en tres vueltas seguidas | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
-| C5 | `reloj-minuto` está trabado y Beto pide auxilio: `reloj-urgente` lo sube a tiempo | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
+| C5 | `reloj-urgente` y `reloj-minuto` están trabados a la vez y Beto pide auxilio: `panic-admin` lo sube igual de rápido que con los dos sanos | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
 | C6 | Alguien tiene tomada una fila que una revisión necesita: a los 5 s se suelta y siguen las demás | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
 | C7 | Matan la conexión a mitad de la vuelta: lo ya hecho queda, y la vuelta siguiente empieza por las que faltaron | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
 | C8 | Las revisiones tardan y se pasan los 40 s: no empieza otra, y las que faltaron van primero en la vuelta siguiente | `supabase/tests/dos_conexiones/relojes_que_comparten_conexion.sh` |
@@ -76,6 +76,6 @@ Qué revisa cada una, a quién le suena, quién responde y los minutos de cada r
 
 ## Decidido por Claude
 Nada cambia quién puede, a quién le suena ni quién responde.
-- El pánico sube y se repite con hasta 20 s de margen sobre su minuto, en vez de 30. "Sin monitoreo", igual. Las demás, 50 s en vez de 51 a 60. Los minutos de cada regla no se tocan.
+- Que un pánico suene, se repita y suba a administración no cambia en nada: mismo reloj, cada 30 s. Volver a sonar cuando la ayuda no llega, y "Sin monitoreo": hasta 20 s de margen en vez de 30. Las demás, 50 s en vez de 51 a 60. Los minutos de cada regla no se tocan.
 - 5 s de espera por revisión y 40 s para empezar la última de una vuelta.
-- Límite que queda: una revisión de `reloj-minuto` que se trabe sin esperar a nadie (una cuenta larga) retrasa a las otras nueve hasta el plazo de la base. Hoy solo se retrasaba ella. En `reloj-urgente` pasa igual entre sus cinco: si una se traba así, el pánico de esa vuelta espera el mismo plazo, y en la siguiente va antes que la trabada.
+- Límite que queda: una revisión de `reloj-minuto` que se trabe sin esperar a nadie (una cuenta larga) retrasa a las otras nueve hasta el plazo de la base. Hoy solo se retrasaba ella. En `reloj-urgente` pasa igual entre sus cuatro, y ninguna de ellas es la que hace sonar ni sube un pánico.
