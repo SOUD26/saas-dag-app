@@ -39,6 +39,7 @@ const _person = {
   AdminPart.supervisors,
   AdminPart.docs,
 };
+const _personOff = {..._person, AdminPart.shifts};
 const _all = {...AdminPart.values};
 
 /// Lo que cuenta como guardado, por su nombre en la base (`saves.dart`), y qué partes toca además de las alertas. Lista cerrada: lo que
@@ -91,7 +92,10 @@ const kSaves = <String, Set<AdminPart>>{
   'admin-users': _person,
   'save_staff_file': _person,
   'profiles': _person,
-  'profiles.active': {..._person, AdminPart.shifts},
+  'profiles.active': _personOff,
+  // Quitar a alguien de una casa puede apagar su cuenta.
+  'deactivate_unit_member': _personOff,
+  'unit_move_out': _personOff,
   'user_permissions': {AdminPart.userPerms},
   'documents': {AdminPart.docs},
   'snooze_document_alert': {AdminPart.docs},

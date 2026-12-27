@@ -25,6 +25,12 @@ class FakeSupabase {
   /// Cada consulta que llegó, en orden (`alerts`, `rpc/alert_rings`…): para contar cuántas veces se pide algo.
   static final List<String> asked = [];
 
+  /// Qué guarda el servidor con cada envío que acepta (`rpc/save_client`, `shifts`…), antes de contestar. Recibe lo enviado y la dirección.
+  static final Map<String, void Function(dynamic body, Uri url)> saves = {};
+
+  /// Lo que se contesta, tal cual, después de guardar: un 502 de un intermediario, o una respuesta que se corta a la mitad.
+  static final Map<String, http.StreamedResponse Function(http.BaseRequest)> raw = {};
+
   /// Se cayó todo: cualquier consulta contesta con este error.
   static Object? allDown;
 
@@ -41,13 +47,23 @@ class FakeSupabase {
         if (req.url.path == '/auth/v1/token') {
           return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
         }
-        final path = req.url.path.replaceFirst('/rest/v1/', '');
+        // El nombre de una foto lleva la hora: se cuenta por su carpeta.
+        final path = req.url.path.replaceFirst('/rest/v1/', '').replaceFirst(RegExp(r'(?<=^/storage/v1/object/avatars)/.*'), '');
         asked.add(path);
         var fail = allDown ?? failures[path];
         if (fail is Object? Function(Object?)) fail = fail(req.body.isEmpty ? null : jsonDecode(req.body));
         if (fail == null && path.startsWith('rpc/') && req.body.isNotEmpty) sent[path] = jsonDecode(req.body);
         if (fail != null) {
           return http.Response(jsonEncode(fail), 400, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
+        }
+        final read = req.method == 'GET' || req.method == 'HEAD';
+        if (!read) saves[path]?.call(req.body.isEmpty ? null : jsonDecode(req.body), req.url);
+        if (!read && path.startsWith('rpc/') && !answers.containsKey(path) && saves.containsKey(path)) {
+          return http.Response('null', 200, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
+        }
+        if (raw.containsKey(path)) throw _Raw(raw[path]!(req));
+        if (!read && !path.startsWith('rpc/') && !path.startsWith('/')) {
+          return http.Response('', 204, headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
         }
         var v = answers[path];
         if (v is Object? Function(Uri)) v = v(req.url); // la prueba mira los filtros de la consulta
@@ -60,7 +76,7 @@ class FakeSupabase {
     );
   }
 
-  static http.Client _client(bool timed, http.Client fake) => timed ? TimedClient(inner: fake) : fake;
+  static http.Client _client(bool timed, http.Client fake) => timed ? TimedClient(inner: _RawClient(fake)) : _RawClient(fake);
 
   static const uid = '00000000-0000-0000-0000-000000000001';
 
@@ -90,4 +106,23 @@ class FakeSupabase {
 
   /// Entra con una persona inventada (la cola del guarda no envía nada sin sesión).
   static Future<void> signIn() => Supabase.instance.client.auth.signInWithPassword(email: 'guarda@prueba.local', password: 'x');
+}
+
+class _Raw implements Exception {
+  _Raw(this.response);
+  final http.StreamedResponse response;
+}
+
+class _RawClient extends http.BaseClient {
+  _RawClient(this._inner);
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    try {
+      return await _inner.send(request);
+    } on _Raw catch (r) {
+      return r.response;
+    }
+  }
 }

@@ -45,7 +45,7 @@ Set<String> savedNames(http.BaseRequest r) {
   if (!path.startsWith('/rest/v1/') || isRead(r.method, r.url)) return const {};
   final name = path.substring('/rest/v1/'.length);
   if (name.startsWith('rpc/')) return {name.substring(4)};
-  final row = r.method == 'PATCH' && r is http.Request ? jsonDecode(r.body) : null;
+  final row = r.method == 'PATCH' && r is http.Request && r.body.isNotEmpty ? jsonDecode(r.body) : null;
   return {name, if (row is Map) for (final column in row.keys) '$name.$column'};
 }
 
