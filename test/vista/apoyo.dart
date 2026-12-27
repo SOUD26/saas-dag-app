@@ -146,6 +146,7 @@ void contestar({
   Nube.respuestas['rpc/guard_place'] = Respuesta.sinUbicacion('apagado');
   Nube.respuestas['rpc/round_path'] = const [];
   Nube.respuestas['rpc/site_marks_view'] = Respuesta.marcas(const [], puede: rol != 'monitoreo');
+  Nube.respuestas['rpc/site_outline_view'] = Respuesta.contorno(puede: rol != 'monitoreo');
   darLugares(lugares ?? [for (final s in sitios) Respuesta.lugar('${s['id']}', '${e['id']}', 14.6, -90.5)], modelos);
 }
 

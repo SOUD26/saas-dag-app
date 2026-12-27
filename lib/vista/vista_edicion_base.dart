@@ -16,7 +16,7 @@ class Pregunta {
 typedef Aviso = ({String texto, bool mal});
 
 /// Editar una lista de cosas puestas en el mapa de un sitio: en qué va, qué se le dice a la persona y cuándo se manda. Es una sola para los
-/// recorridos y para las entradas y cámaras. Qué cambia en la lista lo decide [LoQueLleva]; quién puede, qué lugar vale y si alguien se adelantó,
+/// recorridos, las entradas y cámaras, y el contorno. Qué cambia en la lista lo decide [LoQueLleva]; quién puede, qué lugar vale y si alguien se adelantó,
 /// la base. [L]: lo que contesta la base al leer.
 abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends LoQueLleva<P, B>> {
   Edicion({
@@ -66,18 +66,30 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   void alEntrar() => ponerHoja(1);
 
   /// Se tocó el mapa ahí. Nulo si ya no cabe otra.
-  P? nueva((double, double) lugar);
+  P? nueva((double, double) lugar) => null;
   void alPoner(P p) {}
 
   /// Que se vea [p], que hay que corregir.
   void mostrar(P p) => elegido = p.id;
+
+  /// La base dijo cuál no acepta.
+  void senalar(String? cual) {
+    if (borrador.punto(cual) case final p?) mostrar(p);
+  }
+
   String? alMover(P antes) => null;
+
+  /// El botón atrás deja de poner cosas, y no sale todavía.
+  bool get dejaDePoner => true;
+
+  /// La barra de Guardar sigue a la vista mientras se ponen cosas.
+  bool get guardaPoniendo => false;
 
   /// Lo escrito toca algo que la persona tiene que saber antes de mandarlo: se lee la base en ese momento.
   bool get hayQueRevisar => false;
 
   /// Lo que hay que decirle con lo que hay en [hoy]. Nulo: se manda. Si dice que sí, sigue [seguir].
-  Pregunta? antesDeGuardar(L hoy, void Function() seguir) => null;
+  FutureOr<Pregunta?> antesDeGuardar(L hoy, void Function() seguir) => null;
   String get noSePudoRevisar => 'No se pudo revisar.';
 
   String get dondeQuedo; // "Guardado. ..."
@@ -85,7 +97,7 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
   String get comoQueda; // si se descarta lo propio
   String sePierden(int cuantos);
   String get esTope;
-  String get esNombre;
+  String get esIncompleta;
 
   // ─────────── En qué va ───────────
 
@@ -225,29 +237,36 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
 
   Future<void> guardar() async {
     if (!editable || conflicto) return;
-    if (borrador.sinNombre case final p?) {
+    if (borrador.incompleta case final p?) {
       mostrar(p);
-      return di(esNombre, mal: true);
+      return di(esIncompleta, mal: true);
     }
     ocupada = true;
     poniendo = false;
     aviso = null;
     _alCambiar();
     if (!hayQueRevisar) return _guardar();
+    final leida = _marca;
     final Pregunta? ojo;
     try {
       final hoy = await leer();
       if (!_viva) return;
       _alcanzar(hoy); // antes de decirle qué toca su cambio, que sea suyo
-      ojo = antesDeGuardar(hoy, () => unawaited(_guardar()));
+      if (!borrador.porGuardar) return await _guardado(dondeQuedo); // lo que mandó antes ya había entrado
+      ojo = await antesDeGuardar(hoy, () => unawaited(_guardar()));
     } on Rechazo catch (e) {
       return _noGuardo(e);
     } catch (_) {
       if (!_viva) return;
       ocupada = false;
-      final queda = borrador.dudoso ? 'Seguimos sin saber si se guardó lo que mandó antes.' : 'No se guardó nada.';
+      final queda = switch (null) {
+        _ when borrador.dudoso => 'Seguimos sin saber si se guardó lo que mandó antes.',
+        _ when _marca != leida => 'Lo que mandó antes sí se guardó; lo último, no.',
+        _ => 'No se guardó nada.',
+      };
       return preguntar(Pregunta('$noSePudoRevisar $queda', 'Reintentar', 'Volver', () => unawaited(guardar())));
     }
+    if (!_viva) return;
     if (ojo == null) return _guardar();
     ocupada = false;
     preguntar(ojo);
@@ -263,8 +282,12 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
       return _noGuardo(e);
     }
     if (!_viva) return;
+    await _guardado(dice);
+  }
+
+  Future<void> _guardado(String dice) {
     unawaited(alGuardar());
-    await _releer(dice);
+    return _releer(dice);
   }
 
   Future<void> alGuardar() => _alGuardar();
@@ -310,7 +333,7 @@ abstract class Edicion<L extends LecturaDeSitio, P extends Puesta<P>, B extends 
         elegido = null;
         _ponerHoja(1);
       case NoAceptado(:final porque, :final punto):
-        if (borrador.punto(punto) case final p?) mostrar(p);
+        senalar(punto);
         aviso = (texto: porque, mal: true);
       default:
         aviso = (texto: 'No sabemos si se guardó: la base de pruebas no respondió. Lo suyo sigue aquí; toque Guardar otra vez para confirmarlo.', mal: true);

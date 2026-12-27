@@ -77,6 +77,7 @@ async function baseFalsa(ctx, que) {
       case 'rpc/guard_place': return { estado: 'apagado' };
       case 'rpc/round_path': return [];
       case 'rpc/site_marks_view': return { puede: true, marca: 'e0', sin_camaras: false, marcas: [] };
+      case 'rpc/site_outline_view': return { puede: true, marca: 'c0', activo: false, esquinas: [] };
       default: return [];
     }
   };

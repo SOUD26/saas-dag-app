@@ -5,7 +5,7 @@
 -- Todo es inventado; los sitios caen en lugares públicos de Ciudad de Guatemala.
 -- La clave llega por variable (psql -v pw=...) desde el secreto STAGING_DEMO_PASSWORD: no está escrita aquí.
 -- Se corre con cada publicación, con UNA sola regla: si la empresa Demo no existe, se crea completa; si ya existe, solo se
--- repone el acceso de las cinco cuentas (clave, correo o usuario, y activa). Todo lo demás es de quien la use: lo que se
+-- repone el acceso de las cinco cuentas (clave, correo o usuario, y activa) y el contorno del primer sitio nace si nunca tuvo. Todo lo demás es de quien la use: lo que se
 -- cambie, mueva o borre a mano queda como lo dejó.
 -- Prueba: supabase/tests/demo_staging.sql.
 select set_config('demo.pw', :'pw', false) \gset
@@ -83,6 +83,15 @@ begin
     insert into public.guard_sites (guard_id, site_id, company_id, post_id)
     values ('de300000-0000-4000-8000-000000000045', 'de300000-0000-4000-8000-000000000011', cid, 'de300000-0000-4000-8000-000000000021');
     raise notice 'Empresa Demo creada (3 sitios, 5 cuentas)';
+  end if;
+
+  -- El contorno del primer sitio, una sola vez: si ya tuvo uno, puesto o quitado, es de quien lo use.
+  if exists (select 1 from public.sites where id = 'de300000-0000-4000-8000-000000000011' and company_id = cid)
+     and not exists (select 1 from public.site_outlines where site_id = 'de300000-0000-4000-8000-000000000011') then
+    insert into public.site_outlines (site_id, company_id) values ('de300000-0000-4000-8000-000000000011', cid);
+    insert into public.site_outline_corners (site_id, corner, lat, lng)
+    select 'de300000-0000-4000-8000-000000000011', e.n, v_lat + e.dlat, v_lng + e.dlng
+      from (values (1, 0.0008, -0.0004), (2, 0.0008, 0.0005), (3, 0.0003, 0.0008), (4, -0.0008, 0.0006), (5, -0.0008, -0.0003), (6, -0.0003, -0.0008)) e(n, dlat, dlng);
   end if;
 
   -- El acceso, siempre.

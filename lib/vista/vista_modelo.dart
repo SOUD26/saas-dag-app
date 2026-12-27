@@ -118,7 +118,9 @@ class ModeloSitio {
 
   /// Lo que se le manda a la escena: el modelo reescrito, solo con lo que aquí se entendió. No lleva lo de muestra.
   final String escena;
-  final Set<String> puestos;
+
+  /// Dónde está cada uno, en metros al este y al sur del pin.
+  final Map<String, Lugar> puestos;
 
   /// Los nombres de sus zonas, en el orden en que se recorren.
   final Set<String> zonas;
@@ -303,11 +305,12 @@ class _Lector {
       'credito': _siHay(m['credito'], 'credito'),
       'zonas': zonas,
     };
+    final plano = _plano(escena);
     return ModeloSitio._(
       escena: jsonEncode(escena),
-      puestos: {...puestos.keys},
+      puestos: {for (final MapEntry(key: nombre, value: [x, z]) in puestos.entries) nombre: plano.aPin((x, z))},
       zonas: {for (final z in zonas) z.first as String},
-      plano: _plano(escena),
+      plano: plano,
       medidas: [
         for (final d in _lista(medidas['datos'], 'medidas'))
           () {
