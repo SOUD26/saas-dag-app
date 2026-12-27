@@ -587,6 +587,15 @@ create function pg_temp.guarda_sin_destino() returns text language sql as $f$
     select 'sin destino: ' || quien as x from pg_temp.leen_guarda() where quien not in (select quien from pg_temp.destinos_guarda())
     union all select 'ya no lo lee: ' || quien from pg_temp.destinos_guarda() where quien not in (select quien from pg_temp.leen_guarda())
     union all select 'dos veces: ' || quien from pg_temp.destinos_guarda() group by quien having count(*) > 1) z $f$;
+-- Quién arma un texto que dice de quién es una falta ("la ausencia de ' || alguien", "alguien || ': decida si fue falta'"), y quién escribe que falta
+-- decidir una. La lista es exacta: una función nueva que nombre a quien faltó sale en rojo, y lo que tiene que hacer es decir lo que contesta
+-- private.case_faults_write.
+create function pg_temp.nombran_falta() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as s
+               from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
+  select 'nombra: ' || coalesce((select string_agg(q, ', ' order by q) from f
+            where s ~* '\m(falta|ausencia|llegada tarde|salida|tardanza) (es )?de (''\s*\|\||%)' or s ~* '\|\|\s*''\s*[:,]\s*(falta )?decid(a|ir) si (la|fue)\M'), '')
+      || '; pide: ' || coalesce((select string_agg(q, ', ' order by q) from f where s ~* '\msi fue falta\M|\mfalta o justificada\M'), '') $f$;
 -- Quién escribe la persona de la falta en el caso, quién escribe un mensaje que habla de una falta, y quién propone cuál es en un caso de puesto.
 create function pg_temp.escriben_falta() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as s
@@ -1324,6 +1333,17 @@ begin
     || 'private.photo_request_alert, private.photo_request_outcome, public.set_company_module, public.set_monitoring; decide: public.case_change, public.case_close';
   v := pg_temp.escriben_falta();
   r := pg_temp.t(r, 'R25 C61 la falta y su mensaje los escriben solo sus dueñas' || case when v <> w then ' (' || v || ')' else '' end, v = w);
+  w := 'nombra: private.case_faults, private.case_faults_write, private.fault_elsewhere, private.fault_person_check, public.case_change, public.case_close, '
+    || 'public.close_shift_absence; pide: private.alert_card_who, private.case_faults, private.case_faults_write, private.cover_arrived_apply, '
+    || 'private.cover_release, private.duty_fault_case, private.fault_to_decide';
+  v := pg_temp.nombran_falta();
+  r := pg_temp.t(r, 'R25 C61 a quien faltó lo nombran solo sus dueñas, y que falta decidirlo lo dice una lista cerrada' || case when v <> w then ' (' || v || ')' else '' end, v = w);
+  create function private.zz_r25_nombra(p uuid) returns text language sql as $f$ select 'Falta decidir si la ausencia de ' || p.full_name || ' va.' from public.profiles p where p.id = $1 $f$;
+  create function private.zz_r25_avisa(p uuid) returns text language sql as $f$ select p.full_name || ': decida si fue falta o justificada.' from public.profiles p where p.id = $1 $f$;
+  v := pg_temp.nombran_falta();
+  r := pg_temp.t(r, 'S25 C61 detecta a quien nombra al que faltó por su cuenta  [' || v || ']', (length(v) - length(replace(v, 'private.zz_r25_nombra', ''))) / length('private.zz_r25_nombra') = 1
+    and (length(v) - length(replace(v, 'private.zz_r25_avisa', ''))) / length('private.zz_r25_avisa') = 2);
+  drop function private.zz_r25_nombra(uuid); drop function private.zz_r25_avisa(uuid);
   create function private.zz_r25_lee(p uuid) returns uuid language sql as $f$ select guard_id from public.alerts where id = p $f$;
   create view private.zz_r25_vista as select a.guard_id, a.fault_type from public.alerts a;
   create function private.zz_r25_escribe(p uuid) returns void language sql as $f$ update public.alerts set fault_guard_id = related_guard_id, suggested_fault = 'late' where id = p $f$;

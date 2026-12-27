@@ -4308,6 +4308,7 @@ historial A1 · author_name=Sistema | author_role=system | body=El puesto sigue 
 historial A1 · author_name=Sistema | author_role=system | body=El teléfono volvió después de cerrarla y registró: apagado o reiniciado a mano. Sigue en el caso #1, con el administrador. | created_at=<-1460m> | kind=note	67 68 69
 historial A1 · author_name=Sistema | author_role=system | body=El teléfono volvió después de cerrarla y registró: apagado o reiniciado a mano. Sigue en el caso #1, con el administrador. | created_at=<-20m> | kind=note	71 72
 historial A1 · author_name=Sistema | author_role=system | body=El teléfono volvió después de cerrarla y registró: apagado o reiniciado a mano. Sigue en el caso #1, con el administrador. | created_at=<0m> | kind=note	70
+historial A1 · author_name=Sistema | author_role=system | body=En este caso ya no se propone falta de Guarda Tres: los registros cambiaron. | created_at=<0m> | fault_guard_id=[g3] | kind=timeline	205 206 207
 historial A1 · author_name=Sistema | author_role=system | body=Guarda Tres iba a llegar a Portón a las <-35m> y no llegó. El puesto sigue sin guarda. Mande a otra persona. Le toca a la administración. | created_at=<-20m> | kind=escalated	30
 historial A1 · author_name=Sistema | author_role=system | body=Guarda Uno: Cerrado por admin: motivo (Administración, <0m>). Último reporte de su teléfono: <0m>, dentro del sitio | created_at=<-20m> | kind=timeline	57
 historial A1 · author_name=Sistema | author_role=system | body=Nadie la atendió en 10 minutos. Le toca a la administración. | created_at=<-25m> | kind=escalated	29
@@ -4361,7 +4362,6 @@ historial A1 · author_name=Sistema | author_role=system | body=Supervisor Uno v
 historial A1 · author_name=Sistema | author_role=system | body=Supervisor Uno va en camino · llega a las <10m>. Si a esa hora no se cumplió, vuelve a sonar y sube a monitoreo. | created_at=<-20m> | kind=timeline	5 77 89 95 107 113 155 161 167 173 179 233 245 251 293 299 311 317 401 407 413 425
 historial A1 · author_name=Sistema | author_role=system | body=Supervisor Uno va en camino · llega a las <10m>. Si a esa hora no se cumplió, vuelve a sonar. | created_at=<-20m> | kind=timeline	215 221 269
 historial A1 · author_name=Sistema | author_role=system | body=Volvió a pasar: la alerta sigue abierta y activa. | created_at=<-51m> | kind=note	349
-historial A1 · author_name=Sistema | author_role=system | body=Ya no se propone falta de Guarda Tres: los registros cambiaron. | created_at=<0m> | fault_guard_id=[g3] | kind=timeline	205 206 207
 historial A2 · author_id=[adm] | author_name=Administración | author_role=admin | body=Caso cerrado · Justificada · nota | created_at=<-120m> | fault_guard_id=[g2] | kind=resolved	207
 historial A2 · author_id=[adm] | author_name=Administración | author_role=admin | body=Caso cerrado · Justificada · nota | created_at=<-1460m> | fault_guard_id=[g1] | kind=resolved	69
 historial A2 · author_id=[adm] | author_name=Administración | author_role=admin | body=Caso cerrado · Justificada · nota | created_at=<-20m> | fault_guard_id=[g2] | kind=resolved	181 183
@@ -4388,6 +4388,7 @@ historial A2 · author_name=Sistema | author_role=system | body=Cortado a mano. 
 historial A2 · author_name=Sistema | author_role=system | body=Cortado a mano. Supervisor (Supervisor Uno) ya la había cerrado ("nota"): decida si es falta. Estuvo sin señal de <-21m> a <0m> (21 min). El teléfono registró: apagado o reiniciado a mano, de <-19m> a <-1m>. Le toca a la administración. | created_at=<0m> | kind=escalated	70
 historial A2 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <-137m>, nunca lo entregó y no reporta desde las <-17m>. | created_at=<-20m> | kind=timeline	265 267
 historial A2 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <520m>, nunca lo entregó y no reporta desde las <640m>. | created_at=<0m> | kind=timeline	21
+historial A2 · author_name=Sistema | author_role=system | body=En este caso ya no se propone falta de Guarda Dos. Guarda Dos entregó a las <-190m>, y no había relevo programado. | created_at=<0m> | fault_guard_id=[g2] | kind=timeline	205
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-113m> | kind=timeline	199 200 201
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-20m> | kind=timeline	7 10 12 16 74 75 81 147 281 282 351
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-31m> | kind=timeline	277 278 279
@@ -4430,7 +4431,6 @@ historial A2 · author_name=Sistema | author_role=system | body=Supervisor Uno v
 historial A2 · author_name=Sistema | author_role=system | body=Volvió a pasar: la alerta sigue abierta y activa. | created_at=<-20m> | kind=note	13
 historial A2 · author_name=Sistema | author_role=system | body=Volvió a pasar: la alerta sigue abierta y activa. | created_at=<-51m> | kind=note	350
 historial A2 · author_name=Sistema | author_role=system | body=Volvió a pasar: la alerta sigue abierta y activa. | created_at=<0m> | kind=note	71 72
-historial A2 · author_name=Sistema | author_role=system | body=Ya no se propone falta de Guarda Dos: los registros cambiaron. | created_at=<0m> | fault_guard_id=[g2] | kind=timeline	205
 historial A3 · author_id=[adm] | author_name=Administración | author_role=admin | body=Caso cerrado · Justificada · nota | created_at=<-20m> | fault_guard_id=[g2] | kind=resolved	181 182 183
 historial A3 · author_id=[g1] | author_name=Guarda Uno | author_role=guard | body=Foto enviada | created_at=<-20m> | kind=photo_done	121 122 123
 historial A3 · author_id=[sup] | author_name=Supervisor Uno | author_role=supervisor | body=Caso cerrado · Justificada · nota | created_at=<-31m> | fault_guard_id=[g1] | kind=resolved	202

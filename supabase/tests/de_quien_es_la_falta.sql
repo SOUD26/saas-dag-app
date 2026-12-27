@@ -351,7 +351,7 @@ declare a public.alerts := pg_temp.puesto(x); v text;
 begin
   v := pg_temp.dice(pg_temp.adm(), a.id);
   perform pg_temp.t('C12 no se abre otro y el del puesto dice en qué caso está', pg_temp.casos_de(x, 'Juan') = 1
-    and v like '%La ausencia de Juan ya está en su caso #' || (pg_temp.suyo(x, 'Juan')).case_no || '.%', pg_temp.casos_de(x, 'Juan') || ' ' || v);
+    and v like '%La ausencia de Juan ya se decidió en su caso #' || (pg_temp.suyo(x, 'Juan')).case_no || '.%', pg_temp.casos_de(x, 'Juan') || ' ' || v);
 end $f$;
 create function pg_temp.c14(x pg_temp.escena) returns void language plpgsql as $f$
 declare a public.alerts; v text;
@@ -684,7 +684,7 @@ end $f$;
 create function pg_temp.c74(x pg_temp.escena) returns void language plpgsql as $f$
 declare v text := pg_temp.dice(pg_temp.adm(), (pg_temp.puesto(x)).id);
 begin
-  perform pg_temp.t(x.nombre || ' · no se propone otra vez y dice en qué caso está', pg_temp.casos_de(x, 'Juan') = 1 and v ~ ' ya está en su caso #\d+\.', pg_temp.casos_de(x, 'Juan') || ' ' || v);
+  perform pg_temp.t(x.nombre || ' · no se propone otra vez y dice en qué caso está', pg_temp.casos_de(x, 'Juan') = 1 and v ~ ' ya se decidió en su caso #\d+\.', pg_temp.casos_de(x, 'Juan') || ' ' || v);
 end $f$;
 create function pg_temp.al_final() returns void language sql as $f$
   -- En ninguna escena queda un puesto con dos guardas: las casillas "no pasa" no se pueden armar.
@@ -976,6 +976,67 @@ begin  -- el último caso del puesto: el de cuando Juan lo dejó
   select z.* into a from public.alerts z where z.post_id = x.p and z.source = 'relief' order by z.created_at desc limit 1;
   perform pg_temp.t(x.nombre || ': el caso propone que lo dejó, no la tardanza', pg_temp.quien(a) = 'Juan off_site', a.title || ' ' || pg_temp.quien(a) || ' · todos: ' || pg_temp.faltas(x.s));
 end $f$;
+-- Al llegar quien cubre, o al recibir otro guarda: el caso y el teléfono de la administración dicen la persona y la falta que dice la dueña. p_dice
+-- vacío: aquí no queda falta por decidir, y no se pide decidirla. A quien no faltó no se le nombra.
+create function pg_temp.cubierto_dice(x pg_temp.escena, p_dice text, p_avisa boolean) returns void language plpgsql as $f$
+declare a public.alerts := pg_temp.puesto(x); v text; w text;
+begin
+  select string_agg(m.body, ' | ') into v from public.alert_messages m where m.alert_id = a.id and m.body like 'Puesto cubierto%' and m.kind = 'escalated';
+  perform pg_temp.t(x.nombre || ' · el caso dice de quién es, o que no queda ninguna', case when p_dice is null then v ~ '^Puesto cubierto( por el guarda)?\. Aquí no queda falta por decidir: la administración cierra el caso\.$'
+    else v ~ '^Puesto cubierto( por el guarda)?, por decidir\. ' and v like '%' || p_dice || ' La administración decide si fue falta o justificada.' end, v);
+  perform pg_temp.t(x.nombre || ' · queda por decidir solo si hay una falta, y ya no suena', a.review_pending = (p_dice is not null) and a.case_state = 'escalated' and not private.alert_unattended(a)
+    and private.alert_card_who(a) ->> 'passed' = 'Puesto cubierto: ' || case when p_dice is null then 'aquí no queda falta por decidir. La administración cierra el caso.' else 'falta decidir si fue falta.' end,
+    a.review_pending || ' ' || a.case_state || ' ' || (private.alert_card_who(a) ->> 'passed'));
+  select string_agg(distinct o.title || ' · ' || o.body, ' | ') into w from public.push_outbox o where o.user_id = pg_temp.adm() and o.data ->> 'alert_id' = a.id::text and o.title like '%Puesto cubierto%';
+  if p_avisa then
+    perform pg_temp.t(x.nombre || ' · y el aviso al teléfono de la administración, igual', w = case when p_dice is null then '📋 Puesto cubierto, caso por cerrar · ' || a.title || ' · Aquí no queda falta por decidir. Revise el caso y ciérrelo.'
+      else '📋 Puesto cubierto, falta por decidir · ' || a.title || ' · ' || p_dice || ' Decida si fue falta o justificada.' end, w);
+  end if;
+  perform pg_temp.t(x.nombre || ' · nada de eso propone una falta de Luis', coalesce(v, '') || coalesce(w, '') not like '%Luis%', v || w);
+end $f$;
+create function pg_temp.cubre_ausente(x pg_temp.escena) returns void language sql as $f$ select pg_temp.cubierto_dice(x, 'Posible falta de Juan: ausencia.', true) $f$;
+create function pg_temp.cubre_no_recibio(x pg_temp.escena) returns void language sql as $f$ select pg_temp.cubierto_dice(x, 'Posible falta de Juan: no recibió el puesto.', true) $f$;
+create function pg_temp.cubre_decidida(x pg_temp.escena) returns void language sql as $f$ select pg_temp.cubierto_dice(x, null, true) $f$;
+create function pg_temp.recibe_ausente(x pg_temp.escena) returns void language sql as $f$ select pg_temp.cubierto_dice(x, 'Posible falta de Juan: ausencia.', false) $f$;
+create function pg_temp.recibe_tarde(x pg_temp.escena) returns void language sql as $f$ select pg_temp.cubierto_dice(x, 'Posible falta de Juan: llegada tarde.', false) $f$;
+create function pg_temp.cierra_y_manda(x pg_temp.escena) returns void language plpgsql as $f$
+begin
+  perform pg_temp.t('C20c se justifica con "Cerrar ausencia"', pg_temp.cierra_ausencia(pg_temp.adm(), x.t_juan, 'justified') like '%Ausencia cerrada.%');
+  set constraints all immediate; set constraints all deferred;
+end $f$;
+create function pg_temp.manda_al_puesto(x pg_temp.escena) returns void language plpgsql as $f$
+declare v text := pg_temp.falta_escrita(x);
+begin
+  perform pg_temp.t('C20c en el caso del puesto queda que ya se decidió', v = 'En este caso ya no se propone falta de Juan. La ausencia de Juan ya se decidió y está en el historial.', v);
+  perform pg_temp.como(x.sahir);
+  perform public.site_cover_open(p_site => x.s, p_post => x.p, p_covered_by => x.ana, p_until => private.reloj_prueba() + interval '5 hours', p_note => 'Va Ana'::text, p_eta => private.reloj_prueba() + interval '20 minutes');
+  perform pg_temp.nadie();
+  insert into pg_temp.mando select x.n, 'Ana', s.id from public.shifts s where s.site_id = x.s and s.notes like 'Cobertura:%' limit 1;
+end $f$;
+-- Lo que quedó escrito al dejar de proponerse la falta de Juan en el caso del puesto.
+create function pg_temp.falta_escrita(x pg_temp.escena) returns text language sql as $f$
+  select m.body from public.alert_messages m where m.alert_id = (pg_temp.puesto(x)).id and m.body like '%ya no se propone%' order by m.created_at desc limit 1 $f$;
+create function pg_temp.c20f(x pg_temp.escena) returns void language sql as $f$ select pg_temp.t('C20e se cierra', pg_temp.cierra_ausencia(pg_temp.adm(), x.t_juan, 'fault') like '%Ausencia cerrada.%') $f$;
+create function pg_temp.c20e(x pg_temp.escena) returns void language plpgsql as $f$
+declare v text := pg_temp.falta_escrita(x);
+begin
+  perform pg_temp.t(x.nombre || ' · lo dice, y en cuál', v = 'En este caso ya no se propone falta de Juan. La ausencia de Juan ya se decidió en su caso #' || (pg_temp.suyo(x, 'Juan')).case_no || '.', v);
+end $f$;
+create function pg_temp.c20c_recibe(x pg_temp.escena) returns void language plpgsql as $f$
+declare v text;
+begin
+  select m.body into v from public.alert_messages m where m.alert_id = (pg_temp.puesto(x)).id and m.body like '%Llegó el relevo (Ana)%' limit 1;
+  perform pg_temp.t(x.nombre || ' · no pide decidir la que ya se decidió', v like '%Aquí no queda falta por decidir: la administración cierra el caso.', v);
+end $f$;
+insert into pg_temp.guiones (nombre, guion) values
+ ('C58e dado a Luis, y llega Ana a cubrir', '0 entrega Beto; 30 toma Luis; 35 mandan Ana; 50 llega Ana; 55 prueba cubre_ausente'),
+ ('C58f dado a Luis, y llega Sahir a cubrir', '0 entrega Beto; 30 toma Luis; 35 mandan Sahir; 50 llega Sahir; 55 prueba cubre_ausente'),
+ ('C58g dado a Luis, iba Sahir y recibe Luis', '0 entrega Beto; 30 toma Luis; 35 mandan Sahir; 50 recibe Luis; 55 prueba recibe_ausente'),
+ ('C2b Juan inició tarde, no recibió y llega Ana a cubrir', '0 entrega Beto; 20 inicia Juan; 35 mandan Ana; 50 llega Ana; 55 prueba cubre_no_recibio'),
+ ('C2c iba Sahir y recibe Juan, tarde', '0 entrega Beto; 35 mandan Sahir; 50 inicia Juan; 50 recibe Juan; 55 prueba recibe_tarde'),
+ ('C20c ausencia ya decidida, y llega Ana a cubrir', '0 entrega Beto; 20 prueba cierra_y_manda; 35 prueba manda_al_puesto; 50 llega Ana; 55 prueba cubre_decidida'),
+ ('C20e decidida como falta con el puesto solo', '0 entrega Beto; 20 prueba c20f; 23 prueba c20e'),
+ ('C20d ausencia ya decidida, y recibe Ana', '0 entrega Beto; 20 prueba cierra_y_manda; 50 recibe Ana; 55 prueba c20c_recibe');
 -- ── Fin de las escenas ──
 
 do $$

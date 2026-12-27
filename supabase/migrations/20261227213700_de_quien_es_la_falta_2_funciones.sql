@@ -6,11 +6,14 @@
 -- Nadie le dice quién llenó el puesto ni cuándo: lo saca de los registros, y por eso contesta lo mismo al cerrar, al reabrir, en la pantalla o en
 -- el reloj. Lo que estas funciones dejan de usar se borra en la parte 3, cuando ya terminó todo lo que empezó con el texto de antes.
 -- barrera: quita líneas de private.fault_to_decide: la falta "fuera del sitio" de fábrica; la dice private.case_faults
--- barrera: quita líneas de private.cover_arrived_apply: escribir suggested_fault; la dice private.case_faults
--- barrera: quita líneas de private.cover_release: escribir suggested_fault; la dice private.case_faults
+-- barrera: quita líneas de private.cover_arrived_apply: escribir suggested_fault y nombrar por su cuenta a quien faltó; lo dice private.case_faults
+-- barrera: quita líneas de private.cover_release: escribir suggested_fault y nombrar por su cuenta a quien faltó; lo dice private.case_faults
+-- barrera: quita líneas de private.duty_fault_case: decir que falta decidir la falta; lo dice private.fault_to_decide, después de preguntar
+-- barrera: quita líneas de private.outside_to_case: decir que falta decidir la falta; lo dice private.fault_to_decide, después de preguntar
+-- barrera: quita líneas de private.alert_card_who: decir siempre que falta decidir la falta; solo si queda una en ese caso
 -- barrera: quita líneas de private.alert_case_sync: "llegada tarde" al nacer; el caso nace igual por revisar y el tipo lo dice private.case_faults
 -- barrera: quita líneas de private.shift_events_from_alert: buscar el turno por la llave del aviso y por guard_id; el turno es fault_shift_id
--- barrera: quita líneas de private.post_case_filled: private.case_missing_guard, que reemplaza private.case_faults
+-- barrera: quita líneas de private.post_case_filled: private.case_missing_guard, que reemplaza private.case_faults, y decir que falta decidir la falta, que lo dice private.fault_to_decide
 -- barrera: quita líneas de private.shift_end_close: private.case_missing_guard, que reemplaza private.case_faults
 -- barrera: quita líneas de private.alert_one_case: el nombre puesto_incompleto, que pasa a private.alert_kinds.own_case
 -- barrera: quita líneas de public.case_close: la firma de cuatro datos; la nueva recibe además a la persona que se vio en pantalla
@@ -306,11 +309,12 @@ language sql stable security definer set search_path = '' as $$
              and x.created_at <= p_fact and coalesce(x.resolved_at, 'infinity') >= p_fact - interval '1 minute')
    order by (x.case_state = 'closed') desc, (x.source_id = md5(p_ref::text || '|noentrego')::uuid) desc, (x.source = 'presence') desc, (x.id = a.id) desc, x.created_at, x.id limit 1
 $$;
-create function private.fault_elsewhere(p_fault text, p_who text, p_case int) returns text
+create function private.fault_elsewhere(p_fault text, p_who text, p_case int, p_decided boolean) returns text
 language sql stable security definer set search_path = '' as $$
   select case p_fault when 'absent' then 'La ausencia de ' || p_who when 'late' then 'La llegada tarde de ' || p_who
                       when 'not_received' then 'La falta de ' || p_who || ' por no recibir el puesto' else 'La salida de ' || p_who end
-         || ' ya está en su caso' || coalesce(nullif(private.case_ref(p_case), ''), ', que todavía no tiene número') || '.'
+         || case when p_decided then ' ya se decidió' || coalesce(' en su caso' || nullif(private.case_ref(p_case), ''), ' y está en el historial')  -- la justificada puede no llevar número
+                 else ' ya está en su caso' || coalesce(nullif(private.case_ref(p_case), ''), ', que todavía no tiene número') end || '.'
 $$;
 
 -- De quién es la falta y cuál es. Un renglón por persona; el primero se queda con el caso y cada uno de los otros va al suyo (R15).
@@ -486,7 +490,7 @@ begin
     if v_fault is not null then
       c := private.fault_home_shift(a.site_id, s.id, s.who, s.starts_at);
       if c.id is not null and c.id <> a.id then
-        v_rows := v_rows || jsonb_build_object('ord', 8, 'guard_id', s.who, 'home', c.id, 'why', private.fault_elsewhere(v_fault, v_who, c.case_no));
+        v_rows := v_rows || jsonb_build_object('ord', 8, 'guard_id', s.who, 'home', c.id, 'why', private.fault_elsewhere(v_fault, v_who, c.case_no, c.case_state = 'closed'));
         continue;
       end if;
     end if;
@@ -559,7 +563,7 @@ begin
     if v_fault is not null then
       c := private.fault_home_post(a, g.guard_id, g.ref, g.since_seen, g.fact_at);
       if c.id is not null and c.id <> a.id then
-        v_rows := v_rows || jsonb_build_object('ord', 8, 'guard_id', g.guard_id, 'home', c.id, 'why', private.fault_elsewhere(v_fault, v_who, c.case_no));
+        v_rows := v_rows || jsonb_build_object('ord', 8, 'guard_id', g.guard_id, 'home', c.id, 'why', private.fault_elsewhere(v_fault, v_who, c.case_no, c.case_state = 'closed'));
         continue;
       end if;
     end if;
@@ -593,9 +597,10 @@ begin
   return found;
 end $$;
 
--- Escribe en el caso a la persona que dice la dueña. p_open: además abre el caso propio de cada uno de los demás, callado y amarillo; solo cuando
+-- Escribe en el caso a la persona que dice la dueña, y contesta la falta que quedó por decidir en él, para que quien avise la diga con esas
+-- palabras; vacío, ninguna. p_open: además abre el caso propio de cada uno de los demás, callado y amarillo; solo cuando
 -- la emergencia ya no sigue.
-create function private.case_faults_write(p_alert uuid, p_open boolean default false) returns void
+create function private.case_faults_write(p_alert uuid, p_open boolean default false) returns text
 language plpgsql security definer set search_path = '' as $$
 declare
   a public.alerts%rowtype;
@@ -606,23 +611,30 @@ declare
   v_title text;
   v_was text;
   v_first uuid;
+  v_left text;  -- por qué ya no se propone
+  v_ask text;
 begin
   select * into a from public.alerts x where x.id = p_alert for no key update;
-  if not found then return; end if;
+  if not found then return null; end if;
   if a.case_state <> 'closed' then
     select q.guard_id, q.fault, q.shift_id, q.why into f from private.case_faults(a) q where q.fault is not null order by q.ord limit 1;
     v_first := f.guard_id;
+    select 'Posible falta de ' || p.full_name || ': ' || lower(private.fault_label(f.fault)) || '.' into v_ask from public.profiles p where p.id = f.guard_id;
     if (a.fault_guard_id, a.suggested_fault, a.fault_shift_id) is distinct from (f.guard_id, f.fault, f.shift_id) then
       select p.full_name into v_was from public.profiles p where p.id = a.fault_guard_id;
       update public.alerts set fault_guard_id = f.guard_id, suggested_fault = f.fault, fault_shift_id = f.shift_id where id = a.id;
       if a.source in ('relief', 'late_start') then
+        -- Por qué ya no, con lo que dicen los registros de esa persona: llegó, o su falta ya se decidió en otro caso.
+        if f.guard_id is null then
+          select string_agg(q.why, ' ' order by q.ord) into v_left from private.case_faults(a) q where q.guard_id = a.fault_guard_id and q.fault is null;
+        end if;
         perform private.fault_message(a.id, coalesce(f.guard_id, a.fault_guard_id), 'timeline',
-          coalesce(f.why, 'Ya no se propone falta' || coalesce(' de ' || v_was, '') || ': los registros cambiaron.'), 'system', p_name => 'Sistema');
+          coalesce(f.why, 'En este caso ya no se propone falta' || coalesce(' de ' || v_was, '') || coalesce('. ' || v_left, ': los registros cambiaron.')), 'system', p_name => 'Sistema');
       end if;
     end if;
   end if;
   if not p_open or a.source not in ('relief', 'late_start')
-     or a.case_state <> 'closed' and a.resolved_at is null and a.attend_state is distinct from 'cumplido' then return; end if;
+     or a.case_state <> 'closed' and a.resolved_at is null and a.attend_state is distinct from 'cumplido' then return v_ask; end if;
   for o in
     select q.*, h.kind as h_kind from private.case_faults(a) q
       left join lateral (select case when st.reason in ('delivered', 'cover_left', 'cover_relieved') then 'entrego_sin_relevo' end as kind
@@ -650,6 +662,7 @@ begin
            fault_guard_id = o.guard_id, suggested_fault = o.fault, fault_shift_id = o.shift_id where id = v_id;
     perform private.fault_message(v_id, o.guard_id, 'timeline', o.why, 'system', p_name => 'Sistema');
   end loop;
+  return v_ask;
 end $$;
 comment on function private.case_faults_write(uuid, boolean) is 'Escribe en el caso a la persona que dice private.case_faults, y abre el caso propio de los demás.';
 
@@ -720,7 +733,9 @@ create or replace function private.fault_to_decide(p_alert uuid, p_note text, p_
  SECURITY DEFINER
  set search_path = ''
 as $$
-declare a public.alerts%rowtype;
+declare
+  a public.alerts%rowtype;
+  v_note text;
 begin
   update public.alerts x
      set review_pending = true,
@@ -732,11 +747,171 @@ begin
   returning * into a;
   if a.id is null then return; end if;
   if a.case_state = 'escalated' then perform private.alert_commit('cubierto', a.id, p_note => p_by); end if;
+  -- Si queda una falta por decidir lo contesta la dueña: puede estar decidida ya en otro caso, o no haber ninguna.
+  v_note := p_note || case when private.case_faults_write(a.id, true) is not null then ' Falta decidir si fue falta.' else ' Aquí no queda falta por decidir: la administración cierra el caso.' end;
+  if a.case_state <> 'escalated' then update public.alerts set resolved_note = v_note where id = a.id; end if;
   insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
   values (a.company_id, a.id, a.site_id, 'Sistema', 'system', case when a.case_state = 'escalated' then 'timeline' else 'resolved' end,
-          case when a.case_state = 'escalated' then p_note else 'Caso resuelto · ' || p_note end);
-  perform private.case_faults_write(a.id, true);
+          case when a.case_state = 'escalated' then v_note else 'Caso resuelto · ' || v_note end);
 end $$;
+
+CREATE OR REPLACE FUNCTION private.duty_fault_case(p_reception uuid)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  h record;
+  v_key uuid := md5(p_reception::text || '|noentrego')::uuid;
+  v_detail text;
+  c public.alerts%rowtype;
+begin
+  select e.company_id, e.site_id, e.post_id, e.guard_id, e.note, sp.name as post, coalesce(p.full_name, 'El guarda') as guard into h
+    from public.post_holder_ends e
+    join public.site_posts sp on sp.id = e.post_id
+    left join public.profiles p on p.id = e.guard_id
+   where e.reception_id = p_reception;
+  if not found then return null; end if;
+  v_detail := h.post || ': ' || h.guard || ' ya no tiene el puesto. ' || h.note || '. Decida si fue falta o justificada.';
+  perform private.alert_open(
+    p_kind => 'puesto_no_entregado', p_company_id => h.company_id, p_site_id => h.site_id, p_post_id => h.post_id,
+    p_guard_id => h.guard_id, p_source => 'relief', p_source_id => v_key, p_severity => 'yellow',
+    p_title => 'No entregó el puesto', p_detail => v_detail);
+  c := private.relief_case(v_key);
+  if c.id is null or not private.relief_case_open(c) then
+    return case when c.case_state = 'closed' or c.reviewed_at is not null then 'closed' else 'open' end;
+  end if;
+  if c.detail is distinct from v_detail then
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left(h.guard || ': ' || h.note, 600)),
+           (c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left('Antes decía: ' || coalesce(c.detail, c.title), 600));
+  end if;
+  perform private.fault_to_decide(c.id, 'Ya no tiene el puesto.', null);
+  perform private.alert_fact(c.id, 'puesto_no_entregado', 'No entregó el puesto', v_detail);
+  return 'open';
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.outside_to_case(p_guard uuid, p_site uuid, p_case uuid, p_note text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare a public.alerts%rowtype;
+begin
+  for a in select x.* from public.alerts x
+            where x.source = 'presence' and x.guard_id = p_guard and x.site_id = p_site and private.alert_kind(x) = 'fuera_del_puesto' and private.relief_case_open(x)
+              and not (x.review_pending and x.attend_state is not distinct from 'cumplido')
+            for no key update of x
+  loop
+    if a.case_state = 'escalated' then
+      perform private.fault_to_decide(a.id, p_note, null);
+    else
+      update public.alerts set reviewed_at = now(), review_outcome = 'justified', review_note = left(p_note, 300) where id = a.id;
+    end if;
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    select c.company_id, c.id, c.site_id, 'Sistema', 'system', 'timeline', left(a.title || ' · ' || coalesce(a.detail, ''), 600)
+      from public.alerts c where c.id = p_case;
+  end loop;
+end $function$;
+
+-- "Falta decidir si fue falta" en la tarjeta, solo si en ese caso queda una propuesta.
+CREATE OR REPLACE FUNCTION private.alert_card_who(a alerts)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select jsonb_build_object('unattended', private.alert_unattended(a), 'off_hours', private.alert_off_hours(a), 'step', a.step, 'next', private.alert_next(a.id),
+      'admin_only', case when private.case_admin_only(a) then private.case_admin_only_text(a) end,
+      'close_warning', private.alert_close_warning(a),
+      'call_max', (select r.call_max_min from public.alert_rules r
+                    where r.kind = private.alert_kind(a) and a.guard_id is not null and a.severity in ('red', 'orange') and a.resolved_at is null and a.case_state <> 'closed'))
+    || case when a.case_state = 'escalated' and a.escalated_auto then jsonb_build_object('passed', case
+        when a.attend_state = 'cumplido' then case when a.source in ('relief', 'late_start') then 'Puesto cubierto' else 'Lo urgente ya terminó' end
+          || case when a.source in ('relief', 'late_start') and a.suggested_fault is null then ': aquí no queda falta por decidir. La administración cierra el caso.' else ': falta decidir si fue falta.' end
+        else coalesce((select nullif(e.note, '') from public.alert_case_events e where e.alert_id = a.id and e.kind = 'auto_escalated' order by e.created_at desc limit 1),
+        case when a.step_from is not null then 'Viene de otra alerta del mismo problema, que ya tenía la administración.'
+             else 'Pasó sola a administración.' end) end) else '{}'::jsonb end
+    || case when a.attend_by is null or a.attend_state is null or a.attend_state = 'cumplido' or not private.relief_case_open(a) then '{}'::jsonb else jsonb_build_object(
+      'who', jsonb_build_object('id', a.attend_by, 'name', a.attend_name, 'how', a.attend_how, 'until', a.attend_eta, 'note', a.attend_note,
+                                'moved', a.attend_moved, 'valid', a.attend_state <> 'tarde' and not private.alert_overdue(a),
+                                'asked', t.asked_eta, 'asked_note', t.asked_note, 'mine', a.attend_by = (select auth.uid())),
+      'wait', private.commit_can_wait(a.site_id, a.step, a.attend_by),
+      'decides', private.commit_decides_text(a.id, (select auth.uid()))) end
+    from (select 1) x left join public.shift_cover_eta t on t.event_id = a.cover_event and a.attend_how = 'cubre' and t.broken_at is not null
+$function$;
+
+CREATE OR REPLACE FUNCTION public.phone_grant_decide(p_alert uuid, p_mode text, p_uses integer DEFAULT 1, p_note text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_who text;
+  v_ph uuid;
+  v_msg text;
+  v_note text := left(private.norm_text(p_note), 120);
+begin
+  -- El sitio antes que la alerta: el caso se cierra con public.case_close, que puede tomarlo.
+  perform private.cover_lock((select x.site_id from public.alerts x where x.id = p_alert and private.case_can_act(x)));
+  select * into a from public.alerts where id = p_alert for no key update;
+  if not found or not coalesce(private.is_admin_of(a.company_id), false) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  if a.guard_id is null or not (private.alert_kind_card(a) ->> 'phone_grant')::boolean
+     or coalesce(a.detail, '') not like '%teléfono no registrado%' then
+    raise exception 'esta alerta no es de un teléfono no registrado' using errcode = '22023';
+  end if;
+  if a.case_state = 'closed' then
+    raise exception 'el caso ya está cerrado' using errcode = '22023';
+  end if;
+  if p_mode not in ('uses', 'permanent', 'reject') then
+    raise exception 'opción inválida' using errcode = '22023';
+  end if;
+  select full_name into v_name from public.profiles where id = a.guard_id;
+  select full_name into v_who from public.profiles where id = v_uid;
+  v_name := coalesce(v_name, 'el guarda');
+
+  if p_mode = 'uses' then
+    if p_uses is null or p_uses < 1 or p_uses > 5 then
+      raise exception 'elige de 1 a 5 veces' using errcode = '22023';
+    end if;
+    insert into public.phone_grants (company_id, guard_id, uses_total, uses_left, granted_by, alert_id)
+    values (a.company_id, a.guard_id, p_uses, p_uses, v_uid, a.id);
+    v_msg := 'Teléfono aprobado para ' || v_name || ': ' || p_uses || (case when p_uses = 1 then ' sola vez' else ' veces' end)
+             || ' (vence en 48 h)';
+    insert into public.audit_log (company_id, actor, action, detail)
+    values (a.company_id, v_uid, 'phone_grant_uses', a.guard_id::text || ':' || p_uses::text || ':alert ' || a.id::text);
+  elsif p_mode = 'permanent' then
+    select f.id into v_ph from public.company_phones f
+     where f.company_id = a.company_id and f.requested_by = a.guard_id and f.status = 'pending'
+     order by f.requested_at desc limit 1;
+    if v_ph is null then
+      raise exception 'este guarda aún no pidió registrar su teléfono: pídale que toque "Pedir registro" o use una cantidad de veces'
+        using errcode = '22023';
+    end if;
+    update public.company_phones set status = 'approved', decided_by = v_uid, decided_at = now() where id = v_ph;
+    v_msg := 'Teléfono de ' || v_name || ' aprobado para siempre';
+    insert into public.audit_log (company_id, actor, action, detail)
+    values (a.company_id, v_uid, 'phone_approved', v_ph::text || ':alert ' || a.id::text);
+  else
+    update public.company_phones set status = 'revoked', decided_by = v_uid, decided_at = now()
+     where company_id = a.company_id and requested_by = a.guard_id and status = 'pending';
+    v_msg := 'Teléfono de ' || v_name || ' rechazado';
+    insert into public.audit_log (company_id, actor, action, detail)
+    values (a.company_id, v_uid, 'phone_grant_rejected', a.guard_id::text || ':alert ' || a.id::text);
+  end if;
+
+  v_msg := v_msg || ' por ' || coalesce(v_who, 'administración') || coalesce(' · ' || v_note, '');
+  perform public.case_close(a.id, 'justified', null, v_msg);
+  return jsonb_build_object('ok', true, 'message', v_msg);
+end $function$;
 
 create or replace function private.cover_arrived_apply(p_arrival uuid)
  RETURNS void
@@ -750,7 +925,7 @@ declare
   sh public.shifts%rowtype;
   v_hm text;
   v_absent uuid;
-  v_aname text;
+  v_ask text;
   u uuid;
 begin
   select * into n from public.shift_events e where e.id = p_arrival and e.event = 'cover_arrived';
@@ -760,11 +935,9 @@ begin
   -- Un turno de cobertura creado al vuelo no tiene guarda ausente que juzgar.
   v_absent := case when sh.id is not null and coalesce(sh.notes, '') not like 'Cobertura:%'
                         and sh.guard_id is distinct from n.actor_id then sh.guard_id end;
-  select full_name into v_aname from public.profiles where id = v_absent;
   for r in
     update public.alerts a
-       set guard_id = coalesce(v_absent, a.guard_id),
-           review_pending = case when v_absent is not null then true else a.review_pending end
+       set guard_id = coalesce(v_absent, a.guard_id)
      where a.cover_event = n.ref_id and a.source in ('relief', 'late_start') and a.attend_state is distinct from 'cumplido' and a.resolved_at is null
        and a.case_state <> 'closed'
     returning a.id, a.company_id, a.site_id, a.post_id, a.title, a.cover_name, a.guard_id
@@ -774,27 +947,25 @@ begin
             'Cubierto: ' || coalesce(r.cover_name, 'quien cubría') || ' llegó al sitio a las ' || v_hm
             || case when n.via = 'qr' then ' (escaneó el QR de la entrada)' when n.via = 'manual' then ' (lo marcó en la app, sin GPS)' else ' (GPS dentro del sitio)' end || '. La emergencia está resuelta.');
     perform private.alert_commit('cubierto', r.id, p_who => n.actor_id, p_note => r.cover_name);
+    -- Con el puesto ya cubierto, quién faltó y a qué lo dice su dueña. Si aquí no queda falta por decidir, no se pide decidirla.
+    v_ask := private.case_faults_write(r.id, true);
+    update public.alerts set review_pending = v_ask is not null where id = r.id;
     perform private.alert_climb(r.id, 'decidir', 'Puesto cubierto: pasó al administrador para decidir.');
-    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-    values (r.company_id, r.id, r.site_id, 'Sistema', 'system', 'escalated',
-            'Puesto cubierto, por decidir' || case when v_aname is not null
-              then ': falta decidir si la ausencia de ' || v_aname || ' fue falta o justificada.'
-              else '. El administrador cierra el caso con su resultado.' end);
+    perform private.fault_message(r.id, (select z.fault_guard_id from public.alerts z where z.id = r.id), 'escalated',
+            coalesce('Puesto cubierto, por decidir. ' || v_ask || ' La administración decide si fue falta o justificada.',
+                     'Puesto cubierto. Aquí no queda falta por decidir: la administración cierra el caso.'), 'system', p_name => 'Sistema');
     insert into public.site_log (id, company_id, site_id, post_id, author_name, author_label, category, body, happened_at)
     values (gen_random_uuid(), r.company_id, r.site_id, r.post_id, 'Sistema', 'Sistema', 'respuesta',
             left(r.title || ' · Cubierto: ' || coalesce(r.cover_name, '?') || ' llegó a las ' || v_hm, 2000), now());
     -- Solo el administrador debe decidir: aviso a su teléfono. Monitoreo ve el cambio en pantalla.
     for u in select p.id from public.profiles p
               where p.company_id = r.company_id and p.active and p.role::text = 'company_admin' loop
-      perform private.push_enqueue(u, r.company_id, 'alert', left('📋 Puesto cubierto, falta por decidir', 120),
-        r.title || ' · ' || coalesce(v_aname, 'el guarda') || ': decida si fue falta o justificada.',
+      perform private.push_enqueue(u, r.company_id, 'alert', case when v_ask is not null then '📋 Puesto cubierto, falta por decidir' else '📋 Puesto cubierto, caso por cerrar' end,
+        r.title || ' · ' || coalesce(v_ask || ' Decida si fue falta o justificada.', 'Aquí no queda falta por decidir. Revise el caso y ciérrelo.'),
         'cover_decide:' || r.id::text || ':' || u::text,
         jsonb_build_object('site_id', r.site_id, 'alert_id', r.id), interval '12 hours');
     end loop;
   end loop;
-  -- Quién faltó lo dice su dueña, con el puesto ya cubierto.
-  perform private.case_faults_write(a.id, true) from public.alerts a
-    where a.cover_event = n.ref_id and a.source in ('relief', 'late_start') and a.attend_state = 'cumplido' and a.case_state <> 'closed';
   -- Lo que ese puesto tenía abierto sin estar ligado a esta cobertura (la roja nació después del aviso) también termina.
   perform private.cover_fills_post(n.ref_id);
   return;
@@ -823,7 +994,7 @@ declare
   v_hm text := private.hora((select s.company_id from public.sites s where s.id = p_site), v_at);
   v_n int := 0;
   v_absent uuid;
-  v_aname text;
+  v_ask text;
   v_text text;
   v_ev uuid;
   -- El puesto que tiene: el que acaba de recibir (p_ref es la recepción) o el que ya tenía (p_ref es el inicio de turno).
@@ -875,24 +1046,22 @@ begin
 
     v_absent := case when coalesce(r.notes, '') not like 'Cobertura:%' and r.shift_guard is distinct from r.covered_by
                      then r.shift_guard end;
-    select full_name into v_aname from public.profiles where id = v_absent;
 
     -- Si el supervisor iba en camino y nunca llegó, la alerta pasa al administrador igual que al llegar.
     for l in
       update public.alerts a
-         set guard_id = coalesce(v_absent, a.guard_id),
-             review_pending = case when v_absent is not null then true else a.review_pending end
+         set guard_id = coalesce(v_absent, a.guard_id)
        where a.cover_event = r.ev and a.source in ('relief', 'late_start') and a.attend_state is distinct from 'cumplido' and a.resolved_at is null
          and a.case_state <> 'closed'
       returning a.id, a.company_id, a.site_id
     loop
       perform private.alert_commit('cubierto', l.id, p_who => p_guard, p_note => v_gname);
+      v_ask := private.case_faults_write(l.id, true);
+      update public.alerts set review_pending = v_ask is not null where id = l.id;
       perform private.alert_climb(l.id, 'decidir', 'Puesto cubierto por el guarda: pasó al administrador para decidir.');
-      insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
-      values (l.company_id, l.id, l.site_id, 'Sistema', 'system', 'escalated',
-              'Puesto cubierto por el guarda' || case when v_aname is not null
-                then ': falta decidir si la ausencia de ' || v_aname || ' fue falta o justificada.' else '.' end);
-      perform private.case_faults_write(l.id, true);
+      perform private.fault_message(l.id, (select z.fault_guard_id from public.alerts z where z.id = l.id), 'escalated',
+              coalesce('Puesto cubierto por el guarda, por decidir. ' || v_ask || ' La administración decide si fue falta o justificada.',
+                       'Puesto cubierto por el guarda. Aquí no queda falta por decidir: la administración cierra el caso.'), 'system', p_name => 'Sistema');
     end loop;
 
     -- En el caso queda todo: hora del guarda y cierre de la cobertura (la llegada del supervisor ya está en su línea de tiempo).
@@ -1075,11 +1244,13 @@ create or replace function private.post_case_filled(a alerts, p_fault boolean, p
  set search_path = ''
 as $$
 begin
+  -- Ya estaba cubierto y contado a la administración: quien recibe después no lo cuenta otra vez. La falta la pone al día el reloj.
+  if a.case_state = 'escalated' and a.attend_state is not distinct from 'cumplido' then return; end if;
   -- Ya la tenía el administrador, solo él la cierra (como cuando quien iba a cubrir no llegó) o falta alguien que no llegó: deja de sonar,
   -- pero lo decide él (R15, R19). Si no, se cierra sola.
   if a.source = 'late_start' or a.review_pending or p_fault or a.case_state = 'escalated' or private.case_admin_only(a) 
      or exists (select 1 from private.case_faults(a) f where f.fault in ('absent', 'not_received')) then
-    perform private.fault_to_decide(a.id, p_what || ' Falta decidir si fue falta.', p_who);
+    perform private.fault_to_decide(a.id, p_what, p_who);
     -- El puesto ya lo tiene otro: a quien iba no se le espera más, y queda escrito quién lo tiene de verdad.
     if a.attend_state is distinct from 'cumplido' and (a.attend_state is not null or a.case_state = 'escalated') then
       perform private.alert_commit('cubierto', a.id, p_who => p_by, p_note => p_who);
@@ -1615,7 +1786,7 @@ begin
    where id = n.id;
   perform private.alert_climb(a.id, 'reabre', p_by => v_uid);
   if n.attend_state = 'cumplido' then
-    perform private.fault_to_decide(n.id, coalesce(n.attend_name, 'Un guarda') || ' ' || n.attend_note || '. Falta decidir si fue falta.', n.attend_name);
+    perform private.fault_to_decide(n.id, coalesce(n.attend_name, 'Un guarda') || ' ' || n.attend_note || '.', n.attend_name);
   end if;
   -- Si su guarda salió y volvió sin recibir otra vez, lo ve el mismo reloj que mira el puesto cada minuto. Se le pregunta ya, para que no suene
   -- en falso ese minuto.

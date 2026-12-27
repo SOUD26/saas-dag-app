@@ -51,3 +51,6 @@ m manda:quita_sup1; o quita_sup1_va c.sup2 "select public.shift_cover(c.sh, c.su
 m manda:quita_sup2; o quita_sup2_va c.sup2 "select public.shift_cover(c.sh, c.sup2, null, 'voy', $eta, true)"; o quita_sup_persona c.adm "select public.set_supervisor_sites(c.sup2, '{}'::uuid[])"
 # 6. El reloj completo quita un permiso vencido.
 m estricto:relojes:r6; o reloj_reglas "" "select private.shift_rules_tick()"
+# 8. Aprobar un teléfono cierra su caso con public.case_close: el sitio ya está tomado, y case_close no lo pide porque el caso no es de un puesto.
+m cierra_caso:telefono; x "select private.alert_open(p_kind => 'telefono_no_registrado', p_company_id => c.co, p_site_id => c.s, p_post_id => c.p1, p_guard_id => c.beto, p_source => 'verification', p_source_id => gen_random_uuid(), p_severity => 'orange', p_title => 'Teléfono no registrado', p_detail => 'Intentó desde un teléfono no registrado') $C"
+o aprueba_telefono c.adm "select public.phone_grant_decide((select a.id from public.alerts a where a.site_id = c.s and a.kind = 'telefono_no_registrado'), 'uses', 1, null)"
