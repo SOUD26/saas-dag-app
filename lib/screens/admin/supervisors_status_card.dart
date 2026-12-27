@@ -19,11 +19,18 @@ class SupervisorsStatusCard extends StatefulWidget {
   /// Solo el súper administrador (no tiene empresa propia) la manda: la empresa que está viendo.
   final String? companyId;
 
+  /// Su nombre propio: lo que aparezca a su lado no la hace empezar de cero.
+  @override
+  Key get key => super.key ?? ValueKey(('supervisores', companyId));
+
   @override
   State<SupervisorsStatusCard> createState() => _SupervisorsStatusCardState();
 }
 
-class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
+class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   List<Map<String, dynamic>>? _rows;
   int _limit = 30;
   final LoadState _state = LoadState();
@@ -73,6 +80,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final rows = _rows;
     if (rows == null) {
       return _state.failed

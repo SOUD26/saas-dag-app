@@ -231,6 +231,8 @@ object PanicLaneRule {
         val smsOnly: Boolean = false,
         /** Desde cuándo se cuentan los 10 min del SMS. */
         val smsFrom: Long = pressedAt,
+        /** Se apretó en la pantalla de entrar, sin sesión: abrir la app no basta, hace falta su usuario. */
+        val noSession: Boolean = false,
     )
 
     /** Cada cuánto mira el servicio: cada segundo al principio, cada 10 s cuando ya lleva 10 min insistiendo. */
@@ -313,6 +315,8 @@ object PanicLaneRule {
                 "${sms}El pánico de las ${hm(p.pressedAt)} no llegó al sistema y se dejó de intentar. Llame a su supervisor."
             p.keyBad && !own -> "${sms}Un pánico de otro guarda, de las ${hm(p.pressedAt)}, no ha llegado al sistema: " +
                 "llame a su supervisor. Sale si ese guarda abre la app en este teléfono."
+            p.keyBad && p.noSession -> "${sms}El pánico no ha llegado al sistema. Llame a su supervisor, " +
+                "o abra la app y entre con su usuario para mandarlo."
             p.keyBad -> "${sms}El pánico no ha llegado al sistema: abra la app para mandarlo, o llame a su supervisor."
             p.smsOnly -> "${sms}El pánico no ha llegado al sistema: deje la app abierta, o llame."
             t.confirmed > 0 -> "${sms}Se sigue intentando por internet."

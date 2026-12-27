@@ -226,6 +226,7 @@ object PanicLaneStore {
         reportTriedAt = o.optLong("report_tried_at"),
         smsOnly = o.optBoolean("sms_only"),
         smsFrom = o.optLong("sms_from", o.optLong("pressed_at")),
+        noSession = o.optBoolean("no_session"),
     ).let { p ->
         val t = PanicLaneRule.tally(p, now)
         p.copy(smsUnreported = o.has("sms") && t.telling && o.optString("sms_reported") != smsCount(t))

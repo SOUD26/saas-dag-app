@@ -1035,7 +1035,7 @@ class ServidorVista implements FuenteVista {
   Future<Entrada> entrar(String correo, String clave) async {
     try {
       await supabase.auth.signInWithPassword(email: correo.trim(), password: clave);
-      SessionGuard.revoked.value = false;
+      await SessionGuard.entered();
       _dentro = true;
       return Entrada.bien;
     } on AuthRetryableFetchException {
@@ -1056,7 +1056,7 @@ class ServidorVista implements FuenteVista {
   }
 
   /// ¿Sigue viva la sesión? La regla es de `SessionGuard`; si la cerraron, avisa por [cerrada].
-  Future<void> verificar() => SessionGuard.verify(isGuard: false);
+  Future<void> verificar() => SessionGuard.verify(role: null);
 
   @override
   Future<Fila?> quien() => supabase

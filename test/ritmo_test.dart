@@ -1028,7 +1028,7 @@ void main() {
   // C23. Una prueba no puede adivinar qué hace un reloj: aquí está la tabla del diseño, archivo por archivo. Uno nuevo sale en rojo, y
   // quien lo agregue tiene que decir su tipo. "Lee la base" solo se achica: toda lectura que se repite va por lib/util/ritmo.dart.
   const relojes = <String, (int, String)>{
-    'lib/screens/login_screen.dart': (1, 'envía: pánico guardado'),
+    'lib/panic/guard_panic.dart': (3, 'envía: pánico sin sesión, y hasta cuándo se sigue el del carril'),
     'lib/panic/panic_outbox.dart': (1, 'envía'),
     'lib/panic/panic_voy.dart': (1, 'envía'),
     'lib/panic/panic_track.dart': (1, 'envía'),

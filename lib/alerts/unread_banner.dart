@@ -11,6 +11,9 @@ class UnreadAlertsBanner extends StatelessWidget {
   const UnreadAlertsBanner({super.key, this.onChanged});
   final VoidCallback? onChanged;
 
+  @override
+  Key get key => super.key ?? const ValueKey('mensajes sin leer');
+
   String _ago(DateTime? d) => agoFrom(d);
 
   @override

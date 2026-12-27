@@ -34,6 +34,15 @@ class FakeSupabase {
   /// Se cayó todo: cualquier consulta contesta con este error.
   static Object? allDown;
 
+  /// Lo que contesta el servicio de sesiones (`/auth/v1/…`), que no es la base: entrar, renovar, "¿sigue viva?". Null, o si devuelve
+  /// null: entra y renueva quien sea por una hora.
+  static FutureOr<http.Response?> Function(http.Request)? auth;
+
+  static bool renews(http.Request r) => r.url.queryParameters['grant_type'] == 'refresh_token';
+
+  static http.Response json(int status, Object? body) =>
+      http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json; charset=utf-8'});
+
   /// [timed]: con el cliente de la app, que deja de esperar a los 25 s y cancela las lecturas.
   static Future<void> start({bool timed = false}) async {
     SharedPreferences.setMockInitialValues({});
@@ -44,8 +53,12 @@ class FakeSupabase {
       postgrestOptions: kRestOptions,
       authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false, autoRefreshToken: false),
       httpClient: _client(timed, MockClient((req) async {
+        if (req.url.path.startsWith('/auth/v1/')) {
+          final said = await auth?.call(req);
+          if (said != null) return http.Response.bytes(said.bodyBytes, said.statusCode, headers: said.headers, request: req);
+        }
         if (req.url.path == '/auth/v1/token') {
-          return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
+          return http.Response(jsonEncode(session()), 200, headers: {'content-type': 'application/json'}, request: req);
         }
         // El nombre de una foto lleva la hora: se cuenta por su carpeta.
         final path = req.url.path.replaceFirst('/rest/v1/', '').replaceFirst(RegExp(r'(?<=^/storage/v1/object/avatars)/.*'), '');
@@ -80,15 +93,16 @@ class FakeSupabase {
 
   static const uid = '00000000-0000-0000-0000-000000000001';
 
-  static Map<String, Object> get _session {
-    final exp = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+  /// [life] negativa: un permiso que ya venció.
+  static Map<String, Object> session({Duration life = const Duration(hours: 1), String uid = FakeSupabase.uid, String key = 'prueba', Map<String, Object> meta = const {}}) {
+    final exp = DateTime.now().add(life).millisecondsSinceEpoch ~/ 1000;
     String part(Object o) => base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
     return {
       'access_token': '${part({'alg': 'HS256', 'typ': 'JWT'})}.${part({'sub': uid, 'exp': exp, 'role': 'authenticated'})}.${part('firma')}',
       'token_type': 'bearer',
-      'expires_in': 3600,
-      'refresh_token': 'prueba',
-      'user': {'id': uid, 'aud': 'authenticated', 'app_metadata': {}, 'user_metadata': {}, 'created_at': '2026-01-01T00:00:00Z'},
+      'expires_in': life.inSeconds,
+      'refresh_token': key,
+      'user': {'id': uid, 'aud': 'authenticated', 'app_metadata': meta, 'user_metadata': {}, 'created_at': '2026-01-01T00:00:00Z'},
     };
   }
 

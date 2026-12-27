@@ -39,6 +39,17 @@ import '../util/clock.dart';
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
+  /// Alguien quedó fuera. Si no lo pidió, la pantalla de entrar le dice por qué; recién después se olvida su ficha.
+  @visibleForTesting
+  static Future<void> left(AuthState out, String uid, {AppRole? role, required bool gate}) async {
+    if (out.signOutReason == SignOutReason.sessionExpired) {
+      await SessionGuard.closed(uid: uid, role: role ?? (gate ? null : (await ProfileCache.read(uid))?.role), gate: gate);
+    } else if (out.fromBroadcast) {
+      SessionGuard.closedElsewhere(); // otra pestaña: no dice el motivo, y puede ser un cierre a mano
+    }
+    await ProfileCache.remove(uid);
+  }
+
   @override
   State<AuthGate> createState() => _AuthGateState();
 }
@@ -57,6 +68,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _verifyTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(_verifySession()));
+    unawaited(SessionGuard.restore()); // si el servidor cerró la sesión antes de cerrar la app: la explicación sigue
     unawaited(EmergencyRules.restore()); // últimos números de emergencia del país (también para la pantalla de entrar)
     unawaited(_verifySession());
     _load();
@@ -69,9 +81,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       final newId = data.session?.user.id;
       if (newId == _userId) return;
       final old = _userId;
-      if (newId == null && old != null) unawaited(ProfileCache.remove(old));
+      if (newId == null && old != null) unawaited(AuthGate.left(data, old, role: _profile?.role, gate: _wasGate));
       _userId = newId;
-      if (newId != null) SessionGuard.revoked.value = false; // volvió a entrar
+      if (newId != null) unawaited(SessionGuard.entered());
       _load();
     }, onError: (Object e, StackTrace st) {
       // La librería de sesión avisa aquí sus tropiezos (p. ej. volver de Google con una página ya vencida).
@@ -96,7 +108,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final id = _userId;
     if (id == null || _isGate) return;
     final role = _profile?.role ?? (await ProfileCache.read(id))?.role;
-    await SessionGuard.verify(isGuard: role == AppRole.guard);
+    await SessionGuard.verify(role: role);
   }
 
   @override
@@ -112,6 +124,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   Future<void> _load() async {
     _again?.cancel();
     final userId = supabase.auth.currentUser?.id;
+    _wasGate = _isGate;
     AppModules.clear();
     setState(() {
       _loading = true;
@@ -200,6 +213,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   String? _gateCode = Uri.base.queryParameters['garita'];
 
   bool get _isGate => supabase.auth.currentUser?.appMetadata['kind'] == 'gate';
+
+  /// Lo mismo, recordado: cuando avisan que se cerró, la librería ya no dice quién era.
+  late bool _wasGate = _isGate;
 
   /// Enlace de invitación de un condómino (?invitacion=CÓDIGO).
   String? _invite = Uri.base.queryParameters['invitacion'];

@@ -62,11 +62,18 @@ class PushStatusBanner extends StatefulWidget {
   @visibleForTesting
   final WebAlarmState? testWeb;
 
+  /// Su nombre propio: lo que aparezca a su lado no la hace empezar de cero.
+  @override
+  Key get key => super.key ?? const ValueKey('avisos de este equipo');
+
   @override
   State<PushStatusBanner> createState() => _PushStatusBannerState();
 }
 
-class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBindingObserver {
+class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   PushStatusInfo? _info;
   bool _failed = false;
   _Test _test = _Test.idle;
@@ -177,6 +184,7 @@ class _PushStatusBannerState extends State<PushStatusBanner> with WidgetsBinding
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final info = _info;
     if (info == null) {
       if (!_failed) return const SizedBox.shrink(); // primera carga en curso
