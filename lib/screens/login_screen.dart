@@ -7,9 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../app_version.dart';
 import '../auth/session_guard.dart';
-import 'guard/guard_store.dart' show GuardStore;
 import '../config.dart';
+import '../models/profile.dart' show AppRole;
 import '../panic/emergency_calls.dart';
+import '../panic/guard_panic.dart';
+import '../panic/panic.dart' show PanicButton, PanicContext, PanicCurtainLayer;
 import '../supabase.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
@@ -44,10 +46,8 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    if (SessionGuard.revoked.value && SessionGuard.wasGuard) {
-      _mode = _Mode.guard;
-      _flushPanics();
-    }
+    _onEnded();
+    SessionGuard.ended.addListener(_onEnded);
     _restoreCompany();
     _takeNotice();
     LoginScreen.notice.addListener(_takeNotice);
@@ -60,21 +60,28 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _error = n);
   }
 
-  /// La sesión se cerró con un pánico todavía en la cola: sale con la llave de pánico (no necesita sesión).
-  /// Se reintenta cada 15 s mientras quede alguno (p. ej. sin señal).
-  Timer? _panicRetry;
-  Future<void> _flushPanics() async {
-    final uid = SessionGuard.lastUserId;
-    if (uid == null) return;
-    await GuardStore.flushPanicsWithoutSession(uid);
-    if (!mounted || !await GuardStore.hasPendingPanic(uid)) return;
-    _panicRetry ??= Timer.periodic(const Duration(seconds: 15), (_) async {
-      await GuardStore.flushPanicsWithoutSession(uid);
-      if (!await GuardStore.hasPendingPanic(uid)) {
-        _panicRetry?.cancel();
-        _panicRetry = null;
-      }
-    });
+  /// El servidor cerró la sesión de alguien. El aviso puede llegar con esta pantalla ya abierta.
+  /// Si era un guarda: abre en su acceso, manda los pánicos que quedaron en la cola y, si le toca, le deja el SOS.
+  PanicWithoutSession? _panics;
+  Future<void> _onEnded() async {
+    final e = SessionGuard.ended.value;
+    _dropPanics();
+    if (e?.guard ?? false) _mode = _Mode.guard;
+    if (mounted) setState(() {});
+    final p = await PanicWithoutSession.open(e);
+    if (p == null) return;
+    if (!mounted || SessionGuard.ended.value != e) return p.close();
+    setState(() => _panics = p);
+    if (p.offered) PanicContext.take(send: p.send, cancel: p.cancel, info: p.info);
+    unawaited(p.flush());
+  }
+
+  void _dropPanics() {
+    final p = _panics;
+    if (p == null) return;
+    _panics = null;
+    PanicContext.drop(p.send);
+    p.close();
   }
 
   Future<void> _restoreCompany() async {
@@ -90,7 +97,8 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     LoginScreen.notice.removeListener(_takeNotice);
-    _panicRetry?.cancel();
+    SessionGuard.ended.removeListener(_onEnded);
+    _dropPanics();
     _email.dispose();
     _password.dispose();
     _company.dispose();
@@ -175,7 +183,14 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: LayoutBuilder(
+      body: Stack(children: [
+        const PanicCurtainLayer(), // la luz roja del SOS, detrás de las letras
+        Positioned.fill(child: _layout()),
+      ]),
+    );
+  }
+
+  Widget _layout() => LayoutBuilder(
         builder: (context, c) {
           final wide = c.maxWidth >= 900;
           final form = _buildForm();
@@ -215,9 +230,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           );
         },
-      ),
-    );
-  }
+      );
 
   Widget _buildForm() {
     final guard = _mode == _Mode.guard;
@@ -239,10 +252,7 @@ class _LoginScreenState extends State<LoginScreen> {
               style: const TextStyle(color: AppColors.muted),
             ),
             const SizedBox(height: 24),
-            ValueListenableBuilder<bool>(
-              valueListenable: SessionGuard.revoked,
-              builder: (_, revoked, __) => revoked ? const _PasswordChangedBox() : const SizedBox.shrink(),
-            ),
+            if (SessionGuard.ended.value case final e?) _EndedBox(e, sos: _panics?.offered ?? false),
             if (!guard) ...[
               OutlinedButton.icon(
                 onPressed: _busy ? null : _google,
@@ -357,10 +367,40 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-/// Se muestra cuando el servidor cerró la sesión (cambio de clave). El turno y lo pendiente quedan guardados;
-/// las llamadas de emergencia siguen a un toque (nunca se bloquea una emergencia por falta de sesión).
-class _PasswordChangedBox extends StatelessWidget {
-  const _PasswordChangedBox();
+/// Por qué está fuera quien no cerró su sesión, y qué puede hacer. El turno y lo pendiente quedan guardados; las llamadas de
+/// emergencia siguen a un toque (nunca se bloquea una emergencia por falta de sesión).
+/// [sos]: el teléfono tenía su turno sin entregar y puede mandar un pánico sin sesión (`PanicWithoutSession.offered`).
+class _EndedBox extends StatelessWidget {
+  const _EndedBox(this.ended, {required this.sos});
+  final EndedSession ended;
+  final bool sos;
+
+  static String _text(EndedSession e) {
+    if (e.elsewhere) {
+      return 'Su sesión se cerró en otra pestaña de este navegador. Si no la cerró usted, ahí se explica por qué. Entre de nuevo.';
+    }
+    if (e.gate) {
+      return 'Esta computadora ya no está vinculada como garita. Pida al administrador un código nuevo y toque '
+          '«Es la computadora de la garita: vincular con código». Si quedaron ingresos sin enviar, no salen con el código nuevo: '
+          'avise al administrador para anotarlos.';
+    }
+    const guardWhy = 'Pasa si entró con su usuario en otro teléfono, si le cambiaron la clave o si desactivaron su cuenta.';
+    const deskWhy = 'Su sesión se cerró. Pasa si le cambiaron la clave, si desactivaron su cuenta o si pasó mucho tiempo sin usarla. '
+        'Mientras no entre, aquí no le suena ninguna alerta. Entre de nuevo; si no puede, avise a su';
+    return switch (e.role) {
+      AppRole.guard when e.duty => 'Su sesión se cerró en este teléfono, que tenía un turno sin entregar. $guardWhy '
+          'Entre de nuevo: ahí verá si su turno sigue abierto, y lo pendiente se envía. Si no puede entrar, llame a su supervisor.',
+      AppRole.guard => 'Su sesión se cerró en este teléfono. $guardWhy Entre de nuevo; si no puede, llame a su supervisor.',
+      AppRole.supervisor || AppRole.monitoreo => '$deskWhy administrador.',
+      AppRole.companyAdmin => '$deskWhy proveedor.',
+      AppRole.superAdmin =>
+        'Su sesión se cerró. Pasa si se cambió la clave o si pasó mucho tiempo sin usarla. Entre de nuevo con su correo y su clave.',
+      AppRole.client || AppRole.resident || null => 'Su sesión se cerró. Entre de nuevo; si no puede, avise a su administrador.',
+    };
+  }
+
+  /// Quien cuida o vigila tiene los números a la vista.
+  bool get _numbers => const {AppRole.guard, AppRole.supervisor, AppRole.monitoreo, AppRole.companyAdmin}.contains(ended.role);
 
   @override
   Widget build(BuildContext context) {
@@ -376,23 +416,31 @@ class _PasswordChangedBox extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFFE8A33D)),
             ),
-            child: const Text(
-              'Su sesión se cerró en este teléfono. Pasa si entró con su usuario en otro teléfono, '
-              'si le cambiaron la clave o si desactivaron su cuenta. Entre de nuevo aquí si este es el teléfono '
-              'con que va a trabajar; lo pendiente se envía al entrar. Si no puede entrar, llame a su supervisor.',
-              style: TextStyle(fontWeight: FontWeight.w700, height: 1.35),
-            ),
+            child: Text(_text(ended), style: const TextStyle(fontWeight: FontWeight.w700, height: 1.35)),
           ),
-          const SizedBox(height: 12),
-          const Text('Si es una emergencia, llame:', style: TextStyle(fontWeight: FontWeight.w800)),
-          for (final n in nationalEmergency) ...[
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(52)),
-              onPressed: () => callNumber(n.phone),
-              icon: Icon(n.icon),
-              label: Text('${n.label} · ${n.phone}'),
-            ),
+          if (sos) ...[
+            const SizedBox(height: 14),
+            const Row(children: [
+              PanicButton(role: AppRole.guard, size: 84),
+              SizedBox(width: 14),
+              Expanded(
+                child: Text('¿Está en peligro? Mantenga presionado 2 segundos. No necesita entrar.',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, height: 1.3)),
+              ),
+            ]),
+          ],
+          if (_numbers) ...[
+            const SizedBox(height: 12),
+            const Text('Si es una emergencia, llame:', style: TextStyle(fontWeight: FontWeight.w800)),
+            for (final n in nationalEmergency) ...[
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(52)),
+                onPressed: () => callNumber(n.phone),
+                icon: Icon(n.icon),
+                label: Text('${n.label} · ${n.phone}'),
+              ),
+            ],
           ],
         ],
       ),
