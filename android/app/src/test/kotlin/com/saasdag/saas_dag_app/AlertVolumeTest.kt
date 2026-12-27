@@ -555,7 +555,7 @@ class AlertVolumeTest {
         assertTrue(apagado())
     }
 
-    // C34
+    // C34. También es el C14 de la-roja-suena-despues-de-un-panico.md: en Android 7 la sirena sí, la roja y la ronda no.
     @Test
     fun c34EnAndroid7LaRojaNoSeConfundeConLaSirena() {
         val real = Build.VERSION.SDK_INT

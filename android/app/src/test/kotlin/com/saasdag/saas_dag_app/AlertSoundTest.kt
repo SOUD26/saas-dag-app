@@ -171,7 +171,7 @@ class AlertSoundTest {
         assertEquals("la roja sí corta a la naranja", AlertSoundRule.channel(Tone.RED), canal("roja2"))
     }
 
-    // C7
+    // C7. También es el C15 de la-roja-suena-despues-de-un-panico.md: la ronda sigue callando a los demás.
     @Test
     fun c7LaRojaNoCortaLaRondaNiLaSirena() {
         alerta("r", null, kind = "patrol_alarm")

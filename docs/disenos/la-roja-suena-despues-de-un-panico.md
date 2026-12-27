@@ -81,7 +81,8 @@ La prueba imita el resumen de Android: mismo canal, otra etiqueta y sin datos. C
 | C15 | La ronda sonando sigue callando a los demás, como hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/AlertSoundTest.kt` |
 | C16 | Ningún otro archivo deduce si suena la sirena | `test/un_solo_dueno_del_sonido_test.dart` |
 
-En el teléfono real, con un turno activo y otro aviso en la barra:
+## En el teléfono real
+Con un turno activo y otro aviso en la barra:
 1. Pedir un pánico, callarlo, comprobar que quedó el resumen y mandar una roja. Tiene que timbrar.
 2. Con la sirena sonando, deslizar "PÁNICO" y mandar una roja. No tiene que timbrar.
 3. Callar la sirena desde la app y mandar otra roja. Tiene que timbrar.
