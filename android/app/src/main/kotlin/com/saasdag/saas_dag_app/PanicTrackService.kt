@@ -317,6 +317,7 @@ class PanicTrackService : Service() {
             val received = PanicTrackStore.received(context)
             val alive = MainActivity.appAlive()
             return fill(context, b, PanicTrackRule.title(received, alive), PanicTrackRule.text(received, alive))
+                .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true).setOnlyAlertOnce(true).build()
         }
 
@@ -329,7 +330,6 @@ class PanicTrackService : Service() {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
-                .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(pi)
         }

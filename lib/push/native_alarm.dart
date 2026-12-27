@@ -321,7 +321,8 @@ class TestAlarmButton extends StatelessWidget {
                 ),
               const SizedBox(height: 8),
               const Text(
-                'Una roja solo se calla si el volumen de «Alarma» está en cero, si «No molestar» está en silencio total o si hay una llamada en curso.',
+                'Una roja sube sola el volumen de «Alarma» mientras timbra y después lo deja como estaba. Solo se calla si «No molestar» está en silencio total o '
+                'bloquea las alarmas, o si usted apagó «Alerta roja» en los ajustes de la app. En una llamada vibra y suena al colgar.',
                 style: TextStyle(fontSize: 13, color: AppColors.muted),
               ),
             ]),

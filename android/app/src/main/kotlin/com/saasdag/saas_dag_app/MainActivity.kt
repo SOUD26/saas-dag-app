@@ -84,6 +84,8 @@ class MainActivity : FlutterActivity() {
         current = this
         PanicAlarm.ensureChannels(this)
         AlertSound.ensureChannels(this)
+        // Si Android cerró la app mientras timbraba una roja, aquí vuelve el volumen de la persona.
+        AlertSound.release(this)
         RoundAlarm.ensureChannel(this)
         GuardNotice.capture(intent)
     }
