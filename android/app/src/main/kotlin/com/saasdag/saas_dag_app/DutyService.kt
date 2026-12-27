@@ -57,6 +57,9 @@ class DutyService : Service() {
         beatNow()
     }
 
+    /** El recorrido va por su propio carril: hilo, conexión y GPS aparte. Si se cuelga, el latido sigue. */
+    private val track = TrackLane(this) { refreshNotification() }
+
     /** Pidieron un latido inmediato que todavía no empieza. Se toca solo con [clock]. */
     private var again = false
     private val clock = Any()
@@ -150,10 +153,12 @@ class DutyService : Service() {
         thread = t
         handler = Handler(t.looper).also { it.post(tick) }
         watch.start()
+        track.start()
     }
 
     private fun stopLoop() {
         watch.stop()
+        track.stop()
         handler?.removeCallbacksAndMessages(null)
         handler = null
         thread?.quitSafely()

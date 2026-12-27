@@ -77,6 +77,7 @@ object BeatSender {
         val perms = JSONObject()
         for ((k, v) in PhoneReady.read(c)) perms.put(k, v)
         val loc = if (PhoneReady.hasLocation(c) && PhoneReady.gpsOn(c)) readLocation(c) else null
+        TrackLane.fromBeat(loc) // la misma posición sirve para el recorrido; solo se la deja y sigue
         val bm = c.getSystemService(BatteryManager::class.java)
         val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
         val o = JSONObject()
@@ -98,7 +99,7 @@ object BeatSender {
         return o
     }
 
-    private fun isMock(l: Location): Boolean =
+    internal fun isMock(l: Location): Boolean =
         if (Build.VERSION.SDK_INT >= 31) l.isMock else @Suppress("DEPRECATION") l.isFromMockProvider
 
     private fun post(c: Context, body: JSONObject): Result {
