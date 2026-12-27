@@ -5,10 +5,12 @@ Falla vista el 26 de diciembre en un teléfono real, versión 1691: doce minutos
 ## Causa raíz
 **La app cree que la sirena sigue sonando.** Mientras suena la sirena, los demás avisos se muestran callados. Para saber si suena, `PanicAlarm.isAlarm` mira si hay en la barra algún aviso con el canal de la sirena.
 
-Android puede juntar los avisos sueltos de una app y agregar uno propio, el resumen del grupo. Ese resumen **copia el canal** del aviso que lo provocó, lleva una etiqueta que la app no conoce y sigue ahí mientras quede algún aviso del grupo, por ejemplo "Turno activo". Si lo provocó la sirena, queda en la barra con su canal después de callarla. `PanicAlarm.stopAll` intenta quitarlo, pero solo con el número y sin la etiqueta, así que no lo quita.
+Android puede juntar los avisos sueltos de una app y agregar uno propio, el resumen del grupo. Ese resumen **copia el canal** del aviso que lo provocó, lleva una etiqueta que la app no conoce y sigue ahí mientras quede algún aviso del grupo. Si lo provocó la sirena, queda en la barra con su canal después de callarla. `PanicAlarm.stopAll` intenta quitarlo, pero solo con el número y sin la etiqueta, así que no lo quita.
 
 - **Capa donde nace:** código nativo, en `PanicAlarm.isAlarm`. La pregunta correcta es "¿este aviso lo puso la sirena?" y el canal no la contesta.
-- **Comprobado en el código de Android 15 y 16** (`NotificationManagerService.createAutoGroupSummary`): canal del grupo, etiqueta propia y sin los datos del aviso original. Los fabricantes pueden cambiarlo; la ficha del resto en el teléfono está pedida.
+- **Comprobado en el código de Android 15 y 16** (`NotificationManagerService.createAutoGroupSummary`): canal del grupo, etiqueta propia y sin los datos del aviso original.
+- **Comprobado en el teléfono real** (Android 16, HyperOS 3, versión 1691): el resto nació en el mismo segundo que la sirena, con número 0, la etiqueta `Aggregate_AlertingSection` y la marca `AUTOGROUP_SUMMARY`. Su aviso dice `panic_alarm_v2` aunque Android lo muestra por "Avisos sin sonido", y no trae ningún dato de la app. Siguió ahí al deslizar tres avisos y se fue al deslizar el último. Falta ver que la roja siguiente suene.
+- **La alarma de ronda no tiene esta falla:** `RoundAlarm.isAlarm` mira su propio número, y el resumen lleva otro.
 - **La versión 1719 también la tiene:** `isAlarm` no cambió.
 
 De lo mismo sale, mientras quede el resto:
@@ -17,7 +19,7 @@ De lo mismo sale, mientras quede el resto:
 - Desde la 1719, el volumen de «Alarma» que se subió para una roja no se devuelve: la app cree que lo está usando la sirena.
 - La vibración directa no se corta al abrir la alerta.
 
-No se arregla solo cuando pasa el tiempo. La persona no ve el resto ni sabe que está muda.
+No se arregla solo cuando pasa el tiempo: dura hasta que la barra quede sin avisos de la app. La persona no ve el resto ni sabe que está muda.
 
 **No es la causa de los avisos que se quedan en la barra (fallas 4 y 34).** Allá el aviso es de la app y nadie le dice al teléfono que ya terminó. Va en otro PR.
 
