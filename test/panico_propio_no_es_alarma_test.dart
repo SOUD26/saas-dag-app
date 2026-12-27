@@ -53,9 +53,10 @@ void main() {
   // Armado: la pantalla de alarma necesita la base y no se monta aquí.
   test('la pantalla de alarma arma su lista solo con esa regla', () {
     final src = File('lib/panic/panic.dart').readAsStringSync();
-    expect(src, contains('_open = panicAlarmRows('));
-    expect(RegExp(r'_open\s*=\s*\[').hasMatch(src.replaceAll('_open = [];', '')), isFalse,
-        reason: 'la lista de alarmas no se arma a mano en otro lugar');
+    expect('panicAlarmRows('.allMatches(src).length, 1);
+    // La lista se arma en un solo lugar (`_decide`), y siempre a partir de esa regla.
+    expect(RegExp(r'_open\s*=\s*\[').allMatches(src.replaceAll('_open = [];', '')).length, 1);
+    expect(src, matches(RegExp(r'_open = \[\s*for \(final e in _alarms\(sure: false\)\)')));
   });
 
   // Falla 2 del mismo día: la bitácora de la ficha del sitio pedía "la persona" de cada anotación y hay tres.

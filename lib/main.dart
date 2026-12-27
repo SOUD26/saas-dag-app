@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth/auth_gate.dart';
 import 'config.dart';
 import 'errors/error_reporter.dart';
+import 'push/native_alarm.dart';
 import 'theme.dart';
 import 'util/timed_http.dart';
 import 'widgets/top_layer.dart';
@@ -24,7 +25,9 @@ Future<void> main() async {
       url: AppConfig.supabaseUrl,
       anonKey: AppConfig.supabaseKey,
       httpClient: TimedClient(), // ninguna consulta espera para siempre
+      postgrestOptions: kRestOptions, // ni se repite sola por detrás
     );
+    unawaited(NativeAlarm.setServer(AppConfig.supabaseUrl, AppConfig.supabaseKey));
     runApp(const SaasDagApp());
   }, (error, stack) => ErrorReporter.report(error, stack, area: 'zona'));
 }

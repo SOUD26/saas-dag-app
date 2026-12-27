@@ -163,9 +163,9 @@ void main() {
           ? <Object>[]
           : [{'id': 'e1', 'site_id': 's1', 'sender_name': 'Beto', 'happened_at': hace(3), 'created_at': hace(3), 'escalated_at': hace(1), 'sites': {'name': 'Sitio'}}],
       'site_emergency_numbers': comoLaBase([
-        {'id': 'n3', 'kind': 'client', 'label': 'Encargado', 'phone': '3333', 'sort_order': 2, 'active': true},
-        {'id': 'n1', 'kind': 'police', 'label': 'Subestación', 'phone': '1111', 'sort_order': 0, 'active': true},
-        {'id': 'n2', 'kind': 'fire', 'label': 'Bomberos del pueblo', 'phone': '2222', 'sort_order': 1, 'active': true},
+        {'site_id': 's1', 'id': 'n3', 'kind': 'client', 'label': 'Encargado', 'phone': '3333', 'sort_order': 2, 'active': true},
+        {'site_id': 's1', 'id': 'n1', 'kind': 'police', 'label': 'Subestación', 'phone': '1111', 'sort_order': 0, 'active': true},
+        {'site_id': 's1', 'id': 'n2', 'kind': 'fire', 'label': 'Bomberos del pueblo', 'phone': '2222', 'sort_order': 1, 'active': true},
       ]),
       'panic_responders': comoLaBase([
         {'event_id': 'e1', 'user_name': 'Segundo', 'responded_at': hace(1)},

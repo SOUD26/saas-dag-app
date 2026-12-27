@@ -41,6 +41,7 @@ $O"
 # Lo que además se exige si el PR toca un lugar donde vive una regla (la base, el servidor o la app).
 mkdir -p "$T/repo/supabase/migrations" "$T/repo/lib/alerts"; : > "$T/repo/lib/alerts/alert_engine.dart"
 echo 'create or replace function private.cover_excess(p uuid) returns int language sql as $$ select 1 $$;' > "$T/repo/supabase/migrations/1_x.sql"
+echo 'create procedure private.beat_finish() language sql as $$ select 1 $$;' > "$T/repo/supabase/migrations/2_x.sql"
 C='## Causa raíz y capas tocadas
 El cupo del puesto se decidía en dos funciones; de ahí salen también las fallas F2 y F8.
 '
@@ -82,6 +83,7 @@ toca supabase/migrations/20270101193000_x.sql
 caso "sin la causa: frena" 1 'Falta la sección "## Causa' <<<"$BUENA
 $D
 $B"
+caso "la dueña es un procedimiento: pasa" 0 <<<"$(printf '%s' "$COMPLETA" | sed 's/private.cover_excess/private.beat_finish/')"
 caso "sin la función dueña: frena" 1 'Falta la sección "## Función dueña' <<<"$BUENA
 $C
 $B"

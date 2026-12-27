@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.service.notification.StatusBarNotification
 
 /**
  * Alarma de RONDA (no hecha, o sin empezar a la mitad del plazo). Distinta del pánico a propósito:
@@ -86,6 +87,9 @@ object RoundAlarm {
             // Sin permiso de notificaciones: la tarjeta roja sigue en la app.
         }
     }
+
+    /** ¿Ese aviso de la barra es la alarma de ronda? Mientras siga ahí, está sonando. */
+    fun isAlarm(sbn: StatusBarNotification): Boolean = sbn.id == ID
 
     /** La app está a la vista con la ronda en pantalla: se calla. */
     fun stop(context: Context) {

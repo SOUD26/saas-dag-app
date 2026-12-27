@@ -114,8 +114,8 @@ void main() {
         'lib/place.dart': (1, 'copia guardada en el teléfono'),
         'lib/modules.dart': (1, 'copia guardada en el teléfono'),
         'lib/errors/error_reporter.dart': (2, 'el reporte de un fallo no puede causar otro'),
-        'lib/alerts/alert_live.dart': (3, 'conexión en vivo: la cubre el sondeo; el contador conserva lo último'),
-        'lib/alerts/case_watch.dart': (2, 'sin respuesta: unas líneas después se anota en el LoadState de la pieza o de la parte'),
+        'lib/alerts/alert_live.dart': (2, 'conexión en vivo: la cubre el sondeo; el contador conserva lo último'),
+        'lib/alerts/case_watch.dart': (1, 'sin respuesta: unas líneas después se anota en el LoadState de la pieza o de la parte'),
         'lib/screens/login_screen.dart': (2, 'entrada'),
         'lib/widgets/phone.dart': (2, 'reglas de teléfono del país: quedan las de Guatemala; no es un dato que se muestre'),
         'lib/screens/supervisor/site_board.dart': (1, 'null = sin confirmar: markUnsure'),
@@ -181,6 +181,8 @@ void main() {
           // Con toast ya se le dijo a la persona en el momento.
           skip: (l) => l.contains('toast(')),
       const {
+        'lib/util/ritmo.dart': (1, 'false = no se pudo: antes le pasa el error a quien pinta (failed)'),
+        'lib/alerts/case_watch.dart': (1, 'el caso ya se cerró: no hay a quién decirle'),
         'lib/alerts/web_alarm_web.dart': (1, 'notificación del navegador: queda reportado como fallo'),
         'lib/screens/supervisor/cover_arrive.dart': (1, 'permiso de GPS del teléfono, no una carga'),
         'lib/screens/supervisor/cover_beat.dart': (1, 'latido de quien cubre: se reintenta a los 45 s'),

@@ -10,6 +10,7 @@ import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
+import 'package:saas_dag_app/util/ritmo.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope, Supabase;
 
 import 'support/fake_supabase.dart';
@@ -225,9 +226,12 @@ void main() {
 
   testWidgets('C14 y C15 en la tarjeta del sitio: a los 90 s lo dice, y lo que conteste después no pinta encima', (t) async {
     Map<String, dynamic> fila(String title) => alerta({'title': title, 'site_id': 's1', 'source': 'sitio', 'severity': 'orange'});
+    Ritmo.time = t.binding.clock.now;
+    addTearDown(() => Ritmo.time = DateTime.now);
     FakeSupabase.answers['alerts'] = [fila('Primera')];
     await abrir(t, const SiteAlertsCard(siteId: 's1'), page: false);
     expect(find.textContaining('Primera'), findsWidgets);
+    await pasan(t, 8); // entre dos recargas por avisos pasan 8 s
     final colgadas = <Completer<Object?>>[];
     FakeSupabase.answers['alerts'] = (Uri _) => (colgadas..add(Completer())).last.future;
     AlertLive.instance.tick.value++;

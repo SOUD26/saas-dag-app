@@ -12,6 +12,7 @@ import '../screens/supervisor/site_board.dart';
 import '../supabase.dart';
 import '../util/orden.dart';
 import '../util/run_once.dart';
+import '../util/timed_http.dart' show kRestOptions;
 import '../widgets/load_state.dart' show PartResult, loadPart;
 import 'solo_mirar.dart';
 import 'vista_borrador.dart';
@@ -903,8 +904,7 @@ class ServidorVista implements FuenteVista {
         publishableKey: llave,
         httpClient: salida,
         debug: false,
-        // Un reintento automático multiplicaría por cuatro el tope de 25 s y la carga de staging.
-        postgrestOptions: const PostgrestClientOptions(retryEnabled: false),
+        postgrestOptions: kRestOptions,
         authOptions: const FlutterAuthClientOptions(detectSessionInUri: false),
       );
       _listo = true;

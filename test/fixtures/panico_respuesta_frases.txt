@@ -1,0 +1,37 @@
+# El acuerdo entre la pantalla roja (PanicAnswer.kt) y la app y la web (lib/panic/panic_answer.dart): qué se dice al
+# contestar un pánico y cómo se lee cada respuesta del servidor. Las dos pruebas leen este archivo: si una cambia y la
+# otra no, falla. Diseño: docs/disenos/atender-avisa-antes-de-callar.md.
+#
+# texto|qué pasó|quién (va, atiende, companero)|lugar (sitio, persona)|lo que lee. Pide auxilio Beto; ya lo atiende Carlos.
+texto|avisando|va|sitio|AVISANDO QUE USTED VA… La sirena se calla cuando quede registrado.
+texto|avisando|atiende|sitio|AVISANDO QUE USTED LO ATIENDE… La sirena se calla cuando quede registrado.
+texto|avisando|companero|sitio|AVISANDO QUE USTED VA… La sirena se calla cuando quede registrado.
+texto|quedo|va|sitio|QUEDÓ REGISTRADO: USTED VA. A Beto se le avisa. Al llegar, abra la app y marque «Llegué».
+texto|quedo|atiende|sitio|QUEDÓ REGISTRADO: USTED LO ATIENDE A DISTANCIA. A Beto se le avisa. Abra la app para seguir el caso.
+texto|quedo|companero|sitio|QUEDÓ REGISTRADO: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene.
+texto|otro|va|sitio|Ya lo atiende Carlos. La sirena se calló aquí.
+texto|cerrado|va|sitio|Este pánico ya se cerró. La sirena se calló aquí.
+texto|fallo|va|sitio|No se pudo registrar que usted va: el sistema no responde. Toque REINTENTAR o llame al sitio.
+texto|fallo|va|persona|No se pudo registrar que usted va: el sistema no responde. Toque REINTENTAR o llame a la persona.
+texto|fallo|atiende|sitio|No se pudo registrar que usted lo atiende: el sistema no responde. Toque REINTENTAR o llame al sitio.
+texto|sin_respuesta|va|sitio|No hubo respuesta: puede que haya quedado registrado que usted va, o que no. Toque REINTENTAR para confirmarlo, o llame al sitio.
+texto|sin_respuesta|va|persona|No hubo respuesta: puede que haya quedado registrado que usted va, o que no. Toque REINTENTAR para confirmarlo, o llame a la persona.
+texto|sin_respuesta|atiende|sitio|No hubo respuesta: puede que haya quedado registrado que usted lo atiende, o que no. Toque REINTENTAR para confirmarlo, o llame al sitio.
+texto|sin_internet|va|sitio|No se pudo registrar que usted va: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame al sitio.
+texto|sin_internet|va|persona|No se pudo registrar que usted va: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame a la persona.
+texto|sin_internet|atiende|sitio|No se pudo registrar que usted lo atiende: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame al sitio.
+texto|rechazo|va|sitio|Usted no puede atender este pánico: lo envió usted, o cambió su sitio o su cuenta. Llame a la central o a la administración.
+#
+# respuesta|código HTTP|cuerpo|cómo se lee
+respuesta|200|{"result":"registrado","sender_name":"Beto","goes":true}|quedo
+respuesta|200|{"result":"otro","attended_name":"Carlos"}|otro
+respuesta|200|{"result":"cerrado"}|cerrado
+respuesta|401|{"code":"42501","message":"no autorizado"}|rechazo
+respuesta|403|{"code":"42501","message":"permission denied for table alerts"}|rechazo
+respuesta|500|{"code":"57014","message":"canceling statement due to statement timeout"}|fallo
+respuesta|500|{"code":"40P01","message":"deadlock detected"}|fallo
+respuesta|503|{"code":"PGRST002","message":"Could not query the database"}|fallo
+respuesta|502|<html>Bad Gateway</html>|sin_respuesta
+respuesta|504||sin_respuesta
+respuesta|500|{"message":"An invalid response was received from the upstream server"}|sin_respuesta
+respuesta|200|<html>Inicie sesión en la red Wi-Fi</html>|sin_respuesta
