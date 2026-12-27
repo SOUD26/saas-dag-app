@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthRetryableFetchException;
 
 import '../supabase.dart';
 
@@ -65,6 +66,8 @@ class ErrorReporter {
 
   /// Anota un fallo. Sin esperar: nunca lanza.
   static void report(Object error, StackTrace? stack, {String area = 'app'}) {
+    // La renovación del permiso que se va a repetir sola: con la base ahogada, reportarla le sumaba pedidos.
+    if (error is AuthRetryableFetchException) return;
     try {
       if (kDebugMode) debugPrint('[$area] $error');
       final msg = _scrub(error.toString());

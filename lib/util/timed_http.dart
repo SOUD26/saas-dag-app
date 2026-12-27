@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClientOptions;
 
+import '../auth/session_renewal.dart';
+
 /// La librería repetiría sola, hasta 3 veces más, cada lectura de una tabla que falla o se pasa de tiempo: con la base lenta, cuatro
 /// consultas por una y 107 s hasta saberlo. Cuándo se vuelve a preguntar lo decide `ritmo.dart`, o la persona con "Reintentar".
 const kRestOptions = PostgrestClientOptions(retryEnabled: false);
@@ -63,15 +65,26 @@ class ReadScope {
 /// Toda consulta (`/rest/v1/`: tablas y funciones) termina en [limit], contando la respuesta entera, con un error normal de red
 /// que cada pantalla ya sabe mostrar o reintentar. Si es una lectura, además se cancela: una consulta que ya nadie espera le sigue
 /// quitando fuerza a una base lenta. Un envío nunca se cancela: solo se deja de esperar, y puede haber quedado hecho.
-/// No toca la entrada de sesión, las fotos ni las funciones de servidor: esas tienen sus propios tiempos.
+/// La renovación del permiso de entrada y "¿sigue viva mi sesión?" tienen el mismo límite: colgadas, colgaban todo lo que espera
+/// el permiso. Cada cuánto se renueva y qué respuesta vale lo decide `SessionRenewal`.
+/// No toca la entrada con clave, las fotos ni las funciones de servidor.
 class TimedClient extends http.BaseClient {
   TimedClient({http.Client? inner, this.limit = kReadWait}) : _inner = inner ?? http.Client();
 
   final http.Client _inner;
   final Duration limit;
+  final SessionRenewal _renewal = SessionRenewal();
+
+  /// Lo de la sesión que este cliente lleva entero, con su límite.
+  static bool ownsSession(http.BaseRequest r) => SessionRenewal.handles(r) || r.method == 'GET' && r.url.path == '/auth/v1/user';
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (SessionRenewal.handles(request)) return _renewal.send(request, () => _whole(request), limit);
+    if (ownsSession(request)) {
+      return _whole(request).timeout(limit,
+          onTimeout: () => throw TimeoutException('La sesión no contestó en ${limit.inSeconds} s', limit));
+    }
     if (!request.url.path.startsWith('/rest/v1/')) return _inner.send(request);
     final read = isRead(request.method, request.url);
     final scope = ReadScope._current;

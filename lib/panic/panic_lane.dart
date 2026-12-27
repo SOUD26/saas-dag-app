@@ -53,6 +53,7 @@ class PanicProgress {
     this.smsFail = '',
     this.refused = false,
     this.keyBad = false,
+    this.noSession = false,
     this.serverMessage = '',
     this.online = true,
     this.onlyWhileOpen = false,
@@ -109,8 +110,14 @@ class PanicProgress {
   /// El servidor lo rechazó para siempre (por ejemplo, se presionó con la cuenta desactivada).
   final bool refused;
 
-  /// La llave del teléfono ya no vale: lo manda la app con la sesión.
+  /// El servidor no acepta la llave del teléfono: lo manda la app con la sesión.
   final bool keyBad;
+
+  /// Se apretó en la pantalla de entrar, con la sesión cerrada por el servidor: solo puede salir con la llave.
+  final bool noSession;
+
+  /// La llave no vale y no hay sesión: nadie más puede mandarlo. No ha entrado, y se dice.
+  bool get needsUser => keyBad && noSession && !received && !refused;
   final String serverMessage;
   final bool online;
 
@@ -128,6 +135,8 @@ class PanicProgress {
   PanicProgress copyWith({
     DateTime? receivedAt,
     bool? refused,
+    bool? keyBad,
+    bool? noSession,
     String? serverMessage,
     String? smsFail,
     bool? onlyWhileOpen,
@@ -148,7 +157,8 @@ class PanicProgress {
         smsRetrying: smsRetrying,
         smsFail: smsFail ?? this.smsFail,
         refused: refused ?? this.refused,
-        keyBad: keyBad,
+        keyBad: keyBad ?? this.keyBad,
+        noSession: noSession ?? this.noSession,
         serverMessage: serverMessage ?? this.serverMessage,
         online: online,
         onlyWhileOpen: onlyWhileOpen ?? this.onlyWhileOpen,
@@ -174,6 +184,7 @@ class PanicProgress {
         smsFail: p.smsFail,
         refused: refused,
         keyBad: keyBad,
+        noSession: noSession,
         serverMessage: serverMessage,
         online: online,
         onlyWhileOpen: onlyWhileOpen,
@@ -223,6 +234,7 @@ class PanicProgress {
     if (refused) return 'NO SE PUDO ENVIAR';
     if (received) return 'PÁNICO RECIBIDO';
     if (smsOk > 0) return 'MENSAJE ENVIADO';
+    if (needsUser) return 'EL PÁNICO NO HA ENTRADO AL SISTEMA';
     if (smsSending > 0) return 'ENVIANDO POR MENSAJE…';
     if (smsFail == 'linea') return 'SIN SEÑAL: NO HA SALIDO';
     if (smsSent + smsUnknown > 0) return 'MENSAJE SIN CONFIRMAR';
@@ -231,7 +243,7 @@ class PanicProgress {
 
   /// Qué pasó y qué hacer, en pocas frases.
   String get detail {
-    if (received || refused || !onlyWhileOpen) return _detail;
+    if (received || refused || needsUser || !onlyWhileOpen) return _detail;
     return '$_detail No cierre la ${smsFail == 'web' ? 'página' : 'app'}: si se cierra, deja de intentarse.';
   }
 
@@ -253,6 +265,10 @@ class PanicProgress {
           '${attendedName.isEmpty ? 'Aquí verá quién lo atiende.' : 'Lo atiende $attendedName.'} Póngase a salvo y llame si puede.';
     }
     if (smsOk > 0) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
+    if (needsUser) {
+      return 'Por ahora este teléfono no puede mandarlo sin su usuario. Llame ahora: las llamadas sí funcionan. '
+          'Si puede, entre con su usuario y sale solo.';
+    }
     if (smsSending > 0) return 'No llega por internet: está saliendo un mensaje de texto a quienes pueden ayudarle.';
     switch (smsFail) {
       case 'linea':
@@ -571,7 +587,7 @@ class PanicLane {
     var keyBadSeen = false;
     var receivedSeen = false;
     Future<void> tick() async {
-      final p = await status(id, pressedAt: progress.value.pressedAt);
+      final p = (await status(id, pressedAt: progress.value.pressedAt))?.copyWith(noSession: progress.value.noSession);
       if (p == null) return;
       // Lo que la app ya logró por su cuenta (envío con sesión) no se pierde.
       progress.value = p.received || !progress.value.received ? p : p.copyWith(receivedAt: progress.value.receivedAt);
