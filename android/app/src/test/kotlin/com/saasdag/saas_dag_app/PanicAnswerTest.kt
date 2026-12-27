@@ -84,6 +84,7 @@ class PanicAnswerTest {
         screen?.pause()?.stop()?.destroy()
         PanicAnswerRun.rings(app, event)
         idle()
+        PanicAlarm.stopAll(app)
         nm.cancelAll()
     }
 
@@ -159,7 +160,7 @@ class PanicAnswerTest {
 
     private fun abre(i: Intent) { screen = Robolectric.buildActivity(PanicAlarmActivity::class.java, i).setup() }
 
-    private fun suena() = nm.activeNotifications.any { PanicAlarm.isAlarm(it) }
+    private fun suena() = PanicAlarm.sounding(app)
     private fun step() = PanicAnswerRun.of(event)?.step
 
     private fun views(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
@@ -449,7 +450,7 @@ class PanicAnswerTest {
         assertEquals("Beto 5550 Portón", "${info.get("sender_name")} ${info.get("phone")} ${info.get("post_name")}")
         assertTrue("sigue sonando hasta que quede", suena())
         apaga()
-        val siren = nm.activeNotifications.first { PanicAlarm.isAlarm(it) }.notification
+        val siren = nm.activeNotifications.first { it.id == PanicAlarm.idFor(event) }.notification
         abre(shadowOf(siren.contentIntent).savedIntent)
         tap("DETENER")
         assertFalse(suena())
@@ -567,7 +568,7 @@ class PanicAnswerTest {
     @Test
     fun c36SinElServicioDeLaSirenaAvisaIgual() {
         // La notificación de respaldo es la que suena; la pantalla roja la abre la persona al tocarla.
-        nm.notify(PanicAlarm.idFor(event), PanicAlarm.buildNotification(app, alarma()))
+        nm.notify(PanicAlarm.idFor(event), PanicAlarm.buildNotification(app, alarma(), "panic_alarm_fallback_v2"))
         abre(PanicAlarm.alarmIntent(app, alarma()))
         assertTrue(suena())
         tap("ATENDER: VOY EN CAMINO")
@@ -602,7 +603,7 @@ class PanicAnswerTest {
         assertEquals(AudioAttributes.USAGE_ALARM, canal.audioAttributes.usage)
         assertTrue(canal.shouldVibrate())
         assertNull(nm.getNotificationChannel("panic_alarm_fallback"))
-        assertTrue("cuenta como sirena: nada suena encima", PanicAlarm.isAlarm(aviso))
+        assertTrue("cuenta como sirena: nada suena encima", suena())
         PanicAlarm.stopAll(app)
         assertFalse(suena())
     }

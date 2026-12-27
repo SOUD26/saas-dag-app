@@ -41,8 +41,10 @@
 .vm-punto.vm-leido { background: #1a7a44; border-color: #1a7a44 !important; color: #fff !important; }
 .vm-punto.vm-noLoLeyo { background: #f58a1f; border-color: #f58a1f !important; color: #1d1206 !important; }
 .vm .vm-ahora { z-index: 6; background: #14171b; color: #fff; pointer-events: none; }
-.vm-leyenda { position: absolute; z-index: 6; left: 14px; bottom: 84px; display: flex; gap: 10px; align-items: center; min-height: 32px; padding: 0 10px; border-radius: 12px; background: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
+.vm-leyenda { position: absolute; z-index: 6; left: 14px; bottom: 84px; display: flex; flex-wrap: wrap; gap: 0 10px; align-items: center; min-height: 32px; max-width: calc(100% - 28px); padding: 6px 10px; border-radius: 12px; background: #fff; font-size: 13px; font-weight: 600; pointer-events: none; }
 .vm-pc .vm-leyenda { left: 50%; bottom: 20px; min-height: 44px; padding: 0 12px; gap: 12px; transform: translateX(-50%); }
+.vm-leyenda .vm-contorno { width: 22px; height: 3px; border-radius: 2px; background: #14171b; }
+.vm-leyenda .vm-circulo { width: 22px; height: 0; border-radius: 0; background: none; border-top: 3px dashed #59636e; }
 .vm-leyenda span { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 .vm-leyenda i { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: #1a7a44; }
 .vm-leyenda .vm-falta { background: #fff; border: 2.5px solid #59636e; }
@@ -94,4 +96,18 @@
 /* Editando un recorrido: el número elegido en negro, y poniendo puntos el mapa entero recibe el toque, también bajo los letreros. */
 .vm-punto[aria-pressed='true'] { z-index: 6; background: #14171b; border-color: #14171b !important; color: #fff !important; box-shadow: 0 0 0 5px rgb(20 23 27 / .22); }
 .vm-poniendo { cursor: crosshair; }
+
+/* Dibujando el contorno: las esquinas se ven de 18 px y se agarran en 44; las de en medio, más chicas. Lo demás es guía y no se toca. */
+.vm-esquina, .vm-medio { z-index: 6; width: 44px; height: 44px; padding: 0 !important; background: none; cursor: grab; }
+.vm-esquina::after, .vm-medio::after { content: ''; position: absolute; box-sizing: border-box; inset: 13px; border-radius: 50%; background: #fff; border: 4px solid #14171b; box-shadow: 0 1px 4px #0005; }
+.vm-medio { z-index: 5; }
+.vm-medio::after { inset: 16px; border-width: 2px; border-color: #59636e; }
+.vm-esquina[aria-pressed=true]::after { inset: 10px; background: #14171b; box-shadow: 0 0 0 5px rgb(20 23 27 / .22); }
+.vm-esquina.vm-mala::after { inset: 10px; background: #c81e28; border-color: #fff; box-shadow: 0 0 0 4px #c81e28; }
+.vm-cierra::after { inset: 9px; background: #1a7a44; border-color: #fff; box-shadow: 0 0 0 3px #1a7a44; }
+.vm-letreros .vm-fuera { z-index: 6; background: #c81e28 !important; border-color: #c81e28 !important; color: #fff !important; }
+.vm-letrero.vm-fuera { display: grid; align-content: center; }
+.vm-trazando :is(.vm-punto, .vm-camara, .vm-puerta, .vm-letrero) { pointer-events: none; }
+.vm-trazando .vm-plano { display: none; }
 .vm-poniendo .vm-letreros, .vm-poniendo .vm-letreros * { pointer-events: none !important; }
+.vm-poniendo .vm-letreros .vm-cierra { pointer-events: auto !important; }

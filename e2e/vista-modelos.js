@@ -192,4 +192,21 @@ function demoMarcable(base = demoFalsa()) {
   return base;
 }
 
-module.exports = { demoMarcable, marcaFalsa, demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };
+/** La misma empresa, con el contorno de cada sitio, que se puede cambiar. `base.contornos`: lo guardado; `base.trazados`, cada envío. */
+function demoTrazable(base = demoFalsa()) {
+  base.contornos = {};
+  base.trazados = [];
+  base.fuera = [];
+  const de = (id) => base.contornos[id] ??= { puede: true, marca: 'c1', activo: false, esquinas: [] };
+  base['rpc/site_outline_view'] = (u, { p_site }) => de(p_site);
+  base['rpc/site_outline_outside'] = () => base.fuera;
+  base['rpc/save_site_outline'] = (u, { p_site, p_corners, p_active }) => {
+    const antes = de(p_site);
+    base.trazados.push(p_corners);
+    base.contornos[p_site] = { ...antes, marca: `${antes.marca}x`, activo: p_active, esquinas: p_corners ?? antes.esquinas };
+    return [];
+  };
+  return base;
+}
+
+module.exports = { demoTrazable, demoMarcable, marcaFalsa, demoEditable, SIN_RONDAS, rondaFalsa, rondasFalsas, residencial, bodegas, casiVacio, demoFalsa, enElMundo, lejos };

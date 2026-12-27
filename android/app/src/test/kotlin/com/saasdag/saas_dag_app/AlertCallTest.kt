@@ -62,6 +62,7 @@ class AlertCallTest {
         ServicioNegado.negar = false
         servicio?.destroy()
         PanicTrackStore.clear(app)
+        PanicAlarm.stopAll(app)
         nm.cancelAll()
         ListaAtrasada.olvidar(app)
     }
@@ -243,17 +244,19 @@ class AlertCallTest {
         nm.cancelAll()
 
         val otros = listOf<() -> Unit>(
-            { nm.notify(5, PanicAlarm.buildNotification(app, mapOf("event_id" to "p"))) },
-            { GuardNotice.show(app, mapOf("kind" to "patrol_alarm", "key" to "r", "title" to "Ronda")) })
+            { GuardNotice.show(app, mapOf("kind" to "patrol_alarm", "key" to "r", "title" to "Ronda")) },
+            { enciendeLaSirena(app) })
         for (otro in otros) {
             llamada()
             llega("a", "red")
             otro()
+            val antes = volumen() // la sirena sube «Alarma» ella misma
             cuelga()
             pasan(1)
             assertEquals("queda a la vista", callada, canal("a"))
-            assertEquals(1, volumen())
+            assertEquals("la roja no lo toca", antes, volumen())
             assertTrue(apagado())
+            PanicAlarm.stopAll(app)
             nm.cancelAll()
         }
     }

@@ -23,6 +23,8 @@ import android.provider.Settings
  * máximo, suena aunque el teléfono esté en silencio) y vibra, hasta que alguien la detiene o la atienden.
  * No depende del sonido de la notificación (que algunos teléfonos silencian).
  * Si entra en medio de una llamada, vuelve a mostrar la pantalla roja al colgar.
+ * Se anota al empezar a sonar ([on]) y se borra al callarse: así la app sabe si suena sin mirar la barra. Si la app muere,
+ * la anotación muere con ella.
  */
 class PanicAlarmService : Service() {
     private var player: MediaPlayer? = null
@@ -34,20 +36,19 @@ class PanicAlarmService : Service() {
     // Se mira el modo de audio del teléfono (no pide permiso): al terminar la llamada se vuelve a mostrar.
     private val callWatch = object : Runnable {
         override fun run() {
-            val now = inCall()
-            if (busy && !now) afterCall()
-            busy = now
-            handler.postDelayed(this, 1000)
+            synchronized(lock) {
+                if (on !== this@PanicAlarmService) return
+                val now = inCall()
+                if (busy && !now) afterCall()
+                busy = now
+                handler.postDelayed(this, 1000)
+            }
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_SERVICE) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
         val extras = HashMap<String, String>()
         intent?.extras?.keySet()?.forEach { k -> intent.getStringExtra(k)?.let { extras[k] = it } }
         data = extras
@@ -58,7 +59,10 @@ class PanicAlarmService : Service() {
         } else {
             startForeground(PanicAlarm.idFor(eventId), n)
         }
-        startSiren()
+        synchronized(lock) {
+            on = this
+            startSiren()
+        }
         openScreen()
         handler.removeCallbacks(callWatch)
         busy = inCall()
@@ -85,10 +89,12 @@ class PanicAlarmService : Service() {
         openScreen()
         // Un aviso nuevo (otro id) vuelve a asomar aunque falte el permiso para abrir la pantalla sola.
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        val id = PanicAlarm.idFor(data["event_id"]) + 2
+        val id = afterCallId()
         nm.cancel(id)
         nm.notify(id, PanicAlarm.buildNotification(this, data))
     }
+
+    private fun afterCallId() = PanicAlarm.idFor(data["event_id"]) + 2
 
     private fun maxVolume() {
         try {
@@ -149,6 +155,14 @@ class PanicAlarmService : Service() {
     }
 
     override fun onDestroy() {
+        quiet()
+        super.onDestroy()
+    }
+
+    /** Calla esta sirena. Si ya la callaron, no toca la vibración: puede ser de otra alerta, o de la sirena que sigue. */
+    private fun quiet() = synchronized(lock) {
+        val mine = on === this
+        if (mine) on = null
         handler.removeCallbacks(callWatch)
         try {
             player?.stop()
@@ -157,17 +171,28 @@ class PanicAlarmService : Service() {
         }
         player = null
         try {
-            (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
-        } catch (_: Exception) {
-        }
-        try {
             if (wake?.isHeld == true) wake?.release()
         } catch (_: Exception) {
         }
-        super.onDestroy()
+        if (mine) {
+            try {
+                (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
+            } catch (_: Exception) {
+            }
+            // El que puso afterCall: por su número, porque Android lo lista un instante después de mostrarlo.
+            getSystemService(NotificationManager::class.java)?.cancel(afterCallId())
+        }
     }
 
     companion object {
-        const val ACTION_STOP_SERVICE = "com.saasdag.saas_dag_app.PANIC_SERVICE_STOP"
+        private val lock = Any()
+        // La sirena que está sonando.
+        @Volatile private var on: PanicAlarmService? = null
+
+        /** Lo pregunta solo PanicAlarm.sounding, que además mira la de respaldo. */
+        val sounding: Boolean get() = on != null
+
+        /** Calla la que suene, ahí mismo y desde cualquier hilo. Android apaga el servicio un instante después. */
+        fun hush() = synchronized(lock) { on?.quiet() }
     }
 }
