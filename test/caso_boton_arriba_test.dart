@@ -137,7 +137,7 @@ void main() {
     expect(find.text(_quiet), findsOneWidget);
     expect(a.since, _since);
 
-    await open(t, Scaffold(body: SizedBox(height: 1900, child: AlertsView(d: d, filter: 'pending', onFilter: (_) {}, reload: () async {}))), _row());
+    await open(t, Scaffold(body: SizedBox(height: 1900, child: AlertsView(d: d, filter: 'pending', onFilter: (_) {}, reload: () async {}, refreshAll: () async {}))), _row());
     expect(find.text(_quiet), findsOneWidget);
     await close(t);
   });

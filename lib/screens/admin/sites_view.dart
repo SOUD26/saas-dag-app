@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../alerts/coalesced_loader.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/ritmo.dart' show Marks;
 import '../../widgets/load_state.dart';
 import '../sites/implement_catalog.dart';
 import '../sites/site_data.dart' show kOrange, sevColor, siteStatusColor, siteStatusLabel;
@@ -15,6 +19,7 @@ import '../sites/visitor_companies.dart';
 import '../sites/visitor_photos.dart';
 import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
 import 'admin_data.dart';
+import 'admin_parts.dart' show asksAgain;
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 
@@ -23,9 +28,9 @@ import 'admin_ui.dart';
 /// Lista de Sitios del administrador (diseño aprobado 2026-12-12): tarjetas por sitio, buscador,
 /// botón Mapa y doble orden: arriba siempre "Con alertas", el resto por Mi orden, Supervisor o Provincia.
 class SitesView extends StatefulWidget {
-  const SitesView({super.key, required this.d, required this.reload, this.gap, this.onGap});
+  const SitesView({super.key, required this.d, required this.reload, required this.refreshAll, this.gap, this.onGap});
   final AdminData d;
-  final Reload reload;
+  final Reload reload, refreshAll;
 
   /// Solo los sitios con ese faltante (viene de las tarjetas del panel).
   final SiteGap? gap;
@@ -50,32 +55,57 @@ class _SitesViewState extends State<SitesView> {
 
   AdminData get d => widget.d;
 
+  /// Lo que la lista necesita además del panel: estado de cada sitio, fotos pendientes, y provincia y orden. Cuándo le toca a cada una
+  /// lo dice `admin_parts.dart`.
+  static const _extras = {AdminPart.board, AdminPart.photos, AdminPart.regions};
+  final Marks<AdminPart> _marks = Marks();
+  late final _loads = CoalescedLoader(_loadExtras);
+
+  Future<void> _refreshExtras() {
+    _marks.mark(_extras);
+    return _marks.bring(_loads.load);
+  }
+
   @override
   void initState() {
     super.initState();
-    _loadExtras();
+    _refreshExtras();
   }
 
   @override
   void didUpdateWidget(SitesView old) {
     super.didUpdateWidget(old);
-    if (!identical(old.d, widget.d)) _loadExtras();
+    final due = [
+      for (final p in _extras)
+        if (asksAgain(p, old.d, widget.d, failed: _marks.pending.contains(p))) p,
+    ];
+    if (due.isEmpty) return;
+    _marks.mark(due);
+    _marks.bring(_loads.load);
   }
 
-  /// Lo que la lista necesita además del panel: estado de cada sitio, fotos pendientes,
-  /// provincia y orden. Si una parte falla, se queda lo último que se vio y la lista lo dice; nunca se pinta como en orden.
-  Future<void> _loadExtras() async {
+  @override
+  void dispose() {
+    _loads.dispose();
+    super.dispose();
+  }
+
+  /// Si una parte falla, se queda lo último que se vio y la lista lo dice; nunca se pinta como en orden.
+  Future<bool> _loadExtras(LoadTurn turn) async {
+    final trip = _marks.leave();
+    final failed = <AdminPart>{};
     Map<String, Map<String, dynamic>>? ov;
-    var complete = true;
-    try {
-      final b = await loadSiteBoard();
-      complete = b.complete;
-      ov = {for (final m in b.sites) '${m['id']}': m};
-    } catch (_) {
-      complete = false;
+    if (trip.parts.contains(AdminPart.board)) {
+      try {
+        final b = await loadSiteBoard();
+        if (!b.complete) failed.add(AdminPart.board);
+        ov = {for (final m in b.sites) '${m['id']}': m};
+      } catch (_) {
+        failed.add(AdminPart.board);
+      }
     }
     Map<String, int>? photos;
-    if (AppModules.on('fotos')) {
+    if (trip.parts.contains(AdminPart.photos) && AppModules.on('fotos')) {
       try {
         final rows = await supabase
             .from('photo_tasks')
@@ -89,28 +119,34 @@ class _SitesViewState extends State<SitesView> {
           photos[id] = (photos[id] ?? 0) + 1;
         }
       } catch (_) {
-        complete = false;
+        failed.add(AdminPart.photos);
       }
     }
     Map<String, (String?, int?)>? extra;
-    try {
-      final rows = await supabase.from('sites').select('id, region, list_order').limit(kMaxRows);
-      extra = {for (final x in rows) '${x['id']}': (x['region'] as String?, (x['list_order'] as num?)?.toInt())};
-    } catch (_) {
-      // Provincia y orden no dicen nada del estado del sitio: se quedan los que había.
+    if (trip.parts.contains(AdminPart.regions)) {
+      try {
+        final rows = await supabase.from('sites').select('id, region, list_order').limit(kMaxRows);
+        extra = {for (final x in rows) '${x['id']}': (x['region'] as String?, (x['list_order'] as num?)?.toInt())};
+      } catch (_) {
+        // Provincia y orden no dicen nada del estado del sitio: se quedan los que había y se vuelven a pedir.
+        failed.add(AdminPart.regions);
+      }
     }
-    if (!mounted) return;
+    if (!turn.current) return true;
+    _marks.back(trip, failed: failed);
+    final sure = !_marks.pending.contains(AdminPart.board) && !_marks.pending.contains(AdminPart.photos);
     setState(() {
-      if (ov == null) {
-        markUnsure(_ov.values);
-      } else {
+      if (ov != null) {
         _ov = ov;
+      } else if (failed.contains(AdminPart.board)) {
+        markUnsure(_ov.values);
       }
       if (photos != null || !AppModules.on('fotos')) _photos = photos;
       _extra = extra ?? _extra;
-      complete ? _state.ok() : _state.fail();
+      sure ? _state.ok() : _state.fail();
     });
-    _fillMissingRegions();
+    if (extra != null) unawaited(_fillMissingRegions());
+    return sure;
   }
 
   /// Sitios viejos sin provincia: se buscan una sola vez, de a uno por segundo (regla de
@@ -190,7 +226,7 @@ class _SitesViewState extends State<SitesView> {
     );
   }
 
-  void _open(String id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: widget.reload);
+  void _open(String id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d);
 
   Future<void> _new() async {
     final cid = d.companyId;
@@ -289,11 +325,11 @@ class _SitesViewState extends State<SitesView> {
     final canReorder = _sort == SitesSort.mine && d.companyId != null && _extra.isNotEmpty;
 
     return AdminPage(
-      onRefresh: widget.reload,
+      onRefresh: widget.refreshAll,
       children: [
         // Si falló el panel entero ya lo dice la franja de arriba.
         if (_state.failed && LoadScope.of(context)) ...[
-          StaleStrip.card(since: _state.at, what: 'estado de los sitios', onRetry: _loadExtras),
+          StaleStrip.card(since: _state.at, what: 'estado de los sitios', onRetry: _refreshExtras),
           const SizedBox(height: 10),
         ],
         // Sin título ni resumen (Isaac, 2026-12-12): lo importante son las tarjetas.

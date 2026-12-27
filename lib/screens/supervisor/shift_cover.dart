@@ -649,10 +649,9 @@ const coverReplaceLabel = 'Cambiar a quien va';
 /// "Cubrir turno" en la ficha del sitio. Solo aparece si hay una alerta de puesto sin guarda; se vuelve a preguntar cada vez
 /// que la ficha se recarga ([tick] cambia).
 class SiteCoverButton extends StatefulWidget {
-  const SiteCoverButton({super.key, required this.siteId, required this.tick, required this.onCovered});
+  const SiteCoverButton({super.key, required this.siteId, required this.tick});
   final String siteId;
   final Object? tick;
-  final Future<void> Function() onCovered;
 
   @override
   State<SiteCoverButton> createState() => _SiteCoverButtonState();
@@ -701,7 +700,7 @@ class _SiteCoverButtonState extends State<SiteCoverButton> {
       : OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
           onPressed: () async {
-            if (await showSiteCoverPicker(context, widget.siteId)) await widget.onCovered();
+            await showSiteCoverPicker(context, widget.siteId);
           },
           icon: Icon(_onWay ? Icons.published_with_changes_rounded : Icons.swap_horiz_rounded, size: 19),
           label: Text(_onWay ? coverReplaceLabel : 'Cubrir turno'),

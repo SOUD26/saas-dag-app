@@ -39,9 +39,8 @@ String fmtSeconds(int s) {
 final _compact = ButtonStyle(minimumSize: WidgetStateProperty.all(const Size(0, 44)));
 
 class SiteAlertTimingsCard extends StatefulWidget {
-  const SiteAlertTimingsCard({super.key, required this.siteId, this.onChanged, this.testRows, this.testHistory});
+  const SiteAlertTimingsCard({super.key, required this.siteId, this.testRows, this.testHistory});
   final String siteId;
-  final Future<void> Function()? onChanged;
 
   /// Solo para pruebas de pantalla: datos fijos en lugar de llamar al servidor.
   @visibleForTesting
@@ -109,7 +108,6 @@ class _SiteAlertTimingsCardState extends State<SiteAlertTimingsCard> {
                 : (orange == null ? 'Vuelve al tiempo normal.' : 'Tiempos guardados. Queda anotado quién los cambió.'));
       }
       await _load();
-      await widget.onChanged?.call();
     } on PostgrestException catch (e) {
       if (mounted) toast(context, siteDbError(e));
     } catch (_) {
