@@ -979,7 +979,7 @@ end $f$;
 -- ── Fin de las escenas ──
 
 do $$
-declare f record; x pg_temp.escena; k pg_temp.paso; v_m int; i int := 0; r text; co uuid := gen_random_uuid(); e record; v_solo text := current_setting('prueba.solo');
+declare f record; x pg_temp.escena; k pg_temp.paso; v_m int; i int := 0; co uuid; e record; v_solo text := current_setting('prueba.solo'); v_lote int; v_todo text := '';
 begin
   -- El reloj de la prueba (como en puesto_vacio_combinaciones.sql): las 6:00 PM de hoy en Guatemala.
   perform set_config('prueba.seis', (((date_trunc('day', now() at time zone private.photo_tz()) + interval '18 hours') at time zone private.photo_tz()))::text, true);
@@ -996,58 +996,67 @@ begin
     execute format('alter table %s alter column %I set default %s', f.tabla, f.attname, replace(f.def, 'now()', 'private.reloj_prueba()'));
   end loop;
 
-  insert into public.companies (id, name) values (co, 'Empresa De Quién Es La Falta');
-  perform set_config('prueba.co', co::text, true);
-  insert into public.company_shift_rules (company_id, strict_start, strict_end) values (co, false, true) on conflict (company_id) do update set strict_end = excluded.strict_end;
-  perform set_config('prueba.adm', pg_temp.mk('company_admin', co, 'Josselyn')::text, true);
+  -- De quince en quince escenas: los relojes repasan todos los puestos abiertos, y con las doscientas a la vez tardaba más de 15 min. Cada lote se
+  -- deshace al terminar, así que el siguiente empieza en la misma base vacía.
+  for v_lote in select generate_series(0, (select (count(*) - 1) / 15 from pg_temp.guiones where v_solo = '' or nombre ~ v_solo)) loop
+  begin
+    co := gen_random_uuid();
+    perform pg_temp.nadie();
+    perform set_config('prueba.reloj', pg_temp.a_las(-60)::text, true);
+    insert into public.companies (id, name) values (co, 'Empresa De Quién Es La Falta');
+    perform set_config('prueba.co', co::text, true);
+    insert into public.company_shift_rules (company_id, strict_start, strict_end) values (co, false, true) on conflict (company_id) do update set strict_end = excluded.strict_end;
+    perform set_config('prueba.adm', pg_temp.mk('company_admin', co, 'Josselyn')::text, true);
 
-  for e in select * from pg_temp.guiones where v_solo = '' or nombre ~ v_solo order by i loop
-    i := i + 1; x := null; x.n := i; x.nombre := e.nombre; x.guion := e.guion;
-    x.s := gen_random_uuid(); x.p := gen_random_uuid(); x.p2 := gen_random_uuid(); x.t_beto := gen_random_uuid(); x.t_juan := gen_random_uuid();
-    x.sahir := pg_temp.mk('supervisor', co, 'Sahir'); x.beto := pg_temp.mk('guard', co, 'Beto'); x.juan := pg_temp.mk('guard', co, 'Juan');
-    x.ana := pg_temp.mk('guard', co, 'Ana'); x.eva := pg_temp.mk('guard', co, 'Eva'); x.luis := pg_temp.mk('guard', co, 'Luis');
-    insert into public.sites (id, company_id, name, lat, lng, radius_m) values (x.s, co, 'Sitio ' || i, 14.6, -90.5, 100);
-    insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (x.sahir, x.s, co);
-    insert into public.site_posts (id, company_id, site_id, name, shift_hours) values (x.p, co, x.s, 'Garita', 12), (x.p2, co, x.s, 'Portón', 12);
-    update public.site_posts set guards_required = 0 where id = x.p2;
-    insert into public.guard_sites (guard_id, site_id, company_id) select g, x.s, co from unnest(array[x.beto, x.juan, x.ana, x.eva, x.luis]) g;
-    insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (x.t_beto, co, x.s, x.p, x.beto, pg_temp.a_las(-720), pg_temp.a_las(0));
-    if not e.sin_relevo then
-      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
-      values (x.t_juan, co, x.s, x.p, case when e.doble then x.beto else x.juan end, pg_temp.a_las(0), pg_temp.a_las(720));
-    end if;
-    insert into pg_temp.escena select x.*;
-    if not e.nunca then
-      insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
-      values (co, x.s, x.p, 'reception', x.beto, pg_temp.a_las(-718), pg_temp.a_las(-718));
-      insert into pg_temp.gente (n, quien, que) values (i, 'Beto', 'guarda');
-    end if;
-    -- "minuto verbo Quien dato; ..."
-    insert into pg_temp.paso (n, m, verbo, quien, dato)
-    select i, z[1]::int, z[2], case when z[2] not in ('mira', 'caso', 'dice') then nullif(z[3], '') end,
-           case when z[2] in ('mira', 'caso', 'dice') then nullif(concat_ws(' ', nullif(z[3], ''), nullif(z[4], '')), '') else nullif(z[4], '') end
-      from regexp_split_to_table(e.guion, '\s*;\s*') with ordinality g(linea, o)
-      cross join lateral regexp_match(linea, '^\s*(-?\d+) (\w+)(?: (Beto|Juan|Ana|Eva|Luis|Sahir))?(?:\s*(.*))?$') z
-     where linea <> '' order by o;
-  end loop;
-
-  for v_m in select distinct q.m from (select p.m from pg_temp.paso p union select generate_series(-55, 60, 5) union select generate_series(75, 600, 15)) q
-            where q.m <= (select max(p.m) from pg_temp.paso p) order by q.m loop
-    perform set_config('prueba.reloj', pg_temp.a_las(v_m)::text, true);
-    -- Todo pasa en una transacción: sin esto la base cree vacías las tablas que la prueba acaba de llenar y busca renglón por renglón.
-    if v_m % 30 = 0 or v_m = -55 then perform pg_temp.estadisticas(); end if;
-    perform pg_temp.latidos();
-    for k in select * from pg_temp.paso p where p.m = v_m and p.verbo not in ('mira', 'caso', 'dice', 'prueba') order by p.i loop
-      select * into x from pg_temp.escena z where z.n = k.n; perform pg_temp.hace(x, k);
+    for e in select * from (select g.*, (row_number() over (order by g.i) - 1) / 15 as lote from pg_temp.guiones g where v_solo = '' or g.nombre ~ v_solo) q where q.lote = v_lote order by q.i loop
+      i := i + 1; x := null; x.n := i; x.nombre := e.nombre; x.guion := e.guion;
+      x.s := gen_random_uuid(); x.p := gen_random_uuid(); x.p2 := gen_random_uuid(); x.t_beto := gen_random_uuid(); x.t_juan := gen_random_uuid();
+      x.sahir := pg_temp.mk('supervisor', co, 'Sahir'); x.beto := pg_temp.mk('guard', co, 'Beto'); x.juan := pg_temp.mk('guard', co, 'Juan');
+      x.ana := pg_temp.mk('guard', co, 'Ana'); x.eva := pg_temp.mk('guard', co, 'Eva'); x.luis := pg_temp.mk('guard', co, 'Luis');
+      insert into public.sites (id, company_id, name, lat, lng, radius_m) values (x.s, co, 'Sitio ' || i, 14.6, -90.5, 100);
+      insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (x.sahir, x.s, co);
+      insert into public.site_posts (id, company_id, site_id, name, shift_hours) values (x.p, co, x.s, 'Garita', 12), (x.p2, co, x.s, 'Portón', 12);
+      update public.site_posts set guards_required = 0 where id = x.p2;
+      insert into public.guard_sites (guard_id, site_id, company_id) select g, x.s, co from unnest(array[x.beto, x.juan, x.ana, x.eva, x.luis]) g;
+      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (x.t_beto, co, x.s, x.p, x.beto, pg_temp.a_las(-720), pg_temp.a_las(0));
+      if not e.sin_relevo then
+        insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+        values (x.t_juan, co, x.s, x.p, case when e.doble then x.beto else x.juan end, pg_temp.a_las(0), pg_temp.a_las(720));
+      end if;
+      insert into pg_temp.escena select x.*;
+      if not e.nunca then
+        insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+        values (co, x.s, x.p, 'reception', x.beto, pg_temp.a_las(-718), pg_temp.a_las(-718));
+        insert into pg_temp.gente (n, quien, que) values (i, 'Beto', 'guarda');
+      end if;
+      -- "minuto verbo Quien dato; ..."
+      insert into pg_temp.paso (n, m, verbo, quien, dato)
+      select i, z[1]::int, z[2], case when z[2] not in ('mira', 'caso', 'dice') then nullif(z[3], '') end,
+             case when z[2] in ('mira', 'caso', 'dice') then nullif(concat_ws(' ', nullif(z[3], ''), nullif(z[4], '')), '') else nullif(z[4], '') end
+        from regexp_split_to_table(e.guion, '\s*;\s*') with ordinality g(linea, o)
+        cross join lateral regexp_match(linea, '^\s*(-?\d+) (\w+)(?: (Beto|Juan|Ana|Eva|Luis|Sahir))?(?:\s*(.*))?$') z
+       where linea <> '' order by o;
     end loop;
-    perform pg_temp.latidos();
-    perform pg_temp.todos_los_relojes();
-    for k in select * from pg_temp.paso p where p.m = v_m and p.verbo in ('mira', 'caso', 'dice', 'prueba') order by p.i loop
-      select * into x from pg_temp.escena z where z.n = k.n; perform pg_temp.hace(x, k);
-    end loop;
-  end loop;
-  perform pg_temp.al_final();
 
-  select string_agg(q.nombre || ': ' || case when q.ok then 'ok' else 'FALLA' || coalesce(' — ' || q.vio, '') end, E'\n' order by q.i) into r from pg_temp.res q;
-  raise exception E'\nINFORME:\n%', r;
+    for v_m in select distinct q.m from (select p.m from pg_temp.paso p union select generate_series(-55, 60, 5) union select generate_series(75, 600, 15)) q
+              where q.m <= (select max(p.m) from pg_temp.paso p) order by q.m loop
+      perform set_config('prueba.reloj', pg_temp.a_las(v_m)::text, true);
+      -- Todo pasa en una transacción: sin esto la base cree vacías las tablas que la prueba acaba de llenar y busca renglón por renglón.
+      if v_m % 30 = 0 or v_m = -55 then perform pg_temp.estadisticas(); end if;
+      perform pg_temp.latidos();
+      for k in select * from pg_temp.paso p where p.m = v_m and p.verbo not in ('mira', 'caso', 'dice', 'prueba') order by p.i loop
+        select * into x from pg_temp.escena z where z.n = k.n; perform pg_temp.hace(x, k);
+      end loop;
+      perform pg_temp.latidos();
+      perform pg_temp.todos_los_relojes();
+      for k in select * from pg_temp.paso p where p.m = v_m and p.verbo in ('mira', 'caso', 'dice', 'prueba') order by p.i loop
+        select * into x from pg_temp.escena z where z.n = k.n; perform pg_temp.hace(x, k);
+      end loop;
+    end loop;
+    perform pg_temp.al_final();
+    raise exception using errcode = 'P0F02', message =
+      coalesce((select string_agg(q.nombre || ': ' || case when q.ok then 'ok' else 'FALLA' || coalesce(' — ' || q.vio, '') end, E'\n' order by q.i) from pg_temp.res q), '');
+  exception when sqlstate 'P0F02' then v_todo := v_todo || sqlerrm || E'\n'; end;
+  end loop;
+  raise exception E'\nINFORME:\n%', v_todo;
 end $$;

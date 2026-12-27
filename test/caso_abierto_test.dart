@@ -741,7 +741,7 @@ void main() {
   });
 
   testWidgets('el expediente dice qué parte falló: el detalle del aviso, la consecuencia o todo', (t) async {
-    FakeSupabase.answers['alerts'] = [alerta({'case_state': 'closed', 'case_outcome': 'fault', 'closed_role': 'admin', 'guard_id': 'g1'})];
+    FakeSupabase.answers['alerts'] = [alerta({'case_state': 'closed', 'case_outcome': 'fault', 'closed_role': 'admin', 'guard_id': 'g1', 'fault_guard_id': 'g1'})];
     FakeSupabase.failures.addAll({'panic_events': down, 'case_consequences': down});
     await abrir(t, const CasePanel(alertId: 'a1'), page: false);
     expect(find.textContaining('$notUpdated: detalle del aviso'), findsOneWidget);

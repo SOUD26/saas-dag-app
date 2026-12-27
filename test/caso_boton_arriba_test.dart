@@ -89,9 +89,10 @@ void main() {
     final title = t.widget<Text>(find.textContaining('A quién se avisó · sonó 1 vez · 1 sin recibir'));
     expect(title.style?.color, AppColors.danger);
 
+    FakeSupabase.answers['rpc/case_fault_person'] = {'guard_id': 'g1', 'name': 'Beto', 'fault': 'off_site', 'why': 'Posible falta de Beto: fuera del sitio. Usted decide.'};
     await t.tap(find.text('Confirmar falta o justificar'));
     await t.pumpAndSettle();
-    expect(find.textContaining('Confírmela como falta o justifíquela.'), findsOneWidget);
+    expect(find.text('Posible falta de Beto: fuera del sitio. Usted decide.'), findsWidgets);
     await t.tap(find.text('Cancelar'));
     await t.pumpAndSettle();
     await close(t);
