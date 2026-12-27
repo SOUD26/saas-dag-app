@@ -13,7 +13,7 @@ class PanelServer {
     {'id': 'cl1', 'company_id': 'c1', 'name': 'Cliente Uno', 'active': true},
   ];
   late final sites = <Map<String, Object?>>[
-    {...site, 'client_id': 'cl1', 'visitor_control': false, 'on_duty': <Object>[]},
+    {...site, 'client_id': 'cl1', 'region': 'Quetzaltenango', 'visitor_control': false, 'on_duty': <Object>[]},
   ];
   late final people = <Map<String, Object?>>[
     {'id': 'g1', 'company_id': 'c1', 'full_name': 'Guarda Uno', 'role': 'guard', 'active': true, 'username': 'g1', 'phone': '55550001', 'avatar_path': 'c1/g1.jpg'},
@@ -72,6 +72,7 @@ class PanelServer {
               for (final x in supervisorSites)
                 if (x['site_id'] == 's1') {'id': x['supervisor_id'], 'name': _name(x['supervisor_id'])},
             ],
+        'rpc/client_options': (Uri _) => clients,
         'rpc/implement_types_list': <Object>[],
         'rpc/cover_arrival_minutes': 45,
         'rpc/guard_duty_for_admin': <Object>[],
@@ -128,6 +129,7 @@ class PanelServer {
     });
     FakeSupabase.answers['rpc/save_client'] = (Uri _) => 'cl${clients.length}';
     FakeSupabase.saves['rpc/save_client'] = (b, _) {
+      if (b == null) return; // la prueba manda el envío sin datos
       final data = b['p_data'] as Map<String, dynamic>;
       clients.add({'id': 'cl${clients.length + 1}', 'company_id': 'c1', 'name': data['name'], 'active': true});
     };

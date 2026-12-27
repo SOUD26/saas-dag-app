@@ -17,6 +17,7 @@ import 'package:saas_dag_app/screens/admin/admin_home.dart';
 import 'package:saas_dag_app/screens/monitor/monitor_home.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 import 'package:saas_dag_app/util/ritmo.dart';
+import 'package:saas_dag_app/util/saves.dart';
 import 'package:saas_dag_app/util/timed_http.dart';
 import 'package:saas_dag_app/widgets/top_layer.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
@@ -108,6 +109,49 @@ void main() {
       expect((await sos).body, 'true');
       await t.pump(const Duration(seconds: 30));
     });
+
+    // docs/disenos/el-panel-pide-solo-lo-que-cambio.md
+    for (final slow in [false, true]) {
+      testWidgets('C30 del panel por partes: el pánico, "Voy" y un guardado salen igual aunque falle quien escucha los guardados${slow ? ', y sin respuesta' : ''}', (t) async {
+        Future<(List<String>, List<Object?>)> send(void Function(Set<String>)? heard) async {
+          if (heard != null) Saves.listen(heard);
+          final s = Servidor();
+          final c = TimedClient(inner: s);
+          final got = <Object?>[];
+          for (final n in ['panic_route', 'trigger_panic', 'panic_coming', 'attend_panic', 'guard_beat', 'save_site']) {
+            unawaited(c.post(rpc(n), body: '{"p_id":"7"}').then((r) => got.add('${r.statusCode} ${r.body}'), onError: (Object e) => got.add(e.runtimeType)));
+          }
+          await t.pump();
+          final sent = [for (final (r, _) in s.llegaron) '${r.method} ${r.url} ${(r as http.Request).body}'];
+          if (!slow) {
+            for (var i = 0; i < s.llegaron.length; i++) {
+              s.contesta(i, '"$i"');
+            }
+          }
+          await t.pump(const Duration(seconds: 30));
+          if (heard != null) Saves.unlisten(heard);
+          return (sent, got);
+        }
+
+        final alone = await send(null);
+        expect(alone.$1, hasLength(6));
+        expect(alone.$2, hasLength(6));
+        var calls = 0;
+        final errors = <FlutterErrorDetails>[];
+        final before = FlutterError.onError;
+        FlutterError.onError = errors.add;
+        final broken = await send((_) {
+          calls++;
+          throw StateError('quien escucha falla');
+        });
+        FlutterError.onError = before;
+        expect(broken.$1, alone.$1, reason: 'los mismos envíos');
+        expect(broken.$2, alone.$2, reason: 'y las mismas respuestas');
+        expect(calls, 6);
+        expect(errors.map((e) => e.library), everyElement('saves'), reason: 'la falla se reporta como de quien escuchaba');
+        expect(errors, hasLength(6));
+      });
+    }
 
     testWidgets('C11: una lectura que pasa de 25 s se cancela, también si la respuesta se queda a medias', (t) async {
       final s = Servidor();
