@@ -96,8 +96,7 @@ object AlertSoundRule {
 
     /**
      * Con qué categoría sale. Como alarma, Android no lo baja ni lo calla por venir seguido de otro. La naranja no: se
-     * saltaría «No molestar». En Android 7 ([sdk] < 26) ninguno: ahí PanicAlarm.isAlarm reconoce la sirena por esa
-     * categoría.
+     * saltaría «No molestar». En Android 7 ([sdk] < 26) ninguno, como hasta ahora.
      */
     fun category(tone: Tone, sdk: Int): String = when {
         sdk >= Build.VERSION_CODES.O && (tone == Tone.RED || tone == Tone.SOS) -> Notification.CATEGORY_ALARM
@@ -538,10 +537,10 @@ object AlertSound {
 
     /** Lo más alto que suena ahora en este teléfono. */
     fun playing(c: Context, except: Set<Int> = emptySet()): AlertSoundRule.Tone? {
+        if (PanicAlarm.sounding(c)) return AlertSoundRule.Tone.SIREN // la que más manda: nada se le compara
         val now = SystemClock.elapsedRealtime()
         return bar(c).filter { it.id !in except }.mapNotNull { sbn ->
             when {
-                sbn.sbn?.let { PanicAlarm.isAlarm(it) } == true -> AlertSoundRule.Tone.SIREN
                 sbn.sbn?.let { RoundAlarm.isAlarm(it) } == true -> AlertSoundRule.Tone.ROUND
                 sbn.notification.extras.getLong(EXTRA_UNTIL, 0L) > now ->
                     sbn.notification.extras.getString(EXTRA_TONE)?.let { AlertSoundRule.Tone.valueOf(it) }

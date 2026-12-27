@@ -59,6 +59,7 @@ class AlertWaitTest {
     fun fin() {
         espera?.destroy()
         PanicTrackStore.clear(app)
+        PanicAlarm.stopAll(app)
         nm.cancelAll()
         ListaAtrasada.olvidar(app)
     }
@@ -211,11 +212,11 @@ class AlertWaitTest {
     fun c53ConUnPanicoSonandoNoSuenaNiSigueEsperando() {
         llega("r", "red")
         llega("n", "orange")
-        nm.notify(5, PanicAlarm.buildNotification(app, mapOf("event_id" to "p")))
+        enciendeLaSirena(app)
         pasan(61)
         assertEquals(callada, canal("n"))
         assertTrue(apagado())
-        nm.cancel(5)
+        PanicAlarm.stopAll(app)
         AlertSound.silence(app)
         assertEquals("tampoco al callarse el pánico", callada, canal("n"))
         assertNull(AlertSound.playing(app))
