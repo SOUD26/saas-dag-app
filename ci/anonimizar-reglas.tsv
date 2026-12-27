@@ -3,6 +3,8 @@ private.alert_kinds	kind	keep
 private.alert_kinds	problem_of	keep
 private.alert_kinds	rule	keep
 private.alert_kinds	title	keep
+private.alert_ladder_shadow	audience	keep
+private.alert_ladder_shadow	kind	keep
 private.alert_number_todo	last_code	keep
 private.alert_number_todo	last_error	text
 private.clock_steps	clock	keep
@@ -40,8 +42,6 @@ public.alert_case_events	note	text
 public.alert_case_events	outcome	keep
 public.alert_case_events	prev_fault_type	keep
 public.alert_case_events	prev_outcome	keep
-public.alert_ladder_shadow	audience	keep
-public.alert_ladder_shadow	kind	keep
 public.alert_merged	source	keep
 public.alert_merged	title	text
 public.alert_messages	author_name	name

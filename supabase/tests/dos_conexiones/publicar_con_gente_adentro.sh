@@ -11,6 +11,7 @@
 # una regla a propósito da dos resultados distintos, y los dos son buenos. Pero cada alerta queda entera de una de las dos, con sus colores, sus
 # mensajes y a quién se le avisó: una mezcla (que suene por la regla de antes y otra vez por la nueva, o que no suene) es FALLA.
 # Y si alguien tiene ocupada una tabla que la migración necesita, el pánico no se queda formado detrás de ella.
+# C5 de docs/disenos/saneamiento-paso-1.md: con alert_rules ocupada mientras se publica, el pánico no se queda formado detrás.
 # Las migraciones salen solas de la carpeta: desde la que se anota en base_antes, las últimas 8 que nombran las alertas o el pánico. Las de
 # antes ya están publicadas, no se vuelven a publicar y son parte de "lo que ya había".
 # Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".

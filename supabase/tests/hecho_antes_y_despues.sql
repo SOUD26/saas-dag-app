@@ -197,7 +197,8 @@ create function prueba.anota_aviso() returns trigger language plpgsql security d
 begin insert into prueba.orden (clase, para) values (new.kind, new.user_id); return null; end $f$;
 create trigger zzz_prueba_orden after insert on public.push_outbox for each row execute function prueba.anota_aviso();
 
--- La foto completa de lo que quedó. Fuera de la comparación, por nombre: la columna nueva public.alerts.kind y public.alert_ladder_shadow.
+-- La foto completa de lo que quedó. Fuera de la comparación, por nombre: la columna nueva public.alerts.kind y private.alert_ladder_shadow.
+-- Es también el caso C4 de docs/disenos/saneamiento-paso-1.md: archivar la tabla de ensayo y quitar born_after_min no cambia ni un renglón.
 -- Lo vacío no se escribe. Los avisos iguales a varias personas salen en un solo renglón con todos los nombres.
 create function prueba.corto(j jsonb) returns text language sql as $f$
   select coalesce(string_agg(key || '=' || (value #>> '{}'), ' | ' order by key collate "C"), '') from jsonb_each(j)
