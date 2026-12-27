@@ -90,6 +90,8 @@
 --      (docs/disenos/el-latido-se-guarda-primero.md, C20): guarda el latido y la última ubicación solo private.guard_beat_store; de qué
 --      teléfono es el turno lo contesta solo private.duty_phone_says; lo termina solo private.beat_settle, que llaman la que guarda y el
 --      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
+--   R25 "¿En qué reloj va cada tarea automática, y cómo queda anotada la que falla?" (docs/disenos/relojes-que-comparten-conexion.md, C11 y C18):
+--      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -447,6 +449,26 @@ create function pg_temp.latidos() returns text language sql as $f$
     'terminado: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\msettled\M|\mbeat_settle"?\s*\('),
     'al escribir: ' || (select string_agg(t.tgname, ', ' order by t.tgname) from pg_trigger t
                          where not t.tgisinternal and t.tgrelid in ('public.guard_beats'::regclass, 'public.guard_presence'::regclass))) $f$;
+-- R25: las tareas que están dos veces, las que nadie corre y las que apuntan a algo que no existe; quién arma la anotación de una falla y quién
+-- lee la tabla; y qué puede tocar de eso alguien de la app. Una tarea es una función private.…_tick sin datos. panic_escalate_tick (las llamadas
+-- de pánico, en pausa) y storage_orphans_tick están escritas y sin reloj a propósito.
+create function pg_temp.relojes() returns text language sql as $f$
+  with r as (select 'private.' || step as f, clock as reloj from private.clock_steps
+             union all select m[1], j.jobname from cron.job j, regexp_matches(j.command, '(private\.\w+)\s*\(') m),
+  f as (select 'private.' || p.proname as q, p.oid, pg_temp.limpio(p.prosrc) as c, p.pronargs from pg_proc p where p.pronamespace = 'private'::regnamespace)
+  select concat_ws('; ',
+    'dos veces: ' || (select string_agg(x, ', ' order by x) from (select f || ' en ' || string_agg(reloj, ' y ' order by reloj) as x from r where f <> 'private.clock_lap' group by f having count(*) > 1) z),
+    'sin reloj: ' || (select string_agg(q, ', ' order by q) from f where q ~ '_tick$' and pronargs = 0 and q not in (select r.f from r)
+       and not exists (select 1 from f o where o.oid <> f.oid and strpos(o.c, f.q || '(') > 0) and q not in ('private.panic_escalate_tick', 'private.storage_orphans_tick')),
+    'no existe: ' || (select string_agg(r.f, ', ' order by r.f) from r where not exists (select 1 from f where f.q = r.f and f.pronargs = 0) and r.f <> 'private.clock_lap'),
+    'reloj apagado: ' || (select string_agg(distinct s.clock, ', ') from private.clock_steps s
+       where not exists (select 1 from cron.job j where j.jobname = s.clock and j.active and j.command = 'call private.clock_lap(''' || s.clock || ''')')),
+    'arma la anotación: ' || (select string_agg(q, ', ' order by q) from f where c ~* 'Falló la tarea automática|sin arrancar' and q <> 'private.cron_note'),
+    'usa la tabla: ' || (select string_agg(q, ', ' order by q) from f where c ~* '\mclock_steps\M' and q <> 'private.clock_lap'),
+    'abierto: ' || (select string_agg(x, ', ' order by x) from (
+       select rol || ' ' || t as x from unnest(array['anon', 'authenticated']) rol, unnest(array['select', 'insert', 'update', 'delete']) t where has_table_privilege(rol, 'private.clock_steps', t)
+       union all select rol || ' ' || p from unnest(array['anon', 'authenticated']) rol, unnest(array['private.clock_lap(text)', 'private.cron_note(text,text,text)']) p
+        where has_function_privilege(rol, p::regprocedure, 'execute')) z)) $f$;
 -- R21: las estancias. Quién las escribe, quién las lee (función, vista o política) y quién pregunta si terminaron.
 create function pg_temp.estancias() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -1172,6 +1194,20 @@ begin
       'private.guard_beat_store, public.guard_phone_claim', 'private.guard_beat_store, private.zz_telefono, public.guard_phone_claim'),
       'private.guard_beat_store; al escribir', 'private.guard_beat_store, private.zz_termina_latidos; al escribir'), 'trg_hand_cut_after_close', 'trg_hand_cut_after_close, zz_colgado'), '  ', ' '));
   drop trigger zz_colgado on public.guard_presence; drop procedure private.zz_termina_latidos(); drop function private.zz_latido(uuid); drop function private.zz_telefono(uuid, uuid);
+
+  -- R25 (C11 y C18 de docs/disenos/relojes-que-comparten-conexion.md): cada tarea automática en un solo reloj, y nada de eso al alcance de la app.
+  v := pg_temp.relojes();
+  r := pg_temp.t(r, 'R25 C11 C18 cada tarea está una sola vez, con un reloj que corre, y nadie de la app llega a la tabla, la vuelta ni la anotación' || case when v <> '' then ' (' || v || ')' else '' end, v = '');
+  create function private.zz_nueva_tick() returns int language sql as $f$ select count(*)::int from private.clock_steps $f$;
+  create function private.zz_anota() returns text language sql as $f$ select 'Falló la tarea automática' $f$;
+  insert into private.clock_steps (step, clock) values ('panic_admin_tick', 'reloj-minuto'), ('zz_nadie_tick', 'reloj-minuto'), ('zz_anota', 'reloj-zz');
+  grant select on private.clock_steps to authenticated; grant execute on procedure private.clock_lap(text) to anon; grant execute on function private.cron_note(text, text, text) to authenticated;
+  v := pg_temp.relojes();
+  r := pg_temp.t(r, 'S25 C11 C18 detecta la que está dos veces, la nueva sin reloj, la que no existe, el reloj que no corre, otra anotación y una puerta abierta  [' || v || ']',
+    v = 'dos veces: private.panic_admin_tick en panic-admin y reloj-minuto; sin reloj: private.zz_nueva_tick; no existe: private.zz_nadie_tick; reloj apagado: reloj-zz; '
+      || 'arma la anotación: private.zz_anota; usa la tabla: private.zz_nueva_tick; abierto: anon private.clock_lap(text), authenticated private.cron_note(text,text,text), authenticated select');
+  revoke select on private.clock_steps from authenticated; revoke execute on procedure private.clock_lap(text) from anon; revoke execute on function private.cron_note(text, text, text) from authenticated;
+  delete from private.clock_steps where step in ('panic_admin_tick', 'zz_nadie_tick', 'zz_anota'); drop function private.zz_nueva_tick(); drop function private.zz_anota();
 
   -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
   -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.

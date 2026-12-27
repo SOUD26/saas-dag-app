@@ -69,7 +69,8 @@ create table demo.pasos (nombre text primary key, hecho timestamptz not null def
 create function pg_temp.relojes() returns int language plpgsql as $$
 declare reloj text; n int := 0;
 begin
-  for reloj in select j.command from cron.job j where j.command ~ '^select private\.\w+_tick\(\)$' order by j.jobname loop
+  for reloj in select x.c from (select j.command from cron.job j union all select 'select private.' || s.step || '()' from private.clock_steps s) x(c)
+                where x.c ~ '^select private\.\w+_tick\(\)$' order by x.c loop
     execute reloj;
     n := n + 1;
   end loop;

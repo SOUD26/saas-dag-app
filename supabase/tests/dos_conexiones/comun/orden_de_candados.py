@@ -38,6 +38,9 @@ TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("pub
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.
 AJENAS = {"auth.sessions", "cron.job_run_details"}
+# Los relojes que comparten conexión (docs/disenos/relojes-que-comparten-conexion.md): la vuelta corre las revisiones de private.clock_steps, y
+# es la única que puede correr algo por su nombre armado, y solo con estas palabras. Cada revisión se lee aparte, como un reloj más.
+VUELTA = "private.clock_lap"
 Estado = collections.namedtuple("Estado", "puede debe")  # lo que PUEDE tener tomado / lo que SEGURO tiene tomado
 
 ADVISORY = re.compile(r"(pg_catalog\.)?pg_\w*advisory\w*")
@@ -178,9 +181,12 @@ class Base:
 
     def relojes(self):
         """Toda función que corre un reloj. Un reloj entra solo: nadie le trae un candado ya tomado, aunque la función sea interna.
-        Se leen de cron.job, donde las migraciones los dejan programados igual que en la base real (replica/stubs.sql). Que cada
-        comando sea una sola función y nada más lo mira Formas."""
-        return {x for c in self.q("select json_agg(command) from cron.job") for x in lexico(c) if x in self.f}
+        Se leen de cron.job, donde las migraciones los dejan programados igual que en la base real (replica/stubs.sql), y de
+        private.clock_steps, lo que corre cada reloj compartido. Que cada comando sea una sola función y nada más lo mira Formas."""
+        return {x for c in self.comandos() for x in lexico(c) if x in self.f}
+
+    def comandos(self):
+        return self.q("select json_agg(c) from (select command c from cron.job union all select 'select private.' || step || '()' from private.clock_steps) x")
 
 
 # ───────── Lo único que se acepta ─────────
@@ -188,6 +194,8 @@ class Formas:
     """Cada función se parte en sentencias y cada una tiene que ser de una forma conocida. No busca errores: busca lo que conoce,
     y todo lo demás es rojo. Lo que quedó fuera de las sentencias (una declaración rara, una condición de `case`) también."""
     EMPIEZA = {"perform", "select", "insert", "update", "delete", "with", "return", "raise", "null", "get", "for", "foreach", "while", "loop", "continue", "exit", "values"}
+
+    DE_LA_VUELTA = [lexico("execute format('select private.%I()', v_step)"), lexico("set constraints all immediate")]
 
     def __init__(self, b):
         self.b, self.rojas = b, []
@@ -250,6 +258,7 @@ class Formas:
             self.mira(s[1], "vuelta"); self.varias(s[2], cola)
         elif s[1]:
             t = s[1]
+            if self.n == VUELTA and t in self.DE_LA_VUELTA: self.vistos += self.marcas(t); return
             if t == ["commit"] and self.proc: return  # un procedimiento guarda lo hecho: suelta todo, no toma nada
             if t[0] not in self.EMPIEZA and not (":=" in t and re.match(r"[a-z_]", t[0])) and not self.sql: self.no("sentencia desconocida", t)
             if self.sql and t[0] not in ("select", "insert", "update", "delete", "with", "values") and t[:2] != ["(", "select"]: self.no("sentencia desconocida", t)
@@ -325,7 +334,9 @@ class Formas:
                               union all select 'vista ' || c.oid::regclass, pg_get_viewdef(c.oid) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('v', 'm') and n.nspname in ('public', 'private')) z"""):
             self.n = x["n"]
             if any(y in DUENAS or ADVISORY.fullmatch(y) for y in lexico(x["x"] or "")): self.no("pide un candado")
-        for c in self.b.q("select json_agg(command) from cron.job"):
+        compartidos = {f"call {VUELTA}('{x}')" for x in self.b.q("select json_agg(distinct clock) from private.clock_steps")}
+        for c in self.b.comandos():
+            if c in compartidos: continue
             t = lexico(c.rstrip("; \n")); self.n = "reloj"
             if not (t[:1] in (["select"], ["call"]) and len(t) == 4 and t[1] in self.b.f and t[2:] == ["(", ")"]): self.no("corre algo que no es una sola función sin datos", [c])
 

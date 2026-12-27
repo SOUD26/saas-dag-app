@@ -1,5 +1,6 @@
 -- Historial de relojes y vigilante externo (migración 20261221014700).
--- Se deshace al final: termina con excepción INFORME; pasa si todas las líneas terminan en "ok".
+-- Lo primero se deshace al final: termina con excepción INFORME; pasa si todas las líneas terminan en "ok". Lo de los relojes que comparten
+-- conexión, al final del archivo, guarda de verdad (una vuelta guarda paso a paso): SOLO en la réplica local, donde cada prueba usa su copia.
 -- Ayuda de la prueba: "pasa el tiempo". Las marcas de 20 y 3 min quedan después de todo lo ocurrido, y los relojes
 -- rápidos de la prueba corren bien "ahora" (si no, saldrían como parados).
 create function pg_temp.ventana() returns void language plpgsql as $f$
@@ -261,3 +262,51 @@ begin
 
   raise exception 'INFORME:%', r;
 end $$;
+
+-- ── H. Los relojes que comparten conexión (docs/disenos/relojes-que-comparten-conexion.md, C9, C10 y C14) ──
+-- Cada vuelta corre sola, como en pg_cron, y se anota en el historial lo que pg_cron anotaría: si salió bien, o el error que dio.
+delete from cron.job_run_details; delete from private.cron_watch_marks; delete from private.cron_failing; delete from public.app_errors where area = 'cron';
+create table public.zz_h (n serial, linea text);
+create function public.zz_dice(p text, p_bien boolean, p_vio text default '') returns void language sql as $f$
+  insert into public.zz_h (linea) values (p || ': ' || case when coalesce(p_bien, false) then 'ok' else 'FALLA (' || coalesce(p_vio, 'nada') || ')' end) $f$;
+create function public.zz_corrio(p_fallo text) returns void language sql as $f$
+  insert into cron.job_run_details (jobid, command, status, return_message)
+  select jobid, command, case when p_fallo = '' then 'succeeded' else 'failed' end, 'ERROR:  ' || p_fallo from cron.job where jobname = 'reloj-minuto' $f$;
+create function public.zz_anotadas(p text) returns bigint language sql as $f$
+  select count(*) from public.app_errors where area = 'cron' and message like p $f$;
+create or replace function private.photo_tick() returns jsonb language plpgsql as $f$ begin raise exception 'la foto no abre'; end $f$;
+create or replace function private.presence_tick() returns integer language plpgsql as $f$ begin raise exception 'sin presencia'; end $f$;
+
+call private.clock_lap('reloj-minuto');
+\set vuelta1 :LAST_ERROR_MESSAGE
+select public.zz_corrio(:'vuelta1'), private.cron_watch() \g /dev/null
+select public.zz_dice('C14 dos revisiones del mismo reloj fallan en la misma hora: quedan anotadas las dos, cada una con su nombre',
+  public.zz_anotadas('Falló la tarea automática "photo_tick": la foto no abre') = 1 and public.zz_anotadas('Falló la tarea automática "presence_tick": sin presencia') = 1,
+  (select string_agg(message, ' / ') from public.app_errors where area = 'cron')) \g /dev/null
+select public.zz_dice('C9 con una vuelta fallada todavía no hay aviso de caída', not exists (select 1 from private.cron_failing)) \g /dev/null
+call private.clock_lap('reloj-minuto');
+\set vuelta2 :LAST_ERROR_MESSAGE
+select public.zz_corrio(:'vuelta2'), private.cron_watch() \g /dev/null
+select public.zz_dice('C9 la vuelta falla dos veces: el vigilante avisa con el nombre del reloj, y lo anotado dice también las revisiones',
+  (select jobname || ' ' || problem from private.cron_failing) = 'reloj-minuto failed' and public.zz_anotadas('Falló la tarea automática "reloj-minuto": %photo_tick: la foto no abre%') = 1
+    and public.zz_anotadas('Falló la tarea automática "reloj-minuto": %presence_tick: sin presencia%') = 1,
+  concat((select jobname || ' ' || problem from private.cron_failing), ' / ', (select string_agg(message, ' / ') from public.app_errors where area = 'cron'))) \g /dev/null
+select public.zz_dice('C14 en la misma hora ninguna se anota otra vez', public.zz_anotadas('%"photo_tick"%') = 1 and public.zz_anotadas('%"presence_tick"%') = 1) \g /dev/null
+update public.app_errors set created_at = created_at - interval '61 minutes' where area = 'cron';
+call private.clock_lap('reloj-minuto');
+select public.zz_dice('C14 pasada la hora, si sigue fallando se anota otra vez', public.zz_anotadas('%"photo_tick"%') = 2 and public.zz_anotadas('%"presence_tick"%') = 2) \g /dev/null
+create or replace function private.photo_tick() returns jsonb language sql as $f$ select null::jsonb $f$;
+create or replace function private.presence_tick() returns integer language sql as $f$ select 0 $f$;
+call private.clock_lap('reloj-minuto');
+\set bien :ERROR
+select public.zz_corrio(case when :'bien' = 'false' then '' else 'volvió a fallar' end), private.cron_watch() \g /dev/null
+select public.zz_dice('C9 una vuelta que sale bien lo da por recuperado', :'bien' = 'false' and not exists (select 1 from private.cron_failing)) \g /dev/null
+
+-- C10: reloj-urgente sigue corriendo y reloj-minuto no arranca desde hace más de 2 minutos.
+update private.cron_watch_marks set at = at - interval '3 minutes';
+insert into cron.job_run_details (jobid, command, status) select jobid, command, 'succeeded' from cron.job where jobname <> 'reloj-minuto';
+select private.cron_watch() \g /dev/null
+select public.zz_dice('C10 un reloj compartido deja de arrancar: el vigilante lo dice a los 2 minutos, y solo de ese',
+  (select string_agg(jobname || ' ' || problem, ',') from private.cron_failing) = 'reloj-minuto stalled' and public.zz_anotadas('La tarea automática "reloj-minuto" lleva más de 2 minutos sin arrancar') = 1,
+  (select string_agg(jobname || ' ' || problem, ',') from private.cron_failing)) \g /dev/null
+do $$ begin raise exception 'INFORME:%', (select string_agg(E'\n' || linea, '' order by n) from public.zz_h); end $$;
