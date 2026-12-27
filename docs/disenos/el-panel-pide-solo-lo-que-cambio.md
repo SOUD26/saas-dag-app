@@ -37,12 +37,22 @@ El 94 % del trabajo que el panel le da a la base son dos pedidos: los turnos de 
 | Vuelta de cada minuto (la de hoy, en `alert_live.dart`) | **Grupo del minuto:** alertas, turnos, verificaciones, sitios, guardas por sitio, supervisores por sitio |
 | Cada quinta vuelta | Todo. Además del grupo del minuto: quién entró y empresas, clientes, guardas, personal y sus fotos, catálogo de permisos, permisos dados, documentos, revisiones de reincidentes |
 | La persona guardó algo | Las partes de ese guardado (tabla siguiente) y alertas |
-| Abrir, "Reintentar", deslizar, volver a la app o cambiar de empresa | Todo |
+| Abrir, "Reintentar", deslizar, volver a la app o cambiar de empresa ("traer todo") | Todo |
 | Llega una alerta o un turno de un sitio o persona que el panel no conoce | Sitios, guardas y personal, una vez por cada desconocido |
 
 El panel se arma con lo nuevo de lo que se pidió y lo guardado de lo demás. Una recarga a la vez y los 8 s entre avisos siguen en `ritmo.dart`; ahí se escribe también "cada quinta vuelta".
 
-**Quién dice qué se guardó.** No lo dice cada botón, porque un botón se olvida. Lo dice el único lugar por donde pasan todos los envíos a la base: `lib/util/timed_http.dart` avisa a `saves.dart` el nombre de la función o tabla cuando el envío contesta bien, y también cuando no contestó a tiempo, porque pudo quedar hecho. Con las funciones de servidor (crear una persona, cambiar su clave), igual. Así un guardado desde la ficha, un caso, una hoja o una tarjeta le llega al panel sin que nadie lo pase de mano en mano. No se avisa nada fuera de la página ni a otras personas.
+**Quién dice qué se guardó.** No lo dice cada botón, porque un botón se olvida. Lo dice el único lugar por donde pasan todos los envíos a la base: `lib/util/timed_http.dart` le pasa a `saves.dart` el nombre de la función o tabla. Con las funciones de servidor (crear una persona, cambiar su clave), igual. Así un guardado desde la ficha, un caso, una hoja o una tarjeta le llega al panel sin que nadie lo pase de mano en mano. No se avisa nada fuera de la página ni a otras personas.
+
+**Qué cuenta como guardado: solo los nombres de la tabla siguiente.** Es una lista cerrada, escrita en `admin_parts.dart`. Todo lo demás (lo que solo lee, y lo que guarda algo que el panel no muestra) no avisa, no marca y no pide nada. Así, cargar una pantalla nunca provoca otra carga. Que no falte ninguno lo cuida C5: cada nombre que `lib/` envía tiene que ser de solo lectura en las migraciones (`stable`), estar en la tabla, o estar en la lista de los que el panel no muestra con su motivo. Si no, sale en rojo.
+
+**Cuándo avisa.** Cuando el envío contesta bien, y también cuando no se sabe: pasó el tiempo, se cortó la conexión a media respuesta, o contestó un intermediario (502, 503, 504), porque pudo quedar hecho. No avisa si la base contestó que no.
+
+**Un guardado, una recarga.**
+- Marcar y pedir es un solo paso: al llegar el aviso se marca y sale la recarga.
+- **"Traer lo marcado"** es lo que llama un formulario al guardar (`reload`). Si la recarga en camino ya salió después de la última marca, espera esa misma; no pide otra. Si no queda nada marcado, contesta enseguida.
+- **"Traer todo"** es otra función (`refreshAll`): marca todo y pide. Solo la llaman "Reintentar", deslizar, volver a la app y cambiar de empresa.
+- **Un guardado de varios envíos avisa una sola vez, al terminar.** El formulario los envuelve en un grupo de `saves.dart`; se juntan los nombres y se avisa cuando acaba el último, sin esperar ningún tiempo fijo. Si uno falla a la mitad, se avisa de los que sí salieron. Son: crear o editar una persona (cuenta, ficha, nombre, foto), crear o editar una empresa y subir un documento de la empresa (registro y archivo). Una prueba cuenta los envíos de cada formulario y sale en rojo si uno hace más de uno sin grupo.
 
 | Guardado, por su nombre en la base | Partes, además de alertas |
 |---|---|
@@ -58,9 +68,8 @@ El panel se arma con lo nuevo de lo que se pidió y lo guardado de lo demás. Un
 | Subir, renovar o posponer un documento | documentos |
 | Revisar a un guarda reincidente | revisiones de reincidentes |
 | Encender o apagar un módulo, el motor de alertas o la empresa | todo |
-| Los demás (rondas, fotos, números de emergencia, teléfonos, QR, visitas, formato de hora…) | ninguna: el panel no los muestra |
 
-**Un guardado que no esté en la lista marca todo**, y además una prueba no deja que falte ninguno (C5).
+No están en la tabla, y por eso no piden nada, ni alertas: rondas, ajustes de fotos, números de emergencia, aprobar teléfonos, QR, visitas, marcar leído, formato de hora (el panel solo se vuelve a pintar).
 
 **Lo que un guardado mueve por dentro.** Muchos guardados cambian de paso alertas, turnos o la asignación de un guarda, por disparadores de la base. Por eso todo lo que se mueve así está en el grupo del minuto: en el peor caso se ve a la vuelta siguiente, como hoy. Las partes de cada cinco minutos solo cambian por guardados que las nombran, y C6 lo comprueba siguiendo las funciones y sus disparadores en las migraciones.
 
@@ -83,14 +92,17 @@ El panel se arma con lo nuevo de lo que se pidió y lo guardado de lo demás. Un
 
 **La hora es la de cada parte**, y sale de cuándo salió la pregunta que contestó.
 
-**La ficha del sitio.** Se recarga cuando hoy se recarga, y además con los guardados de esta tabla hechos desde cualquiera de sus tarjetas:
+**La ficha del sitio** sigue la misma regla: los guardados de esta tabla la marcan y la recargan, sin importar qué tarjeta los hizo.
 
 | Guardado | Qué pide la ficha |
 |---|---|
 | Guardar la ficha | Los datos del sitio (6 pedidos) y su estado en el tablero (2). Si se encendió el control de visitas, también quién está adentro y los ingresos |
 | Asignar guardas o supervisores | Los datos del sitio y su estado en el tablero |
 | Marcar llegada, "Visto", revisar la hora, cubrir, llegó quien cubre, relevo, cerrar turno | Su estado en el tablero (2) y su bitácora (1) |
-| Cualquier otro, abrir o "Reintentar" | Todo |
+| Aprobar, devolver, encender o apagar el sitio; responder el cuestionario; cambiar un tiempo de alerta; borrar la foto de un visitante | Todo |
+| Cualquier otro | Nada: cada tarjeta se actualiza sola, como hoy |
+
+Abrir la ficha, "Reintentar" y deslizar piden todo. `_afterChange` pasa a ser "traer lo marcado": el aviso y esa llamada son una sola recarga.
 
 **Por qué no se pone una fila para que salgan de a poco.** Con 13 a 16 pedidos en vez de 28 a 30 la ráfaga ya es la mitad, y una fila común haría esperar a las lecturas de un pánico detrás de las de una lista.
 
@@ -104,6 +116,8 @@ El panel se arma con lo nuevo de lo que se pidió y lo guardado de lo demás. Un
 - `lib/screens/admin/admin_data.dart`: cómo se trae cada parte y cómo se arma el panel. Mismas consultas, columnas y topes.
 - `lib/util/timed_http.dart`: avisa a `saves.dart` el nombre de cada envío. No cambia cuánto espera, qué cancela ni qué manda. Si ese aviso falla, el envío sigue igual.
 - `lib/alerts/alert_live.dart`: a quien la sigue le dice por qué avisa (aviso, vuelta de minuto, acción propia o vuelta a la app). Cuándo avisa no cambia.
+- `lib/screens/admin/staff_form.dart` y `company_license.dart`, de la misma carpeta: agrupan sus envíos. Las pantallas que deslizan para actualizar llaman a "traer todo".
+- `lib/screens/super/super_data.dart`: agrupa los envíos de una empresa.
 - `lib/screens/super/company_page.dart`: usa las mismas partes al volver de una ficha.
 - `docs/estabilidad.md` y las filas del panel y de la ficha en `docs/mapa-de-pantallas.md`.
 - Sin migración y sin función de servidor. Necesita web y APK nuevos.
@@ -125,16 +139,16 @@ Los de pantalla usan un servidor de mentira que **guarda** lo que se envía y co
 | C2 | Pasa un minuto en cada pestaña: salen los de la tabla y ninguno más | `test/panel_por_partes_test.dart` |
 | C3 | Alertas seguidas durante 3 minutos y respuestas que tardan 15 s: los turnos se piden en cada vuelta de minuto, ni más ni menos | `test/panel_por_partes_test.dart` |
 | C4 | A la quinta vuelta se pide todo, una vez | `test/panel_por_partes_test.dart` |
-| C5 | Se recorre `lib/`: todo envío a una tabla, función de la base o función de servidor está en la tabla de guardados o en la lista de los que el panel no muestra, con su motivo. Uno nuevo sin clasificar sale en rojo | `test/guardados_clasificados_test.dart` |
+| C5 | Se recorre `lib/`: toda función de la base es de solo lectura en su última migración, o está en la tabla de guardados, o en la lista de los que el panel no muestra, con su motivo; igual los envíos a tablas y a funciones de servidor. Uno sin clasificar sale en rojo, y también uno de solo lectura puesto en la tabla | `test/guardados_clasificados_test.dart` |
 | C6 | Se siguen las funciones y disparadores de las migraciones: ningún guardado cambia una tabla de las partes de cinco minutos sin nombrar esa parte | `test/guardados_clasificados_test.dart` |
 | C7 | Asigna un guarda desde la ficha, por sus dos tarjetas, y vuelve: el panel ya no dice "Sin guardas asignados" y su cuenta baja, sin esperar la vuelta | `test/panel_por_partes_test.dart` |
 | C8 | Asigna un supervisor desde la ficha y desde Accesos: lo mismo | `test/panel_por_partes_test.dart` |
 | C9 | Manda a un guarda de otro sitio a cubrir, desde la ficha y desde el caso: el panel muestra su turno y su sitio | `test/panel_por_partes_test.dart` |
 | C10 | "Cerrar turno" desde la ficha: el panel deja de contarlo de turno | `test/panel_por_partes_test.dart` |
 | C11 | Desactiva a una persona con un documento vencido: la tarjeta de documentos baja ya | `test/panel_por_partes_test.dart` |
-| C12 | Crea un cliente, un turno, una persona y un permiso; cancela un turno; revisa a un reincidente; aprueba, apaga y prende un sitio: cada uno se ve ya | `test/panel_por_partes_test.dart` |
+| C12 | Crea un cliente, un turno, una persona y un permiso; cancela un turno; revisa a un reincidente; aprueba, apaga y prende un sitio: cada uno se ve ya, con una sola recarga: se cuentan los pedidos y son los de su renglón | `test/panel_por_partes_test.dart` |
 | C13 | Guarda un cliente mientras una recarga va en camino: al terminar sale otra y se ve el nombre nuevo | `test/panel_por_partes_test.dart` |
-| C14 | Un guardado pasa los 25 s sin respuesta, pero quedó hecho: el panel lo pide igual | `test/panel_por_partes_test.dart` |
+| C14 | Un guardado pasa los 25 s sin respuesta, o se corta la conexión a media respuesta, pero quedó hecho: el panel lo pide igual. Si la base contestó que no, no pide nada | `test/panel_por_partes_test.dart` |
 | C15 | Falla la lista de clientes y las alertas llegan: se ven las nuevas a su ritmo, dice "clientes" con su hora, nada dice "todo en orden" y clientes se repite a la vuelta siguiente | `test/panel_por_partes_test.dart` |
 | C16 | Fallan las alertas: "No se pudo actualizar" con la hora de las que se ven, y se espacia como hoy | `test/panel_por_partes_test.dart` |
 | C17 | Falla la primera carga: no se arma un panel a medias | `test/panel_por_partes_test.dart` |
@@ -147,11 +161,16 @@ Los de pantalla usan un servidor de mentira que **guarda** lo que se envía y co
 | C24 | Guarda la ficha de un sitio: salen los pedidos de la tabla y se ve el nombre nuevo en la ficha y en la lista | `test/ficha_por_partes_test.dart` |
 | C25 | Enciende el control de visitas al guardar: aparecen quién está adentro y los ingresos | `test/ficha_por_partes_test.dart` |
 | C26 | Marca llegada, "Visto", revisa la hora, cubre y llega quien cubre: cambian el estado y la bitácora de la ficha | `test/ficha_por_partes_test.dart` |
-| C27 | Responde el cuestionario, cambia un tiempo de alerta o borra la foto de un visitante: la ficha pide todo | `test/ficha_por_partes_test.dart` |
+| C27 | Responde el cuestionario, cambia un tiempo de alerta o borra la foto de un visitante: la ficha pide todo, una vez | `test/ficha_por_partes_test.dart` |
 | C28 | Falla el tablero al guardar la ficha: se ve lo guardado y dice que no se pudo actualizar | `test/ficha_por_partes_test.dart` |
 | C29 | El supervisor o monitoreo guardan desde la ficha: su lista de atrás se recarga como hoy | `test/ficha_por_partes_test.dart` |
 | C30 | Un pánico, un "Voy" y un guardado cualquiera salen igual aunque quien escucha los guardados falle | `test/ritmo_test.dart` |
-| C31 | El número de la pestaña Alertas sigue siendo el de la base | `supabase/tests/coherencia_contadores.sql`, `test/panel_por_partes_test.dart` |
+| C31 | Panel y ficha abiertos y quietos, con todas sus tarjetas cargadas: ningún aviso de guardado y ningún pedido hasta la vuelta de minuto | `test/panel_por_partes_test.dart`, `test/ficha_por_partes_test.dart` |
+| C32 | Aprueba un teléfono, cambia un QR o marca leído: ni el panel ni la ficha piden nada | `test/panel_por_partes_test.dart` |
+| C33 | Crea una persona con ficha y foto: sale una sola recarga, al terminar. Si la foto falla, la persona se ve igual en la lista | `test/panel_por_partes_test.dart` |
+| C34 | Guarda la ficha de un sitio: el aviso y la llamada del formulario son una sola recarga del panel y una sola de la ficha | `test/ficha_por_partes_test.dart` |
+| C35 | Un formulario que hace más de un envío sin agruparlos sale en rojo | `test/guardados_clasificados_test.dart` |
+| C36 | El número de la pestaña Alertas sigue siendo el de la base | `supabase/tests/coherencia_contadores.sql`, `test/panel_por_partes_test.dart` |
 
 ## Decidido por Claude
 Nada cambia quién puede, a quién le suena ni quién responde.
