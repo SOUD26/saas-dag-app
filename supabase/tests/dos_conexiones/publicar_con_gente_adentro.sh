@@ -11,7 +11,8 @@
 # una regla a propósito da dos resultados distintos, y los dos son buenos. Pero cada alerta queda entera de una de las dos, con sus colores, sus
 # mensajes y a quién se le avisó: una mezcla (que suene por la regla de antes y otra vez por la nueva, o que no suene) es FALLA.
 # Y si alguien tiene ocupada una tabla que la migración necesita, el pánico no se queda formado detrás de ella.
-# C5 de docs/disenos/saneamiento-paso-1.md: con alert_rules ocupada mientras se publica, el pánico no se queda formado detrás.
+# C5 de docs/disenos/saneamiento-paso-1.md: con alert_rules ocupada mientras se publica, ni el pánico ni las alertas se quedan formados
+# detrás. El pánico no lee esa tabla y la alerta sí: por eso se miden los dos.
 # Las migraciones salen solas de la carpeta: desde la que se anota en base_antes, las últimas 8 que nombran las alertas o el pánico. Las de
 # antes ya están publicadas, no se vuelven a publicar y son parte de "lo que ya había".
 # Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".
@@ -36,18 +37,21 @@ t "En calma, con todo publicado: las ocho acciones entran ($(grep -c '¦alerta' 
   "$([ -z "$(errores)" ] && [ "$(grep -c '¦alerta' "$TMP/calma")" = 9 ] && grep -q '¦aviso a sup: panic' "$TMP/calma" && grep -q 'Sigue en el caso' "$TMP/calma" && echo 1)"
 
 # Dos personas usan una de las tablas que la migración necesita, como se usa de verdad: escriben en ella, o solo la leen si es una tabla
-# en la que ninguna función escribe y nadie con sesión puede (las de tipos: solo las cambia una migración). Mientras tanto llegan pánicos, uno tras otro. La primera
+# en la que ninguna función escribe y nadie con sesión puede (las de tipos: solo las cambia una migración). Mientras tanto llegan pánicos y alertas, uno tras otro. La primera
 # empezó antes de publicar, y la segunda cuando la migración ya había contado a quién tenía que esperar.
 ocupada() {  # migración, tabla, número de copia
   local x i t0 tardo modo espera=0; nueva "${N}_$3"; B="${DB%/*}/${N}_$3"
   for x in $SIGUEN; do [ "$x" = "$1" ] && break; aplica "$x"; done
+  # Si la migración la muda de esquema, aquí todavía está en el de antes.
+  set -- "$1" "$(b -c "select coalesce(to_regclass('$2'), to_regclass('public.${2#*.}'), to_regclass('private.${2#*.}'))::text")" "$3"
   modo="$(b -c "select case when exists (select 1 from pg_proc where prosrc ~* ('\m(insert\s+into|update|delete\s+from)\s+(only\s+)?((public|private)\.)?${2#*.}\M'))
     or has_table_privilege('authenticated', '$2', 'insert, update, delete') then 'row exclusive' else 'row share' end")"
   ocupa() { b -c "begin" -c "lock table $2 in $modo mode" -c "select pg_sleep($1)" -c "commit" > "$3"; }
   ocupa 5 "$2" "$TMP/uno$3" & sleep 0.3; ( b -1 -f "$1" > "$TMP/publica$3"; echo $? > "$TMP/rc$3" ) & sleep 0.7; ocupa 8 "$2" "$TMP/dos$3" &
-  for i in $(seq 300); do [ -e "$TMP/rc$3" ] && break; sleep 0.2; t0=$(ms)
-    haz "g1: select public.trigger_panic(prueba.n(''sos$i''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())"
-    tardo=$(( $(ms) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; done; wait
+  for i in $(seq 300); do [ -e "$TMP/rc$3" ] && break; sleep 0.2
+    for x in "g1: select public.trigger_panic(prueba.n(''sos$i''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())" \
+      "g2: select public.report_rejected_op(prueba.n(''otra$i''), prueba.u(''garita-sitio''), ''log'', ''Novedad'', ''sin motivo'', now(), false)"; do
+      t0=$(ms); haz "$x"; tardo=$(( $(ms) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; done; done; wait
   echo "$2 ($modo)|$espera|$(cat "$TMP/rc$3")|$(errores) $(grep -hm1 ERROR "$TMP/publica$3" "$TMP/uno$3" "$TMP/dos$3")" | sed 's/| *$/|/'; rm -f "$TMP/rc$3"
 }
 
@@ -106,7 +110,7 @@ for m in $TOCAN; do
   t "C45 C104 $n: cada alerta queda entera, como en calma antes o después: hechos, colores, números, mensajes y a quién se le avisó $mal" "$([ -z "$mal" ] && echo 1)"
   i=0; for tabla in $tomadas; do i=$((i+1)); COPIAS="$COPIAS ${N}_$i"; ocupada "$m" "$tabla" "$i" > "$TMP/ocupada$i" & done; wait
   for i in $(seq $i); do IFS='|' read -r tabla espera rc falla < "$TMP/ocupada$i"
-    t "C36 $n, con $tabla ocupada varios segundos: ningún pánico espera más de 3 (el que más, $espera ms), y la migración entra después $falla" \
+    t "C36 $n, con $tabla ocupada varios segundos: ningún pánico ni alerta espera más de 3 (el que más, $espera ms), y la migración entra después $falla" \
       "$([ -z "$falla" ] && [ "$espera" -lt 3000 ] && [ "$rc" = 0 ] && echo 1)"; done
 done
 
