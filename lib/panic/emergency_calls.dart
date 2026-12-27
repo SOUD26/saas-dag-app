@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../supabase.dart';
+import '../util/ritmo.dart';
 import 'panic_lane.dart';
 import '../util/clock.dart';
 
@@ -214,7 +215,21 @@ class EmergencyCallsPage extends StatefulWidget {
 class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   static const _red = Color(0xFFB3261E);
   late PanicHelpStatus _st = widget.testStatus ?? const PanicHelpStatus();
-  Timer? _poll;
+
+  /// Quién va. Sin señal se queda lo último que se supo.
+  late final Ritmo<Map<String, dynamic>?> _help = Ritmo.urgent(
+    () => supabase
+        .from('panic_events')
+        .select() // toda la fila: la pantalla sigue sirviendo si la base aún no tiene una columna nueva
+        .eq('id', widget.panicId!)
+        .maybeSingle(),
+    every: Every.help,
+    got: (r) {
+      setState(() => _st = PanicHelpStatus.fromRow(r));
+      return true;
+    },
+  );
+  bool get _asks => widget.panicId != null && widget.testStatus == null;
 
   bool get queued => widget.queued;
   List<EmergencyNumber> get local => widget.local;
@@ -225,10 +240,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   void initState() {
     super.initState();
     widget.progress?.addListener(_progressChanged);
-    if (widget.panicId != null && widget.testStatus == null) {
-      _load();
-      _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load());
-    }
+    if (_asks) unawaited(_help.start());
   }
 
   void _progressChanged() {
@@ -238,21 +250,8 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   @override
   void dispose() {
     widget.progress?.removeListener(_progressChanged);
-    _poll?.cancel();
+    if (_asks) _help.dispose();
     super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final r = await supabase
-          .from('panic_events')
-          .select() // toda la fila: la pantalla sigue sirviendo si la base aún no tiene una columna nueva
-          .eq('id', widget.panicId!)
-          .maybeSingle();
-      if (mounted) setState(() => _st = PanicHelpStatus.fromRow(r));
-    } catch (_) {
-      // Sin señal: se queda lo último que se supo.
-    }
   }
 
   Widget _btn(IconData icon, String label, String phone, {bool main = false}) => Padding(
