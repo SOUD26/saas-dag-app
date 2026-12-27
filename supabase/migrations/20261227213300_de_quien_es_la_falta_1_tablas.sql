@@ -37,17 +37,9 @@ begin
 end $$;
 revoke all on function private.shift_guard_change() from public, anon, authenticated;
 
-alter table private.alert_kinds add column own_case boolean not null default false;
-comment on column private.alert_kinds.own_case is 'Este hecho lleva siempre su propio caso: ni se junta a otro ni recibe otros (private.alert_one_case).';
-update private.alert_kinds set own_case = true where kind = 'puesto_incompleto';
-insert into private.alert_kinds (kind, rule, post_empty, needs_guard, phone_grant, on_way, saved_only, title, born_case, problem_of, own_case) values
-  ('ausencia_por_decidir', 'puesto_no_entregado', false, false, false, true, false, 'No llegó a su turno', false, 'puesto', true),
-  ('no_recibio_puesto', 'puesto_no_entregado', false, false, false, true, false, 'Inició turno y no recibió el puesto', false, 'puesto', true),
-  ('entrego_sin_relevo', 'puesto_no_entregado', false, false, false, true, false, 'Entregó antes de hora y sin relevo', false, 'puesto', true),
-  ('salida_por_decidir', 'puesto_no_entregado', false, false, false, true, false, 'No entregó el puesto', false, 'puesto', true);
-
 -- Con gente adentro: se espera 2 segundos por la primera tabla y las otras se toman solo si están libres. Si no se puede, se sueltan, se dejan
--- 3 segundos para que entre lo que estaba esperando y se intenta otra vez. La de alertas va al final.
+-- 3 segundos para que entre lo que estaba esperando y se intenta otra vez. La de alertas va al final. Antes de tenerlas todas no se cambia
+-- ninguna: un pánico lee la de tipos (private.alert_kinds), y si esa quedara tomada durante los intentos, esperaría lo que duren.
 do $$
 declare
   v_antes text := current_setting('lock_timeout');
@@ -57,7 +49,7 @@ begin
     begin
       lock table public.sites in share row exclusive mode;
       lock table public.shifts, public.shift_verifications, public.companies, public.profiles in share row exclusive mode nowait;
-      lock table public.alert_messages, public.alerts in access exclusive mode nowait;
+      lock table private.alert_kinds, public.alert_messages, public.alerts in access exclusive mode nowait;
       perform set_config('lock_timeout', v_antes, true);
       return;
     exception when lock_not_available then
@@ -67,6 +59,15 @@ begin
   end loop;
   raise exception 'La tabla de alertas, mensajes o turnos siguió ocupada después de 10 intentos: no se cambió nada. Vuelva a publicar.' using errcode = '55P03';
 end $$;
+
+alter table private.alert_kinds add column own_case boolean not null default false;
+comment on column private.alert_kinds.own_case is 'Este hecho lleva siempre su propio caso: ni se junta a otro ni recibe otros (private.alert_one_case).';
+update private.alert_kinds set own_case = true where kind = 'puesto_incompleto';
+insert into private.alert_kinds (kind, rule, post_empty, needs_guard, phone_grant, on_way, saved_only, title, born_case, problem_of, own_case) values
+  ('ausencia_por_decidir', 'puesto_no_entregado', false, false, false, true, false, 'No llegó a su turno', false, 'puesto', true),
+  ('no_recibio_puesto', 'puesto_no_entregado', false, false, false, true, false, 'Inició turno y no recibió el puesto', false, 'puesto', true),
+  ('entrego_sin_relevo', 'puesto_no_entregado', false, false, false, true, false, 'Entregó antes de hora y sin relevo', false, 'puesto', true),
+  ('salida_por_decidir', 'puesto_no_entregado', false, false, false, true, false, 'No entregó el puesto', false, 'puesto', true);
 
 alter table public.shift_guard_changes
   add constraint shift_guard_changes_company_id_fkey foreign key (company_id) references public.companies(id) on delete cascade,

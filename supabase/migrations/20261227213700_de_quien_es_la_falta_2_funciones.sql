@@ -1417,6 +1417,8 @@ begin
   if v_note is null or length(v_note) < 3 then
     raise exception 'escribe una nota: por qué se cierra así' using errcode = '22023';
   end if;
+  -- El sitio antes que la alerta, como quien manda a cubrir: al cerrarla se anota también en el turno de quien faltó. Un pánico no espera.
+  perform private.cover_lock((select x.site_id from public.alerts x where x.id = p_alert_id and x.source in ('relief', 'late_start') and private.case_can_act(x)));
   select * into a from public.alerts where id = p_alert_id for no key update;
   if not found or not private.case_can_act(a) then
     raise exception 'no autorizado' using errcode = '42501';
@@ -2218,6 +2220,7 @@ begin
   if p_outcome is null or p_outcome not in ('justified', 'fault') then
     raise exception 'elige el resultado: justificada o falta del guarda' using errcode = '22023';
   end if;
+  perform private.cover_lock(sh.site_id);  -- el sitio antes que la alerta, como public.case_close
   v_guard := private.shift_guard_at(sh.id, sh.starts_at + make_interval(mins => sh.grace_minutes));
   v_post := private.shift_fault_post(sh.id);
   select full_name into v_name from public.profiles where id = v_guard;
