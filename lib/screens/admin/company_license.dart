@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/saves.dart';
 import '../../util/orden.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
@@ -135,12 +136,15 @@ class _CompanyLicensePageState extends State<CompanyLicensePage> {
       final name = x.name.toLowerCase();
       final ext = name.endsWith('.png') ? 'png' : (name.endsWith('.webp') ? 'webp' : 'jpg');
       final path = '${widget.companyId}/${doc['id']}/${DateTime.now().millisecondsSinceEpoch}.$ext';
-      await supabase.storage.from('documents').uploadBinary(
-            path,
-            bytes,
-            fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : (ext == 'webp' ? 'image/webp' : 'image/jpeg')),
-          );
-      await supabase.from('documents').update({'file_path': path}).eq('id', doc['id'] as String);
+      // Archivo y registro son un solo guardado para quien lo escucha.
+      await Saves.group(() async {
+        await supabase.storage.from('documents').uploadBinary(
+              path,
+              bytes,
+              fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : (ext == 'webp' ? 'image/webp' : 'image/jpeg')),
+            );
+        await supabase.from('documents').update({'file_path': path}).eq('id', doc['id'] as String);
+      });
       final old = doc['file_path'] as String?;
       if (old != null && old != path) {
         try {

@@ -46,9 +46,9 @@ IconData _roleIcon(String role) {
 // ───────────────────────── Pestaña Personal ─────────────────────────
 
 class PersonnelView extends StatefulWidget {
-  const PersonnelView({super.key, required this.d, required this.reload});
+  const PersonnelView({super.key, required this.d, required this.reload, required this.refreshAll});
   final AdminData d;
-  final Reload reload;
+  final Reload reload, refreshAll;
 
   @override
   State<PersonnelView> createState() => _PersonnelViewState();
@@ -65,7 +65,7 @@ class _PersonnelViewState extends State<PersonnelView> {
     final repeat = d.repeatGuards;
 
     return AdminPage(
-      onRefresh: widget.reload,
+      onRefresh: widget.refreshAll,
       children: [
         SectionHead(
           'Personal (${d.staff.length})',
@@ -229,7 +229,7 @@ class _AccessBodyState extends State<_AccessBody> {
       if (!mounted) return;
       setState(() {
         // Se ve lo que traía el panel, con su hora, pero no se da por bueno.
-        final seen = _isSup ? widget.d.partAt(AdminPart.supervisors) : widget.d.loadedAt;
+        final seen = widget.d.partAt(_isSup ? AdminPart.supervisors : AdminPart.assign);
         if (_sitesState.at == null && seen != null) _sitesState.ok(now: seen);
         _sitesState.fail();
       });

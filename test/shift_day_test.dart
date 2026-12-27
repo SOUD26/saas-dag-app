@@ -6,6 +6,7 @@ import 'package:saas_dag_app/supabase.dart';
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show healthy;
 import 'support/shift_rows.dart';
+import 'support/panel.dart';
 
 /// docs/disenos/turnos-que-siguen-tras-medianoche.md. "Hoy" es viernes 25 de diciembre; las horas son de Guatemala.
 DateTime gt(int day, int h, [int min = 0]) => gtToUtc(2026, 12, day, h, min);

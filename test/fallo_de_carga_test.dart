@@ -149,7 +149,7 @@ void main() {
 
     FakeSupabase.failures.addAll({'rpc/document_alerts': down, 'supervisor_sites': down, 'rpc/supervisor_overview': down});
     await show(t, AdminHome(profile: person(AppRole.companyAdmin)));
-    expect(find.textContaining('$notUpdated: documentos, supervisores de cada sitio.'), findsOneWidget);
+    expect(find.textContaining('$notUpdated: supervisores de cada sitio, documentos.'), findsOneWidget);
     expect(find.text(kNoData), findsNWidgets(2)); // documentos y sitios sin supervisor
     await t.tap(find.text('Sitios'));
     await settle(t);

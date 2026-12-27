@@ -9,14 +9,14 @@ import 'admin_ui.dart';
 // ───────────────────────── Clientes ─────────────────────────
 
 class ClientsView extends StatelessWidget {
-  const ClientsView({super.key, required this.d, required this.reload});
+  const ClientsView({super.key, required this.d, required this.reload, required this.refreshAll});
   final AdminData d;
-  final Reload reload;
+  final Reload reload, refreshAll;
 
   @override
   Widget build(BuildContext context) {
     return AdminPage(
-      onRefresh: reload,
+      onRefresh: refreshAll,
       children: [
         SectionHead(
           'Clientes (${d.clients.length})',

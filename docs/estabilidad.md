@@ -14,6 +14,7 @@
 
 ## Consultas de Supabase: se envían en cada espera (2026-12-19)
 - Una consulta de Supabase guardada en una variable NO es un `Future` normal: no sale hasta que alguien la espera y **vuelve a salir en cada espera**. `Future.wait([q])` seguido de `await q` la pide dos veces. Así estuvo el panel del administrador del 6 al 19 de diciembre: cada recarga pedía 9 consultas dos veces, la segunda vuelta una tras otra (3,8 s por recarga en vez de 1,7 s).
+- **El panel del administrador y la ficha de un sitio piden solo lo que cambió** (`docs/disenos/el-panel-pide-solo-lo-que-cambio.md`). Quién guardó qué lo dice `util/saves.dart`, avisado por `timed_http.dart`; qué parte toca cada guardado, `kSaves` (`admin/admin_parts.dart`) y `kSiteSaves` (`sites/site_parts.dart`). Una función o tabla nueva que la app escriba va en una de esas dos listas, o en la de los que el panel no muestra con su motivo: si falta, `test/guardados_clasificados_test.dart` sale en rojo. Un formulario con varios envíos los junta con `Saves.group`. Todo se vuelve a pedir cada 5 minutos, al abrir, al volver a la app, con "Actualizar" o "Reintentar".
 - Para lanzar varias consultas a la vez se usa `runOnce(...)` (`lib/util/run_once.dart`): la envía en ese momento y su resultado se lee las veces que haga falta. Prueba: `test/run_once_test.dart`.
 - Antes de dar por buena una mejora de velocidad se cuentan las peticiones reales en el navegador (pestaña Red): una consulta por dato y por recarga.
 

@@ -20,6 +20,7 @@ import 'package:saas_dag_app/widgets/top_layer.dart';
 import 'support/base_ordenada.dart';
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart';
+import 'support/panel.dart';
 
 /// Las listas salen en el orden que puso la empresa (docs/disenos/orden-de-las-listas.md; los números son los de sus casos).
 const duena = 'lib/util/orden.dart';

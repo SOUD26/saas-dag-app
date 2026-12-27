@@ -150,10 +150,9 @@ Future<Set<String>?> editGuardSites(
 
 /// Tarjeta "Guardas" en la ficha del sitio (solo la ve el administrador).
 class SiteGuardsCard extends StatefulWidget {
-  const SiteGuardsCard({super.key, required this.siteId, required this.companyId, this.onSaved});
+  const SiteGuardsCard({super.key, required this.siteId, required this.companyId});
   final String siteId;
   final String companyId;
-  final VoidCallback? onSaved; // la ficha vuelve a contar quién falta
 
   @override
   State<SiteGuardsCard> createState() => _SiteGuardsCardState();
@@ -234,7 +233,6 @@ class _SiteGuardsCardState extends State<SiteGuardsCard> {
         ],
       });
       if (mounted) toast(context, 'Guardas guardados');
-      widget.onSaved?.call();
       await _load();
     } catch (e) {
       if (mounted) toast(context, _err(e));

@@ -9,6 +9,8 @@ import '../../widgets/phone.dart';
 import '../admin/admin_access.dart';
 import '../admin/admin_data.dart';
 import '../admin/admin_home.dart';
+import '../admin/admin_parts.dart';
+import '../admin/admin_sheets.dart' show Reload;
 import '../admin/admin_ui.dart';
 import '../admin/company_license.dart';
 import '../admin/staff_file.dart';
@@ -34,7 +36,7 @@ class CompanyPage extends StatefulWidget {
 
 class _CompanyPageState extends State<CompanyPage> {
   CompanyInfo? _info;
-  AdminData? _d;
+  late final _panel = AdminPanel(companyId: widget.companyId, painted: () => setState(() {}));
   List<CompanyModule> _modules = const [];
   final LoadState _state = LoadState();
   bool _busy = false;
@@ -45,17 +47,28 @@ class _CompanyPageState extends State<CompanyPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _panel.dispose();
+    super.dispose();
+  }
+
+  /// Todo: al abrir, "Reintentar" o deslizar.
+  Future<void> _load() => _bring(_panel.refreshAll);
+
+  /// Tras un guardado: la empresa y sus módulos, y del panel solo lo que ese guardado tocó.
+  Future<void> _afterChange() => _bring(_panel.reload);
+
+  Future<void> _bring(Reload panel) async {
     try {
       final info = await loadCompany(widget.companyId);
-      final d = await loadAdminData(selectedCompanyId: widget.companyId, last: _d);
+      await panel();
       final modules = await loadCompanyModules(widget.companyId);
       if (!mounted) return;
       setState(() {
         _info = info;
-        _d = d;
         _modules = modules;
-        _state.ok();
+        _panel.good ? _state.ok() : _state.fail();
       });
     } catch (_) {
       if (mounted) setState(_state.fail);
@@ -89,7 +102,7 @@ class _CompanyPageState extends State<CompanyPage> {
     setState(() => _busy = true);
     try {
       await setCompanyActive(info.id, v);
-      await _load();
+      await _afterChange();
       if (mounted) toast(context, v ? 'Empresa activada.' : 'Empresa suspendida.');
     } on CompanyError catch (e) {
       if (mounted) toast(context, e.message);
@@ -126,7 +139,7 @@ class _CompanyPageState extends State<CompanyPage> {
     setState(() => _busy = true);
     try {
       await setCompanyModule(widget.companyId, m.key, v);
-      await _load();
+      await _afterChange();
       if (mounted) toast(context, v ? '«${m.name}» activado.' : '«${m.name}» apagado.');
     } on CompanyError catch (e) {
       if (mounted) toast(context, e.message);
@@ -142,17 +155,18 @@ class _CompanyPageState extends State<CompanyPage> {
     if (info == null) return;
     final id = await openCompanyForm(context, company: info);
     if (id != null) {
-      await _load();
+      await _afterChange();
       if (mounted) toast(context, 'Empresa guardada.');
     }
   }
 
   Future<void> _openLicense() async {
     await openCompanyLicense(context, companyId: widget.companyId);
-    await _load();
+    await _afterChange();
   }
 
   void _openPanel() {
+    _panel.covered = true;
     Navigator.of(context)
         .push(MaterialPageRoute<void>(
           builder: (_) => AdminHome(
@@ -161,13 +175,16 @@ class _CompanyPageState extends State<CompanyPage> {
             initialCompanyId: widget.companyId,
           ),
         ))
-        .then((_) => _load());
+        .then((_) {
+          _panel.covered = false;
+          if (mounted) _afterChange();
+        });
   }
 
   @override
   Widget build(BuildContext context) {
     final info = _info;
-    final d = _d;
+    final d = _panel.data;
     return Scaffold(
       appBar: AppBar(
         title: Text(info?.name ?? 'Empresa'),
@@ -274,7 +291,7 @@ class _CompanyPageState extends State<CompanyPage> {
                 ),
                 OutlinedButton.icon(
                   style: smallOutline(),
-                  onPressed: () => openStaffForm(context, d: d, companyId: info.id, reload: _load),
+                  onPressed: () => openStaffForm(context, d: d, companyId: info.id, reload: _afterChange),
                   icon: const Icon(Icons.person_add_alt_1_rounded),
                   label: const Text('Nuevo usuario'),
                 ),
@@ -298,7 +315,7 @@ class _CompanyPageState extends State<CompanyPage> {
             context,
             d: d,
             companyId: info.id,
-            reload: _load,
+            reload: _afterChange,
             initialRole: 'company_admin',
           ),
           icon: const Icon(Icons.admin_panel_settings_rounded),

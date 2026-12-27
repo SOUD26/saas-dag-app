@@ -3,6 +3,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../supabase.dart';
+import '../../util/saves.dart';
 import '../../util/orden.dart';
 import '../admin/staff_file.dart';
 
@@ -232,34 +233,37 @@ Future<String> saveCompany({
   bool licenseRenew = false,
 }) async {
   try {
-    var cid = id;
-    if (cid == null) {
-      final row = await supabase.from('companies').insert(company).select('id').single();
-      cid = row['id'] as String; // la suscripción y el catálogo de documentos nacen solos
-    } else {
-      await supabase.from('companies').update(company).eq('id', cid);
-    }
-    await supabase.from('company_subscriptions').update(subscription).eq('company_id', cid);
-
-    final hasLicense = (licenseNumber != null && licenseNumber.isNotEmpty) || licenseExpires != null;
-    if (hasLicense) {
-      final values = {
-        'number': licenseNumber,
-        'expires_on': licenseExpires == null ? null : isoDate(licenseExpires),
-      };
-      if (licenseId != null && !licenseRenew) {
-        await supabase.from('documents').update(values).eq('id', licenseId);
+    // Empresa, suscripción y licencia son un solo guardado para quien lo escucha.
+    return await Saves.group(() async {
+      var cid = id;
+      if (cid == null) {
+        final row = await supabase.from('companies').insert(company).select('id').single();
+        cid = row['id'] as String; // la suscripción y el catálogo de documentos nacen solos
       } else {
-        final type = await supabase
-            .from('document_types')
-            .select('id')
-            .eq('company_id', cid)
-            .eq('key', 'digessp_license')
-            .single();
-        await supabase.from('documents').insert({...values, 'company_id': cid, 'type_id': type['id']});
+        await supabase.from('companies').update(company).eq('id', cid);
       }
-    }
-    return cid;
+      await supabase.from('company_subscriptions').update(subscription).eq('company_id', cid);
+
+      final hasLicense = (licenseNumber != null && licenseNumber.isNotEmpty) || licenseExpires != null;
+      if (hasLicense) {
+        final values = {
+          'number': licenseNumber,
+          'expires_on': licenseExpires == null ? null : isoDate(licenseExpires),
+        };
+        if (licenseId != null && !licenseRenew) {
+          await supabase.from('documents').update(values).eq('id', licenseId);
+        } else {
+          final type = await supabase
+              .from('document_types')
+              .select('id')
+              .eq('company_id', cid)
+              .eq('key', 'digessp_license')
+              .single();
+          await supabase.from('documents').insert({...values, 'company_id': cid, 'type_id': type['id']});
+        }
+      }
+      return cid;
+    });
   } on PostgrestException catch (e) {
     throw CompanyError(_friendly(e));
   }
