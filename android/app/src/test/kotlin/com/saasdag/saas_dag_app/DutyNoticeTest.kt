@@ -177,4 +177,16 @@ class DutyNoticeTest {
         DutyService.stop(app)
         assertEquals(null, enLaBarra())
     }
+
+    // El recorrido (docs/disenos/ubicacion-real-del-guarda.md): se suma a la frase, y calla cuando algo le impide guardarse.
+    @Test
+    fun siguiendoElCaminoLoDiceSoloSiTodoLoDemasAndaBien() {
+        fun dice(authBad: Boolean = false, permiso: Boolean = true, gps: Boolean = true, sigue: Boolean = true) =
+            DutyNoticeRule.of(authBad, permiso, gps, "9:46 a.m.", sigue).text
+        assertEquals("Último reporte: 9:46 a.m. Toque para abrir. Guardando su recorrido.", dice())
+        assertEquals("Último reporte: 9:46 a.m. Toque para abrir.", dice(sigue = false))
+        assertEquals("Abra la app: hay que volver a entrar para seguir reportando.", dice(authBad = true))
+        assertEquals("Falta el permiso de ubicación. Toque para darlo.", dice(permiso = false))
+        assertEquals("Ubicación apagada. Toque para activarla.", dice(gps = false))
+    }
 }

@@ -246,6 +246,67 @@ begin
   end loop;
   perform set_config('request.jwt.claims', sesion, true);
 
+  -- Por dónde caminan. Como el teléfono: cada 20 segundos en la ronda y cada 3 minutos el resto del turno, por la misma puerta que usa el
+  -- envío (`private.track_store`). El módulo se enciende una sola vez: si lo apagan a mano, queda apagado. Solo la vuelta de esta hora camina.
+  insert into public.company_modules (company_id, module, enabled) values (cid, 'ubicacion', true) on conflict (company_id, module) do nothing;
+  if p_ahora > now() - interval '5 minutes' and private.module_on(cid, 'ubicacion') then
+    for t in
+      select g.id as guarda, md5('demo-telefono|' || g.id)::uuid as telefono, h.since, s.id as sitio, sp.id as puesto,
+             coalesce(casa.lat, s.lat + .00012) as casa_lat, coalesce(casa.lng, s.lng + .0001) as casa_lng,
+             greatest(h.since, now() - interval '10 minutes', (select max(x.happened_at) + interval '1 second' from private.guard_track x where x.guard_id = g.id)) as desde
+        from demo.guardas() g
+        join public.sites s on s.id = g.site_id and s.active
+        join public.site_posts sp on sp.id = g.post_id
+        join lateral private.post_holders(s.id) h on h.guard_id = g.id and h.post_id = g.post_id
+        left join lateral (select l.lat, l.lng from public.patrol_points x cross join lateral private.patrol_point_spot(x) l
+                            where x.post_id = g.post_id and x.active and l.lat is not null order by x.sort_order, x.created_at, x.id limit 1) casa on true
+    loop
+      insert into private.guard_track_notice (guard_id, version, accepted_at)
+      select t.guarda, l.notice_version, now() from private.track_limits() l on conflict do nothing;
+      -- El latido que dice qué teléfono lleva el turno: con uno por turno alcanza.
+      insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, inside_site, phone_key)
+      select gen_random_uuid(), t.guarda, cid, t.sitio, now(), true, t.telefono
+       where not exists (select 1 from public.guard_beats b where b.guard_id = t.guarda and b.site_id = t.sitio and b.happened_at >= t.since);
+      perform private.track_store(t.guarda, t.telefono, coalesce((
+        with instantes as (
+          select to_timestamp(e) as cuando, e % 180 = 0 as latido
+            from generate_series((ceil(extract(epoch from t.desde) / 20) * 20)::bigint, extract(epoch from now())::bigint, 20) e),
+        pasos as ( -- por dónde pasa y cuándo: los puntos que ya leyó y el que sigue
+          select x.scanned_at as hora, l.lat, l.lng from public.patrol_scans x
+            join public.patrol_points pp on pp.id = x.point_id cross join lateral private.patrol_point_spot(pp) l
+           where x.guard_id = t.guarda and x.scanned_at > now() - interval '30 minutes' and l.lat is not null
+          union all
+          (select greatest(r.due_at + interval '3 minutes' + pp.orden * interval '4 minutes', now()), pp.lat, pp.lng
+             from public.patrol_rounds r
+             join lateral (select x.id, l.lat, l.lng, row_number() over (order by x.sort_order, x.created_at, x.id) - 1 as orden
+                             from public.patrol_points x cross join lateral private.patrol_point_spot(x) l
+                            where x.id in (select private.patrol_round_point_ids(r.id))) pp on pp.lat is not null
+            where r.post_id = t.puesto and r.status = 'pending' and r.due_at <= now()
+              and not exists (select 1 from public.patrol_scans x where x.round_id = r.id and x.point_id = pp.id)
+            order by r.due_at desc, pp.orden limit 1)),
+        tramos as (
+          select i.cuando, i.latido, a.hora is null and b.hora is null as en_casa,
+                 coalesce(a.lat, t.casa_lat) as lat, coalesce(a.lng, t.casa_lng) as lng,
+                 coalesce(b.lat, t.casa_lat) - coalesce(a.lat, t.casa_lat) as dlat, coalesce(b.lng, t.casa_lng) - coalesce(a.lng, t.casa_lng) as dlng,
+                 least(1, greatest(0, extract(epoch from i.cuando - coalesce(a.hora, b.hora - interval '3 minutes'))
+                   / greatest(1, extract(epoch from coalesce(b.hora, a.hora + interval '3 minutes') - coalesce(a.hora, b.hora - interval '3 minutes'))))) as f,
+                 ('x' || left(md5(t.guarda || i.cuando::text), 6))::bit(24)::int as azar
+            from instantes i
+            left join lateral (select * from pasos p where p.hora <= i.cuando and (p.hora > i.cuando - interval '3 minutes' or exists (select 1 from pasos q where q.hora > i.cuando))
+                                order by p.hora desc limit 1) a on true
+            left join lateral (select * from pasos p where p.hora > i.cuando and p.hora < i.cuando + interval '10 minutes' order by p.hora limit 1) b on true)
+        select jsonb_agg(jsonb_build_object('id', md5('demo-paso|' || t.guarda || '|' || c.cuando)::uuid, 'at', c.cuando, 'age_s', extract(epoch from now() - c.cuando), 'good_at', now(),
+                 -- Dobla un poco entre punto y punto, y el GPS baila un par de metros.
+                 'lat', c.lat + c.dlat * c.f + sin(pi() * c.f) * c.dlng * .15 + (c.azar % 7 - 3) * .000004,
+                 'lng', c.lng + c.dlng * c.f - sin(pi() * c.f) * c.dlat * .15 + (c.azar % 5 - 2) * .000004,
+                 'acc', case when c.azar % 41 = 0 then 55 else 6 + c.azar % 9 end, 'mocked', false,
+                 'net', case when c.azar % 37 = 0 then 'sin' else 'con' end, 'bars', 2 + c.azar % 3, 'carrier', 'Compañía Demo'))
+          from tramos c where c.latido or not c.en_casa), '[]'::jsonb), now());
+    end loop;
+  end if;
+  -- El reloj que borra lo viejo está apagado aquí, y esto es inventado: con un mes alcanza para saber dónde falla la señal.
+  delete from private.guard_track where company_id = cid and happened_at < now() - interval '32 days';
+
   -- Tres incidentes al día en la bitácora, a nombre de quien tenía el turno a esa hora.
   insert into public.site_log (id, company_id, site_id, post_id, author_id, category, body, happened_at, created_at, client_visible)
   select md5('demo-incidente|' || i.puesto || '|' || d.dia)::uuid, cid, sh.site_id, sh.post_id, sh.guard_id, 'incidente', i.texto, c.hora, c.hora, true
