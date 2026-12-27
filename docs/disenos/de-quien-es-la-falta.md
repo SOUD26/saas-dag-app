@@ -28,11 +28,11 @@ Todo lo que hoy lee `alerts.guard_id` tiene un destino. La lista sale de la base
 
 | Destino | Quién |
 |---|---|
-| **Falta:** pasa a `fault_guard_id` | `case_close`, `case_change`, `case_reopen`, `case_consequence_set`, `case_consequence_answer`, `fault_reply`, `guard_faults`, `case_files`, `shift_events_from_alert`, `alert_case_auto_event`, `consequence_void_on_change`, `close_shift_absence` |
-| **Los dos:** la conversación es de `guard_id`; la falta, de `fault_guard_id` | `guard_alert_threads`, `case_escalate` |
+| **Falta:** pasa a `fault_guard_id` | `case_close`, `case_change`, `case_reopen`, `case_consequence_set`, `case_consequence_answer`, `fault_reply`, `guard_faults`, `case_files`, `shift_events_from_alert`, `alert_case_auto_event`, `consequence_void_on_change`, `close_shift_absence`, y las nuevas `case_faults`, `case_faults_write` y `fault_home_post` |
+| **Los dos:** la conversación es de `guard_id`; la falta, de `fault_guard_id` | `guard_alert_threads`, `case_escalate`, y las nuevas `case_fault_person` y `fault_person_check` |
 | **Conversación:** sigue en `guard_id` | `alert_arrive`, `alert_card_who`, `alert_contact_guard`, `alert_contacts`, `alert_guard_location`, `alert_guard_name`, `alert_mark_read`, `alert_reply`, `alert_respond`, `guard_context`, `guard_return_pending`, `guard_in_alert`, `panic_message_to`, `report_op_saved`, `report_rejected_op`, `submit_incident_report` |
-| **De quién habla el caso** (escalera, juntar casos, puesto lleno, presencia, rondas): sigue en `guard_id` | `alert_case_sync`, `alert_cause_end`, `alert_climb`, `alert_first_people`, `alert_one_case`, `alert_problem`, `alert_shift`, `alert_who_goes`, `case_admin_closed`, `cover_arrived_apply`, `cover_ends`, `cover_fills_post`, `cover_release`, `duty_end`, `duty_fault_case`, `hand_cut_after_close`, `late_start_close`, `location_marks_tick`, `outside_justified`, `outside_to_case`, `panic_case_to_admin`, `patrol_missed_alert`, `patrol_tick`, `post_closed_case`, `post_guard_back`, `post_release_tick`, `presence_check`, `presence_just_track`, `shift_end_close`, `shift_log_counts`, `start_ends`, `phone_grant_decide`, `phone_grant_info`, `supervisor_overview` |
-| **Otra tabla:** nombran `alerts` y `guard_id`, pero el `guard_id` es de turnos, rondas, fotos, estancias o teléfonos (`alert_open` solo lo escribe al nacer) | `alert_open`, `cover_link`, `alert_alarm_plan`, `alert_cause_resume`, `alert_commit`, `alert_return_settle`, `cover_decides`, `cover_keep`, `cover_moved`, `cover_next`, `patrol_my_missed`, `patrol_record`, `phone_sleep_check`, `photo_request_alert`, `photo_request_outcome`, `post_empty_check`, `post_short_tick`, `shift_location_tick`, `supervisor_idle_tick`, `cover_cant_arrive`, `entry_resident_reply`, `novelty_to_incident`, `panic_coming`, `patrol_missed_seen`, `photo_submit`, `presence_justifications_list`, `record_handover`, `record_verification`, `relief_decide`, `reopen_verification`, `report_phone_setup`, `review_verification`, `shift_cover_arrive`, `site_cover_open`, `site_rounds` |
+| **De quién habla el caso** (escalera, juntar casos, puesto lleno, presencia, rondas): sigue en `guard_id` | `alert_case_sync`, `alert_cause_end`, `alert_climb`, `alert_first_people`, `alert_one_case`, `alert_problem`, `alert_shift`, `alert_who_goes`, `case_gaps` (nueva), `cover_arrived_apply`, `cover_ends`, `cover_fills_post`, `cover_release`, `duty_end`, `duty_fault_case`, `hand_cut_after_close`, `late_start_close`, `location_marks_tick`, `outside_justified`, `outside_to_case`, `panic_case_to_admin`, `patrol_missed_alert`, `patrol_tick`, `post_closed_case`, `post_guard_back`, `post_release_tick`, `presence_check`, `presence_just_track`, `shift_end_close`, `shift_log_counts`, `start_ends`, `phone_grant_decide`, `phone_grant_info`, `supervisor_overview` |
+| **Otra tabla:** nombran `alerts` y `guard_id`, pero el `guard_id` es de turnos, rondas, fotos, estancias o teléfonos (`alert_open` solo lo escribe al nacer) | `alert_open`, `cover_link`, `alert_alarm_plan`, `alert_cause_resume`, `alert_commit`, `alert_return_settle`, `cover_decides`, `cover_keep`, `cover_moved`, `cover_next`, `patrol_my_missed`, `patrol_record`, `phone_sleep_check`, `photo_request_alert`, `photo_request_outcome`, `post_empty_check`, `post_short_tick`, `shift_location_tick`, `track_cleanup_tick`, `cover_cant_arrive`, `entry_resident_reply`, `panic_coming`, `patrol_missed_seen`, `presence_justifications_list`, `record_handover`, `record_verification`, `reopen_verification`, `report_phone_setup`, `review_verification`, `shift_cover_arrive`, `site_cover_open`, `site_rounds`, la vista `shift_log` y las políticas `case_consequences_select` y `case_consequence_events_select` (leen el `guard_id` de su propia tabla) |
 | **Se borran** | `case_missing_guard`, `duty_fault_keep`, la rama del guarda en la política `alert_messages_select` |
 
 **En la app.** Pasan a `fault_guard_id`: el botón y el cuadro de falta de `case_panel.dart` (543 y 761) y el filtro y la fila de consecuencia de `alert_history.dart` (133 y 265). Siguen en `guard_id`: ubicación del guarda en `case_panel.dart` (497), `alert_chat.dart`, `site_alerts_card.dart` (título y conversación), `alert_views.dart`, `admin_data.dart` y `alert_about.dart`.
@@ -131,23 +131,30 @@ Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo c
 - **Sitio sin puestos:** no es una excepción. "No ha iniciado su turno" ya trae su turno, y no hay puesto que dejar.
 - **Juan encontró el puesto ocupado:** un puesto es de un solo guarda, así que no podía recibirlo. No es falta suya, y el caso dice quién lo tenía. Si esperaba a que Beto le entregara, tampoco cuenta como tarde.
 - Un turno cancelado o de "Cobertura:" no tiene ausente. Un turno sin guarda asignado no existe hoy en la base (regla base 26, sin construir).
+- **Inició tarde, nunca recibió y otro llenó el puesto:** el caso queda por decidir, "No recibió el puesto". Antes se cerraba solo.
+- **Quien llega enviado a cubrir ese mismo puesto** ya lo tiene, aunque no haya firmado: cuenta su llegada, igual que en `public.post_stays`. Si llegó después de su hora es llegada tarde, no ausencia.
+- **Enviado que llegó, no recibió y se fue; o que otro relevó cuando el puesto ya se había quedado solo:** `off_site`, renglón 5. Si había vuelto antes de que lo relevaran, no.
+- **Le desactivaron la cuenta mientras tenía el puesto:** no se propone falta, y el caso lo dice.
 - **Le dieron el turno a otro cuando ya había empezado.** La falta es de quien lo tenía al vencer su tolerancia: `private.shift_guard_at(turno, hora)`. Juan no llega a las 6:00 y a las 6:30 le ponen Luis a ese turno: ausencia de Juan. A Luis no se le propone tarde ni ausencia por ese turno, porque la base no sabe a qué hora le dijeron que llegara, y el caso lo cuenta. Si el cambio fue antes de vencer la tolerancia, a Juan tampoco.
 - La llegada vale por la hora comprobada que ya usa `private.shift_facts`, no por cuándo entró el aviso.
 - Los 5 min son los de R19: es falta posible justo cuando la roja habría sonado dentro de su turno.
 - **Inició tarde y nunca recibió:** es una sola falta, "No recibió el puesto", y la explicación agrega cuántos minutos tarde inició.
 - **No se repite:** si esa persona ya tiene un caso, abierto o decidido, por ese mismo turno (pregunta 1) o por esa misma salida (pregunta 2), no sale, y la explicación da su número.
 
+### En cuál caso queda, si hay varios
+La falta de una persona vive en un solo caso. Gana, en este orden: uno donde una persona ya decidió, su caso propio, uno donde ya está escrita, su aviso de "no ha iniciado su turno", y el más antiguo. Por eso, cuando Beto se queda porque Juan no llegó, el caso de Juan suele ser su "no ha iniciado su turno" o "El relevo no llegó", y el del puesto dice "La ausencia de Juan ya está en su caso". Uno que cerró el sistema no cuenta. El caso propio de quien llegó tarde se llama "Llegó tarde a su turno".
+
 ## Quién tenía el turno
 Hoy el cambio de guarda de un turno solo queda como texto en la bitácora. Tabla nueva `public.shift_guard_changes`: turno, quién lo tenía, quién lo tiene, quién lo cambió y a qué hora. La escribe un disparador en `public.shifts` cada vez que cambia `guard_id`, venga de donde venga. Solo se agrega: nadie la edita ni la borra, y la leen administración y súper admin de esa empresa.
 
-- `private.shift_guard_at` busca ahí; sin cambios, es el guarda del turno.
+- `private.shift_guard_at` busca ahí; sin cambios, es el guarda del turno. Lee con los permisos de quien pregunta, porque la lista de Turnos la usa por dentro: quien no puede ver el cambio no se entera de él.
 - **Cambios de antes de publicar:** la migración copia los que la bitácora ya tiene, con su hora, de los turnos ligados a casos sin cerrar.
 - `private.shift_facts` y `private.shift_state_name`: si a la persona le dieron el turno cuando ya había empezado, no sale "tarde", y Turnos dice "Turno asignado a las 6:30 PM". Y una ausencia decidida vale solo para la persona a quien se le decidió: si después el turno pasa a Luis, no sale como suya. La alerta de "no ha iniciado su turno" no cambia.
 
 ## Cuándo se escribe
 `private.case_faults_write(p_alert)` escribe el primer renglón en el caso. Si cambia lo que decía, queda en su historial. Sin renglones, `suggested_fault` y `fault_guard_id` quedan vacíos. Si nada cambió, no escribe.
 
-1. **Al llenarse el puesto, al terminar la causa y al reabrir**, donde hoy se decide: `fault_to_decide`, `cover_arrived_apply`, `cover_release`, `late_start_close`, `case_reopen`. Solo aquí y al cerrar a mano se abren los casos propios de los demás, callados y amarillos.
+1. **Al llenarse el puesto, al terminar la causa y al reabrir**, donde hoy se decide: `fault_to_decide`, `cover_arrived_apply`, `cover_release`, `late_start_close`, `case_reopen`. Solo aquí y al cerrar a mano se abren los casos propios de los demás, callados y amarillos. Llevan su propia llave (el turno o el acta, con `aparte` o `noentrego`), así que repetir no abre otro, y no se juntan a ningún caso (`own_case`).
 2. **Cada minuto**, en `private.case_faults_tick`. "Pasó su tolerancia y no llegó" ocurre sin que nadie toque nada: ningún hecho lo avisa. Solo pone al día el renglón; no abre casos, no suena y no manda avisos.
 
 **Es un recorrido aparte del de la escalera**, que solo mira casos rojos o naranjas que siguen activos y se salta justo los que esperan una decisión. `private.alert_ladder_tick` lo llama al final. Toma los casos `relief` y `late_start` de **cualquier color** con `case_state` distinto de cerrado, `reviewed_at` vacío y que sigan activos o "por decidir" (`resolved_at` vacío o `review_pending`). Incluye el que está por decidir y nunca subió, y los propios, amarillos. Lo sostiene un índice parcial con ese mismo filtro (`alerts_faults_open`). Va caso por caso, se salta el que está ocupado, y si uno falla lo anota en errores del servidor y sigue. No toca la escalera ni sus tiempos.
@@ -158,6 +165,7 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 `public.case_close` y `public.case_change` reciben un dato nuevo, `p_guard_id`: la persona que se vio en pantalla.
 - **Como justificada: nunca se rechaza.**
 - **Como falta:** se registra a la persona que diga la dueña en ese momento. Si no es la que se vio, no guarda y dice de quién es ahora.
+- **Dejó de ser falta mientras se miraba** (Juan recibió sin señal y su aviso entró): no guarda la falta y lo dice.
 - **Nadie faltó según los registros:** la administración puede no estar de acuerdo. El cuadro ofrece la falta de la persona de quien habla el caso, con su nombre.
 - **APK o página vieja** (no manda el dato): guarda si la persona escrita en el caso sigue siendo la de la dueña. Como `case_faults_tick` la pone al día, también en los casos por decidir y en los amarillos, la siguiente vuelta del reloj (un minuto) la corrige. Si según los registros nadie faltó, o en un caso ya cerrado no hay persona escrita, no registra la falta y manda a la web.
 
@@ -191,11 +199,24 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 - `supabase/tests/una_regla_un_dueno.sql`: solo `case_faults_write`, `case_close` y `case_change` escriben `alerts.fault_guard_id`; solo `fault_message` escribe mensajes de falta; nadie registra una falta leyendo `guard_id`; y la lista de lectores con su destino.
 - `supabase/tests/hecho_antes_y_despues.sql`: cambian los renglones donde la falta estaba a nombre de otro; se revisan uno por uno.
 
+- Ayudantes nuevos de la dueña, que nadie más llama para decidir una falta. A qué puesto iba un turno: `private.shift_fault_post`. Horas comprobadas de una estancia: `private.stay_since` y `private.stay_left`. Si una llave es de un turno: `private.shift_key_is`. Si dejó un puesto recibido, si lo tuvo más allá de una hora y si lo tenía al empezar: `private.reception_left`, `private.held_past` y `private.had_post`. En qué caso vive ya una falta, y cómo se dice: `private.fault_home_shift`, `private.fault_home_post` y `private.fault_elsewhere`. Comparar a quien se vio con quien es: `private.fault_person_check`. El aviso de falta al guarda: `private.fault_push`. El nombre del lugar en ese aviso: `private.case_place`.
+- `public.alert_fault_name(alerts)`: nueva. El nombre de quien tiene la falta, para la lista y el historial, con los permisos de quien lee.
+- `private.alert_kinds`: además, el hecho `salida_por_decidir` ("No entregó el puesto"), para la salida de quien se fue sin entregar cuando el caso del puesto es de otro. Y la columna `own_case`: "este hecho lleva siempre su propio caso". `private.alert_one_case` la lee en vez de nombrar `puesto_incompleto`, que queda igual que hoy.
+- `public.mark_arrival`, y el disparador de `public.shift_verifications` que cierra "no ha iniciado su turno": primero se anota la llegada y después se cierra el aviso. Al revés, la dueña preguntaba antes de que la llegada existiera y decía ausencia. El disparador `trg_late_start_close` pasa a llamarse `trg_shift_late_start_close` solo para correr en ese orden.
+- `private.shift_facts` y la vista `public.shift_log`: tres datos nuevos, a qué hora le dieron el turno, quién lo tenía y de quién sería la ausencia (`assigned_at`, `assigned_from`, `absence_of`).
+- `trg_shift_guard_changes_fixed`: el disparador que impide editar o borrar `public.shift_guard_changes`.
+- `public.close_shift_absence` contesta el caso, el número y si la alerta del puesto sigue, en vez de una cantidad. Una página de antes no mira esa respuesta. Si la tolerancia no ha vencido o los registros dicen que no fue ausencia, no abre ni cierra nada y dice por qué; hoy abría un caso contra quien todavía no iba tarde.
+- **Una ausencia ya decidida no vuelve a avisar.** Si la administración decide la ausencia de Juan dentro de "El relevo no llegó", Turnos la marca decidida y ya no nace "no ha iniciado su turno" por ese mismo turno. La roja del puesto nace y suena igual.
+- `lib/alerts/fault_person.dart`: nuevo; la persona, la explicación y el cuadro de elegir, una sola vez para cerrar, cambiar el resultado y Turnos.
+- `lib/screens/admin/relief_contacts.dart` (falla 62 del tablero, caso 362): el recuadro "Puesto sin guarda" decía "El guarda que entregó ya se fue" también cuando nunca llegó nadie. Dice lo que se sabe: que el puesto sigue solo, y a quién llamar.
+- `supabase/tests/una_regla_un_dueno.sql`: la regla nueva es R25, con la lista de destinos cerrada. Cambian además R13 (títulos de los avisos), R18 (`case_faults` mira el rol de quien dejó el puesto), R20 (`private.fault_push` manda el aviso de falta) y R21 (las estancias se leen para decidir la falta).
+
 ## Lo que ya empezó
 - **Casos cerrados con falta:** la migración copia `guard_id` a `fault_guard_id`. Es la persona que ya la tiene en su historial: nada cambia para ella. Si se castigó a quien no era, la administración lo reabre y sale el correcto.
 - **Casos cerrados sin falta:** no se tocan.
 - **Casos abiertos y por decidir:** la migración les pasa `case_faults_write`. No suena ni manda aviso.
-- **Página o APK viejos:** las funciones se llaman por nombre de parámetro y el nuevo tiene valor por defecto. Una sola migración sirve a los dos.
+- **Página o APK viejos:** las funciones se llaman por nombre de parámetro y el nuevo tiene valor por defecto. 
+- **Tres migraciones seguidas en este mismo PR** (`docs/contrato-y-revision.md` §10): primero lo que se agrega a las tablas, después las funciones, y al final llenar lo de antes y borrar lo que sobra. Entre la segunda y la tercera se espera a que termine toda función que haya empezado con el texto viejo.
 - **Candados:** el mismo orden, primero el sitio o el puesto y después el caso. El reloj trabaja caso por caso y salta el que está ocupado, como ya hace.
 
 ## Mensajes
@@ -214,6 +235,14 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Quien cierra | Ya tiene su caso | "La ausencia de Juan ya está en su caso #41." Igual con "La llegada tarde", "No recibió el puesto" y "La salida" |
 | Quien cierra | No se sabe el puesto | "Juan tenía turno y no llegó, pero su turno no dice a qué puesto iba. Asígnele un puesto para saberlo la próxima vez." |
 | Quien cierra | Cambió la persona | "No se guardó: ahora la posible falta es de Juan, no de Beto. Revise el caso y vuelva a cerrarlo." |
+| Quien cierra | Dejó de ser falta mientras lo miraba | "No se guardó: según los registros ya no es falta de Juan. Revise el caso y vuelva a cerrarlo." |
+| Quien cierra | No cargó de quién es | "No se pudo saber de quién es la posible falta. Puede cerrarlo como justificada; para registrar una falta, revise la señal y toque Reintentar." |
+| Quien cierra | Turno dado a otro antes de vencer la tolerancia | "A las 6:05 PM le dieron este turno a Luis, cuando ya había empezado. Antes era de Juan. No se le propone falta a ninguno de los dos." |
+| Quien cierra | Le desactivaron la cuenta | "A Beto le desactivaron la cuenta a las 3:10 PM y dejó de tener Garita. No se le propone falta." |
+| Quien cierra | Beto sigue en el puesto | "Beto sigue en Garita." |
+| Quien cierra | Encontró el puesto ocupado y además llegó tarde | "Posible falta de Juan: llegada tarde. Inició turno a las 6:20 PM, 20 min después de su hora. Garita ya la tenía Ana. Usted decide." |
+| Administración | "Cerrar ausencia" y no hay ausencia que cerrar | "No se cerró nada: todavía no vence la tolerancia de este turno." o "No se cerró nada." con lo que dicen los registros |
+| Supervisor, monitoreo y administración | Recuadro "Puesto sin guarda" | "El puesto sigue sin guarda. Llame a quien debía llegar y al supervisor, o cubra el turno." |
 | Quien cierra | App vieja, recién cambió | "No se guardó: la posible falta acaba de cambiar a Juan. Vuelva a intentarlo en un minuto." |
 | Quien cierra | App vieja, nadie faltó | "Según los registros nadie faltó. Ciérrelo como justificada, o registre la falta desde la web." |
 | Administración | Caso cerrado con falta y los registros ya no la dicen | "Los registros cambiaron: Juan recibió Garita a las 5:58 PM sin señal. Si la falta no va, use "Cambiar el resultado"." |
@@ -266,6 +295,7 @@ Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantall
 | C18 | Turno cancelado o de "Cobertura:": nadie queda ausente | `supabase/tests/de_quien_es_la_falta.sql` |
 | C19 | Puesto nuevo que nunca tuvo a nadie y Juan no llega: de Juan (hoy no es de nadie) | `supabase/tests/de_quien_es_la_falta.sql` |
 | C20 | "Cerrar ausencia" con la ausencia ya junta al caso del puesto: cierra una, de tipo ausencia, y la roja sigue si el puesto está solo | `supabase/tests/de_quien_es_la_falta.sql` |
+| C20b | "Cerrar ausencia" cuando el reloj todavía no abre el aviso de Juan: lo abre y lo cierra a su nombre, una sola vez. Antes de vencer la tolerancia no abre nada y lo dice | `supabase/tests/de_quien_es_la_falta.sql` |
 | C21 | Un caso abierto antes de publicar pasa a decir Juan sin sonar. Uno cerrado con falta conserva a su persona | `supabase/tests/de_quien_es_la_falta.sql` |
 | C22 | Otra empresa, un cliente o un guarda no pueden leer `case_fault_person` | `supabase/tests/de_quien_es_la_falta.sql` |
 | C23 | Una recepción, un cierre y el reloj a la vez: una sola falta por persona y sin trabarse | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
@@ -321,11 +351,13 @@ Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantall
 | C73 | Juan inicia a las 6:20 con el puesto libre y nunca recibe: "No recibió el puesto", una sola falta, y la explicación dice que inició 20 min tarde | `supabase/tests/de_quien_es_la_falta.sql` |
 | C74 | La tardanza de Juan ya se decidió en su aviso y después se cierra el caso del puesto: no se le propone otra vez, y dice en qué caso está. Igual si se decidió "No recibió el puesto" | `supabase/tests/de_quien_es_la_falta.sql` |
 
+**Lo que se midió al probar.** El caso de Juan en C8 y C31 nace en una de dos alertas según cuál sonó antes; las pruebas miran de quién es cada falta y cuántas hay, no en cuál quedó. En C39, ninguna pantalla deja hoy apagar "no ha iniciado su turno": la prueba lo apaga en la base.
+
 ## Le toca a Isaac antes de fusionar
 **¿Quien entrega a su hora sin que haya llegado su relevo tiene falta?** Él dijo que el guarda "es responsable del lugar y sus implementos hasta que el otro guarda reciba el turno" (23 dic). Recomiendo que no, mientras la app no le avise que no se vaya, y volver a mirarlo al construir la regla base 27. El diseño sigue esa recomendación. Si él dice que sí, cambia un solo renglón de la dueña.
 
 ## Decidido por Claude
-Se le muestra a Isaac antes de fusionar. No cambia quién puede, a quién le suena ni quién responde.
+Se le muestra a Isaac antes de fusionar. No cambia quién puede ni quién responde. A quién le suena cambia solo en el último punto.
 - El orden cuando hay dos faltas: el caso del puesto es de quien no llegó y el otro va aparte (R15 dice que son dos casos, no cuál es cuál).
 - Entregar antes de hora sin relevo es falta posible desde los 5 min. Solo se propone, y el caso cuenta los minutos.
 - "No recibió el puesto" es un tipo de falta nuevo.
@@ -337,8 +369,12 @@ Se le muestra a Isaac antes de fusionar. No cambia quién puede, a quién le sue
 - A quien le dan un turno que ya empezó no se le propone tarde ni ausencia por ese turno.
 - Al guarda de la conversación se le dice solo que el caso se cerró, sin el resultado, si la falta era de otro.
 - Con el aviso "no ha iniciado su turno" apagado, la ausencia igual queda por decidir, callada.
+- Quien inició tarde y no recibió deja el caso por decidir, aunque otro ya tenga el puesto.
+- "Cerrar ausencia" antes de vencer la tolerancia no hace nada y lo dice.
+- **Decidida la ausencia de Juan en "El relevo no llegó", ya no sale aparte la naranja "no ha iniciado su turno" por ese turno.** Lo mismo si se decide con "Cerrar ausencia". La roja del puesto suena a la misma hora; si se decidió con "Cerrar ausencia", empieza por supervisión, como toda roja, y no en monitoreo o administración como hoy, que sigue el paso de una naranja que nació cerrada.
 
 ## Fuera de este PR
+- Un guarda que lleva más de 14 horas en el puesto porque su relevo no llega deja de contar como reportando, y el sistema lo suelta del puesto aunque su teléfono siga mandando señal. Es de otra regla (cuándo una recepción es vieja) y va en su PR.
 - Las preguntas al entregar (regla base 27) y al supervisor que se va (regla base 28).
 - Guardar quién ordena un cambio de puesto: va con la regla base 3 (PR 224).
 - Que supervisor y monitoreo propongan la falta y solo la administración la confirme. Hoy la pueden registrar; aquí no cambia.
