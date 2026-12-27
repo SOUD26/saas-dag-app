@@ -7,16 +7,17 @@ import 'package:web/web.dart' as web;
 import '../errors/error_reporter.dart';
 import '../screens/monitor/beep.dart';
 import '../supabase.dart';
+import '../util/ritmo.dart';
 import 'web_alarm_state.dart';
 
 /// La página abierta de administración, supervisor o monitoreo se entera de las alarmas y las hace sonar.
 ///
 /// - El servidor decide qué le toca sonar a cada persona (la misma cola de avisos del teléfono). Esta clase solo
-///   pregunta cada 15 s (`web_listen`), suena y confirma lo que sonó (`web_heard`).
+///   pregunta (`web_listen`, al ritmo de `Every.alarms`), suena y confirma lo que sonó (`web_heard`).
 /// - Roja: tres pitidos repetidos y una notificación del navegador. Pánico: notificación; la sirena y la pantalla
 ///   roja las pone `PanicHost`, al que se le avisa con [panicSignal] para que lea la base de inmediato.
-/// - El reloj corre en un hilo aparte del navegador: con la pestaña en segundo plano el navegador frena los
-///   relojes de la página, y la alarma llegaría tarde. Si no se puede crear, queda un reloj normal.
+/// - Un hilo aparte del navegador da el golpe al ritmo: con la pestaña en segundo plano el navegador frena los
+///   relojes de la página, y la alarma llegaría tarde. Si no se puede crear, queda el reloj del ritmo.
 /// - El navegador no deja sonar hasta que haya un toque o clic en la página: cualquiera lo desbloquea.
 class WebAlarm {
   WebAlarm._();
@@ -27,15 +28,10 @@ class WebAlarm {
   /// Sube cuando llegó algo de un pánico (nuevo, atendido o cerrado).
   final ValueNotifier<int> panicSignal = ValueNotifier(0);
 
-  static const _every = Duration(seconds: 15);
-
   int _users = 0;
   web.Worker? _worker;
   String? _workerUrl;
-  Timer? _timer;
-  bool _polling = false;
-  DateTime? _lastPoll;
-  int _fails = 0;
+  Ritmo<Map<String, dynamic>?>? _listen;
   final Set<String> _seen = {};
   final Map<String, web.Notification> _shown = {};
   JSFunction? _unlockJs;
@@ -47,9 +43,9 @@ class WebAlarm {
     _unlockJs = ((web.Event _) => _onGesture()).toJS;
     web.document.addEventListener('pointerdown', _unlockJs);
     web.document.addEventListener('keydown', _unlockJs);
-    _startClock();
     _refresh();
-    unawaited(_poll());
+    _listen = _newListen()..start();
+    _startClock();
   }
 
   void stop() {
@@ -63,8 +59,8 @@ class WebAlarm {
     _worker = null;
     if (_workerUrl != null) web.URL.revokeObjectURL(_workerUrl!);
     _workerUrl = null;
-    _timer?.cancel();
-    _timer = null;
+    _listen?.dispose();
+    _listen = null;
     _seen.clear();
     for (final n in _shown.values) {
       n.close();
@@ -74,17 +70,15 @@ class WebAlarm {
 
   void _startClock() {
     try {
-      final code = 'setInterval(function(){postMessage(0)},${_every.inMilliseconds});';
+      final code = 'setInterval(function(){postMessage(0)},${Every.alarms.inMilliseconds});';
       final blob = web.Blob([code.toJS].toJS, web.BlobPropertyBag(type: 'text/javascript'));
       _workerUrl = web.URL.createObjectURL(blob);
       final w = web.Worker(_workerUrl!.toJS);
-      w.onmessage = ((web.MessageEvent _) => unawaited(_poll())).toJS;
+      w.onmessage = ((web.MessageEvent _) => _listen?.beat()).toJS;
       _worker = w;
     } catch (e, st) {
       ErrorReporter.report(e, st, area: 'web-alarma-reloj');
     }
-    // Respaldo: si el hilo aparte no existe o el navegador lo detiene, este reloj sigue (más lento en segundo plano).
-    _timer = Timer.periodic(_every * 2, (_) => unawaited(_poll()));
   }
 
   String get _perm {
@@ -108,7 +102,7 @@ class WebAlarm {
     Future<void>.delayed(const Duration(milliseconds: 300), () {
       final before = state.value.sound;
       _refresh();
-      if (!before && state.value.sound) unawaited(_poll());
+      if (!before && state.value.sound) _listen?.notice();
     });
   }
 
@@ -122,7 +116,7 @@ class WebAlarm {
     }
     await Future<void>.delayed(const Duration(milliseconds: 300));
     _refresh();
-    unawaited(_poll());
+    _listen?.notice();
   }
 
   /// "Probar sonido": la misma alarma de una roja y, si hay permiso, una notificación. Falso si no pudo sonar.
@@ -151,41 +145,43 @@ class WebAlarm {
     }
   }
 
-  Future<void> _poll() async {
-    if (_users == 0 || _polling) return;
-    final last = _lastPoll;
-    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 5)) return;
-    if (supabase.auth.currentSession == null) return;
-    _polling = true;
-    _lastPoll = DateTime.now();
+  Ritmo<Map<String, dynamic>?> _newListen() => Ritmo.urgent(
+        () async {
+          if (supabase.auth.currentSession == null) return null;
+          final s = state.value;
+          final r = await supabase.rpc('web_listen', params: {'p_sound': s.sound, 'p_notif': s.notifOn});
+          return Map<String, dynamic>.from(r as Map);
+        },
+        every: Every.alarms,
+        got: (r) {
+          _refresh(failing: false);
+          if (r != null) _ringAll(r['rings'] as List? ?? const []);
+          return true;
+        },
+        failed: (e, st) => ErrorReporter.reportUnlessOffline(e, st, area: 'web-alarma'),
+        onBeat: () => _refresh(failing: WebAlarmState.lost(_listen?.silence ?? Duration.zero) ? true : null),
+      );
+
+  void _ringAll(List<dynamic> rings) {
+    final heard = <String>[];
+    for (final x in rings) {
+      final ring = Map<String, dynamic>.from(x as Map);
+      final id = ring['id'] as String;
+      if (_seen.contains(id)) continue;
+      // Lo que no pudo sonar ni mostrarse (falta el toque en la página) se intenta otra vez en la próxima pregunta.
+      final quiet = ring['kind'] == 'panic_attended' || ring['kind'] == 'panic_closed';
+      final ok = _ring(ring);
+      if (ok || quiet) _seen.add(id);
+      if (ok) heard.add(id);
+    }
+    if (heard.isNotEmpty) unawaited(_confirm(heard));
+  }
+
+  Future<void> _confirm(List<String> heard) async {
     try {
-      _refresh();
-      final s = state.value;
-      final r = await supabase.rpc('web_listen', params: {
-        'p_sound': s.sound,
-        'p_notif': s.notifOn,
-      }).timeout(const Duration(seconds: 10)) as Map;
-      _fails = 0;
-      _refresh(failing: false);
-      final heard = <String>[];
-      for (final x in (r['rings'] as List? ?? const [])) {
-        final ring = Map<String, dynamic>.from(x as Map);
-        final id = ring['id'] as String;
-        if (_seen.contains(id)) continue;
-        // Lo que no pudo sonar ni mostrarse (falta el toque en la página) se intenta otra vez en la próxima pregunta.
-        final quiet = ring['kind'] == 'panic_attended' || ring['kind'] == 'panic_closed';
-        final ok = _ring(ring);
-        if (ok || quiet) _seen.add(id);
-        if (ok) heard.add(id);
-      }
-      if (heard.isNotEmpty) await supabase.rpc('web_heard', params: {'p_ids': heard}).timeout(const Duration(seconds: 10));
+      await supabase.rpc('web_heard', params: {'p_ids': heard});
     } catch (e, st) {
-      _fails++;
-      // Una pregunta perdida no es noticia; tres seguidas (45 s sin saber de alarmas) sí se le dice a la persona.
-      if (_fails >= 3) _refresh(failing: true);
       ErrorReporter.reportUnlessOffline(e, st, area: 'web-alarma');
-    } finally {
-      _polling = false;
     }
   }
 

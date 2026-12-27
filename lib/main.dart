@@ -25,6 +25,7 @@ Future<void> main() async {
       url: AppConfig.supabaseUrl,
       anonKey: AppConfig.supabaseKey,
       httpClient: TimedClient(), // ninguna consulta espera para siempre
+      postgrestOptions: kRestOptions, // ni se repite sola por detrás
     );
     unawaited(NativeAlarm.setServer(AppConfig.supabaseUrl, AppConfig.supabaseKey));
     runApp(const SaasDagApp());
