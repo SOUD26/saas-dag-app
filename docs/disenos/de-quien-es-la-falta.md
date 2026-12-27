@@ -15,7 +15,8 @@ De lo mismo sale: la llegada tarde de Juan se le propone a Beto; "El relevo no l
 ## Función dueña de la regla
 - De quién es la falta y cuál es: `private.case_faults`
 - Escribirla en el caso, y abrir el caso propio de los demás: `private.case_faults_write`
-- Desde cuándo y hasta cuándo estuvo solo el puesto, quién lo tuvo antes y quién lo llenó: `private.case_gaps`
+- De qué turnos habla un caso: `private.case_shifts`
+- Desde cuándo y hasta cuándo estuvo solo el puesto, y quién lo tenía: `private.case_gaps`
 - De quién era un turno a una hora: `private.shift_guard_at`
 - Escribir en la conversación un mensaje que habla de la falta: `private.fault_message`
 - Qué mensajes del caso lee un guarda: `public.guard_alert_threads`
@@ -30,8 +31,8 @@ Todo lo que hoy lee `alerts.guard_id` tiene un destino. La lista sale de la base
 | **Falta:** pasa a `fault_guard_id` | `case_close`, `case_change`, `case_reopen`, `case_consequence_set`, `case_consequence_answer`, `fault_reply`, `guard_faults`, `case_files`, `shift_events_from_alert`, `alert_case_auto_event`, `consequence_void_on_change`, `close_shift_absence` |
 | **Los dos:** la conversación es de `guard_id`; la falta, de `fault_guard_id` | `guard_alert_threads`, `case_escalate` |
 | **Conversación:** sigue en `guard_id` | `alert_arrive`, `alert_card_who`, `alert_contact_guard`, `alert_contacts`, `alert_guard_location`, `alert_guard_name`, `alert_mark_read`, `alert_reply`, `alert_respond`, `guard_context`, `guard_return_pending`, `guard_in_alert`, `panic_message_to`, `report_op_saved`, `report_rejected_op`, `submit_incident_report` |
-| **De quién habla el caso** (escalera, juntar casos, puesto lleno, presencia, rondas): sigue en `guard_id` | `alert_case_sync`, `alert_cause_end`, `alert_climb`, `alert_first_people`, `alert_one_case`, `alert_problem`, `alert_shift`, `alert_who_goes`, `case_admin_closed`, `cover_arrived_apply`, `cover_ends`, `cover_fills_post`, `cover_release`, `duty_end`, `hand_cut_after_close`, `late_start_close`, `location_marks_tick`, `outside_justified`, `outside_to_case`, `panic_case_to_admin`, `patrol_missed_alert`, `patrol_tick`, `post_closed_case`, `post_guard_back`, `post_release_tick`, `presence_check`, `presence_just_track`, `shift_end_close`, `shift_log_counts`, `start_ends`, `phone_grant_decide`, `phone_grant_info`, `supervisor_overview` |
-| **Otra tabla:** nombran `alerts` y `guard_id`, pero el `guard_id` es de turnos, rondas, fotos, estancias o teléfonos (`alert_open` solo lo escribe al nacer) | `alert_open`, `alert_alarm_plan`, `alert_cause_resume`, `alert_commit`, `alert_return_settle`, `cover_decides`, `cover_keep`, `cover_moved`, `cover_next`, `patrol_my_missed`, `patrol_record`, `phone_sleep_check`, `photo_request_alert`, `photo_request_outcome`, `post_empty_check`, `post_short_tick`, `shift_location_tick`, `supervisor_idle_tick`, `cover_cant_arrive`, `entry_resident_reply`, `novelty_to_incident`, `panic_coming`, `patrol_missed_seen`, `photo_submit`, `presence_justifications_list`, `record_handover`, `record_verification`, `relief_decide`, `reopen_verification`, `report_phone_setup`, `review_verification`, `shift_cover_arrive`, `site_cover_open`, `site_rounds` |
+| **De quién habla el caso** (escalera, juntar casos, puesto lleno, presencia, rondas): sigue en `guard_id` | `alert_case_sync`, `alert_cause_end`, `alert_climb`, `alert_first_people`, `alert_one_case`, `alert_problem`, `alert_shift`, `alert_who_goes`, `case_admin_closed`, `cover_arrived_apply`, `cover_ends`, `cover_fills_post`, `cover_release`, `duty_end`, `duty_fault_case`, `hand_cut_after_close`, `late_start_close`, `location_marks_tick`, `outside_justified`, `outside_to_case`, `panic_case_to_admin`, `patrol_missed_alert`, `patrol_tick`, `post_closed_case`, `post_guard_back`, `post_release_tick`, `presence_check`, `presence_just_track`, `shift_end_close`, `shift_log_counts`, `start_ends`, `phone_grant_decide`, `phone_grant_info`, `supervisor_overview` |
+| **Otra tabla:** nombran `alerts` y `guard_id`, pero el `guard_id` es de turnos, rondas, fotos, estancias o teléfonos (`alert_open` solo lo escribe al nacer) | `alert_open`, `cover_link`, `alert_alarm_plan`, `alert_cause_resume`, `alert_commit`, `alert_return_settle`, `cover_decides`, `cover_keep`, `cover_moved`, `cover_next`, `patrol_my_missed`, `patrol_record`, `phone_sleep_check`, `photo_request_alert`, `photo_request_outcome`, `post_empty_check`, `post_short_tick`, `shift_location_tick`, `supervisor_idle_tick`, `cover_cant_arrive`, `entry_resident_reply`, `novelty_to_incident`, `panic_coming`, `patrol_missed_seen`, `photo_submit`, `presence_justifications_list`, `record_handover`, `record_verification`, `relief_decide`, `reopen_verification`, `report_phone_setup`, `review_verification`, `shift_cover_arrive`, `site_cover_open`, `site_rounds` |
 | **Se borran** | `case_missing_guard`, `duty_fault_keep`, la rama del guarda en la política `alert_messages_select` |
 
 **En la app.** Pasan a `fault_guard_id`: el botón y el cuadro de falta de `case_panel.dart` (543 y 761) y el filtro y la fila de consecuencia de `alert_history.dart` (133 y 265). Siguen en `guard_id`: ubicación del guarda en `case_panel.dart` (497), `alert_chat.dart`, `site_alerts_card.dart` (título y conversación), `alert_views.dart`, `admin_data.dart` y `alert_about.dart`.
@@ -60,34 +61,73 @@ La conversación de Beto le entrega hoy todo mensaje que no sea del sistema: tam
 ## Cómo decide
 `private.case_faults(a public.alerts)` solo lee. Devuelve cero o más renglones: guarda, tipo, turno, explicación y la recepción o el turno del que sale. **Nadie le dice quién llenó el puesto ni cuándo: lo saca ella**, y por eso contesta lo mismo al cerrar, al reabrir, en la pantalla o en el reloj.
 
-**El tramo solo** lo da `private.case_gaps(a)`, con las estancias de `public.post_stays` (PR 224, parte 1). Un tramo por cada hecho del caso, el suyo y los que se le juntaron (`alert_merged`):
-- **Quién lo tuvo antes:** si el hecho nació de una recepción (su llave es la del acta), esa estancia. Si no, la última que había empezado cuando nació el hecho.
-- **Desde:** cuando esa estancia terminó. Si esa persona sigue ahí porque no llegó el relevo, desde la hora de terminar su último turno.
-- **Hasta y quién lo llenó:** la primera estancia de ese puesto que empieza después, sea de quien lo recibe o de quien lo cubre. Si no hay, sigue solo.
-- **La hora** es la comprobada del acta o de la llegada, no la de cuando entró al sistema: una recepción sin señal a las 5:58 vale 5:58.
-- **Lo que pasa después no lo mueve.** Juan falta a las 6 PM, Ana recibe a las 7 y se va a las 2 AM. El tramo del caso es de 6 a 7: Ana lo llenó, nunca es "la última que lo tuvo". Lo de Ana a las 2 AM es otro tramo y otro caso. Preguntar a las 3 AM da lo mismo que a las 7:01.
-- **Puesto que nunca tuvo a nadie:** no tiene ninguna acta. El tramo va desde el inicio del turno.
-- **Casos de antes de `post_stays`** (26 dic): esa tabla empezó solo con quien estaba en su puesto ese día. Si el puesto tiene actas anteriores y ninguna estancia para ese momento, no se proponen los renglones 4 y 5, y el caso lo dice. No recibió, ausencia y tarde sí: salen del turno y sus actas.
+**Son dos preguntas distintas y ninguna depende de la otra:**
+
+**Pregunta 1. ¿Quién debía llegar, y llegó?** Sale del **turno**. No importa si el puesto quedó solo: que otro lo llene no borra la ausencia (R19). Los turnos de un caso los da `private.case_shifts(a)`, uno por uno con cada hecho del caso, el suyo y los que se le juntaron (`alert_merged`):
+- **"No ha iniciado su turno"** (`late_start`): el turno que nombra su propia llave. Ese y ningún otro.
+- **Alerta de puesto** (`relief`): los turnos de ese puesto que corren en algún momento entre que le tocaba salir a quien lo tenía, o que se fue si se fue antes, y que lo recibió o cubrió **otra** persona (si nadie, ahora). Si quien lo tenía no tiene turno, desde que nació el hecho. Que él se haya quedado, y que ya se haya ido, no cambia ninguna de las dos horas.
+
+**Pregunta 2. ¿Quién dejó el puesto, y podía?** Sale del **tramo en que el puesto quedó solo**, que da `private.case_gaps(a)` con las estancias de `public.post_stays` (PR 224, parte 1). Solo para los hechos `relief`: "no ha iniciado su turno" habla de quien llega, nunca de quien se va.
+- **Quién lo tenía:** la estancia del acta que nombra la llave del hecho. Si no nombra ninguna, la última que había empezado cuando nació el hecho.
+- **Desde:** cuando esa estancia terminó. Si no ha terminado, no hay tramo y nadie dejó nada.
+- **Hasta:** la primera estancia de ese puesto que empieza después, de quien lo recibe o lo cubre. Si no hay, sigue solo.
+- **Puesto que nunca tuvo a nadie:** no hay a quién preguntarle. La pregunta 1 mira los turnos que corren desde que nació el hecho.
+- **Casos de antes de `post_stays`** (26 dic): esa tabla empezó solo con quien estaba en su puesto ese día. Si no hay estancia para ese momento, la pregunta 2 no se contesta y el caso lo dice. La 1 sí: sale del turno y las actas.
+
+En las dos, **la hora** es la comprobada del acta o de la llegada, no la de cuando entró al sistema: una recepción sin señal a las 5:58 vale 5:58. Y lo que pasa después no mueve la respuesta: Juan falta a las 6 PM, Ana recibe a las 7 y se va a las 2 AM. Preguntar a las 3 AM da lo mismo que a las 7:01; lo de Ana es otro hecho.
 
 **Caso que no es de un puesto ni de un turno** (foto, ronda, pánico, "fuera del puesto"): un renglón con su guarda y su `suggested_fault`, como hoy.
 
 **Caso de un puesto** (`relief` o `late_start`). Un renglón por persona, el primero que le toque. El primero de todos se queda con el caso; cada uno de los otros va al suyo (R15):
 
-| Orden | Quién | Falta |
+| Orden | Pregunta | Quién | Falta |
+|---|---|---|---|
+| 1 | 1 | Pasó su tolerancia, no hay llegada y tampoco seguía en el puesto desde antes (turno doble) | `absent` |
+| 2 | 1 | Inició su turno, el puesto estaba libre o se lo podían entregar, y nunca recibió ese puesto ni otro, se haya ido después o no | `not_received` (nueva: "No recibió el puesto") |
+| 3 | 1 | Llegó después de su tolerancia, o llegó a tiempo y recibió después de ella aunque el puesto ya estaba libre | `late` |
+| 4 | 2 | Lo dejó solo más de 5 min **antes** de su hora de terminar | `off_site` |
+| 5 | 2 | Se fue **sin entregar**, aunque ya hubiera terminado, o la administración le cerró el turno | `off_site` |
+
+### Las dos preguntas cruzadas
+Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo cubra. Cada casilla es la suma de su fila y su columna: por eso no hay excepciones. Si salen dos faltas, el caso del puesto es de Juan y Beto tiene el suyo.
+
+| Juan (pregunta 1) | Beto entregó a su hora | Beto se quedó y luego entregó | Beto se quedó y Ana recibió de él | Beto se fue antes | Beto se fue sin entregar, o le cerraron el turno | Beto cambió de puesto o fue a cubrir |
+|---|---|---|---|---|---|---|
+| Llegó a tiempo y recibió | nadie | nadie | no pasa | Beto | Beto | nadie |
+| No llegó y Ana recibió a tiempo | Juan, ausencia | no pasa | Juan, ausencia | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
+| No llegó y Ana cubrió tarde | Juan, ausencia | Juan, ausencia | Juan, ausencia | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
+| No llegó y nadie cubrió | Juan, ausencia | Juan, ausencia | no pasa | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
+| Llegó tarde, haya recibido o no | Juan, tarde | Juan, tarde | Juan, tarde | Juan, tarde; Beto | Juan, tarde; Beto | Juan, tarde |
+| Inició a tiempo y nunca recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió; Beto | Juan, no recibió; Beto | Juan, no recibió |
+| Llegó a tiempo y Ana ya tenía el puesto | nadie | no pasa | nadie | Beto, si estuvo solo más de 5 min | Beto | nadie |
+| Le tocó otro puesto por cambio | nadie | nadie | nadie | Beto | Beto | nadie |
+| No había turno | nadie | nadie | nadie | Beto | Beto | nadie |
+
+"Beto se fue antes" cuenta solo si el puesto quedó solo más de 5 min dentro de su turno, también en las filas donde Ana llega.
+
+**De qué hecho sale cada una.** Si Ana ya tenía el puesto a las 6:00, no hay alerta de puesto por esa hora: la ausencia de Juan sale de su propio aviso "no ha iniciado su turno". Si el sitio tiene ese aviso apagado y el puesto nunca quedó solo, no nace ningún caso, igual que hoy; Turnos muestra a Juan ausente y la administración lo decide con "Cerrar ausencia".
+
+**Los demás son estas mismas dos preguntas, con otra persona:**
+
+| Situación | Pregunta 1 | Pregunta 2 |
 |---|---|---|
-| 1 | Tenía turno en ese puesto durante el tramo, pasó su tolerancia y no hay llegada | `absent` |
-| 2 | Igual, pero inició turno y nunca recibió ese puesto ni otro, se haya ido después o no | `not_received` (nueva: "No recibió el puesto") |
-| 3 | Recibió después de su tolerancia | `late` |
-| 4 | Lo tuvo antes del tramo y lo dejó solo más de 5 min **antes** de su hora de terminar | `off_site` |
-| 5 | Lo tuvo antes del tramo y se fue **sin entregar**, aunque ya hubiera terminado, o la administración le cerró el turno | `off_site` |
+| Turno doble: Beto tenía también el turno de las 6:00 y sigue | Nadie: ya estaba en el puesto al empezar | Nadie, no se fue |
+| Turno doble y se va a las 9:00 | Nadie | Beto, antes de la hora de su segundo turno. Una sola falta |
+| Turno doble y entrega a las 6:00 en punto, sin hacer el segundo | Beto, ausencia en su segundo turno | Nadie: completó el primero |
+| Eva, enviada en lugar de Juan, recibe y se va a las 9:00 | Juan, ausencia; si ya tiene su caso, no se repite | Eva, antes de la hora del turno que cubre |
+| Ana recibe sin turno propio y se va a las 9:00 | Igual | Ana. Su hora de terminar es la del turno del puesto que corría cuando recibió |
+| Ana recibe sin turno propio y no corría ningún turno | Nadie | Solo si se fue sin entregar |
+| Un supervisor cubre y se va | Juan, ausencia | Nadie (regla base 28), y el caso lo cuenta |
+| El turno de Juan se lo dieron a Luis a las 6:30 | Juan, ausencia; Luis, nada | Lo que diga la columna de Beto |
 
 - **Entregó a su hora o después: no aparece.** Tampoco quien se quedó porque el relevo no llegó.
-- **Turno doble (R16):** quien ya tenía ese puesto al empezar su segundo turno no está ausente ni tarde, haya tocado "Sigo en el puesto" o no, y también después de irse. Se mira su recepción, como `private.shift_stay`, sin exigir que siga ahí. Su hora de terminar es la del **último turno que empezó mientras tenía el puesto**, la misma regla de `private.duty_end`. Una persona, una falta.
+- **Turno doble (R16):** quien ya tenía ese puesto al empezar su segundo turno no está ausente ni tarde, haya tocado "Sigo en el puesto" o no, y también después de irse, si estuvo en el puesto más allá de la hora en que empezaba. Se mira su recepción, como `private.shift_stay`, sin exigir que siga ahí. Su hora de terminar es la del **último turno que empezó mientras tenía el puesto**, la misma regla de `private.duty_end`. Una persona, una falta.
 - **Cambió de puesto o fue a cubrir otro sitio (R7, R14, regla base 3): no es falta propuesta.** La base guarda que cambió y a qué hora, pero **no quién lo ordenó**. Proponer una falta castigaría al que obedece. El caso lo cuenta y decide la administración. Si fue a cubrir por un envío, sí se sabe quién lo mandó y se dice.
 - **Guarda enviado a cubrir:** desde que llegó o recibió, entra en los renglones 4 y 5 como cualquiera. Su hora de terminar es la del turno que cubre.
 - **Supervisor o administración que cubría y se fue:** no sale en ningún renglón (regla base 28, sin construir), pero el caso no dice "nadie faltó": dice que se fue quien cubría.
 - **Turno sin puesto escrito:** vale su puesto fijo (`private.shift_post`). Al escribirse, el turno queda en `fault_shift_id`: si después le cambian el puesto fijo, al reabrir sigue valiendo ese turno. Si no se sabe a qué puesto iba, no se propone nada y se dice.
-- **"No ha iniciado su turno" en un sitio sin puestos:** se mira solo ese turno: sin llegada es `absent`, con llegada tarde es `late`.
+- **Sitio sin puestos:** no es una excepción. "No ha iniciado su turno" ya trae su turno, y no hay puesto que dejar.
+- **Juan encontró el puesto ocupado:** un puesto es de un solo guarda, así que no podía recibirlo. No es falta suya, y el caso dice quién lo tenía. Si esperaba a que Beto le entregara, tampoco cuenta como tarde.
 - Un turno cancelado o de "Cobertura:" no tiene ausente. Un turno sin guarda asignado no existe hoy en la base (regla base 26, sin construir).
 - **Le dieron el turno a otro cuando ya había empezado.** La falta es de quien lo tenía al vencer su tolerancia: `private.shift_guard_at(turno, hora)`. Juan no llega a las 6:00 y a las 6:30 le ponen Luis a ese turno: ausencia de Juan. A Luis no se le propone tarde ni ausencia por ese turno, porque la base no sabe a qué hora le dijeron que llegara, y el caso lo cuenta. Si el cambio fue antes de vencer la tolerancia, a Juan tampoco.
 - La llegada vale por la hora comprobada que ya usa `private.shift_facts`, no por cuándo entró el aviso.
@@ -175,6 +215,8 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Administración | Caso cerrado con falta y los registros ya no la dicen | "Los registros cambiaron: Juan recibió Garita a las 5:58 PM sin señal. Si la falta no va, use "Cambiar el resultado"." |
 | Administración | "Cerrar ausencia" en Turnos | "Ausencia de Juan" con las mismas dos opciones, y al terminar: "Ausencia cerrada. Quedó en su caso." Si el puesto sigue solo: "La alerta del puesto sigue abierta." |
 | Administración | Caso propio de Beto | "Garita: Beto entregó a las 5:20 PM, 40 min antes de terminar, y nadie recibió. Decida si fue falta o justificada." |
+| Quien cierra | Otro llegó a tiempo | "Posible falta de Juan: ausencia. Debía recibir Garita a las 6:00 PM y no llegó. Ana recibió a las 6:01 PM y el puesto no quedó solo. Usted decide." |
+| Quien cierra | Encontró el puesto ocupado | "Juan inició turno a las 5:58 PM, pero Garita ya la tenía Ana. No se le propone falta." |
 | Quien cierra | Turno dado a otro | "A las 6:30 PM le dieron este turno a Luis. La ausencia es de Juan, que lo tenía a las 6:00 PM. A Luis no se le propone falta." |
 | Quien cierra | Caso anterior a las estancias | "Este caso es de antes del 26 de diciembre: el sistema no guardaba quién dejó el puesto. Revise la conversación antes de decidir." |
 | Administración | Turnos, ya decidida | "Esta ausencia ya se decidió en el caso #41: falta de Juan." |
@@ -196,7 +238,7 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Alertas v2 | Solo esa persona ve su falta y su consecuencia | `supabase/tests/de_quien_es_la_falta.sql` |
 
 ## Casos
-Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantalla en `test/de_quien_es_la_falta_test.dart`. C1, C14, C20, C26, C27, C31, C38, C44, C47, C48, C55 y C58 se corren primero contra el código de hoy y tienen que fallar.
+Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantalla en `test/de_quien_es_la_falta_test.dart`. C1, C14, C20, C26, C27, C31, C38, C44, C47, C48, C55, C58 y C65 se corren primero contra el código de hoy y tienen que fallar.
 
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
@@ -262,6 +304,15 @@ Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantall
 | C60 | `shift_guard_changes` se escribe desde Turnos y desde cubrir, no se puede editar ni borrar, y otra empresa no la lee | `supabase/tests/de_quien_es_la_falta.sql` |
 | C61 | Aparece en la base un lector de `guard_id` sin destino, o la lista nombra uno que ya no existe: falla | `supabase/tests/una_regla_un_dueno.sql` |
 | C62 | Aparece en `lib/` un archivo que lee el `guard_id` de un caso y no está en la lista: falla | `test/de_quien_es_la_falta_test.dart` |
+| C63 | Beto entrega a las 6:00, Ana recibe a las 6:01 y Juan no llega: el puesto no quedó solo y la ausencia es de Juan. Igual por la pantalla, el cierre a mano, el reloj (diez vueltas) y reabrir | `supabase/tests/de_quien_es_la_falta.sql` |
+| C64 | Igual que C63, pero el aviso de Juan se juntó a otro caso del mismo puesto: Juan no se pierde, y si ese caso es de otro, tiene el suyo | `supabase/tests/de_quien_es_la_falta.sql` |
+| C65 | Beto se queda dos horas y Ana recibe directo de él: la ausencia es de Juan antes y después de que Ana recibe. Igual por la pantalla, el cierre a mano, el reloj y reabrir | `supabase/tests/de_quien_es_la_falta.sql` |
+| C66 | Las nueve filas por las seis columnas del cruce: cada casilla da lo que dice la tabla, y las "no pasa" no se pueden armar | `supabase/tests/de_quien_es_la_falta.sql` |
+| C67 | Las ocho situaciones de la segunda tabla: cada una da lo que dice | `supabase/tests/de_quien_es_la_falta.sql` |
+| C68 | Juan inicia a tiempo y Ana ya tenía el puesto: nada para Juan, y el caso dice quién lo tenía | `supabase/tests/de_quien_es_la_falta.sql` |
+| C69 | Juan inicia a las 5:58 y Beto le entrega a las 6:20: Juan no llegó tarde. Si el puesto estaba libre desde las 6:00, sí | `supabase/tests/de_quien_es_la_falta.sql` |
+| C70 | Turno doble que entrega a las 6:00 y no hace el segundo: una sola falta, ausencia en el segundo | `supabase/tests/de_quien_es_la_falta.sql` |
+| C71 | Ana recibe sin turno propio y se va antes: su hora es la del turno que corría en el puesto. Si no corría ninguno, solo si se fue sin entregar | `supabase/tests/de_quien_es_la_falta.sql` |
 
 ## Le toca a Isaac antes de fusionar
 **¿Quien entrega a su hora sin que haya llegado su relevo tiene falta?** Él dijo que el guarda "es responsable del lugar y sus implementos hasta que el otro guarda reciba el turno" (23 dic). Recomiendo que no, mientras la app no le avise que no se vaya, y volver a mirarlo al construir la regla base 27. El diseño sigue esa recomendación. Si él dice que sí, cambia un solo renglón de la dueña.
@@ -272,6 +323,9 @@ Se le muestra a Isaac antes de fusionar. No cambia quién puede, a quién le sue
 - Entregar antes de hora sin relevo es falta posible desde los 5 min. Solo se propone, y el caso cuenta los minutos.
 - "No recibió el puesto" es un tipo de falta nuevo.
 - Cambiar de puesto no propone falta mientras la base no guarde quién lo ordenó.
+- Quien llega a tiempo y encuentra el puesto ocupado por otro no tiene falta.
+- Quien recibe sin turno propio responde hasta la hora del turno que corría en ese puesto.
+- En un turno doble, entregar al terminar el primero y no hacer el segundo se propone como ausencia en el segundo.
 - A quien le dan un turno que ya empezó no se le propone tarde ni ausencia por ese turno.
 - Al guarda de la conversación se le dice solo que el caso se cerró, sin el resultado, si la falta era de otro.
 - Con el aviso "no ha iniciado su turno" apagado, la ausencia igual queda por decidir, callada.
