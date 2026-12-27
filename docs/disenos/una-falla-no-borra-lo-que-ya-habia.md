@@ -39,15 +39,30 @@ Al renovar, `TimedClient` le pasa la respuesta a `session_renewal.dart`, que con
 2. Trae un código de la lista: pasa igual y la librería cierra.
 3. **Todo lo demás** (409, 429, 401 sin código, página de un portal de Wi-Fi, respuesta vacía, redirección, un código nuevo): no prueba nada. Se le entrega a la librería como 503, y ella conserva la sesión.
 
-**Reintentar no puede ahogar más a la base.** Con un 503 la librería insiste unas 19 veces por minuto en cada teléfono (medido por el revisor); con el 409 de hoy, una. Por eso `session_renewal.dart` pone una pausa: tras una salida 3 en que el servidor contestó o se venció el tiempo, no sale otro pedido por la red en 30 s, y desde la segunda seguida en 60 s, con hasta 10 s más al azar para que no vuelvan todos los teléfonos a la vez. Durante la pausa le contesta 503 a la librería sin salir del teléfono. Vale igual para los 5xx, que hoy ya insisten así.
-- Sin señal no hay pausa: el pedido no llegó al servidor, y al volver la señal se renueva enseguida.
-- La pausa es de esa sesión. Se borra al renovar bien; quien entra con su clave empieza sin pausa.
-- **Un pánico sin enviar no espera la pausa.** Hay pánicos que van con la sesión: el SOS en ruta del supervisor y del administrador (`panic_route`), y el del guarda sin llave o sin carril (`trigger_panic`). Lo mismo vale para lo que mantiene vivo ese pánico: "Voy en camino" (`panic_coming`), "Llegué" (`panic_arrive`) y la posición de quien pidió auxilio (`panic_position`). Mientras uno de esos envíos esté en marcha, `session_renewal.dart` deja salir la renovación por la red, como hoy. Lo decide ahí: los lugares que mandan uno de esos cinco solo le avisan envolviendo su envío en `SessionRenewal.forPanic`; ninguno sabe de la pausa ni la borra. Al terminar el envío, lo demás sigue con la pausa que quede.
-- Costo: cuando el servidor vuelve, lo que no es un pánico (alertas, listas, registros) puede tardar hasta 70 s en ponerse al día en un teléfono con el permiso vencido. Ningún pánico, ni su respuesta, se atrasa más que hoy. Un teléfono con un SOS sin enviar sí insiste como hoy; son pocos y es lo que más importa.
+**Reintentar no puede ahogar más a la base, y nada puede quedarse esperando por eso.** Con un 503 la librería insiste unas 19 veces por minuto en cada teléfono (medido por el revisor). `session_renewal.dart` le pone un ritmo: después de una salida 3 en que el servidor contestó o se venció el tiempo, el siguiente pedido sale entre 5 y 6 s después de esa respuesta, al azar para que no vuelvan todos los teléfonos a la vez. Si la librería lo pide antes, espera a que toque y sale entonces; no se le contesta con un error inventado, porque ella dejaría pasar más tiempo por su cuenta.
+- **Un solo ritmo para todo, sin excepciones.** Las dos versiones anteriores hacían pausas de hasta 70 s y tenían que ir nombrando qué llamada de pánico se las saltaba; siempre faltaba una. La espera de ahora es más corta que lo que aguanta cualquiera de ellas (la tabla), así que no hay lista que mantener ni puerta que alguien pueda olvidar.
+- Lo que cuesta a la base, medido con la librería real, un servidor de mentira y este ritmo: 10 pedidos por minuto si falla al instante (hoy, con un 5xx, 20) y 6 si tarda 5 s en fallar, porque la espera se cuenta desde que contestó. El tope es 12. Con el 409 de hoy es uno solo, pero porque bota a la persona, que después entra con su clave.
+- Lo que cuesta a la persona: cuando el servidor vuelve, lo que necesita el permiso sale en 6 s o menos. No es más que hoy: con un 5xx, la librería sola deja huecos de hasta 7,5 s entre un intento y otro (medido).
+- Sin señal no hay espera: el pedido no llegó al servidor, y al volver la señal se renueva enseguida.
+- El ritmo es de esa sesión. Se borra al renovar bien; quien entra con su clave empieza sin espera.
 
 La renovación y `getUser` tienen el mismo límite que las demás consultas (`kReadWait`, 25 s), y si vence no prueba nada. Entrar con clave no se toca: ahí un rechazo se muestra tal cual.
 
 `SessionGuard.isRevokedError` usa la misma lista. Deja de tomar un 401 o 403 sin código por "sesión cerrada": primero renueva, como ya hace con `bad_jwt`, y decide lo que diga la renovación.
+
+Todo lo del pánico que va con la sesión, revisado en el código. Un guarda con carril no está aquí: su pánico va con la llave del teléfono.
+
+| Quién | Llamada | Cuánto aguanta |
+|---|---|---|
+| Supervisor y administrador piden auxilio | `panic_route`, `panic_sms_contacts` | Queda en la cola y se repite cada 10 s; los números ya están guardados en el teléfono |
+| Guarda sin llave o sin carril pide auxilio | `trigger_panic` | 8 s, y pasa a la cola |
+| Quien pidió auxilio: "fue un error", posición, SMS enviados | `panic_guard_cancel`, `panic_position`, `panic_sms_report` | 8 s o se repite |
+| Supervisor, administrador y monitoreo atienden | `attend_panic` | 10 s por intento, insiste 25 s |
+| Compañero va | `panic_coming` | 8 s, y pasa a la cola cada 10 s |
+| Quien llega | `panic_arrive` | 15 s |
+| Quien recibe, web y app abierta | la lista de `panic_events`, `panic_off_duty_mine`, `web_listen` | 25 s, y se repite sola |
+
+Con la app cerrada la sirena del teléfono no pasa por aquí: llega por el aviso del servidor.
 
 **Si la sesión termina de verdad,** por la librería o por `SessionGuard`, pasa por una sola puerta, `SessionGuard.closed`. Guarda en el teléfono quién era, su rol y si este teléfono tenía un turno sin entregar (`GuardStore.dutyPostId`). Se guarda para que la explicación y el SOS sigan si cierran y abren la app. Se borra al entrar cualquier persona. Cerrar sesión a mano no pasa por ahí: sigue sin explicación ni SOS, como decidió Isaac.
 
@@ -76,7 +91,6 @@ La renovación y `getUser` tienen el mismo límite que las demás consultas (`kR
 - `lib/auth/auth_gate.dart`: cuando la librería cierra por `sessionExpired`, avisa a `SessionGuard.closed` antes de olvidar la ficha; distingue el aviso de otra pestaña y recuerda si era garita.
 - `lib/screens/login_screen.dart`: el mensaje según el rol y el SOS.
 - `lib/panic/panic_lane.dart`: el estado "llave no aceptada y sin sesión" y su texto.
-- `lib/panic/panic_outbox.dart`: el envío de `panic_route` va dentro de `SessionRenewal.forPanic`; igual el de `trigger_panic` en `lib/screens/guard/guard_store.dart` y en `lib/screens/guard/guard_home.dart`, `panic_coming` en `lib/panic/panic_voy.dart`, `panic_arrive` en `lib/panic/panic.dart` y `panic_position` en `lib/panic/panic_track.dart`.
 - `lib/panic/panic_ticket.dart`: distingue la llave no aceptada, el no definitivo y lo que se reintenta.
 - `lib/screens/guard/guard_store.dart`: la cola sin sesión devuelve qué pasó con cada pánico.
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicLaneRule.kt`: el texto de la notificación sin sesión. `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicLaneStore.kt` y `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicLaneService.kt` le pasan si el pánico se apretó sin sesión, que ya queda guardado.
@@ -130,8 +144,8 @@ La renovación y `getUser` tienen el mismo límite que las demás consultas (`kR
 | C20 | Cambia el sitio en la ficha: la tarjeta de alertas sí empieza de cero, sin alertas del sitio anterior | `test/monitoreo_no_pierde_lo_que_veia_test.dart` |
 | C21 | Las cinco situaciones del turno de monitoreo dan un título, una etiqueta y un mensaje; nunca "Está de turno" junto a "no está contando", ni la persona en "De turno ahora" mientras no cuenta | `test/monitoreo_no_pierde_lo_que_veia_test.dart` |
 | C22 | El sistema vuelve: el turno cuenta de nuevo sin tocar nada si había confirmado su presencia, y las alertas se ponen al día | `test/monitoreo_no_pierde_lo_que_veia_test.dart` |
-| C23 | El servidor contesta 409 durante 10 minutos, con la librería real: se cuentan los pedidos que salen a la red; no pasan de 1 por minuto después del primero, aunque la app siga pidiendo cosas. Igual con 503 | `test/la_sesion_no_se_pierde_test.dart` |
-| C24 | Sin señal y vuelve la señal: renueva sin esperar la pausa. Entra otra persona durante la pausa: su sesión no la hereda | `test/la_sesion_no_se_pierde_test.dart` |
+| C23 | El servidor contesta 409 durante 10 minutos, con la librería real: se cuentan los pedidos que salen a la red; no pasan de 12 por minuto, aunque la app siga pidiendo cosas. Igual con 503 | `test/la_sesion_no_se_pierde_test.dart` |
+| C24 | Sin señal y vuelve la señal: renueva sin esperar. Entra otra persona durante la espera: su sesión no la hereda | `test/la_sesion_no_se_pierde_test.dart` |
 | C25 | La renovación salió bien en el servidor y la respuesta se perdió: la siguiente, con la misma llave, conserva la sesión | `test/la_sesion_no_se_pierde_test.dart` |
 | C26 | `getUser` se cuelga: a los 25 s deja de esperar, no cierra la sesión y la siguiente revisión sí pregunta | `test/session_guard_test.dart` |
 | C27 | El cierre llega por la librería y por `SessionGuard` a la vez, en los dos órdenes, con un pánico en la cola: queda guardado quién era y el pánico sale | `test/session_guard_test.dart` |
@@ -143,14 +157,16 @@ La renovación y `getUser` tienen el mismo límite que las demás consultas (`kR
 | C33 | Guarda con turno sin entregar pero sin llave en ese teléfono: no hay botón SOS, sí los números de emergencia | `test/sos_sin_sesion_test.dart` |
 | C34 | Un pánico de la cola con 408, 429 o 5xx se reintenta; con 22023 dice "NO SE PUDO ENVIAR" y el motivo | `test/sos_sin_sesion_test.dart` |
 | C35 | El sistema no contesta: "De turno a las …" con la hora del dato, nunca "nadie" | `test/monitoreo_no_pierde_lo_que_veia_test.dart` |
-| C36 | Permiso vencido, pausa en marcha y servidor ya sano: el SOS en ruta del supervisor sale en su primer intento; una lista pedida a la vez no abre otra renovación, y sin SOS la pausa se respeta | `test/la_sesion_no_se_pierde_test.dart` |
-| C37 | Lo mismo con el SOS del administrador y con el del guarda sin llave, directo y desde la cola, y con "Voy en camino", "Llegué" y la posición; al terminar el envío la pausa vuelve a valer | `test/la_sesion_no_se_pierde_test.dart` |
+| C36 | Permiso vencido, varias renovaciones fallidas y el servidor ya sano: el SOS en ruta del supervisor, el del administrador y el del guarda sin llave salen en 6 s o menos, en su primer intento | `test/la_sesion_no_se_pierde_test.dart` |
+| C37 | Igual, atender un pánico: "Voy en camino" del supervisor, del administrador y del compañero, y "Atendiendo" de monitoreo quedan registrados en el primer intento, sin decir que el sistema no responde | `test/la_sesion_no_se_pierde_test.dart` |
+| C38 | Igual, la web de quien recibe pánicos: la lista de pánicos abiertos vuelve a contestar en 6 s o menos desde que la pide | `test/la_sesion_no_se_pierde_test.dart` |
+| C39 | La espera máxima del ritmo es menor que el tiempo de un intento de atender (`PanicAnswer.each`) y que los 8 s de los envíos de pánico: si alguien la alarga, falla | `test/la_sesion_no_se_pierde_test.dart` |
 
 ## En el teléfono, después de publicar
 Guarda de turno en Seguridad Guatemala, con el APK nuevo: la app quieta más de una hora sin señal; al volver sigue dentro y con SOS. El 409 no se puede provocar en la real; en el emulador, contra un servidor de mentira.
 
 ## Reglas que toca
-- Contrato de turnos R4 (el pánico nunca se bloquea): C10 a C14, C28, C30 a C34, C36 y C37.
+- Contrato de turnos R4 (el pánico nunca se bloquea): C10 a C14, C28, C30 a C34 y C36 a C39.
 - "Un permiso vencido nunca es sesión cerrada" (18 dic): C1 a C7, C9 y C23 a C26.
 - "Con la clave cambiada y la cuenta activa, el pánico siempre llega; con la cuenta desactivada, se rechaza" (18 dic): C11 y C13.
 - "Quien cerró sesión no tiene botón de pánico" (24 dic): C15.
@@ -161,11 +177,11 @@ Guarda de turno en Seguridad Guatemala, con el APK nuevo: la app quieta más de 
 - Eso cambia una decisión anterior, según la nota del proyecto: pánico en la pantalla de entrar "solo en teléfono registrado del sitio, cuando exista vinculación". El motivo era que la app es pública y cualquiera podría apretarlo. Aquí no puede: solo sale en un teléfono donde ese guarda tenía su turno y su llave. Pero no exige que sea un teléfono registrado, y eso se le dice a Isaac.
 - El guarda sin turno al que el servidor le cierra la sesión se queda sin SOS, aunque la regla base 20 le da uno fuera de turno cuando está dentro. Se le dejan los números de emergencia.
 - El supervisor y el administrador pierden en ese caso su SOS en ruta. No se arregla aquí: su SOS va con la sesión y la base solo da llave a los guardas; darles una es una migración y otra decisión.
-- La pausa entre renovaciones: 30 s y luego 60 s, y que un pánico sin enviar se la salte.
+- El ritmo de las renovaciones: una cada 5 a 6 s mientras el servidor falle, igual para todo. Se descartó la puerta única de llamadas de pánico: con esta espera no hace falta.
 - Un código desconocido conserva la sesión. El riesgo es quedarse dentro con un permiso que ya no renueva: la base rechaza todo igual, y la persona puede cerrar sesión a mano.
 
 ## Qué queda para después
 - Sin carril de Android (la web), un SOS apretado en la pantalla de entrar y aún sin salir deja de reintentarse si entra otra persona; sale cuando el primero vuelva a entrar. En el APK el carril sigue solo.
 - Los ingresos sin enviar de una garita que se desvincula: cada código nuevo crea otro usuario de garita y los registros quedan a nombre del anterior, sin forma de mandarlos. Ya pasa hoy. Es de la garita, no de esta causa: va en otro PR.
 - **Segunda parte:** una sola regla que diga quién falló (el sistema, el internet o el teléfono) y todas las pantallas la usen. Ahí entran "No hay señal" con buen Wi-Fi, los textos en inglés y lo aprendido en el PR 278.
-- **Tercera parte, en la base:** que sepa cuándo estuvo caída, para "Sin señales" y "¿Qué pasó con el teléfono?".
+- **Tercera parte, en la base:** que sepa cuándo estuvo caída, para "Sin señales" y "¿Qué pasó con el teléfono?". Visto en el teléfono de pruebas el 27 dic: esa pregunta le corre el plazo a un guarda que no puede contestarla porque está fuera de la app, y su supervisor lo ve de turno como si nada. Entran los dos: que el plazo no corra sin sesión y que el supervisor lo vea.
