@@ -93,6 +93,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     PanicContext.guardInfo = _panicInfo;
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_openCaseNotice);
+    NoticeRouter.instance.pending.addListener(_openFaultNotice);
     NoticeRouter.instance.pending.addListener(_voyNotice);
     NoticeRouter.instance.pending.addListener(_returnNotice);
     unawaited(PanicVoy.resume());
@@ -106,6 +107,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NoticeRouter.instance.pending.removeListener(_openCaseNotice);
+    NoticeRouter.instance.pending.removeListener(_openFaultNotice);
     NoticeRouter.instance.pending.removeListener(_voyNotice);
     NoticeRouter.instance.pending.removeListener(_returnNotice);
     DutyPhone.otherSince.removeListener(_changed);
@@ -133,6 +135,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       _refreshGps();
       unawaited(_recoverPanics());
       unawaited(_openCaseNotice());
+      unawaited(_openFaultNotice());
       unawaited(_voyNotice());
       unawaited(NativeAlarm.clearNotices()); // sus tarjetas ya están a la vista: la barra no debe seguir mostrando avisos viejos
     }
@@ -436,6 +439,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     await _askBeatNotice();
     unawaited(_askTrackNotice());
     unawaited(_openCaseNotice());
+    unawaited(_openFaultNotice());
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
 
@@ -488,6 +492,24 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       }
       setState(() => _tab = 0);
       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardAlertChatPage(session: s, thread: t!)));
+      _changed();
+    } finally {
+      _caseOpening = false;
+    }
+  }
+
+  /// Se tocó el aviso de una falta suya: se abre "Mis faltas" en esa falta. La página la busca y, si no carga, lo dice y deja
+  /// reintentar. Igual que el de un caso, espera si hay un ingreso o una salida en curso.
+  Future<void> _openFaultNotice() async {
+    final s = _s;
+    final m = NoticeRouter.instance.pending.value;
+    if (s == null || !mounted || _caseOpening || m == null || !NoticeRouter.isFault(m)) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _caseOpening = true;
+    try {
+      NoticeRouter.instance.take(NoticeRouter.isFault);
+      setState(() => _tab = 0);
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GuardFaultsPage(session: s, alertId: m['alert_id'])));
       _changed();
     } finally {
       _caseOpening = false;

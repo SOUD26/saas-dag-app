@@ -164,7 +164,11 @@ begin
   r := pg_temp.t(r, 'La lista con que se prueba la app dice lo que contesta la base (' || (select count(*) from prueba.titulos) || ' títulos)', v is null and (select count(*) from prueba.titulos) > 80, v);
   select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where not exists (select 1 from prueba.titulos t where t.kind = k2.kind);
   -- "sitio_sin_guarda" lleva el mismo título que "puesto_sin_guarda" (lo decide private.site_unguarded): por el título no se distinguen.
-  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título', v = 'sitio_sin_guarda', v);
+  -- Los cuatro del caso propio de una persona (docs/disenos/de-quien-es-la-falta.md) nacieron después que la app con que se compara esta lista, y ya
+  -- resueltos: no hay un antes que mirar ni se ofrece cubrir. Los prueba supabase/tests/de_quien_es_la_falta.sql.
+  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título',
+    (select count(*) from unnest(string_to_array(v, ', ')) q(k) where q.k not in ('sitio_sin_guarda', 'ausencia_por_decidir', 'no_recibio_puesto', 'entrego_sin_relevo', 'salida_por_decidir')) = 0
+    and v like '%sitio_sin_guarda%', v);
 
   -- La app instalada solo conoce "puesto_sin_guarda": con el nombre nuevo el administrador perdía a quién llamar y "Conversación del caso".
   select private.alert_kind_card(jsonb_populate_record(null::public.alerts, f || '{"kind": "sitio_sin_guarda"}'))

@@ -12,6 +12,7 @@ const _faultNames = {
   'round_missed': 'Ronda no hecha',
   'off_site': 'Fuera del sitio',
   'absent': 'Ausencia (no llegó al puesto)',
+  'not_received': 'No recibió el puesto',
   'other': 'Otro',
 };
 
@@ -33,8 +34,11 @@ String _role(String? r) {
 /// Historial de faltas del guarda: solo lectura. Puede dar su versión de cada una (derecho a
 /// respuesta); lo que escribe queda fijo y le llega a su supervisor y a la administración.
 class GuardFaultsPage extends StatefulWidget {
-  const GuardFaultsPage({super.key, required this.session});
+  const GuardFaultsPage({super.key, required this.session, this.alertId});
   final GuardSession session;
+
+  /// La falta del aviso que tocó: se busca al abrir y sale primero.
+  final String? alertId;
 
   @override
   State<GuardFaultsPage> createState() => _GuardFaultsPageState();
@@ -42,6 +46,40 @@ class GuardFaultsPage extends StatefulWidget {
 
 class _GuardFaultsPageState extends State<GuardFaultsPage> {
   bool _busy = false;
+  late bool _asking = widget.alertId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_asking) _ask();
+  }
+
+  Future<void> _ask() async {
+    if (!_asking) setState(() => _asking = true);
+    await widget.session.refreshFaults();
+    if (mounted) setState(() => _asking = false);
+  }
+
+  /// La falta del aviso, mientras se busca o si no se pudo traer. Lo que ya estaba guardado se sigue viendo abajo.
+  Widget _missing() => GuardCard(
+        border: _asking ? gSoft : gOrange,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+              _asking
+                  ? 'Buscando su falta…'
+                  : 'No se pudo abrir su falta. Revise la señal y toque Reintentar. Sigue guardada en Mis faltas.',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          if (!_asking) ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 54)),
+              onPressed: _ask,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Reintentar', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ]),
+      );
 
   /// Pide un texto de al menos 3 letras. Si el guarda toca "Enviar" con la caja vacía, la ventana NO se cierra:
   /// le dice que falta escribir (antes se cerraba sin decir nada y parecía que se había enviado).
@@ -218,7 +256,16 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     return ListenableBuilder(
       listenable: widget.session,
       builder: (context, _) {
-        final list = widget.session.faults;
+        final id = widget.alertId;
+        final all = widget.session.faults;
+        // La del aviso se da por buena cuando se acaba de traer: antes podía decir "vigente" una que ya se anuló.
+        final found = id == null || !_asking && !widget.session.faultsState.failed && all.any((f) => f['alert_id'] == id);
+        final list = [
+          for (final f in all)
+            if (f['alert_id'] == id) f,
+          for (final f in all)
+            if (f['alert_id'] != id) f,
+        ];
         return GuardPage(
           title: 'Mis faltas',
           showPanic: false,
@@ -228,7 +275,8 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
               style: TextStyle(fontSize: 17, color: gSoft),
             ),
             const SizedBox(height: 8),
-            if (list.isEmpty) const Text('No tiene faltas registradas.', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+            if (!found) _missing(),
+            if (list.isEmpty && found) const Text('No tiene faltas registradas.', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             for (final f in list) _card(f),
           ],
         );

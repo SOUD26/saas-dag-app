@@ -107,7 +107,7 @@ begin
   perform pg_temp.como(adm);
   perform public.case_close((select alert_id from public.patrol_rounds where id = x4.id), 'fault', 'other', 'Durmió en el turno');
   r := pg_temp.t(r, 'G2 cierre con falta: al guarda le llega "Se registró una falta"',
-     exists (select 1 from public.push_outbox where user_id = g and title = 'Se registró una falta en tu historial'
+     exists (select 1 from public.push_outbox where user_id = g and title = 'Se registró una falta en su historial'
                and dedupe_key like 'case_closed:' || (select alert_id from public.patrol_rounds where id = x4.id) || '%'));
 
   -- ===== Respuestas rápidas: solo en alertas del guarda =====

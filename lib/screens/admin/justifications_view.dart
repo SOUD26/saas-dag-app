@@ -74,7 +74,7 @@ class _JustificationsViewState extends State<JustificationsView> {
   }
 
   Future<void> _rectify(Justification j) async {
-    final ok = await changeCaseFlow(context, j.alertId, hasGuard: true, outcome: 'justified');
+    final ok = await changeCaseFlow(context, j.alertId);
     if (ok) await widget.onChanged();
   }
 

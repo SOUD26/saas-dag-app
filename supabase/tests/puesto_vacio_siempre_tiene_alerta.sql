@@ -63,6 +63,9 @@ begin
   set local session_replication_role = origin;
 end $f$;
 -- Una vuelta de todos los relojes, como en el servidor.
+-- ¿El caso dice que esa persona debía llegar al puesto y no llegó, o no lo recibió?
+create function pg_temp.falta(a public.alerts, u uuid) returns boolean language sql as $f$
+  select exists (select 1 from private.case_faults(a) f where f.guard_id = u and f.fault in ('absent', 'not_received')) $f$;
 create function pg_temp.vuelta(p_site uuid) returns void language plpgsql as $f$
 begin
   perform private.presence_check(g.guard_id) from public.guard_presence g where g.site_id = p_site;
@@ -822,12 +825,12 @@ begin
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'P5b Beto no llegó a su hora: vuelve la roja del puesto', pg_temp.abiertas(x.p) = 1);
 
-  -- ══ Q. Quién falta todavía (private.case_missing_guard, R15): cuarta vuelta de la revisión. Cada condición de la regla tiene su caso:
+  -- ══ Q. Quién falta todavía (private.case_faults, R15 y docs/disenos/de-quien-es-la-falta.md). Cada condición de la regla tiene su caso:
   --      el aviso de 10 min, el de 30, "ya llegó", "le cancelaron el turno" y que quien llena el puesto no cuenta como faltante ══
   for c2 in select * from (values
       ('Q1 recibe otro a los 20 min del turno de B (solo existe el aviso de 10 min)', 20, 'nada', true),
       ('Q2 recibe otro y en el caso solo quedó el aviso de 30 min (el de 10 se cerró antes)', 50, 'cerrado10', true),
-      ('Q3 B ya inició su turno (tarde) y el puesto lo recibe otro', 50, 'llego', false),
+      ('Q3 B inició su turno, pero tarde y sin recibir, y el puesto lo recibe otro', 50, 'llego', true),
       ('Q4 a B le cancelaron el turno y el puesto lo recibe otro', 50, 'cancelado', false),
       ('Q5 el caso nació por el turno de B (a los 20 min, sin más avisos dentro) y recibe otro', 20, 'turno', true)) v(que, hace, caso, por_decidir) loop
     x := pg_temp.sitio(co, sup);
@@ -876,7 +879,7 @@ begin
     end if;
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || ': la regla dice ' || case when c2.por_decidir then 'que B falta' else 'que no falta nadie' end || ', y quien llena el puesto no cuenta',
-      private.relief_case_open(a2) and private.case_missing_guard(a2, u) = c2.por_decidir and not private.case_missing_guard(a2, x.b));
+      private.relief_case_open(a2) and pg_temp.falta(a2, x.b) = c2.por_decidir and not pg_temp.falta(a2, u));
     perform pg_temp.como(u);
     perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb, p_happened_at => now(), p_clock => jsonb_build_object('age_s', 0));
     reset role;
@@ -900,7 +903,7 @@ begin
   r := pg_temp.t(r, 'Q6 salió del sitio quien doblaba sin marcarlo: roja del puesto con el aviso de su turno dentro',
     a1.source = 'relief' and a1.case_state is distinct from 'escalated'
     and exists (select 1 from public.alert_merged g where g.case_alert = a1.id and g.source = 'late_start')
-    and not private.case_missing_guard(a1, x.a) and private.case_missing_guard(a1, x.b));
+    and not pg_temp.falta(a1, x.a) and not pg_temp.falta(a1, x.b));
   perform pg_temp.telefono(x.a, x.s, 0); perform pg_temp.vuelta(x.s);
   select * into a2 from public.alerts a where a.id = a1.id;
   r := pg_temp.t(r, 'Q6 vuelve: se cierra sola, porque quien faltaba es él mismo',
@@ -920,15 +923,16 @@ begin
   r := pg_temp.t(r, 'Q7 puesto vacío y B sin iniciar su turno: roja del puesto con el aviso del turno de B dentro',
     a1.source = 'relief' and a1.case_state is distinct from 'escalated'
     and exists (select 1 from public.alert_merged g where g.case_alert = a1.id and g.source = 'late_start')
-    and not private.case_missing_guard(a1, x.b) and private.case_missing_guard(a1, x.a));
+    and pg_temp.falta(a1, x.b) and not pg_temp.falta(a1, x.a));
   insert into public.shift_events (id, company_id, site_id, shift_id, event, via, happened_at, actor_id, covered_by, covered_by_name, cover_kind, needs_arrival)
   values (gen_random_uuid(), co, x.s, c, 'covered', 'app', now(), sup, x.b, 'Guarda B', 'guard', true) returning id into u;
   insert into public.shift_events (company_id, site_id, shift_id, event, via, happened_at, actor_id, ref_id)
   values (co, x.s, c, 'cover_arrived', 'app', now(), x.b, u);
   perform private.cover_fills_post(u);
   select * into a2 from public.alerts a where a.id = a1.id;
-  r := pg_temp.t(r, 'Q7 B llega a cubrir: se cierra sola, porque quien faltaba es él mismo',
-    not a2.review_pending and not private.relief_case_open(a2) and a2.review_note = 'Resuelta: lo cubre Guarda B, que está en el sitio.');
+  r := pg_temp.t(r, 'Q7 B llega a cubrir: se cierra sola, porque quien faltaba es él mismo, y la regla ya no dice que no llegó',
+    not a2.review_pending and not private.relief_case_open(a2) and a2.review_note = 'Resuelta: lo cubre Guarda B, que está en el sitio.' and not pg_temp.falta(a2, x.b)
+    and exists (select 1 from private.case_faults(a2) f where f.guard_id = x.b and f.fault = 'late'));
 
   -- ══ R. Atender "Puesto sin guarda" (diseño una-alerta-no-se-calla-gratis). "Entendido" y "Lo llamo ahora" callan solo el teléfono de
   --      quien toca: la roja sigue suya de nadie, y sube a su hora. "Voy en camino" no vale en un puesto vacío: se dice qué tocar ══

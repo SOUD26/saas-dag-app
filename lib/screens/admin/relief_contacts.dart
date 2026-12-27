@@ -10,8 +10,8 @@ import '../supervisor/shift_cover.dart' show showCoverDialog;
 import 'admin_ui.dart' show Panel, toast;
 import '../../util/clock.dart';
 
-/// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
-/// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
+/// "Puesto sin guarda", haya entregado alguien o no haya llegado nadie desde que abrió: lo principal es
+/// quien debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
 class ReliefContacts extends StatefulWidget {
   const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged, this.covering = false});
   /// Si alguien ya va a cubrir o ya está en el puesto, lo urgente deja de ser "Contactar ahora".
@@ -129,7 +129,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
         Text(
             covering
                 ? 'Ya hay alguien cubriendo el puesto. Estos contactos son por si algo cambia.'
-                : 'El guarda que entregó ya se fue. Llama a quien debía llegar y al supervisor, o cubre el turno.',
+                : 'El puesto sigue sin guarda. Llame a quien debía llegar; si no contesta, cubra el turno o mande a alguien.',
             style: const TextStyle(color: AppColors.muted, fontSize: 13)),
         const SizedBox(height: 6),
         if (!covering)
@@ -137,7 +137,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
         if (due.isEmpty && !covering && good)
           const Padding(
             padding: EdgeInsets.only(top: 4),
-            child: NoneText('No hay un guarda programado que deba llegar ahora. Llama al supervisor o mande a alguien.'),
+            child: NoneText('No hay un guarda programado que deba llegar ahora. Cubra el turno o mande a alguien.'),
           ),
         for (final g in (covering ? const <Map<String, dynamic>>[] : due))
           _person(g,
