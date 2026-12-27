@@ -160,7 +160,7 @@ void main() {
         'shifts': [],
         'posts': alone ? [{'id': 'p1', 'name': 'Garita'}] : [],
       };
-      await t.pumpWidget(MaterialApp(home: Scaffold(body: SiteCoverButton(siteId: 's1', tick: alone, onCovered: () async {}))));
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: SiteCoverButton(siteId: 's1', tick: alone))));
       await settle(t);
       expect(find.text('Cubrir turno'), alone ? findsOneWidget : findsNothing);
     }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../theme.dart';
+import '../../util/saves.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/date_field.dart';
 import '../../widgets/formatters.dart';
@@ -422,53 +423,56 @@ class _StaffFormPageState extends State<StaffFormPage> {
       _step = 'Revisando datos…';
     });
     try {
-      // 1) DPI o código repetidos: se revisa antes de crear la cuenta.
-      if (_staff) {
-        final problem = await staffPrecheck(
-          widget.companyId,
-          dpi: onlyDigits(_dpi.text),
-          employeeCode: _t(_code),
-          profileId: _profileId,
-        );
-        if (problem != null) throw StaffFileError(problem);
-      }
-
-      // 2) Cuenta (solo la primera vez).
-      if (_isNew && _createdId == null) {
-        setState(() => _step = 'Creando la cuenta…');
-        final name = _staff ? '${_first.text.trim()} ${_last.text.trim()}' : _fullName.text.trim();
-        final newId = await createUserAccount(
-          role: _role,
-          companyId: widget.companyId,
-          fullName: name,
-          email: _role == 'guard' ? null : _email.text.trim(),
-          username: _role == 'guard' ? _user.text.trim().toLowerCase() : null,
-          password: _pass.text,
-          clientId: (_role == 'client' || _role == 'resident') ? _clientId : null,
-        );
-        setState(() => _createdId = newId);
-      }
-      final id = _profileId!;
-
-      // 3) Ficha, teléfono y documentos: todo o nada.
-      if (mounted) setState(() => _step = 'Guardando la ficha…');
-      if (_docsStale) await _syncDocIds(id); // reintento: sin sus números se repetirían los documentos
-      if (_staff) {
-        await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text), record: _record(), documents: _documents());
-        _docsStale = true;
-      } else {
-        if (!_isNew && _fullName.text.trim() != (_file?.fullName ?? '')) {
-          await saveFullName(id, _fullName.text.trim());
+      // Cuenta, ficha, nombre y foto son un solo guardado para quien lo escucha.
+      await Saves.group(() async {
+        // 1) DPI o código repetidos: se revisa antes de crear la cuenta.
+        if (_staff) {
+          final problem = await staffPrecheck(
+            widget.companyId,
+            dpi: onlyDigits(_dpi.text),
+            employeeCode: _t(_code),
+            profileId: _profileId,
+          );
+          if (problem != null) throw StaffFileError(problem);
         }
-        await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text));
-      }
 
-      // 4) Foto.
-      if (_photo != null && !_photoSaved) {
-        if (mounted) setState(() => _step = 'Subiendo la foto…');
-        await uploadAvatar(id, _photo!, _photoName, oldPath: _avatarPath);
-        _photoSaved = true;
-      }
+        // 2) Cuenta (solo la primera vez).
+        if (_isNew && _createdId == null) {
+          setState(() => _step = 'Creando la cuenta…');
+          final name = _staff ? '${_first.text.trim()} ${_last.text.trim()}' : _fullName.text.trim();
+          final newId = await createUserAccount(
+            role: _role,
+            companyId: widget.companyId,
+            fullName: name,
+            email: _role == 'guard' ? null : _email.text.trim(),
+            username: _role == 'guard' ? _user.text.trim().toLowerCase() : null,
+            password: _pass.text,
+            clientId: (_role == 'client' || _role == 'resident') ? _clientId : null,
+          );
+          setState(() => _createdId = newId);
+        }
+        final id = _profileId!;
+
+        // 3) Ficha, teléfono y documentos: todo o nada.
+        if (mounted) setState(() => _step = 'Guardando la ficha…');
+        if (_docsStale) await _syncDocIds(id); // reintento: sin sus números se repetirían los documentos
+        if (_staff) {
+          await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text), record: _record(), documents: _documents());
+          _docsStale = true;
+        } else {
+          if (!_isNew && _fullName.text.trim() != (_file?.fullName ?? '')) {
+            await saveFullName(id, _fullName.text.trim());
+          }
+          await saveStaffFile(id, phone: PhoneRules.current.store(_phone.text));
+        }
+
+        // 4) Foto.
+        if (_photo != null && !_photoSaved) {
+          if (mounted) setState(() => _step = 'Subiendo la foto…');
+          await uploadAvatar(id, _photo!, _photoName, oldPath: _avatarPath);
+          _photoSaved = true;
+        }
+      });
 
       // Ya está guardado: la lista se refresca por detrás, sin hacer esperar a quien creó el usuario.
       unawaited(widget.reload());

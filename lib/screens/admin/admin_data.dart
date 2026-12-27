@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
 
 import '../../alerts/alert_card.dart';
@@ -13,6 +15,7 @@ import 'shift_day.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
 import '../../util/run_once.dart';
+import '../../util/timed_http.dart' show ReadScope;
 
 const _gt = Duration(hours: 6); // Guatemala = UTC-6 todo el año
 
@@ -399,15 +402,38 @@ class ARepeatReview {
   final String? by;
 }
 
-/// Partes del panel que pueden faltar sin tumbarlo.
+/// Las partes del panel. Cuáles se piden y cuándo lo decide `admin_parts.dart`.
 enum AdminPart {
-  docs('documentos'),
+  who('datos de la empresa'),
+  clients('clientes'),
+  sites('sitios'),
+  guards('guardas'),
+  staff('personal'),
+  perms('permisos'),
+  userPerms('permisos'),
+  assign('guardas de cada sitio'),
+  verifs('verificaciones'),
+  alerts('alertas'),
+  shifts('turnos'),
   supervisors('supervisores de cada sitio'),
   repeats('guardas reincidentes'),
-  shifts('turnos');
+  docs('documentos'),
 
-  const AdminPart(this.label);
+  // Lo que cada pestaña pide por su cuenta, solo con ella a la vista.
+  gaps.ofTab('perfiles por completar'),
+  photos.ofTab('fotos'),
+  justifications.ofTab('justificaciones'),
+  board.ofTab('estado de los sitios'),
+  regions.ofTab('provincia y orden'),
+  history.ofTab('historial de turnos');
+
+  const AdminPart(this.label) : ofTab = false;
+  const AdminPart.ofTab(this.label) : ofTab = true;
   final String label;
+  final bool ofTab;
+
+  /// Sin una de estas no hay panel: la primera vez no se arma, y mientras esté vieja nada de él se da por confirmado.
+  bool get holdsPanel => const {clients, sites, guards, staff, perms, userPerms, assign, verifs}.contains(this);
 }
 
 /// Lo que le falta a un sitio: sale contado en el Panel y, al tocar la tarjeta, Sitios muestra solo esos.
@@ -433,7 +459,8 @@ class AdminData {
     this.shifts = const [],
     this.moreShifts = false,
     this.stale = const {},
-    DateTime? loadedAt,
+    this.at = const {},
+    this.came = const {},
     this.staff = const [],
     this.perms = const [],
     this.userPerms = const {},
@@ -443,7 +470,7 @@ class AdminData {
     this.alerts = const [],
     this.supAssign = const {},
     this.repeatReviews = const {},
-  }) : loadedAt = loadedAt ?? DateTime.now();
+  });
 
   /// Sitios que ve cada supervisor (tabla `supervisor_sites`): supervisorId -> siteIds.
   final Map<String, Set<String>> supAssign;
@@ -512,8 +539,11 @@ class AdminData {
   /// La consulta llegó al tope: hay turnos más lejanos que no vinieron y la lista lo dice.
   final bool moreShifts;
 
-  /// Hora de esta carga.
-  final DateTime loadedAt;
+  /// A qué hora salió la pregunta que contestó cada parte.
+  final Map<AdminPart, DateTime> at;
+
+  /// En qué carga llegó cada parte. Si cambia, llegó de nuevo.
+  final Map<AdminPart, int> came;
 
   /// Partes que no se pudieron renovar (el resto sí) y de qué hora es lo que se conserva de cada una; null = nunca
   /// cargó. Lo que sale de ellas no se escribe como "0" ni como "sin asignar", y no se edita.
@@ -521,12 +551,16 @@ class AdminData {
 
   bool fresh(AdminPart p) => !stale.containsKey(p);
 
+  /// Lo que sostiene al panel entero está al día.
+  bool get solid => !stale.keys.any((p) => p.holdsPanel);
+
   /// Hora del último dato bueno de una parte (null = nunca cargó).
-  DateTime? partAt(AdminPart p) => fresh(p) ? loadedAt : stale[p];
+  DateTime? partAt(AdminPart p) => fresh(p) ? at[p] ?? _made : stale[p];
+  final DateTime _made = DateTime.now();
 
   /// Lo que hay que decir de las partes viejas: qué y de qué hora (la más vieja). Las que nunca cargaron van aparte.
   List<(String, DateTime?)> get staleNotes {
-    String names(Iterable<AdminPart> l) => [for (final p in l) p.label].join(', ');
+    String names(Iterable<AdminPart> l) => {for (final p in l) p.label}.join(', ');
     final never = [for (final e in stale.entries) if (e.value == null) e.key];
     final old = [for (final e in stale.entries) if (e.value != null) e.key];
     return [
@@ -672,285 +706,373 @@ class AdminData {
 
 double? _num(dynamic v) => v == null ? null : (v as num).toDouble();
 
-/// [last]: lo que el panel ya mostraba. Si una parte opcional falla, se conserva la suya con su hora.
-Future<AdminData> loadAdminData({String? selectedCompanyId, AdminData? last}) async {
-  final uid = supabase.auth.currentUser!.id;
-  final since = DateTime.now().toUtc().subtract(const Duration(days: 7));
+/// Lo que contestó una parte, tal como vino de la base.
+class PartAnswer {
+  const PartAnswer(this.value, this.at);
+  final Object? value;
 
-  // Todas las consultas del panel salen a la vez y UNA sola vez (ver runOnce): las que no dependen de la empresa
-  // arrancan ya, mientras se averigua quién entró. Las tres opcionales no tumban el panel si fallan.
-  final clientF = runOnce(supabase.from('clients').select('id, name, active, company_id').alfabetico('name').limit(kMaxRows));
-  final siteF = runOnce(supabase
-      .from('sites')
-      .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
-      .alfabetico('name').limit(kMaxRows));
-  final guardF = runOnce(supabase
-      .from('profiles')
-      .select('id, full_name, active, company_id')
-      .eq('role', 'guard')
-      .alfabetico('full_name').limit(kMaxRows));
-  final staffF = runOnce(supabase
-      .from('profiles')
-      .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
-      .neq('role', 'super_admin')
-      .alfabetico('full_name').limit(kMaxRows));
-  final permF = runOnce(supabase
-      .from('permissions')
-      .select('key, description, label, module, grantable_to')
-      .alfabetico('key').limit(kMaxRows));
-  final upF = runOnce(supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows));
-  final assignF = runOnce(supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows));
-  final verifF = runOnce(supabase
-      .from('shift_verifications')
-      .select(
-          'id, guard_id, site_id, kind, flagged, flag_reason, distance_m, face_score, created_at, reviewed_at, review_outcome')
-      .gte('created_at', since.toIso8601String())
-      .primeroLoMasNuevo('created_at')
-      .limit(1000));
-  // Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la
-  // empresa tiene el interruptor encendido (si no se pudo preguntar, falla la carga: no se adivina).
-  final alertF = AlertEngine.load(company: selectedCompanyId).then<List<Map<String, dynamic>>>((engine) => supabase
+  /// A qué hora salió la pregunta.
+  final DateTime at;
+}
+
+/// Quién entró y qué empresa mira. El súper administrador no pertenece a una: elige cuál administrar.
+typedef AdminWho = ({bool isSuper, String? cid, List<(String, String)> companies});
+
+typedef _Rows = List<Map<String, dynamic>>;
+typedef _Staff = ({_Rows rows, Map<String, String> signed});
+
+/// Pide [parts] a la vez, cada una sola vez y sin que una arrastre a las demás: la que falla no sale en la respuesta.
+/// [who] es lo que ya se sabía; sin eso, [parts] tiene que traer [AdminPart.who]. [early] recibe las alertas apenas llegan, sin esperar al resto.
+Future<Map<AdminPart, PartAnswer>> askAdminParts(
+  Set<AdminPart> parts, {
+  String? selectedCompanyId,
+  AdminWho? who,
+  void Function(PartAnswer alerts)? early,
+}) async {
+  final uid = supabase.auth.currentUser!.id;
+  final now = DateTime.now();
+  final since = now.toUtc().subtract(const Duration(days: 7)).toIso8601String();
+  final whoF = parts.contains(AdminPart.who) ? runOnce(_askWho(uid, selectedCompanyId)) : null;
+  // Si no se pudo preguntar, vale lo que ya se sabía de la empresa.
+  Future<AdminWho> known() => whoF == null
+      ? Future.value(who!)
+      : who == null
+          ? whoF
+          : whoF.then((w) => w, onError: (Object _) => who);
+
+  Future<Object?> ask(AdminPart p) => switch (p) {
+        AdminPart.who => whoF!,
+        AdminPart.clients =>
+          supabase.from('clients').select('id, name, active, company_id').alfabetico('name').limit(kMaxRows),
+        AdminPart.sites => supabase
+            .from('sites')
+            .select('id, client_id, name, lat, lng, radius_m, active, company_id, status, proposed_by, review_note')
+            .alfabetico('name')
+            .limit(kMaxRows),
+        AdminPart.guards => supabase
+            .from('profiles')
+            .select('id, full_name, active, company_id')
+            .eq('role', 'guard')
+            .alfabetico('full_name')
+            .limit(kMaxRows),
+        AdminPart.staff => _askStaff(known()),
+        AdminPart.perms => supabase
+            .from('permissions')
+            .select('key, description, label, module, grantable_to')
+            .alfabetico('key')
+            .limit(kMaxRows),
+        AdminPart.userPerms => supabase.from('user_permissions').select('user_id, permission, company_id').limit(kMaxRows),
+        AdminPart.assign => supabase.from('guard_sites').select('guard_id, site_id, active').limit(kMaxRows),
+        AdminPart.verifs => supabase
+            .from('shift_verifications')
+            .select('id, guard_id, site_id, kind, flagged, flag_reason, distance_m, face_score, created_at, reviewed_at, review_outcome')
+            .gte('created_at', since)
+            .primeroLoMasNuevo('created_at')
+            .limit(1000),
+        AdminPart.alerts => _askAlerts(selectedCompanyId, since),
+        // Solo hoy y próximos: el Historial y la bitácora de cada guarda se piden al abrirlos (loadPastShifts). Espera a saber
+        // la empresa porque con ella la base usa el índice y para al llegar al tope: con 3.600 turnos, 1 s en vez de 4.
+        AdminPart.shifts => known().then((w) => loadShiftsFromToday(companyId: w.cid)),
+        AdminPart.supervisors => supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows),
+        AdminPart.repeats => supabase
+            .from('guard_repeat_reviews')
+            .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
+            .primeroLoMasNuevo('reviewed_at')
+            .limit(500),
+        // `document_alerts` no está en `kReads`: se pide fuera de las lecturas que esta carga puede cancelar.
+        AdminPart.docs => known().then(
+            (w) => w.cid == null ? const <DocAlert>[] : ReadScope.shared(() => loadDocAlerts(w.cid!))),
+        _ => throw ArgumentError('$p lo pide su pestaña'),
+      };
+
+  final asked = {for (final p in parts) if (!p.ofTab) p: loadPart<Object?>(runOnce(ask(p)))};
+  if (early != null && asked.length > 1) {
+    unawaited(asked[AdminPart.alerts]?.then((r) {
+      if (r.ok) early(PartAnswer(r.or(null), now));
+    }));
+  }
+  final out = <AdminPart, PartAnswer>{};
+  for (final MapEntry(key: p, value: f) in asked.entries) {
+    final r = await f;
+    if (r.ok) out[p] = PartAnswer(r.or(null), now);
+  }
+  return out;
+}
+
+Future<AdminWho> _askWho(String uid, String? selectedCompanyId) async {
+  final me = await supabase.from('profiles').select('company_id').eq('id', uid).maybeSingle();
+  final own = me?['company_id'] as String?;
+  if (own != null) return (isSuper: false, cid: own, companies: const <(String, String)>[]);
+  final rows = await supabase.from('companies').select('id, name').alfabetico('name').limit(kMaxRows);
+  final companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
+  final cid = companies.any((c) => c.$1 == selectedCompanyId)
+      ? selectedCompanyId
+      : (companies.isNotEmpty ? companies.first.$1 : null);
+  if (cid != null) await PhoneRules.loadForCompany(cid);
+  return (isSuper: true, cid: cid, companies: companies);
+}
+
+/// El personal con los enlaces de sus fotos.
+Future<_Staff> _askStaff(Future<AdminWho> who) async {
+  final (rows, w) = await (
+    runOnce(supabase
+        .from('profiles')
+        .select('id, full_name, role, active, username, email, company_id, client_id, phone, avatar_path')
+        .neq('role', 'super_admin')
+        .alfabetico('full_name')
+        .limit(kMaxRows)),
+    who,
+  ).wait;
+  final signed = await signedAvatarUrls([
+    for (final r in rows)
+      if (_mine(w, r) && r['avatar_path'] is String) r['avatar_path'] as String,
+  ]);
+  return (rows: rows, signed: signed);
+}
+
+/// Motor nuevo de alertas: la columna calculada solo existe desde la migración del paso 2 y solo se pide si la empresa tiene el
+/// interruptor encendido (si no se pudo preguntar, falla la parte: no se adivina).
+Future<_Rows> _askAlerts(String? company, String since) async {
+  final engine = await AlertEngine.load(company: company);
+  return supabase
       .from('alerts')
       .select(
           'id, company_id, site_id, post_id, guard_id, related_guard_id, source, source_id, severity, title, detail, created_at, reviewed_at, review_outcome, review_note, case_state, case_outcome, fault_type, closed_name, closed_role, '
           'review_pending, suggested_fault, escalated_auto, case_no, related_alert_id, repeat_count, cover_shift, attend_state, attend_name, response_kind, response_name, '
           'alert_card${engine ? ', alert_motor_estado, alert_return_card' : ''}')
-      .or('created_at.gte.${since.toIso8601String()},reviewed_at.is.null')
+      .or('created_at.gte.$since,reviewed_at.is.null')
       .primeroLoMasNuevo('created_at')
-      .limit(1000));
-  // Estas y los turnos son opcionales: si fallan (p. ej. los turnos se pasan de tiempo), el panel y las alertas
-  // cargan igual y se dice cuál es vieja (AdminData.stale).
-  final supF = loadPart(runOnce(supabase.from('supervisor_sites').select('supervisor_id, site_id').limit(kMaxRows)));
-  final repeatF = loadPart(runOnce(supabase
-      .from('guard_repeat_reviews')
-      .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
-      .primeroLoMasNuevo('reviewed_at')
-      .limit(500)));
-  // Quién entró y qué empresa mira, a la vez que lo demás. El súper administrador no pertenece a una empresa:
-  // elige cuál administrar.
-  final whoF = () async {
-    final me = await supabase.from('profiles').select('company_id').eq('id', uid).maybeSingle();
-    var cid = me?['company_id'] as String?;
-    final isSuper = cid == null;
-    var companies = <(String, String)>[];
-    if (isSuper) {
-      final rows = await supabase.from('companies').select('id, name').alfabetico('name').limit(kMaxRows);
-      companies = [for (final r in rows) (r['id'] as String, r['name'] as String)];
-      cid = companies.any((c) => c.$1 == selectedCompanyId)
-          ? selectedCompanyId
-          : (companies.isNotEmpty ? companies.first.$1 : null);
-      if (cid != null) await PhoneRules.loadForCompany(cid);
-    }
-    return (isSuper: isSuper, cid: cid, companies: companies);
-  }();
-  // Solo hoy y próximos: el Historial y la bitácora de cada guarda se piden al abrirlos (loadPastShifts). Espera a saber
-  // la empresa porque con ella la base usa el índice y para al llegar al tope: con 3.600 turnos, 1 s en vez de 4.
-  final shiftF = loadPart(whoF.then((w) => loadShiftsFromToday(companyId: w.cid)));
-  final docF = loadPart(whoF.then<List<DocAlert>>((w) => w.cid == null ? const <DocAlert>[] : loadDocAlerts(w.cid!)));
+      .limit(1000);
+}
 
-  // Se espera a todas juntas: si una obligatoria falla, ninguna queda colgada sin dueño.
-  await Future.wait<Object?>(
-      [clientF, siteF, guardF, staffF, permF, upF, assignF, verifF, alertF, shiftF, supF, repeatF, whoF, docF]);
+/// El súper administrador ve las filas de todas las empresas: cuentan las de la que mira.
+bool _mine(AdminWho who, Map<String, dynamic> r) => !who.isSuper || r['company_id'] == who.cid;
 
-  final who = await whoF;
-  final isSuper = who.isSuper;
-  final cid = who.cid;
-  final companies = who.companies;
-  bool mine(Map<String, dynamic> r) => !isSuper || r['company_id'] == cid;
-  final clientRowsAll = await clientF;
-  final siteRowsAll = await siteF;
-  final guardRowsAll = await guardF;
-  final staffRowsAll = await staffF;
-  final permRows = await permF;
-  final upRowsAll = await upF;
-  final assignRows = await assignF;
-  final verifRows = await verifF;
-  final alertRows = await alertF;
-  final shiftPart = await shiftF;
-  final supPart = await supF;
-  final docPart = await docF;
-  final repeatPart = await repeatF;
-  // Lo último que se vio, solo si es de la misma empresa.
-  final seen = last != null && last.companyId == cid ? last : null;
+/// Lo último que contestó cada parte. El panel se arma con lo nuevo de lo que se pidió y lo guardado de lo demás.
+class AdminRows {
+  const AdminRows.none()
+      : _kept = const {},
+        _came = const {},
+        _failed = const {},
+        _load = 0;
+  const AdminRows._(this._kept, this._came, this._failed, this._load);
 
-  final clientRows = clientRowsAll.where(mine).toList();
-  final siteRows = siteRowsAll.where(mine).toList();
-  final guardRows = guardRowsAll.where(mine).toList();
-  final guardIds = {for (final r in guardRows) r['id'] as String};
-  final siteIds = {for (final r in siteRows) r['id'] as String};
-  final shiftRows = shiftPart.or(const []);
+  final Map<AdminPart, PartAnswer> _kept;
+  final Map<AdminPart, int> _came;
+  final Set<AdminPart> _failed;
+  final int _load;
 
-  final assign = <String, Set<String>>{};
-  for (final r in assignRows) {
-    if (r['active'] == false) continue;
-    if (!guardIds.contains(r['guard_id']) || !siteIds.contains(r['site_id'])) continue;
-    (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
-  }
+  AdminWho? get who => _kept[AdminPart.who]?.value as AdminWho?;
+  DateTime? at(AdminPart p) => _kept[p]?.at;
 
-  // Sitios de cada supervisor.
-  final supAssign = <String, Set<String>>{};
-  for (final r in supPart.or(const [])) {
-    if (!siteIds.contains(r['site_id'])) continue;
-    (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
-  }
+  /// Hay con qué armar el panel.
+  bool get ready =>
+      AdminPart.values.every((p) => !(p.holdsPanel || p == AdminPart.who || p == AdminPart.alerts) || _kept.containsKey(p));
 
-  final staffRows = staffRowsAll.where(mine).toList();
-  final avatarPaths = <String, String>{
-    for (final r in staffRows)
-      if (r['avatar_path'] is String) r['id'] as String: r['avatar_path'] as String,
-  };
-  final signed = await signedAvatarUrls(avatarPaths.values.toList());
-
-  // Revisiones de guardas reincidentes (solo administración).
-  final repeatReviews = <String, ARepeatReview>{};
-  for (final r in repeatPart.or(const [])) {
-    final g = r['guard_id'] as String;
-    if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
-    repeatReviews[g] = ARepeatReview(
-      at: DateTime.parse(r['reviewed_at'] as String),
-      note: (r['note'] as String?) ?? '',
-      by: (r['reviewer'] as Map?)?['full_name'] as String?,
+  /// Terminó la carga de [asked]: lo que contestó reemplaza a lo suyo; lo que no, se conserva y queda como viejo.
+  AdminRows after(Set<AdminPart> asked, Map<AdminPart, PartAnswer> answers) {
+    final load = _load + 1;
+    return AdminRows._(
+      {..._kept, ...answers},
+      {..._came, for (final p in asked) if (p.ofTab || answers.containsKey(p)) p: load},
+      {
+        for (final p in _failed)
+          if (!asked.contains(p)) p,
+        for (final p in asked)
+          if (!p.ofTab && !answers.containsKey(p)) p,
+      },
+      load,
     );
   }
 
-  return AdminData(
-    repeatReviews: repeatPart.ok ? repeatReviews : seen?.repeatReviews ?? const {},
-    supAssign: supPart.ok ? supAssign : seen?.supAssign ?? const {},
-    companyId: cid,
-    myId: uid,
-    avatarUrls: {
-      for (final e in avatarPaths.entries)
-        if (signed[e.value] != null) e.key: signed[e.value]!,
-    },
-    docAlerts: docPart.or(seen?.docAlerts ?? const []),
-    staff: [
+  /// Las alertas se adelantan: se ven ya, y la carga todavía no termina.
+  AdminRows ahead(PartAnswer alerts) =>
+      AdminRows._({..._kept, AdminPart.alerts: alerts}, _came, {..._failed}..remove(AdminPart.alerts), _load);
+
+  _Rows _rows(AdminPart p) => _kept[p]?.value as _Rows? ?? const [];
+
+  /// El panel, tal como se ve. Solo con [ready].
+  AdminData build() {
+    final w = who!;
+    final cid = w.cid;
+    bool mine(Map<String, dynamic> r) => _mine(w, r);
+    final clientRows = _rows(AdminPart.clients).where(mine).toList();
+    final siteRows = _rows(AdminPart.sites).where(mine).toList();
+    final guardRows = _rows(AdminPart.guards).where(mine).toList();
+    final guardIds = {for (final r in guardRows) r['id'] as String};
+    final siteIds = {for (final r in siteRows) r['id'] as String};
+    final shiftRows = _rows(AdminPart.shifts);
+
+    final assign = <String, Set<String>>{};
+    for (final r in _rows(AdminPart.assign)) {
+      if (r['active'] == false) continue;
+      if (!guardIds.contains(r['guard_id']) || !siteIds.contains(r['site_id'])) continue;
+      (assign[r['guard_id'] as String] ??= <String>{}).add(r['site_id'] as String);
+    }
+
+    // Sitios de cada supervisor.
+    final supAssign = <String, Set<String>>{};
+    for (final r in _rows(AdminPart.supervisors)) {
+      if (!siteIds.contains(r['site_id'])) continue;
+      (supAssign[r['supervisor_id'] as String] ??= <String>{}).add(r['site_id'] as String);
+    }
+
+    final people = _kept[AdminPart.staff]!.value as _Staff;
+    final staffRows = people.rows.where(mine).toList();
+    final avatarPaths = <String, String>{
       for (final r in staffRows)
-        AStaff(
-          id: r['id'] as String,
-          name: (r['full_name'] as String?) ?? 'Sin nombre',
-          role: r['role'] as String,
-          active: (r['active'] as bool?) ?? true,
-          login: (r['email'] as String?) ?? (r['username'] as String?),
-          clientId: r['client_id'] as String?,
-          phone: r['phone'] as String?,
-          avatarPath: r['avatar_path'] as String?,
-        ),
-    ],
-    perms: [
-      for (final r in permRows)
-        APerm(
-          key: r['key'] as String,
-          label: (r['label'] as String?) ?? (r['key'] as String),
-          module: (r['module'] as String?) ??
-              (r['key'] as String).split('.').first,
-          description: (r['description'] as String?) ?? '',
-          grantableTo: [
-            for (final x in (r['grantable_to'] as List<dynamic>? ?? const []))
-              x.toString(),
-          ],
-        ),
-    ],
-    userPerms: () {
-      final m = <String, Set<String>>{};
-      for (final r in upRowsAll.where(mine)) {
-        (m[r['user_id'] as String] ??= <String>{}).add(r['permission'] as String);
-      }
-      return m;
-    }(),
-    companies: companies,
-    isSuper: isSuper,
-    clients: [
-      for (final r in clientRows)
-        AClient(r['id'] as String, r['name'] as String, (r['active'] as bool?) ?? true),
-    ],
-    sites: [
-      for (final r in siteRows)
-        ASite(
-          id: r['id'] as String,
-          name: r['name'] as String,
-          clientId: r['client_id'] as String?,
-          lat: _num(r['lat']),
-          lng: _num(r['lng']),
-          radius: (r['radius_m'] as num?)?.toInt() ?? 0,
-          active: (r['active'] as bool?) ?? true,
-          status: (r['status'] as String?) ?? 'approved',
-          proposedBy: r['proposed_by'] as String?,
-          reviewNote: r['review_note'] as String?,
-        ),
-    ],
-    alerts: [
-      for (final r in alertRows.where(mine))
-        AAlert(
-          id: r['id'] as String,
-          source: (r['source'] as String?) ?? 'other',
-          sourceId: r['source_id'] as String?,
-          severity: (r['severity'] as String?) ?? 'yellow',
-          title: (r['title'] as String?) ?? 'Alerta',
-          detail: r['detail'] as String?,
-          siteId: r['site_id'] as String?,
-          postId: r['post_id'] as String?,
-          guardId: r['guard_id'] as String?,
-          relatedGuardId: r['related_guard_id'] as String?,
-          createdAt: DateTime.parse(r['created_at'] as String),
-          reviewedAt: r['reviewed_at'] == null ? null : DateTime.parse(r['reviewed_at'] as String),
-          outcome: r['review_outcome'] as String?,
-          note: r['review_note'] as String?,
-          caseState: (r['case_state'] as String?) ?? 'open',
-          caseOutcome: r['case_outcome'] as String?,
-          faultType: r['fault_type'] as String?,
-          closedName: r['closed_name'] as String?,
-          closedRole: r['closed_role'] as String?,
-          reviewPending: r['review_pending'] == true,
-          suggestedFault: r['suggested_fault'] as String?,
-          escalatedAuto: r['escalated_auto'] == true,
-          caseNo: r['case_no'] as int?,
-          relatedAlertId: r['related_alert_id'] as String?,
-          repeatCount: (r['repeat_count'] as num?)?.toInt() ?? 0,
-          attendState: r['attend_state'] as String?,
-          attendName: r['attend_name'] as String?,
-          coverShift: r['cover_shift'] as String?,
-          sentBy: alertCoverSender(r),
-          motor: r['alert_motor_estado'] as String?,
-          ret: AlertReturn.parse(r['alert_return_card']),
-          card: AlertCard.parse(r['alert_card']),
-        ),
-    ],
-    guards: [
-      for (final r in guardRows)
-        AGuard(
-          r['id'] as String,
-          (r['full_name'] as String?) ?? 'Sin nombre',
-          (r['active'] as bool?) ?? true,
-        ),
-    ],
-    assign: assign,
-    stale: {
-      if (!docPart.ok) AdminPart.docs: seen?.partAt(AdminPart.docs),
-      if (!supPart.ok) AdminPart.supervisors: seen?.partAt(AdminPart.supervisors),
-      if (!repeatPart.ok) AdminPart.repeats: seen?.partAt(AdminPart.repeats),
-      if (!shiftPart.ok) AdminPart.shifts: seen?.partAt(AdminPart.shifts),
-    },
-    shifts: shiftPart.ok ? [for (final r in shiftRows) AShift.fromRow(r)] : seen?.shifts ?? const [],
-    moreShifts: shiftPart.ok ? shiftRows.length >= kMaxRows : seen?.moreShifts ?? false,
-    verifs: [
-      for (final r in verifRows.where((r) => !isSuper || siteIds.contains(r['site_id'])))
-        AVerif(
-          id: r['id'] as String,
-          guardId: r['guard_id'] as String?,
-          siteId: r['site_id'] as String?,
-          kind: (r['kind'] as String?) ?? '',
-          flagged: (r['flagged'] as bool?) ?? false,
-          reason: r['flag_reason'] as String?,
-          distance: _num(r['distance_m']),
-          score: _num(r['face_score']),
-          createdAt: DateTime.parse(r['created_at'] as String),
-          reviewedAt: r['reviewed_at'] == null
-              ? null
-              : DateTime.parse(r['reviewed_at'] as String),
-          outcome: r['review_outcome'] as String?,
-        ),
-    ],
-  );
+        if (r['avatar_path'] is String) r['id'] as String: r['avatar_path'] as String,
+    };
+    final signed = people.signed;
+
+    // Revisiones de guardas reincidentes (solo administración).
+    final repeatReviews = <String, ARepeatReview>{};
+    for (final r in _rows(AdminPart.repeats)) {
+      final g = r['guard_id'] as String;
+      if (repeatReviews.containsKey(g) || !guardIds.contains(g)) continue;
+      repeatReviews[g] = ARepeatReview(
+        at: DateTime.parse(r['reviewed_at'] as String),
+        note: (r['note'] as String?) ?? '',
+        by: (r['reviewer'] as Map?)?['full_name'] as String?,
+      );
+    }
+
+    return AdminData(
+      repeatReviews: repeatReviews,
+      supAssign: supAssign,
+      companyId: cid,
+      myId: supabase.auth.currentUser!.id,
+      avatarUrls: {
+        for (final e in avatarPaths.entries)
+          if (signed[e.value] != null) e.key: signed[e.value]!,
+      },
+      docAlerts: _kept[AdminPart.docs]?.value as List<DocAlert>? ?? const [],
+      staff: [
+        for (final r in staffRows)
+          AStaff(
+            id: r['id'] as String,
+            name: (r['full_name'] as String?) ?? 'Sin nombre',
+            role: r['role'] as String,
+            active: (r['active'] as bool?) ?? true,
+            login: (r['email'] as String?) ?? (r['username'] as String?),
+            clientId: r['client_id'] as String?,
+            phone: r['phone'] as String?,
+            avatarPath: r['avatar_path'] as String?,
+          ),
+      ],
+      perms: [
+        for (final r in _rows(AdminPart.perms))
+          APerm(
+            key: r['key'] as String,
+            label: (r['label'] as String?) ?? (r['key'] as String),
+            module: (r['module'] as String?) ??
+                (r['key'] as String).split('.').first,
+            description: (r['description'] as String?) ?? '',
+            grantableTo: [
+              for (final x in (r['grantable_to'] as List<dynamic>? ?? const []))
+                x.toString(),
+            ],
+          ),
+      ],
+      userPerms: () {
+        final m = <String, Set<String>>{};
+        for (final r in _rows(AdminPart.userPerms).where(mine)) {
+          (m[r['user_id'] as String] ??= <String>{}).add(r['permission'] as String);
+        }
+        return m;
+      }(),
+      companies: w.companies,
+      isSuper: w.isSuper,
+      clients: [
+        for (final r in clientRows)
+          AClient(r['id'] as String, r['name'] as String, (r['active'] as bool?) ?? true),
+      ],
+      sites: [
+        for (final r in siteRows)
+          ASite(
+            id: r['id'] as String,
+            name: r['name'] as String,
+            clientId: r['client_id'] as String?,
+            lat: _num(r['lat']),
+            lng: _num(r['lng']),
+            radius: (r['radius_m'] as num?)?.toInt() ?? 0,
+            active: (r['active'] as bool?) ?? true,
+            status: (r['status'] as String?) ?? 'approved',
+            proposedBy: r['proposed_by'] as String?,
+            reviewNote: r['review_note'] as String?,
+          ),
+      ],
+      alerts: [
+        for (final r in _rows(AdminPart.alerts).where(mine))
+          AAlert(
+            id: r['id'] as String,
+            source: (r['source'] as String?) ?? 'other',
+            sourceId: r['source_id'] as String?,
+            severity: (r['severity'] as String?) ?? 'yellow',
+            title: (r['title'] as String?) ?? 'Alerta',
+            detail: r['detail'] as String?,
+            siteId: r['site_id'] as String?,
+            postId: r['post_id'] as String?,
+            guardId: r['guard_id'] as String?,
+            relatedGuardId: r['related_guard_id'] as String?,
+            createdAt: DateTime.parse(r['created_at'] as String),
+            reviewedAt: r['reviewed_at'] == null ? null : DateTime.parse(r['reviewed_at'] as String),
+            outcome: r['review_outcome'] as String?,
+            note: r['review_note'] as String?,
+            caseState: (r['case_state'] as String?) ?? 'open',
+            caseOutcome: r['case_outcome'] as String?,
+            faultType: r['fault_type'] as String?,
+            closedName: r['closed_name'] as String?,
+            closedRole: r['closed_role'] as String?,
+            reviewPending: r['review_pending'] == true,
+            suggestedFault: r['suggested_fault'] as String?,
+            escalatedAuto: r['escalated_auto'] == true,
+            caseNo: r['case_no'] as int?,
+            relatedAlertId: r['related_alert_id'] as String?,
+            repeatCount: (r['repeat_count'] as num?)?.toInt() ?? 0,
+            attendState: r['attend_state'] as String?,
+            attendName: r['attend_name'] as String?,
+            coverShift: r['cover_shift'] as String?,
+            sentBy: alertCoverSender(r),
+            motor: r['alert_motor_estado'] as String?,
+            ret: AlertReturn.parse(r['alert_return_card']),
+            card: AlertCard.parse(r['alert_card']),
+          ),
+      ],
+      guards: [
+        for (final r in guardRows)
+          AGuard(
+            r['id'] as String,
+            (r['full_name'] as String?) ?? 'Sin nombre',
+            (r['active'] as bool?) ?? true,
+          ),
+      ],
+      assign: assign,
+      stale: {for (final p in _failed) p: at(p)},
+      at: {for (final e in _kept.entries) e.key: e.value.at},
+      came: _came,
+      shifts: [for (final r in shiftRows) AShift.fromRow(r)],
+      moreShifts: shiftRows.length >= kMaxRows,
+      verifs: [
+        for (final r in _rows(AdminPart.verifs).where((r) => !w.isSuper || siteIds.contains(r['site_id'])))
+          AVerif(
+            id: r['id'] as String,
+            guardId: r['guard_id'] as String?,
+            siteId: r['site_id'] as String?,
+            kind: (r['kind'] as String?) ?? '',
+            flagged: (r['flagged'] as bool?) ?? false,
+            reason: r['flag_reason'] as String?,
+            distance: _num(r['distance_m']),
+            score: _num(r['face_score']),
+            createdAt: DateTime.parse(r['created_at'] as String),
+            reviewedAt: r['reviewed_at'] == null
+                ? null
+                : DateTime.parse(r['reviewed_at'] as String),
+            outcome: r['review_outcome'] as String?,
+          ),
+      ],
+    );
+  }
 }
 
 Future<void> reviewAlert(String id, String outcome, {String? note}) =>

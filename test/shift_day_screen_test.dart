@@ -43,7 +43,7 @@ void main() {
     String two(int n) => n.toString().padLeft(2, '0');
     const week = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
     String day(DateTime t) => '${week[gtLocal(t).weekday - 1]} ${two(gtLocal(t).day)}/${two(gtLocal(t).month)}';
-    await checkLayout(tester, () => tall(ShiftsView(d: panel(), reload: () async {})), label: 'Turnos', afterPump: (t) async {
+    await checkLayout(tester, () => tall(ShiftsView(d: panel(), reload: () async {}, refreshAll: () async {})), label: 'Turnos', afterPump: (t) async {
       expect(find.text('Empezaron antes de hoy'), findsOneWidget);
       final line = find.textContaining('${day(at(-6))} ${fmtTime(at(-6))} → ${day(at(6))} ${fmtTime(at(6))}');
       expect(line, findsOneWidget);
@@ -57,7 +57,7 @@ void main() {
     final old = shiftRow('viejo', at(-30), at(-20), guard: 'g2', status: 'ausente');
     FakeSupabase.answers['shift_log'] = (Uri u) => answerShifts(u, [night, later, off, old]);
     // El panel se cargó antes de la medianoche: todavía trae el turno que ya terminó ayer.
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ShiftsView(d: panel(shifts: [night, later, off, old]), reload: () async {}))));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ShiftsView(d: panel(shifts: [night, later, off, old]), reload: () async {}, refreshAll: () async {}))));
     expect(find.text('Beto Hernández López'), findsOneWidget);
     await tester.tap(find.text('Historial'));
     await settle(tester);
@@ -67,7 +67,7 @@ void main() {
   });
 
   testWidgets('C19 si la carga llegó al tope, la lista lo dice al final', (tester) async {
-    await checkLayout(tester, () => tall(ShiftsView(d: panel(more: true), reload: () async {})), label: 'Turnos con tope', afterPump: (t) async {
+    await checkLayout(tester, () => tall(ShiftsView(d: panel(more: true), reload: () async {}, refreshAll: () async {})), label: 'Turnos con tope', afterPump: (t) async {
       final note = find.text('Hay más turnos cargados. Aquí ve los más próximos; los más lejanos aparecen al acercarse su fecha.');
       expect(note, findsOneWidget);
       expect(t.getTopLeft(note).dy, greaterThan(t.getTopLeft(find.text('Pedro Martínez')).dy));
@@ -75,14 +75,14 @@ void main() {
   });
 
   testWidgets('C18 Personal: Beto llegó anoche y dice verificado; Pedro no llegó', (tester) async {
-    await checkLayout(tester, () => tall(PersonnelView(d: panel(), reload: () async {})), label: 'Personal', afterPump: (t) async {
+    await checkLayout(tester, () => tall(PersonnelView(d: panel(), reload: () async {}, refreshAll: () async {})), label: 'Personal', afterPump: (t) async {
       expect(find.text('Verificado en turno de hoy'), findsOneWidget);
       expect(find.text('Sin verificar en turno de hoy'), findsOneWidget);
     });
   });
 
   testWidgets('C18 Personal: si los turnos no cargaron no se acusa a nadie de no verificar', (tester) async {
-    await checkLayout(tester, () => tall(PersonnelView(d: panel(shifts: const [], shiftsFailed: true), reload: () async {})), label: 'Personal sin turnos', afterPump: (t) async {
+    await checkLayout(tester, () => tall(PersonnelView(d: panel(shifts: const [], shiftsFailed: true), reload: () async {}, refreshAll: () async {})), label: 'Personal sin turnos', afterPump: (t) async {
       expect(find.text('Sin verificar en turno de hoy'), findsNothing);
       expect(find.text('Verificación: —'), findsNWidgets(2));
     });

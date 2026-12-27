@@ -32,13 +32,28 @@ class UnreadChat {
   final bool dispute;
 }
 
+/// Por qué avisa [AlertLive].
+enum LiveWhy {
+  /// Un cambio en vivo, o cambió lo que está sin leer.
+  notice,
+
+  /// La vuelta de cada minuto.
+  minute,
+
+  /// La propia persona hizo algo con una alerta.
+  own,
+
+  /// Volvió a la app.
+  back,
+}
+
 /// Avisos en vivo de alertas para supervisor, administración y monitoreo.
 /// - Escucha en tiempo real `alerts` y `alert_messages` (la base filtra lo que cada persona puede ver).
 /// - Si no hay conexión en vivo, consulta cada 20 segundos y al volver a la app.
 /// - Con la app en segundo plano no consulta (la conexión en vivo la pausa la propia librería); el pánico va aparte.
 /// - [tick] dice "algo cambió en la lista": sube con un cambio en vivo, con lo que hace la propia persona ([acted]), si cambió
 ///   lo que está sin leer, o cada minuto. No espera a la cuenta de lo sin leer, que se pide aparte. Marcar "leído" sin que nada
-///   cambie no lo sube. Las listas lo siguen con [follow]. Un caso abierto en pantalla no se recarga con esto: lo lleva su
+///   cambie no lo sube. Las listas lo siguen con [follow], o con [listen] si les importa por qué. Un caso abierto en pantalla no se recarga con esto: lo lleva su
 ///   vigilante (`case_watch.dart`).
 /// - [unread] son las conversaciones con mensajes nuevos del guarda; [total] su cantidad.
 class AlertLive with WidgetsBindingObserver {
@@ -109,7 +124,7 @@ class AlertLive with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       if (!_paused) return _changed();
       _paused = false;
-      _tell(now: true);
+      _tell(LiveWhy.back);
       _told = true;
       unawaited(_unread?.start());
     }
@@ -122,45 +137,51 @@ class AlertLive with WidgetsBindingObserver {
 
   /// Cada minuto, por si la conexión en vivo no funciona.
   void _onBeat() {
-    if (++_beats % 3 == 0) _tell();
+    if (++_beats % 3 == 0) _tell(LiveWhy.minute);
   }
 
   /// Algo cambió: se espera un instante por si llegan varios cambios juntos.
   void _changed() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), () {
-      _tell();
+      _tell(LiveWhy.notice);
       _told = true;
       _unread?.notice();
     });
   }
 
-  bool _now = false;
+  /// Por qué subió [tick] la última vez.
+  LiveWhy _why = LiveWhy.notice;
 
-  void _tell({bool now = false}) {
-    _now = now;
+  void _tell(LiveWhy why) {
+    _why = why;
     tick.value++;
-    _now = false;
+    _why = LiveWhy.notice;
   }
 
-  final Map<Ritmo<Object?>, VoidCallback> _following = {};
+  final Map<Object, VoidCallback> _heard = {};
+
+  /// Como [follow], para quien necesita saber por qué se avisa. [who] es quien escucha, para soltarlo con [unlisten].
+  void listen(Object who, void Function(LiveWhy why) heard) => tick.addListener(_heard[who] = () => heard(_why));
+
+  void unlisten(Object who) {
+    final told = _heard.remove(who);
+    if (told != null) tick.removeListener(told);
+  }
 
   /// Una lista que se recarga con los avisos: con uno en vivo espera su turno; con lo que hizo la propia persona, o al volver a la
   /// app, pregunta ya.
   void follow(Ritmo<Object?> list) =>
-      tick.addListener(_following[list] = () => _now ? unawaited(list.now()) : list.notice());
+      listen(list, (why) => why == LiveWhy.own || why == LiveWhy.back ? unawaited(list.now()) : list.notice());
 
-  void unfollow(Ritmo<Object?> list) {
-    final told = _following.remove(list);
-    if (told != null) tick.removeListener(told);
-  }
+  void unfollow(Ritmo<Object?> list) => unlisten(list);
 
   /// Vuelve a contar ya lo que está sin leer. Si cambió, avisa.
   Future<void> refresh() async => _unread?.now();
 
   /// La persona hizo algo y el servidor lo aceptó: la lista se pone al día ya, sin esperar la conexión en vivo.
   void acted() {
-    _tell(now: true);
+    _tell(LiveWhy.own);
     unawaited(refresh());
   }
 
@@ -175,7 +196,7 @@ class AlertLive with WidgetsBindingObserver {
     unread.value = freshOnly(list, DateTime.now());
     final told = _told;
     _told = false;
-    if (!told && _signature() != before) _tell();
+    if (!told && _signature() != before) _tell(LiveWhy.notice);
     return true;
   }
 

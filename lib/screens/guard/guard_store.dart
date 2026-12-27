@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions, Postgr
 
 import '../../auth/session_guard.dart';
 import '../../errors/error_reporter.dart';
+import '../../models/profile.dart' show AppRole;
 import '../../panic/panic_lane.dart' show PanicLane, panicRefusedForever;
 import '../../panic/panic_ticket.dart';
 import '../../phone_clock.dart';
@@ -508,14 +509,14 @@ class GuardStore {
       final session = supabase.auth.currentSession;
       // Sin sesión (o sin poder renovarla: clave cambiada) lo demás espera, pero el PÁNICO sale con la llave de pánico.
       if (session == null) {
-        final n = await _sendPanicsByTicket();
+        final n = _went(await sendPanicsByTicket());
         return SyncResult(sent: n, pending: outbox.length, online: n > 0 ? true : null);
       }
       if (session.isExpired) {
         try {
           await supabase.auth.refreshSession();
         } catch (_) {
-          final n = await _sendPanicsByTicket();
+          final n = _went(await sendPanicsByTicket());
           return SyncResult(sent: n, pending: outbox.length, online: n > 0 ? true : false);
         }
       }
@@ -545,18 +546,16 @@ class GuardStore {
           if (op.kind == 'entry' || op.kind == 'gate_entry') await _markSynced(op);
         } on PostgrestException catch (e) {
           // Boleto vencido o rechazado (sesión cerrada): el pánico no espera a que el guarda vuelva a entrar.
-          if (op.kind == 'panic' && _isAuthFailure(e) && await PanicTicket.send(uid, op.params) == 'sent') {
-            await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
-            unawaited(PanicLane.markSent(op.id));
-            sentKinds.add(op.kind);
-            sent++;
-            continue;
+          if (op.kind == 'panic' && _isAuthFailure(e)) {
+            final byTicket = (await sendPanicByTicket(op)).result;
+            if (byTicket == TicketResult.sent) sent++;
+            if (byTicket == TicketResult.refused) bad++;
+            if (byTicket == TicketResult.sent || byTicket == TicketResult.refused) continue; // ya no está en la cola
           }
           // Rechazo definitivo (p. ej. se presionó con la cuenta desactivada): no se reintenta nunca, se le muestra
           // al guarda como no enviado. Sin esto quedaba retenido y sonaba al reactivar la cuenta días después.
           if (op.kind == 'panic' && panicRefusedForever(e.code)) {
-            unawaited(PanicLane.markRefused(op.id, e.message));
-            await _reject(op, e.message);
+            await _refusePanic(op, e.message);
             bad++;
             continue;
           }
@@ -564,7 +563,7 @@ class GuardStore {
           if (panic || _isHeld(e)) {
             // "No autorizado" puede ser que la empresa desactivó la cuenta o cambió la clave: se pregunta al servidor
             // si la sesión sigue viva (si no, SessionGuard la cierra en este teléfono; la cola queda guardada).
-            if (e.code == '42501') unawaited(SessionGuard.verify(isGuard: true));
+            if (e.code == '42501') unawaited(SessionGuard.verify(role: AppRole.guard));
             await _hold(op, e.message);
             waiting.add(op.id);
             continue;
@@ -672,25 +671,29 @@ class GuardStore {
       e.code == 'PGRST301' || e.code == 'PGRST302' || e.code == 'PGRST303' || e.code == '401' ||
       e.message.toLowerCase().contains('jwt');
 
-  /// Pánicos de la cola enviados con la llave de pánico (sin sesión). Devuelve cuántos salieron.
-  Future<int> _sendPanicsByTicket() async {
-    var n = 0;
-    for (final op in outbox.where((o) => o.kind == 'panic').toList()) {
-      if (await PanicTicket.send(uid, op.params) != 'sent') continue;
+  /// Pánicos de la cola enviados con la llave de pánico (sin sesión): qué pasó con cada uno. Salen de la cola el que entró y el que
+  /// el servidor no aceptará nunca; los demás se vuelven a intentar.
+  Future<Map<String, TicketAnswer>> sendPanicsByTicket() async =>
+      {for (final op in outbox.where((o) => o.kind == 'panic').toList()) op.id: await sendPanicByTicket(op)};
+
+  static int _went(Map<String, TicketAnswer> r) => r.values.where((a) => a.result == TicketResult.sent).length;
+
+  /// Uno solo, ya: el que se acaba de apretar no espera a que termine el intento de otro.
+  Future<TicketAnswer> sendPanicByTicket(GuardOp op) async {
+    final a = await PanicTicket.send(uid, op.params);
+    if (a.result == TicketResult.sent) {
       await _saveOutbox(outbox..removeWhere((o) => o.id == op.id));
       unawaited(PanicLane.markSent(op.id));
       sentKinds.add(op.kind);
-      n++;
     }
-    return n;
+    if (a.result == TicketResult.refused) await _refusePanic(op, a.message);
+    return a;
   }
 
-  /// Desde la pantalla de entrar (sesión cerrada): manda los pánicos que quedaron en la cola de este guarda.
-  static Future<int> flushPanicsWithoutSession(String uid) async => (await GuardStore.open(uid))._sendPanicsByTicket();
-
-  /// ¿Le queda algún pánico sin enviar a este guarda?
-  static Future<bool> hasPendingPanic(String uid) async =>
-      (await GuardStore.open(uid)).outbox.any((o) => o.kind == 'panic');
+  Future<void> _refusePanic(GuardOp op, String why) async {
+    unawaited(PanicLane.markRefused(op.id, why));
+    await _reject(op, why);
+  }
 
   /// La primera vez queda en "Fallos de la app" (una vez por registro, no en cada reintento).
   Future<void> _markFailing(GuardOp op, PostgrestException e) async {

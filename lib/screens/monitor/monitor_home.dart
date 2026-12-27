@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../alerts/alert_live.dart';
 import '../../alerts/unread_banner.dart';
 import '../../push/push_status.dart';
+import 'monitor_duty.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -18,7 +19,6 @@ import '../sites/site_open.dart';
 import '../admin/supervisors_status_card.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
-import '../../util/clock.dart';
 import '../../util/run_once.dart';
 import '../../util/ritmo.dart';
 import '../../widgets/load_state.dart';
@@ -39,6 +39,10 @@ class MonitorHome extends StatefulWidget {
   /// El administrador cubre con su propio usuario: al salir de esta pantalla se cierra el turno.
   final bool asAdmin;
 
+  /// El reloj de la pantalla, separado para probar lo que cambia con los minutos.
+  @visibleForTesting
+  static DateTime Function() time = DateTime.now;
+
   @override
   State<MonitorHome> createState() => _MonitorHomeState();
 }
@@ -48,14 +52,17 @@ class _MonitorHomeState extends State<MonitorHome> {
   bool _onDuty = false;
   DateTime? _since;
   bool _busy = false;
-  bool _offline = false;
+  DateTime? _silentSince; // el sistema no recibe su señal desde entonces; null = contesta
+  DateTime? _answeredAt; // última señal que el sistema recibió
+  bool _wasCounting = true;
+  MonitorDuty get _duty => MonitorDuty.of(since: _since, confirmed: !_lost, silentSince: _silentSince, now: MonitorHome.time());
   MonitorRelief? _over; // quien cubría con un código y ya no: por qué, dicho por la base
 
   // Presencia: si no hay actividad durante [presencia - 1] minutos se pide confirmar (60 s).
   bool _lost = false;
   bool _prompt = false;
   int _promptLeft = 60;
-  DateTime _lastActive = DateTime.now();
+  DateTime _lastActive = MonitorHome.time();
   bool _activeSinceBeat = true;
 
   Timer? _beat;
@@ -147,7 +154,7 @@ class _MonitorHomeState extends State<MonitorHome> {
 
   void _touch() {
     if (_prompt || _lost) return;
-    _lastActive = DateTime.now();
+    _lastActive = MonitorHome.time();
     _activeSinceBeat = true;
   }
 
@@ -180,7 +187,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     setState(() {
       _over = r;
       _onDuty = false;
-      _offline = false;
+      _silentSince = null;
     });
     return true;
   }
@@ -196,11 +203,13 @@ class _MonitorHomeState extends State<MonitorHome> {
     if (r.status == null) return true;
     setState(() {
       _status = r.status;
-      _state.ok();
+      _state.ok(now: MonitorHome.time());
       _onDuty = r.open != null;
       _since = DateTime.tryParse((r.open?['started_at'] as String?) ?? '')?.toLocal();
     });
     _onDuty ? _startTimers() : _stopTimers();
+    // El sistema volvió: su señal sale ya, sin esperar la vuelta siguiente, y vuelve a contar.
+    if (_onDuty && _silentSince != null) unawaited(_sendBeat());
     return true;
   }
 
@@ -219,6 +228,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     _beat = null;
     _watch?.cancel();
     _watch = null;
+    _answeredAt = _silentSince = null;
     if (_prompt || _lost) {
       sirenStop();
       if (mounted) {
@@ -231,7 +241,9 @@ class _MonitorHomeState extends State<MonitorHome> {
   }
 
   void _tickWatch() {
-    if (!_onDuty || _lost || !mounted) return;
+    if (!_onDuty || !mounted) return;
+    if (_silentSince != null && _duty.counting != _wasCounting) setState(() {}); // pasó el límite sin respuesta
+    if (_lost) return;
     if (_prompt) {
       _promptLeft -= 1;
       if (_promptLeft % 2 == 0) SystemSound.play(SystemSoundType.alert);
@@ -242,7 +254,7 @@ class _MonitorHomeState extends State<MonitorHome> {
       }
       return;
     }
-    final idle = DateTime.now().difference(_lastActive);
+    final idle = MonitorHome.time().difference(_lastActive);
     if (idle >= Duration(minutes: _presMin - 1)) {
       setState(() {
         _prompt = true;
@@ -257,7 +269,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     sirenUnlock();
     setState(() {
       _prompt = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
     });
     _sendBeat();
@@ -276,7 +288,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     sirenUnlock();
     setState(() {
       _lost = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
     });
     _sendBeat();
@@ -299,7 +311,10 @@ class _MonitorHomeState extends State<MonitorHome> {
         await _dutyChanged();
         return;
       }
-      if (_offline) setState(() => _offline = false);
+      setState(() {
+        _answeredAt = MonitorHome.time();
+        _silentSince = null;
+      });
     } catch (_) {
       // La base también rechaza el latido de quien ya no cubre: eso no es falta de conexión.
       if (widget.covering) {
@@ -307,7 +322,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         final over = await loadPart(_reliefOver());
         if (over.or(false)) return;
       }
-      if (mounted && !_offline) setState(() => _offline = true);
+      if (mounted) setState(() => _silentSince ??= _answeredAt ?? MonitorHome.time());
     }
   }
 
@@ -321,8 +336,10 @@ class _MonitorHomeState extends State<MonitorHome> {
       await supabase.rpc('monitor_start');
       _lost = false;
       _prompt = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
+      _answeredAt = MonitorHome.time();
+      _silentSince = null;
       await _dutyChanged();
     } catch (e) {
       if (mounted) toast(context, 'No se pudo iniciar el turno. ${_err(e)}');
@@ -455,19 +472,21 @@ class _MonitorHomeState extends State<MonitorHome> {
   }
 
 
-
   Widget _dutyCard() {
     final st = _status;
     final onDuty = [
       for (final o in (st?['on_duty'] as List?) ?? const [])
         if (o is Map) (o['name'] as String?) ?? '—',
     ];
-    // Quien tiene su turno abierto aquí cuenta como de turno aunque el servidor tarde en reflejarlo.
-    if (_onDuty && !onDuty.contains(widget.profile.fullName)) {
-      onDuty.insert(0, widget.profile.fullName);
-    }
+    final duty = _duty;
+    _wasCounting = duty.counting;
+    final (:text, :nobody) = MonitorDuty.now(
+      names: onDuty,
+      me: _onDuty ? (name: widget.profile.fullName, counting: duty.counting) : null,
+      good: _state.good,
+      at: _state.at,
+    );
     final required = st?['required'] == true;
-    final nobody = onDuty.isEmpty;
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -476,21 +495,18 @@ class _MonitorHomeState extends State<MonitorHome> {
             children: [
               Icon(
                   _onDuty ? Icons.verified_user_rounded : Icons.shield_outlined,
-                  color: _onDuty ? kOk : AppColors.muted,
+                  color: !_onDuty ? AppColors.muted : duty.counting ? kOk : AppColors.danger,
                   size: 30),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  _onDuty
-                      ? _since == null ? 'Está de turno' : 'Está de turno ${fmtSince(_since!)}'
-                      : 'No está de turno',
+                  _onDuty ? duty.title : 'No está de turno',
                   style: const TextStyle(
                       fontSize: 18, fontWeight: FontWeight.w800),
                 ),
               ),
               if (_onDuty)
-                Pill(_offline ? 'Sin conexión' : 'Conectado',
-                    _offline ? AppColors.danger : kOk),
+                Pill(duty.label, duty.bad ? AppColors.danger : kOk),
             ],
           ),
           const SizedBox(height: 10),
@@ -511,13 +527,18 @@ class _MonitorHomeState extends State<MonitorHome> {
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             ),
           ] else ...[
-            if (_offline)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Sin conexión con el servidor. Si dura más de 2 minutos deja de contar como de turno.',
-                  style: TextStyle(
-                      color: AppColors.danger, fontWeight: FontWeight.w700),
+            if (duty.message case final m?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(m, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+              ),
+            if (_lost)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(54)),
+                  onPressed: _backToDuty,
+                  child: const Text('Volver al turno', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                 ),
               ),
             LayoutBuilder(builder: (context, box) {
@@ -544,9 +565,7 @@ class _MonitorHomeState extends State<MonitorHome> {
           ],
           const SizedBox(height: 12),
           Text(
-            nobody
-                ? 'De turno ahora: nadie'
-                : 'De turno ahora: ${onDuty.join(', ')}',
+            text,
             style: TextStyle(
               color: nobody && required ? AppColors.danger : AppColors.muted,
               fontWeight:
@@ -564,40 +583,6 @@ class _MonitorHomeState extends State<MonitorHome> {
       ),
     );
   }
-
-  Widget _lostBanner() => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Material(
-          color: AppColors.danger,
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('No confirmó su presencia',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                const Text(
-                    'Dejó de contar como de turno. Vuelva para que el monitoreo siga cubierto.',
-                    style: TextStyle(color: Colors.white)),
-                const SizedBox(height: 10),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppColors.danger),
-                  onPressed: _backToDuty,
-                  child: const Text('Volver al turno',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
 
   Widget _promptOverlay() => Positioned.fill(
         child: Material(
@@ -647,7 +632,6 @@ class _MonitorHomeState extends State<MonitorHome> {
                       style: const TextStyle(
                           fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),
-                  if (_lost) _lostBanner(),
                   if (_state.failed) ...[
                     StaleStrip.card(since: _state.at, what: 'quién está de turno en monitoreo', onRetry: _load),
                     const SizedBox(height: 12),

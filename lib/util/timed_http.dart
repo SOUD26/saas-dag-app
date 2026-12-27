@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClientOptions;
+
+import '../auth/session_renewal.dart';
+import 'saves.dart';
 
 /// La librería repetiría sola, hasta 3 veces más, cada lectura de una tabla que falla o se pasa de tiempo: con la base lenta, cuatro
 /// consultas por una y 107 s hasta saberlo. Cuándo se vuelve a preguntar lo decide `ritmo.dart`, o la persona con "Reintentar".
@@ -35,6 +39,21 @@ bool isRead(String method, Uri url) {
   return method == 'GET' || method == 'HEAD';
 }
 
+/// Los nombres de lo que guarda este envío, para `saves.dart`: la función, la tabla y, al cambiar una fila, cada columna. Vacío si solo lee.
+Set<String> savedNames(http.BaseRequest r) {
+  final path = r.url.path;
+  if (path.startsWith('/functions/v1/')) return {path.substring('/functions/v1/'.length)};
+  if (!path.startsWith('/rest/v1/') || isRead(r.method, r.url)) return const {};
+  final name = path.substring('/rest/v1/'.length);
+  if (name.startsWith('rpc/')) return {name.substring(4)};
+  final row = r.method == 'PATCH' && r is http.Request && r.body.isNotEmpty ? jsonDecode(r.body) : null;
+  return {name, if (row is Map) for (final column in row.keys) '$name.$column'};
+}
+
+/// ¿Pudo quedar guardado? Sí, si contestó bien; y también si no contestó la base sino un intermediario (502 en adelante): nadie sabe
+/// si llegó a hacerse. No, si la base contestó que no.
+bool maybeSaved(int status) => status < 300 || status >= 502;
+
 /// Las lecturas de una carga: se cancelan juntas cuando esa carga ya no le sirve a nadie (se cerró la pantalla, o se pasó de su tope).
 /// Un envío hecho desde la misma carga no se cancela.
 class ReadScope {
@@ -63,15 +82,40 @@ class ReadScope {
 /// Toda consulta (`/rest/v1/`: tablas y funciones) termina en [limit], contando la respuesta entera, con un error normal de red
 /// que cada pantalla ya sabe mostrar o reintentar. Si es una lectura, además se cancela: una consulta que ya nadie espera le sigue
 /// quitando fuerza a una base lenta. Un envío nunca se cancela: solo se deja de esperar, y puede haber quedado hecho.
-/// No toca la entrada de sesión, las fotos ni las funciones de servidor: esas tienen sus propios tiempos.
+/// La renovación del permiso de entrada y "¿sigue viva mi sesión?" tienen el mismo límite: colgadas, colgaban todo lo que espera
+/// el permiso. Cada cuánto se renueva y qué respuesta vale lo decide `SessionRenewal`.
+/// No toca la entrada con clave, las fotos ni las funciones de servidor.
+///
+/// Por aquí pasan todos los envíos, así que también es quien le dice a `saves.dart` qué se guardó, cuando ya hay respuesta o se sabe
+/// que no la habrá.
 class TimedClient extends http.BaseClient {
   TimedClient({http.Client? inner, this.limit = kReadWait}) : _inner = inner ?? http.Client();
 
   final http.Client _inner;
   final Duration limit;
+  final SessionRenewal _renewal = SessionRenewal();
+
+  /// Lo de la sesión que este cliente lleva entero, con su límite.
+  static bool ownsSession(http.BaseRequest r) => SessionRenewal.handles(r) || r.method == 'GET' && r.url.path == '/auth/v1/user';
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    var saved = true; // sin respuesta: pudo quedar hecho
+    try {
+      final r = await _send(request);
+      saved = maybeSaved(r.statusCode);
+      return r;
+    } finally {
+      if (saved) Saves.sent(() => savedNames(request));
+    }
+  }
+
+  Future<http.StreamedResponse> _send(http.BaseRequest request) async {
+    if (SessionRenewal.handles(request)) return _renewal.send(request, () => _whole(request), limit);
+    if (ownsSession(request)) {
+      return _whole(request).timeout(limit,
+          onTimeout: () => throw TimeoutException('La sesión no contestó en ${limit.inSeconds} s', limit));
+    }
     if (!request.url.path.startsWith('/rest/v1/')) return _inner.send(request);
     final read = isRead(request.method, request.url);
     final scope = ReadScope._current;

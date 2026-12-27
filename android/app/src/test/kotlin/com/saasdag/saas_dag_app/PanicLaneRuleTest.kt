@@ -294,6 +294,22 @@ class PanicLaneRuleTest {
         assertTrue(t, t.contains("otro guarda") && t.contains("llame a su supervisor"))
     }
 
+    /** C31 de docs/disenos/una-falla-no-borra-lo-que-ya-habia.md: sin sesión, abrir la app no basta. */
+    @Test
+    fun c31_llaveNoAceptadaSinSesiónPideEntrarConSuUsuario() {
+        val p = P(t0, triedAt = t0, keyBad = true)
+        assertEquals(
+            "El pánico no ha llegado al sistema. Llame a su supervisor, o abra la app y entre con su usuario para mandarlo.",
+            notice(p.copy(noSession = true), t0 + 20 * s),
+        )
+        assertEquals("El pánico no ha llegado al sistema: abra la app para mandarlo, o llame a su supervisor.", notice(p, t0 + 20 * s))
+        // El SMS confirmado se sigue diciendo primero, y el de otro guarda sigue siendo de otro.
+        assertTrue(notice(p.copy(noSession = true, sms = listOf(ok)), t0 + 20 * s).startsWith("Mensaje de texto: enviado a 1"))
+        assertTrue(PanicLaneRule.notice(p.copy(noSession = true), t0 + 20 * s, "", own = false) { "14:00" }.contains("otro guarda"))
+        // Lo que ya llegó, ya llegó.
+        assertTrue(notice(p.copy(noSession = true, sentAt = t0 + s), t0 + 20 * s).startsWith("Pánico recibido"))
+    }
+
     private fun notice(p: P, now: Long) = PanicLaneRule.notice(p, now, "", own = true) { "14:00" }
 
     @Test

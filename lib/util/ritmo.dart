@@ -27,6 +27,9 @@ abstract final class Every {
 
   /// Lo mínimo entre dos recargas de una lista que se recarga por avisos.
   static const notices = Duration(seconds: 8);
+
+  /// Lo que casi no cambia del panel (clientes, personal, permisos, documentos) se vuelve a pedir en una de cada tantas vueltas de minuto.
+  static const slowPartsRound = 5;
 }
 
 /// Lo más que se espacia una lectura que viene fallando.
@@ -203,5 +206,55 @@ class Ritmo<T> {
     pause();
     _rest?.cancel();
     _loader.dispose();
+  }
+}
+
+/// Lo que se pide por partes: ¿cuáles toca pedir ahora?
+///
+/// Una parte se pide si está marcada, y se desmarca cuando contesta bien una pregunta que **salió después** de la marca. No mira ningún
+/// reloj ni la edad del dato: una respuesta lenta no hace perder una vuelta. La que falla queda en [pending] y no se repite con cada
+/// aviso: la vuelve a marcar quien la usa cuando le toca. Qué se marca con cada cosa lo dice el dueño de las partes.
+class Marks<P> {
+  final Map<P, int> _marked = {}; // parte → número de su última marca
+  final Set<P> _failed = {};
+  int _seq = 0;
+  Future<bool>? _going;
+  int _goingAt = 0;
+
+  /// Las que fallaron la última vez que se pidieron y nadie ha vuelto a marcar.
+  Set<P> get pending => _failed;
+
+  void mark(Iterable<P> parts) {
+    _seq++;
+    for (final p in parts) {
+      _marked[p] = _seq;
+      _failed.remove(p);
+    }
+  }
+
+  /// Sale una pregunta: se lleva todo lo marcado.
+  ({Set<P> parts, int at}) leave() => (parts: {..._marked.keys}, at: _seq);
+
+  /// Contestó: las de [failed] no se pudieron. Lo que se marcó mientras venía sigue marcado.
+  void back(({Set<P> parts, int at}) trip, {Set<P> failed = const {}}) {
+    for (final p in trip.parts) {
+      if ((_marked[p] ?? 0) > trip.at) continue;
+      _marked.remove(p);
+      failed.contains(p) ? _failed.add(p) : _failed.remove(p);
+    }
+  }
+
+  /// "Traer lo marcado" con [ask], que sale después de llamarla o se junta con la que espera su turno. Si ya se pidió después de la
+  /// última marca, es esa misma; si no hay nada marcado, contesta enseguida.
+  Future<bool> bring(Future<bool> Function() ask) {
+    if (_marked.isEmpty) return Future.value(true);
+    final going = _going;
+    if (going != null && _goingAt == _seq) return going;
+    _goingAt = _seq;
+    late final Future<bool> mine;
+    mine = ask().whenComplete(() {
+      if (identical(_going, mine)) _going = null;
+    });
+    return _going = mine;
   }
 }

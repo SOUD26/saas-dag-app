@@ -17,6 +17,7 @@ import 'package:saas_dag_app/screens/admin/admin_home.dart';
 import 'package:saas_dag_app/screens/monitor/monitor_home.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 import 'package:saas_dag_app/util/ritmo.dart';
+import 'package:saas_dag_app/util/saves.dart';
 import 'package:saas_dag_app/util/timed_http.dart';
 import 'package:saas_dag_app/widgets/top_layer.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClient;
@@ -107,6 +108,90 @@ void main() {
       s.contesta(1, 'true');
       expect((await sos).body, 'true');
       await t.pump(const Duration(seconds: 30));
+    });
+
+    // docs/disenos/el-panel-pide-solo-lo-que-cambio.md
+    for (final slow in [false, true]) {
+      testWidgets('C30 del panel por partes: el pánico, "Voy" y un guardado salen igual aunque falle quien escucha los guardados${slow ? ', y sin respuesta' : ''}', (t) async {
+        Future<(List<String>, List<Object?>)> send(void Function(Set<String>)? heard) async {
+          if (heard != null) Saves.listen(heard);
+          final s = Servidor();
+          final c = TimedClient(inner: s);
+          final got = <Object?>[];
+          for (final n in ['panic_route', 'trigger_panic', 'panic_coming', 'attend_panic', 'guard_beat', 'save_site']) {
+            unawaited(c.post(rpc(n), body: '{"p_id":"7"}').then((r) => got.add('${r.statusCode} ${r.body}'), onError: (Object e) => got.add(e.runtimeType)));
+          }
+          await t.pump();
+          final sent = [for (final (r, _) in s.llegaron) '${r.method} ${r.url} ${(r as http.Request).body}'];
+          if (!slow) {
+            for (var i = 0; i < s.llegaron.length; i++) {
+              s.contesta(i, '"$i"');
+            }
+          }
+          await t.pump(const Duration(seconds: 30));
+          if (heard != null) Saves.unlisten(heard);
+          return (sent, got);
+        }
+
+        final alone = await send(null);
+        expect(alone.$1, hasLength(6));
+        expect(alone.$2, hasLength(6));
+        var calls = 0;
+        final errors = <FlutterErrorDetails>[];
+        final before = FlutterError.onError;
+        FlutterError.onError = errors.add;
+        final broken = await send((_) {
+          calls++;
+          throw StateError('quien escucha falla');
+        });
+        FlutterError.onError = before;
+        expect(broken.$1, alone.$1, reason: 'los mismos envíos');
+        expect(broken.$2, alone.$2, reason: 'y las mismas respuestas');
+        expect(calls, 6);
+        expect(errors.map((e) => e.library), everyElement('saves'), reason: 'la falla se reporta como de quien escuchaba');
+        expect(errors, hasLength(6));
+      });
+    }
+
+    test('un guardado de varios envíos avisa una vez al terminar, también si se corta; después de cerrar no calla a los que siguen', () async {
+      final heard = <Set<String>>[];
+      void broken(Set<String> _) => throw StateError('quien escucha falla');
+      void hear(Set<String> n) => heard.add(n);
+      Saves.listen(broken);
+      Saves.listen(hear);
+      final before = FlutterError.onError;
+      FlutterError.onError = (_) {};
+      addTearDown(() {
+        FlutterError.onError = before;
+        Saves.unlisten(broken);
+        Saves.unlisten(hear);
+      });
+
+      final late = Completer<void>();
+      final done = await Saves.group(() async {
+        Saves.sent(() => {'save_staff_file'});
+        await Saves.group(() async => Saves.sent(() => {'profiles'})); // uno dentro de otro es el mismo guardado
+        expect(heard, isEmpty, reason: 'todavía no termina');
+        unawaited(late.future.then((_) => Saves.sent(() => {'panic_route'})));
+        return 'listo';
+      });
+      expect(done, 'listo', reason: 'el formulario termina aunque falle quien escucha');
+      expect(heard, [{'save_staff_file', 'profiles'}], reason: 'y los demás se enteran');
+
+      late.complete();
+      await pumpEventQueue();
+      expect(heard.last, {'panic_route'}, reason: 'lo que sale después de cerrar avisa por su cuenta');
+
+      await expectLater(
+          Saves.group<void>(() async {
+            Saves.sent(() => {'admin-users'});
+            throw StateError('se cortó a la mitad');
+          }),
+          throwsStateError);
+      expect(heard.last, {'admin-users'}, reason: 'lo que alcanzó a salir');
+      Saves.sent(() => {'sites'});
+      expect(heard.last, {'sites'});
+      expect(heard, hasLength(4));
     });
 
     testWidgets('C11: una lectura que pasa de 25 s se cancela, también si la respuesta se queda a medias', (t) async {
@@ -943,7 +1028,7 @@ void main() {
   // C23. Una prueba no puede adivinar qué hace un reloj: aquí está la tabla del diseño, archivo por archivo. Uno nuevo sale en rojo, y
   // quien lo agregue tiene que decir su tipo. "Lee la base" solo se achica: toda lectura que se repite va por lib/util/ritmo.dart.
   const relojes = <String, (int, String)>{
-    'lib/screens/login_screen.dart': (1, 'envía: pánico guardado'),
+    'lib/panic/guard_panic.dart': (3, 'envía: pánico sin sesión, y hasta cuándo se sigue el del carril'),
     'lib/panic/panic_outbox.dart': (1, 'envía'),
     'lib/panic/panic_voy.dart': (1, 'envía'),
     'lib/panic/panic_track.dart': (1, 'envía'),

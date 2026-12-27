@@ -17,7 +17,9 @@ import '../sites/alert_chat.dart';
 import '../sites/alert_history.dart';
 import '../sites/case_panel.dart';
 import '../sites/site_data.dart' show kOrange, sevColor, sevHint, sevLabel;
+import '../../alerts/coalesced_loader.dart';
 import 'admin_data.dart';
+import 'admin_parts.dart' show asksAgain;
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'cover_now.dart';
@@ -293,12 +295,13 @@ class AlertsView extends StatefulWidget {
     required this.filter,
     required this.onFilter,
     required this.reload,
+    required this.refreshAll,
   });
 
   final AdminData d;
   final String filter; // pending | escalated | review | red | orange | yellow | repeat | audit
   final ValueChanged<String> onFilter;
-  final Reload reload;
+  final Reload reload, refreshAll;
 
   @override
   State<AlertsView> createState() => _AlertsViewState();
@@ -322,25 +325,25 @@ class _AlertsViewState extends State<AlertsView> {
   void didUpdateWidget(covariant AlertsView old) {
     super.didUpdateWidget(old);
     if (old.filter != widget.filter) _forced = null;
-    if (!identical(old.d, widget.d)) _loadJust();
+    if (asksAgain(AdminPart.justifications, old.d, widget.d, failed: _justState.failed)) _loadJust();
   }
 
-  Future<void> _loadJust() async {
-    try {
-      final l = await loadJustifications();
-      if (mounted) {
-        setState(() {
-          _just = l;
-          _justState.ok();
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(_justState.fail);
-    }
-  }
+  /// Una a la vez: si le toca otra mientras espera, sale al contestar.
+  late final _justLoads = CoalescedLoader((turn) async {
+    final r = await loadPart(loadJustifications());
+    if (!turn.current) return true;
+    setState(() {
+      _just = r.ok ? r.or(const []) : _just;
+      r.mark(_justState);
+    });
+    return r.ok;
+  });
+
+  Future<void> _loadJust() => _justLoads.load();
 
   @override
   void dispose() {
+    _justLoads.dispose();
     _q.dispose();
     super.dispose();
   }
@@ -429,17 +432,11 @@ class _AlertsViewState extends State<AlertsView> {
 
     if (tab == 2) {
       return AdminPage(
-        onRefresh: () async {
-          await widget.reload();
-          await _loadJust();
-        },
+        onRefresh: widget.refreshAll,
         children: [
           tabs,
           const SizedBox(height: 12),
-          JustificationsView(items: _just, load: _justState, onChanged: () async {
-            await widget.reload();
-            await _loadJust();
-          }),
+          JustificationsView(items: _just, load: _justState, onRetry: _loadJust, onChanged: widget.reload),
         ],
       );
     }
@@ -513,10 +510,7 @@ class _AlertsViewState extends State<AlertsView> {
     ];
 
     return AdminPage(
-      onRefresh: () async {
-        await widget.reload();
-        await _loadJust();
-      },
+      onRefresh: widget.refreshAll,
       children: [
         tabs,
         const SizedBox(height: 12),

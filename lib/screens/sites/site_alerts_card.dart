@@ -89,11 +89,19 @@ class SiteAlertsCard extends StatefulWidget {
   final void Function(String siteId)? onOpenSite;
   final VoidCallback? onChanged;
 
+  /// Su nombre propio, el del sitio: si aparece o desaparece algo a su lado, Flutter no la toma por otra ni bota lo que ya mostraba.
+  /// Solo empieza de cero si cambia el sitio.
+  @override
+  Key get key => super.key ?? ValueKey(('alertas', siteId));
+
   @override
   State<SiteAlertsCard> createState() => SiteAlertsCardState();
 }
 
-class SiteAlertsCardState extends State<SiteAlertsCard> {
+class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true; // fuera de la vista también conserva sus alertas
+
   List<Map<String, dynamic>> _rows = [];
   final LoadState _load = LoadState();
   bool _showDone = false;
@@ -114,6 +122,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
     reload();
+  }
+
+  @override
+  void didUpdateWidget(covariant SiteAlertsCard old) {
+    super.didUpdateWidget(old);
+    if (old.siteId == widget.siteId || widget.testRows != null) return;
+    // La misma tarjeta (con el nombre que le puso la pantalla) pasó a otro sitio.
+    _rows = [];
+    _load.reset();
+    _list.renew();
   }
 
   @override
@@ -609,6 +627,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     List<Map<String, dynamic>> of(_Part p) => [for (final a in _rows) if (_part(a) == p) a];
     final pending = of(_Part.pending), ringing = of(_Part.ringing), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
     final going = of(_Part.going), back = of(_Part.back), done = of(_Part.done);

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_version.dart';
 import '../../entry_qr/entry_qr.dart';
 import '../../entry_qr/entry_scan.dart';
+import '../../panic/guard_panic.dart';
 import '../../panic/panic_ticket.dart';
 import '../../models/profile.dart';
 import '../../panic/emergency_calls.dart';
@@ -88,9 +89,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    PanicContext.guardSend = _sendPanic;
-    PanicContext.guardCancel = _cancelPanic;
-    PanicContext.guardInfo = _panicInfo;
+    PanicContext.take(send: _sendPanic, cancel: _cancelPanic, info: _panicInfo);
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_openCaseNotice);
     NoticeRouter.instance.pending.addListener(_openFaultNotice);
@@ -111,9 +110,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     NoticeRouter.instance.pending.removeListener(_voyNotice);
     NoticeRouter.instance.pending.removeListener(_returnNotice);
     DutyPhone.otherSince.removeListener(_changed);
-    PanicContext.guardSend = null;
-    PanicContext.guardCancel = null;
-    PanicContext.guardInfo = null;
+    PanicContext.drop(_sendPanic);
     _timer?.cancel();
     for (final t in _panicFollow.values) {
       t.cancel();
@@ -212,38 +209,24 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         onSms: (p) => progress.value = progress.value.withSmsOf(p), received: () => progress.value.received || !s.store.outbox.any((o) => o.id == id));
   }
 
-  /// Pánico del guarda. Sale por el CARRIL PROPIO del teléfono (servicio de Android con la llave del teléfono):
-  /// no espera en la cola de registros, no necesita sesión ni sitio elegido, y sigue aunque la app se cierre.
+  /// Pánico del guarda. Sale por el carril propio del teléfono (`fireGuardPanic`).
   /// Sin carril (web, o teléfono que aún no tiene llave) sale con la sesión y, si falla, queda en la cola,
   /// donde va primero. [progress] dice en pantalla lo que de verdad pasó.
   Future<bool> _sendPanic(String id, Place pos, ValueNotifier<PanicProgress> progress) async {
     final s = _s;
     if (s == null) return false; // la pantalla del guarda aún no terminó de abrir
-    final uid = widget.profile.id;
-    final info = await PanicLane.remembered(uid);
-    // Sin sitio elegido el pánico sale igual: el servidor lo pone en el sitio del guarda (`panic_site_for`).
-    final siteId = (s.site?['site_id'] ?? info['site_id']) as String?;
-    final siteName = panicGuardPlace(chosen: s.site?['name'] as String?, info: info);
     final start = progress.value.pressedAt;
-    final params = <String, dynamic>{
-      'p_id': id,
-      'p_site_id': siteId,
-      'p_post_id': s.dutyPost?['id'],
-      'p_lat': pos.lat,
-      'p_lng': pos.lng,
-      'p_happened_at': start.toUtc().toIso8601String(),
-    };
-    if (siteId != null) unawaited(s.store.enqueueEvidence('panic', id, siteId, pos, start));
     final me = s.ctx?['guard'] as Map?;
-    final onLane = await PanicLane.fire(
-      uid: uid,
+    final (:onLane, :params) = await fireGuardPanic(
+      store: s.store,
       id: id,
-      siteId: siteId,
-      postId: s.dutyPost?['id'] as String?,
       pos: pos,
+      pressedAt: start,
+      siteId: s.site?['site_id'] as String?,
+      siteName: s.site?['name'] as String?,
+      postId: s.dutyPost?['id'] as String?,
       senderName: (me?['name'] as String?) ?? widget.profile.fullName,
       senderPhone: me?['phone'] as String?,
-      siteName: siteName,
       noSession: supabase.auth.currentSession == null,
     );
     if (onLane) {

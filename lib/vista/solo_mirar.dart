@@ -29,7 +29,7 @@ class SoloMirar extends http.BaseClient {
 
   final http.Client _red;
 
-  /// Tope para la sesión y las fotos: `TimedClient` solo cubre las consultas (`/rest/v1/`).
+  /// Tope para entrar, salir y las fotos: lo demás ya lo lleva `TimedClient` (consultas, renovación y "¿sigue viva mi sesión?").
   final Duration tope;
 
   /// Cerrada hasta que la vista abre, y cuando termina su plazo: ni la renovación automática de la sesión sale.
@@ -96,8 +96,8 @@ class SoloMirar extends http.BaseClient {
       throw SalidaCortada('${request.method} ${request.url.origin}${request.url.path}');
     }
     if (!abierta) throw SalidaCortada('${request.url.path} con la base de pruebas cerrada');
-    if (request.url.path.startsWith('/rest/v1/')) return _red.send(request);
-    // La sesión y la foto se esperan enteras dentro del mismo tope.
+    if (request.url.path.startsWith('/rest/v1/') || TimedClient.ownsSession(request)) return _red.send(request);
+    // Entrar, salir y la foto se esperan enteras dentro del mismo tope.
     return () async {
       final r = await http.Response.fromStream(await _red.send(request));
       return http.StreamedResponse(Stream.value(r.bodyBytes), r.statusCode,

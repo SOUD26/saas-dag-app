@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/coalesced_loader.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -111,12 +112,12 @@ Future<List<PhotoStatus>> loadPhotoOverview(String? companyId) async {
 /// "Último reporte hace X" por sitio, en naranja/rojo si pasó el máximo. Se calcula al leer, así que
 /// sirve de respaldo si la tarea programada falla. Si ningún sitio usa reportes con foto, no se muestra.
 class PhotoOverviewCard extends StatefulWidget {
-  const PhotoOverviewCard({super.key, required this.companyId, required this.onOpenSite, this.refresh});
+  const PhotoOverviewCard({super.key, required this.companyId, required this.onOpenSite, this.round});
   final String? companyId;
   final void Function(String siteId) onOpenSite;
 
-  /// Cuando cambia (el panel recargó sus datos), se vuelve a pedir el resumen SIN vaciar lo que ya se ve.
-  final Object? refresh;
+  /// La vuelta de minuto del panel: cuando cambia, se vuelve a pedir el resumen SIN vaciar lo que ya se ve.
+  final int? round;
 
   @override
   State<PhotoOverviewCard> createState() => _PhotoOverviewCardState();
@@ -135,20 +136,26 @@ class _PhotoOverviewCardState extends State<PhotoOverviewCard> {
   @override
   void didUpdateWidget(PhotoOverviewCard old) {
     super.didUpdateWidget(old);
-    if (old.companyId != widget.companyId || !identical(old.refresh, widget.refresh)) _load();
+    if (old.companyId != widget.companyId || old.round != widget.round) _load();
   }
 
-  Future<void> _load() async {
-    try {
-      final rows = await loadPhotoOverview(widget.companyId);
-      if (!mounted) return;
-      setState(() {
-        _rows = rows.where((r) => r.enabled).toList();
-        _state.ok();
-      });
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+  /// Una a la vez: si le toca otra mientras espera, sale al contestar.
+  late final _loads = CoalescedLoader((turn) async {
+    final r = await loadPart(loadPhotoOverview(widget.companyId));
+    if (!turn.current) return true;
+    setState(() {
+      if (r.ok) _rows = r.or(const []).where((x) => x.enabled).toList();
+      r.mark(_state);
+    });
+    return r.ok;
+  });
+
+  Future<void> _load() => _loads.load();
+
+  @override
+  void dispose() {
+    _loads.dispose();
+    super.dispose();
   }
 
   @override

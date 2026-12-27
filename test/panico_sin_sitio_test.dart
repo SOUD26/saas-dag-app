@@ -136,9 +136,12 @@ void main() {
     });
 
     test('la pantalla del guarda arma ese texto con la misma regla en sus dos caminos (carril y pantalla)', () {
-      final src = File('lib/screens/guard/guard_home.dart').readAsStringSync();
-      expect('panicGuardPlace('.allMatches(src).length, 2);
-      expect(src, isNot(contains("?? 'su sitio'")));
+      // El carril lo arma `fireGuardPanic`, el mismo de la pantalla de entrar; el otro camino es de la pantalla del guarda.
+      for (final f in ['lib/panic/guard_panic.dart', 'lib/screens/guard/guard_home.dart']) {
+        final src = File(f).readAsStringSync();
+        expect('panicGuardPlace('.allMatches(src).length, 1, reason: f);
+        expect(src, isNot(contains("?? 'su sitio'")), reason: f);
+      }
     });
 
     test('la pantalla "No tiene sitio asignado" dice que el pánico funciona ahí', () {

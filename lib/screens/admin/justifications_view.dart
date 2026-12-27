@@ -45,10 +45,10 @@ Future<List<Justification>> loadJustifications({int days = 30}) async {
 /// Pestaña "Justificaciones": todo en gris y tranquilo (no son alertas). Arriba un resumen; abajo la lista,
 /// con Confirmar o Rectificar en cada una.
 class JustificationsView extends StatefulWidget {
-  const JustificationsView({super.key, required this.items, required this.load, required this.onChanged});
+  const JustificationsView({super.key, required this.items, required this.load, required this.onRetry, required this.onChanged});
   final List<Justification>? items;
   final LoadState load;
-  final Future<void> Function() onChanged;
+  final Future<void> Function() onRetry, onChanged;
 
   @override
   State<JustificationsView> createState() => _JustificationsViewState();
@@ -84,7 +84,7 @@ class _JustificationsViewState extends State<JustificationsView> {
     if (all == null) {
       return Padding(
         padding: const EdgeInsets.all(28),
-        child: FirstLoad(load: widget.load, onRetry: widget.onChanged),
+        child: FirstLoad(load: widget.load, onRetry: widget.onRetry),
       );
     }
     final now = DateTime.now();
@@ -117,7 +117,7 @@ class _JustificationsViewState extends State<JustificationsView> {
     final good = widget.load.good;
     return LoadScope(good: good, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.load.failed) ...[
-        StaleStrip.card(since: widget.load.at, onRetry: widget.onChanged),
+        StaleStrip.card(since: widget.load.at, onRetry: widget.onRetry),
         const SizedBox(height: 10),
       ],
       Panel(

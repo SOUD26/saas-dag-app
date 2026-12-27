@@ -87,10 +87,10 @@ void main() {
 
   testWidgets('A1 Justificaciones: vacío bueno y luego fallo no dice "todas revisadas"', (t) async {
     final s = LoadState()..ok();
-    await show(t, JustificationsView(items: const [], load: s, onChanged: () async {}), size: wide, page: false);
+    await show(t, JustificationsView(items: const [], load: s, onRetry: () async {}, onChanged: () async {}), size: wide, page: false);
     expect(find.textContaining('Todas las justificaciones están revisadas'), findsOneWidget);
     s.fail();
-    await show(t, JustificationsView(key: UniqueKey(), items: const [], load: s, onChanged: () async {}), size: wide, page: false);
+    await show(t, JustificationsView(key: UniqueKey(), items: const [], load: s, onRetry: () async {}, onChanged: () async {}), size: wide, page: false);
     expect(find.textContaining('Todas las justificaciones están revisadas'), findsNothing);
     expect(find.textContaining(notUpdated), findsWidgets);
     await FakeSupabase.closeScreen(t);

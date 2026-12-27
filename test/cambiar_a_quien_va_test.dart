@@ -245,7 +245,7 @@ void main() {
 
   testWidgets('ficha del sitio: con alguien en camino el botón es "Cambiar a quien va", y solo para quien puede', (t) async {
     servidor(onWay: pedro);
-    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 1, onCovered: () async {}));
+    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 1));
     expect(find.text('Cubrir turno'), findsNothing);
     expect(find.text('Cambiar a quien va'), findsOneWidget);
     await t.tap(find.text('Cambiar a quien va'));
@@ -255,12 +255,12 @@ void main() {
     await settle(t);
 
     servidor(onWay: {...pedro, 'can_replace': false});
-    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 2, onCovered: () async {}));
+    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 2));
     expect(find.text('Cubrir turno'), findsNothing);
     expect(find.text('Cambiar a quien va'), findsNothing, reason: 'un botón que no puede usar no se muestra');
 
     servidor();
-    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 3, onCovered: () async {}));
+    await pantalla(t, SiteCoverButton(siteId: 's1', tick: 3));
     expect(find.text('Cubrir turno'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });

@@ -7,6 +7,7 @@ import '../../theme.dart';
 import '../../widgets/app_sheet.dart';
 import '../../widgets/load_state.dart';
 import 'admin_data.dart';
+import 'admin_parts.dart' show asksAgain;
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart';
 import 'shift_entry_scans.dart';
@@ -88,9 +89,9 @@ String _daysAndHours(AShift x) =>
 // ───────────────────────── Pestaña Turnos ─────────────────────────
 
 class ShiftsView extends StatefulWidget {
-  const ShiftsView({super.key, required this.d, required this.reload});
+  const ShiftsView({super.key, required this.d, required this.reload, required this.refreshAll});
   final AdminData d;
-  final Reload reload;
+  final Reload reload, refreshAll;
 
   @override
   State<ShiftsView> createState() => _ShiftsViewState();
@@ -128,19 +129,12 @@ class _ShiftsViewState extends State<ShiftsView> {
   @override
   void didUpdateWidget(ShiftsView old) {
     super.didUpdateWidget(old);
-    // El panel se recargó (p. ej. tras cubrir un turno o cerrar una ausencia): el historial también.
+    // Con lo guardado en un turno (cubrir, cerrar una ausencia) el historial también cambia.
     if (old.d.companyId != widget.d.companyId) {
       _history = const [];
       _histState.reset();
     }
-    if (!identical(old.d, widget.d) && _histAsked) _loadHistory();
-  }
-
-  Future<void> _reload() async {
-    final before = widget.d;
-    await widget.reload();
-    // Si el panel no trajo datos nuevos, didUpdateWidget no la vuelve a pedir.
-    if (mounted && _histAsked && identical(before, widget.d)) await _loadHistory();
+    if (_histAsked && asksAgain(AdminPart.history, old.d, widget.d, failed: _histState.failed)) _loadHistory();
   }
 
   @override
@@ -244,7 +238,7 @@ class _ShiftsViewState extends State<ShiftsView> {
         }
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: ShiftTile(d: d, x: x, reload: _reload, bothDays: earlier),
+          child: ShiftTile(d: d, x: x, reload: widget.reload, bothDays: earlier),
         ));
       }
       if (_upcoming && d.moreShifts) {
@@ -266,7 +260,7 @@ class _ShiftsViewState extends State<ShiftsView> {
 
     return LoadScope(
       good: good && LoadScope.of(context),
-      child: AdminPage(onRefresh: _reload, children: children),
+      child: AdminPage(onRefresh: widget.refreshAll, children: children),
     );
   }
 }

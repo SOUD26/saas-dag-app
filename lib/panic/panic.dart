@@ -50,6 +50,25 @@ class PanicContext {
 
   /// Números del sitio y del supervisor para la pantalla de llamadas después del pánico.
   static ({List<EmergencyNumber> local, String? supName, String? supPhone}) Function()? guardInfo;
+
+  /// Quién manda el pánico ahora: la pantalla del guarda o, si el servidor le cerró la sesión, la de entrar.
+  static void take({
+    required Future<bool> Function(String id, Place pos, ValueNotifier<PanicProgress> progress) send,
+    required Future<void> Function(String id) cancel,
+    required ({List<EmergencyNumber> local, String? supName, String? supPhone}) Function() info,
+  }) {
+    guardSend = send;
+    guardCancel = cancel;
+    guardInfo = info;
+  }
+
+  /// La pantalla se cierra. La nueva se arma antes de que la vieja se vaya: si ya la tomó otra, no se le quita.
+  static void drop(Future<bool> Function(String id, Place pos, ValueNotifier<PanicProgress> progress) send) {
+    if (guardSend != send) return;
+    guardSend = null;
+    guardCancel = null;
+    guardInfo = null;
+  }
 }
 
 /// Ubicación para el pánico: no hace esperar. Máximo 1.5 s por una lectura fresca; si no, la última conocida.

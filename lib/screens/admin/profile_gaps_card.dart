@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/coalesced_loader.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import 'admin_data.dart';
+import 'admin_parts.dart' show asksAgain;
 import 'admin_sheets.dart' show Reload;
 import 'admin_ui.dart' show Panel, Pill, toast;
 import 'staff_form.dart';
@@ -34,20 +36,28 @@ class _ProfileGapsCardState extends State<ProfileGapsCard> {
   @override
   void didUpdateWidget(covariant ProfileGapsCard old) {
     super.didUpdateWidget(old);
-    if (old.companyId != widget.companyId || old.d != widget.d) _load();
+    if (asksAgain(AdminPart.gaps, old.d, widget.d, failed: _state.failed)) _load();
   }
 
-  Future<void> _load() async {
-    try {
-      final r = await supabase.rpc('profile_gaps', params: {'p_company': widget.companyId}) as List;
-      if (!mounted) return;
-      setState(() {
-        _rows = [for (final x in r) Map<String, dynamic>.from(x as Map)];
-        _state.ok();
-      });
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
+  /// Una a la vez: si le toca otra mientras espera, sale al contestar.
+  late final _loads = CoalescedLoader((turn) async {
+    final r = await loadPart(supabase
+        .rpc('profile_gaps', params: {'p_company': widget.companyId})
+        .then((v) => [for (final x in v as List) Map<String, dynamic>.from(x as Map)]));
+    if (!turn.current) return true;
+    setState(() {
+      _rows = r.ok ? r.or(const []) : _rows;
+      r.mark(_state);
+    });
+    return r.ok;
+  });
+
+  Future<void> _load() => _loads.load();
+
+  @override
+  void dispose() {
+    _loads.dispose();
+    super.dispose();
   }
 
   Future<void> _changeGrace() async {

@@ -4,12 +4,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../alerts/coalesced_loader.dart';
 import '../../modules.dart';
 import '../../supabase.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
+import '../../util/ritmo.dart' show Marks;
 import '../../util/run_once.dart';
+import '../../util/saves.dart';
 import '../../widgets/breathing.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_data.dart' show AdminData;
@@ -37,6 +40,7 @@ import 'site_alerts_card.dart';
 import 'site_data.dart';
 import 'site_form.dart';
 import 'site_location.dart';
+import 'site_parts.dart';
 import 'site_survey_page.dart';
 import 'site_supervisors_card.dart';
 import 'visit_history.dart';
@@ -101,8 +105,14 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     _tick.value++;
   }
 
+  final Marks<SitePart> _marks = Marks();
+  final Map<SitePart, DateTime> _at = {}; // a qué hora salió la pregunta que contestó cada parte
+  late final _loads = CoalescedLoader(_loadParts);
+
   @override
   void dispose() {
+    Saves.unlisten(_saved);
+    _loads.dispose();
     _tick.dispose();
     super.dispose();
   }
@@ -110,90 +120,139 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    Saves.listen(_saved);
+    _refreshAll();
   }
 
-  Future<void> _load() async {
-    try {
-      final s = await loadSiteFull(widget.siteId);
-      // Lo demás depende de la ficha (aprobado, control de visitas) y sale todo a la vez. Si un dato
-      // opcional falla, la ficha se muestra igual con lo último que tenía y lo dice arriba.
-      List<Map<String, dynamic>> rows(dynamic r) =>
-          [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
-      const none = <Map<String, dynamic>>[];
-      Future<List<Map<String, dynamic>>?> optional(bool wanted, Future<dynamic> Function() ask) => !wanted
-          ? Future.value(none)
-          : runOnce(ask()).then<List<Map<String, dynamic>>?>(rows, onError: (_) => null);
-      final typesF = loadImplTypes(companyId: s.companyId);
-      final insideF = optional(
-          s.approved && s.visitorControl, () => supabase.rpc('site_inside', params: {'p_site_id': widget.siteId}));
-      final entriesF = optional(
-          s.approved && s.visitorControl,
-          () => supabase
-              .from('access_entries')
-              .select(
-                  'id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
-                  'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
-              .eq('site_id', widget.siteId)
-              .primeroLoMasNuevo('entered_at')
-              .limit(30));
-      final logF = optional(
-          s.approved,
-          () => supabase
-              .from('site_log')
-              .select(
-                  'id, category, body, happened_at, offline, author_id, author_name, author_label, '
-                  // Tres personas ligan una anotación (quien la escribió, quien la mostró al cliente, quien la volvió
-                  // incidente): hay que decir cuál. Sin decirlo el servidor no entrega nada.
-                  'author:profiles!site_log_author_id_fkey(full_name)')
-              .eq('site_id', widget.siteId)
-              .primeroLoMasNuevo('happened_at')
-              .limit(20));
-      // El mismo estado que la tarjeta de la lista: resumen y avisos sin respuesta.
-      final ovF = !s.approved
-          ? Future.value((sites: none, complete: true))
-          : loadSiteBoard().then<({List<Map<String, dynamic>> sites, bool complete})?>((b) => b, onError: (_) => null);
-      final offF = optional(
-          s.approved && s.id != null, () => supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId}));
-      await Future.wait<Object?>([typesF, insideF, entriesF, logF, ovF, offF]);
-      final types = await typesF;
-      final inside = await insideF;
-      final entries = await entriesF;
-      final log = await logF;
-      final off = await offF;
-      final board = await ovF;
-      Map<String, dynamic>? ov;
-      for (final m in board?.sites ?? none) {
-        if (m['id'] == widget.siteId) ov = m;
-      }
-      final complete = (board?.complete ?? false) && inside != null && entries != null && log != null && off != null;
-      if (!mounted) return;
-      setState(() {
-        _alertsOff = off ?? _alertsOff;
-        if (board != null) {
-          _ov = ov;
-        } else {
-          markUnsure([if (_ov != null) _ov!]);
-        }
-        _s = s;
-        _types = types;
-        _inside = inside ?? _inside;
-        _entries = entries ?? _entries;
-        _log = log ?? _log;
-        complete ? _state.ok() : _state.fail();
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _state.fail();
-        markUnsure([if (_ov != null) _ov!]);
-      });
+  /// Todo: al abrir, "Reintentar" o deslizar.
+  Future<void> _refreshAll() {
+    _marks.mark(kWholeSite);
+    return _marks.bring(_loads.load);
+  }
+
+  /// Un guardado de esta persona, desde cualquier tarjeta: se vuelve a pedir solo lo que tocó.
+  void _saved(Set<String> names) {
+    final parts = sitePartsOfSaves(names);
+    if (parts.isEmpty) return;
+    _marks.mark({...parts, ..._marks.pending});
+    unawaited(_marks.bring(_loads.load));
+  }
+
+  /// La ficha y la pantalla de atrás se ponen al día a la vez. Lo de la ficha ya lo pidió el aviso del guardado: se espera esa carga.
+  Future<void> _afterChange() =>
+      Future.wait<void>([widget.reload?.call() ?? Future<void>.value(), _marks.bring(_loads.load)]);
+
+  Future<bool> _loadParts(LoadTurn turn) async {
+    final trip = _marks.leave();
+    final asked = trip.parts;
+    if (asked.isEmpty) return _state.good;
+    final now = DateTime.now();
+    final failed = <SitePart>{};
+    final before = _s;
+
+    var s = before;
+    if (asked.contains(SitePart.data) || s == null) {
+      final r = await loadPart<SiteFull?>(loadSiteFull(widget.siteId));
+      s = r.or(before);
+      if (!r.ok) failed.add(SitePart.data);
     }
-  }
+    if (!turn.current) return true;
+    if (s == null) {
+      // La primera carga: sin la ficha no hay nada que mostrar.
+      _marks.back(trip, failed: asked);
+      setState(_state.fail);
+      return false;
+    }
 
-  Future<void> _afterChange() async {
-    // La ficha y la pantalla de atrás se ponen al día a la vez (antes, una después de la otra).
-    await Future.wait<void>([widget.reload?.call() ?? Future<void>.value(), _load()]);
+    // Lo demás depende de la ficha (aprobado, control de visitas) y sale todo a la vez. Si un dato falla, la ficha se muestra igual
+    // con lo último que tenía y lo dice arriba.
+    final site = s;
+    List<Map<String, dynamic>> rows(dynamic r) =>
+        [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+    const none = <Map<String, dynamic>>[];
+    // Si se acaba de encender el control de visitas, o de aprobar, lo que no se había pedido se pide ahora.
+    final visits = asked.contains(SitePart.visits) || (site.visitorControl && !(before?.visitorControl ?? false));
+    Future<PartResult<List<Map<String, dynamic>>>> optional(bool wanted, Future<dynamic> Function() ask) =>
+        loadPart(wanted ? runOnce(ask()).then(rows) : Future.value(none));
+    final typesF = asked.contains(SitePart.types) ? loadPart(loadImplTypes(companyId: site.companyId)) : null;
+    final insideF = !visits
+        ? null
+        : optional(site.approved && site.visitorControl,
+            () => supabase.rpc('site_inside', params: {'p_site_id': widget.siteId}));
+    final entriesF = !visits
+        ? null
+        : optional(
+            site.approved && site.visitorControl,
+            () => supabase
+                .from('access_entries')
+                .select('id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
+                    'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
+                .eq('site_id', widget.siteId)
+                .primeroLoMasNuevo('entered_at')
+                .limit(30));
+    final logF = !asked.contains(SitePart.log)
+        ? null
+        : optional(
+            site.approved,
+            () => supabase
+                .from('site_log')
+                .select('id, category, body, happened_at, offline, author_id, author_name, author_label, '
+                    // Tres personas ligan una anotación (quien la escribió, quien la mostró al cliente, quien la volvió
+                    // incidente): hay que decir cuál. Sin decirlo el servidor no entrega nada.
+                    'author:profiles!site_log_author_id_fkey(full_name)')
+                .eq('site_id', widget.siteId)
+                .primeroLoMasNuevo('happened_at')
+                .limit(20));
+    // El mismo estado que la tarjeta de la lista: resumen y avisos sin respuesta.
+    final boardF = !asked.contains(SitePart.board)
+        ? null
+        : loadPart(site.approved ? loadSiteBoard() : Future.value((sites: none, complete: true)));
+    final offF = !asked.contains(SitePart.off)
+        ? null
+        : optional(site.approved && site.id != null, () => supabase.rpc('site_alerts_off', params: {'p_site': widget.siteId}));
+    final types = await typesF;
+    final inside = await insideF;
+    final entries = await entriesF;
+    final log = await logF;
+    final board = await boardF;
+    final off = await offF;
+    if (!turn.current) return true;
+
+    if (types?.ok == false) failed.add(SitePart.types);
+    if (inside?.ok == false || entries?.ok == false) failed.add(SitePart.visits);
+    if (log?.ok == false) failed.add(SitePart.log);
+    if (off?.ok == false) failed.add(SitePart.off);
+    final b = board?.or((sites: none, complete: false));
+    if (b?.complete == false) failed.add(SitePart.board);
+    _marks.back((parts: {...asked, if (visits) SitePart.visits}, at: trip.at), failed: failed);
+    for (final p in {...asked, if (visits) SitePart.visits}) {
+      if (!failed.contains(p)) _at[p] = now;
+    }
+    setState(() {
+      _s = site;
+      _types = types?.or(_types) ?? _types;
+      if (inside?.ok ?? false) _inside = inside!.or(none);
+      if (entries?.ok ?? false) _entries = entries!.or(none);
+      if (log?.ok ?? false) _log = log!.or(none);
+      _alertsOff = off?.or(_alertsOff) ?? _alertsOff;
+      if (board != null && board.ok) {
+        _ov = null;
+        for (final m in b!.sites) {
+          if (m['id'] == widget.siteId) _ov = m;
+        }
+      } else if (board != null || failed.contains(SitePart.data)) {
+        markUnsure([if (_ov != null) _ov!]);
+      }
+      // La hora que se dice es la de lo más viejo que se está viendo.
+      final old = [for (final p in _marks.pending) _at[p]];
+      if (old.isEmpty) {
+        _state.ok(now: now);
+      } else {
+        if (!old.contains(null)) _state.ok(now: old.nonNulls.reduce((a, b) => a.isBefore(b) ? a : b));
+        _state.fail();
+      }
+    });
+    return _state.good;
   }
 
   ImplType? _type(String id) {
@@ -399,13 +458,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               colors: [AppColors.bg, AppColors.bgBottom]),
         ),
         child: s == null
-            ? FirstLoad(load: _state, onRetry: _load)
+            ? FirstLoad(load: _state, onRetry: _refreshAll)
             : LoadScope(good: _state.good, child: LayoutBuilder(
                 builder: (context, c) {
                   final side =
                       ((c.maxWidth - 760) / 2).clamp(16.0, double.infinity);
                   return RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: _refreshAll,
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.fromLTRB(side, 16, side, 32),
@@ -422,7 +481,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   /// Franja de "No se pudo actualizar", arriba de la ficha y de cada pantalla de detalle.
   List<Widget> _stale() => [
         if (_state.failed) ...[
-          StaleStrip.card(since: _state.at, onRetry: _load),
+          StaleStrip.card(since: _state.at, onRetry: _refreshAll),
           const SizedBox(height: 12),
         ],
       ];
@@ -932,7 +991,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             const Text('Ahora nadie está de turno: el guarda asignado debe iniciar turno desde su teléfono.'),
         ]),
       if (short.isNotEmpty && widget.asAdmin && s.id != null && s.companyId != null)
-        SiteGuardsCard(siteId: s.id!, companyId: s.companyId!, onSaved: _load),
+        SiteGuardsCard(siteId: s.id!, companyId: s.companyId!),
       for (final p in s.posts) _postCard(p),
     ];
   }
@@ -1028,9 +1087,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         if (s.id != null)
           TextButton.icon(
             onPressed: () async {
-              final ok = await openSiteSurvey(context,
+              await openSiteSurvey(context,
                   siteId: s.id!, siteName: s.name, survey: s.survey);
-              if (ok == true) await _load();
             },
             icon: const Icon(Icons.edit_note_rounded),
             label: Text(answered.isEmpty ? 'Responder' : 'Editar'),
@@ -1287,7 +1345,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           title: 'Tiempos de alertas',
           small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales, alerta cerrada' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
-              (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+              (s) => [SiteAlertTimingsCard(siteId: s.id!)]),
         ),
       if (s.id != null && widget.asAdmin)
         _hubRow(
@@ -1432,7 +1490,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           padding: const EdgeInsets.only(bottom: 8),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             if (!covering)
-              SiteCoverButton(siteId: s.id!, tick: _ov, onCovered: _load),
+              SiteCoverButton(siteId: s.id!, tick: _ov),
             if (AppModules.on('fotos'))
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -1561,9 +1619,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                 style: TextButton.styleFrom(
                     foregroundColor: AppColors.danger, padding: EdgeInsets.zero, minimumSize: const Size(0, 44)),
                 onPressed: () async {
-                  final changed = await closeGuardDuty(context,
+                  await closeGuardDuty(context,
                       siteId: widget.siteId, guardId: g['guard_id'] as String, guardName: name);
-                  if (changed && mounted) await _load();
                 },
                 child: const Text('Cerrar turno'),
               ),
@@ -1652,8 +1709,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     IconButton(
                       tooltip: 'Ver foto del documento',
                       onPressed: () async {
-                        final deleted = await showVisitorPhoto(context, e);
-                        if (deleted) await _load();
+                        await showVisitorPhoto(context, e);
                       },
                       icon: const Icon(Icons.badge_rounded,
                           color: AppColors.navy),

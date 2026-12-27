@@ -44,7 +44,7 @@ void main() {
         d: AdminData(companyId: 'c1', clients: const [], sites: const [], guards: const [], assign: const {}, verifs: const [], alerts: alerts),
         filter: filter,
         onFilter: (_) {},
-        reload: () async {},
+        reload: () async {}, refreshAll: () async {},
       );
 
   Future<void> pump(WidgetTester t, Widget w, {double width = 360}) async {

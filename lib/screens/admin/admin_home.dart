@@ -15,6 +15,7 @@ import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
+import 'admin_parts.dart';
 import 'alert_catalog_card.dart';
 import 'escalation_card.dart';
 import 'phones_card.dart';
@@ -41,7 +42,6 @@ import 'admin_views.dart';
 import 'sites_view.dart';
 import 'staff_form.dart';
 import '../../widgets/sign_out.dart';
-import '../../util/ritmo.dart';
 
 /// Pantalla del administrador de empresa: centro de mando + secciones.
 class AdminHome extends StatefulWidget {
@@ -61,41 +61,16 @@ class _AdminHomeState extends State<AdminHome> {
   int _tab = 0;
   String _flagFilter = 'pending';
   SiteGap? _siteGap; // viene de las tarjetas del panel
-  AdminData? _data;
-  List<(String, String)> _companies = const []; // solo súper: se conserva para poder volver a otra empresa
-  final LoadState _state = LoadState();
-  String? _companyId; // solo súper administrador: empresa elegida
-
-  late final _list = Ritmo(
-    () => loadAdminData(selectedCompanyId: _companyId, last: _data),
-    every: Every.notices,
-    gap: Every.notices,
-    clock: false,
-    got: (d) {
-      setState(() {
-        _data = d;
-        _companyId = d.isSuper ? d.companyId : null;
-        if (d.isSuper) _companies = d.companies;
-        _state.ok();
-      });
-      return true;
-    },
-    failed: (_, __) => setState(_state.fail),
-  );
-
-  /// Pone el panel al día ya: al abrirlo, "Reintentar" o por algo que hizo la propia persona.
-  Future<void> _load() => _list.now();
+  late final _panel = AdminPanel(companyId: widget.initialCompanyId, live: true, painted: () => setState(() {}));
 
   @override
   void initState() {
     super.initState();
-    _companyId = widget.initialCompanyId;
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_onNotice);
     AlertLive.instance.start();
-    AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
-    _load().then((_) => _onNotice());
+    _panel.refreshAll().then((_) => _onNotice());
   }
 
   void _onUnread() {
@@ -104,8 +79,7 @@ class _AdminHomeState extends State<AdminHome> {
 
   @override
   void dispose() {
-    AlertLive.instance.unfollow(_list);
-    _list.dispose();
+    _panel.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
@@ -114,19 +88,20 @@ class _AdminHomeState extends State<AdminHome> {
 
   /// Se tocó el aviso "El relevo no llegó": abre la ficha del sitio para decidir.
   void _onNotice() {
-    if (!mounted || _data == null) return;
+    final d = _panel.data;
+    if (!mounted || d == null) return;
     final c = NoticeRouter.instance.take(NoticeRouter.isCase);
     if (c != null) {
-      openAlertChat(context, c['alert_id']!, onChanged: _load);
+      openAlertChat(context, c['alert_id']!, onChanged: _panel.reload);
       return;
     }
     if (NoticeRouter.instance.take(NoticeRouter.isPhoneRequest) != null) {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhonesPage(companyId: _data!.companyId)));
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhonesPage(companyId: d.companyId)));
       return;
     }
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
-    openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
+    openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: d);
   }
 
   void _go(int tab, {String? filter, SiteGap? gap}) => setState(() {
@@ -149,7 +124,8 @@ class _AdminHomeState extends State<AdminHome> {
 
   @override
   Widget build(BuildContext context) {
-    final d = _data;
+    final d = _panel.data;
+    final companies = _panel.companies;
     final pendingCount = d?.alertBadge ?? 0;
 
     final dests = <(IconData, String)>[
@@ -177,10 +153,10 @@ class _AdminHomeState extends State<AdminHome> {
           // Detrás de la barra flotante de abajo, el mismo gris en que termina el fondo de las pantallas.
           backgroundColor: wide ? null : AppColors.bgBottom,
           appBar: AppBar(
-            title: _companies.isNotEmpty
+            title: companies.isNotEmpty
                 ? DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      value: _companyId,
+                      value: _panel.companyId,
                       dropdownColor: Colors.white,
                       iconEnabledColor: AppColors.ink,
                       style: const TextStyle(
@@ -189,28 +165,20 @@ class _AdminHomeState extends State<AdminHome> {
                         fontWeight: FontWeight.w600,
                       ),
                       selectedItemBuilder: (_) => [
-                        for (final c in _companies)
+                        for (final c in companies)
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
                           ),
                       ],
                       items: [
-                        for (final c in _companies)
+                        for (final c in companies)
                           DropdownMenuItem(
                               value: c.$1,
                               child: Text(c.$2, style: const TextStyle(color: AppColors.ink, fontSize: 18, fontWeight: FontWeight.w600)),
                             ),
                       ],
-                      onChanged: (v) {
-                        // Sin esto, si falla, los datos de la otra empresa quedarían bajo este nombre.
-                        setState(() {
-                          _companyId = v;
-                          _data = null;
-                          _state.reset();
-                        });
-                        _list.renew(); // lo que venía es de la empresa anterior
-                      },
+                      onChanged: _panel.choose,
                     ),
                   )
                 : Text(widget.profile.companyName ?? 'Administración',
@@ -234,7 +202,7 @@ class _AdminHomeState extends State<AdminHome> {
               IconButton(
                 tooltip: 'Actualizar',
                 icon: const Icon(Icons.refresh_rounded),
-                onPressed: _load,
+                onPressed: _panel.refreshAll,
               ),
               if (!widget.preview)
                 IconButton(
@@ -273,10 +241,10 @@ class _AdminHomeState extends State<AdminHome> {
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
                 ),
-              if (d != null && _state.failed)
-                StaleStrip(since: _state.at, onRetry: _load)
-              else if (d != null)
-                for (final (what, at) in d.staleNotes) StaleStrip(since: at, what: what, onRetry: _load),
+              if (d != null) ...[
+                if (_panel.state.failed) StaleStrip(since: _panel.state.at, onRetry: _panel.refreshAll),
+                for (final (what, at) in d.staleNotes) StaleStrip(since: at, what: what, onRetry: _panel.refreshAll),
+              ],
               Expanded(
                 child: Row(
                   children: [
@@ -301,7 +269,7 @@ class _AdminHomeState extends State<AdminHome> {
                       ),
                       const VerticalDivider(width: 1),
                     ],
-                    Expanded(child: LoadScope(good: _state.good, child: _body(d))),
+                    Expanded(child: LoadScope(good: _panel.good, child: _body(d))),
                   ],
                 ),
               ),
@@ -313,32 +281,35 @@ class _AdminHomeState extends State<AdminHome> {
   }
 
   Widget _body(AdminData? d) {
-    if (d == null) return FirstLoad(load: _state, onRetry: _load);
+    final reload = _panel.reload, refreshAll = _panel.refreshAll;
+    if (d == null) return FirstLoad(load: _panel.state, onRetry: _panel.refreshAll);
     switch (_tab) {
       case 1:
         return AlertsView(
           d: d,
           filter: _flagFilter,
           onFilter: (f) => setState(() => _flagFilter = f),
-          reload: _load,
+          reload: reload, refreshAll: refreshAll,
         );
       case 2:
         return SitesView(
             d: d,
-            reload: _load,
+            reload: reload, refreshAll: refreshAll,
             gap: _siteGap,
             onGap: (g) => setState(() => _siteGap = g));
       case 3:
-        return PersonnelView(d: d, reload: _load);
+        return PersonnelView(d: d, reload: reload, refreshAll: refreshAll);
       case 4:
-        return ShiftsView(d: d, reload: _load);
+        return ShiftsView(d: d, reload: reload, refreshAll: refreshAll);
       case 5:
-        return ClientsView(d: d, reload: _load);
+        return ClientsView(d: d, reload: reload, refreshAll: refreshAll);
       default:
         return _Dashboard(
           d: d,
           profile: widget.profile,
-          reload: _load,
+          reload: reload,
+          refreshAll: refreshAll,
+          repaint: () => setState(() {}),
           go: _go,
         );
     }
@@ -352,12 +323,15 @@ class _Dashboard extends StatelessWidget {
     required this.d,
     required this.profile,
     required this.reload,
+    required this.refreshAll,
+    required this.repaint,
     required this.go,
   });
 
   final AdminData d;
   final Profile profile;
-  final Reload reload;
+  final Reload reload, refreshAll;
+  final VoidCallback repaint;
   final void Function(int tab, {String? filter, SiteGap? gap}) go;
 
   @override
@@ -450,7 +424,7 @@ class _Dashboard extends StatelessWidget {
     ];
 
     return AdminPage(
-      onRefresh: reload,
+      onRefresh: refreshAll,
       children: [
         Text(
           'Hola, ${profile.firstName}',
@@ -513,13 +487,13 @@ class _Dashboard extends StatelessWidget {
         if (AppModules.on('monitoreo')) MonitorSettingsCard(key: cardKey('monitoreo', d.companyId), companyId: d.companyId),
         EscalationCard(key: cardKey('escalado', d.companyId), companyId: d.companyId),
         AlertCatalogCard(key: cardKey('catalogo', d.companyId)),
-        TimeFormatCard(key: cardKey('formato-hora', d.companyId), companyId: d.companyId, onChanged: reload),
+        TimeFormatCard(key: cardKey('formato-hora', d.companyId), companyId: d.companyId, onChanged: repaint),
         PhonesCard(key: cardKey('telefonos', d.companyId), companyId: d.companyId),
         PhotoOverviewCard(
           key: cardKey('fotos', d.companyId),
-          refresh: d,
+          round: d.came[AdminPart.photos],
           companyId: d.companyId,
-          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d, reload: reload),
+          onOpenSite: (id) => openSiteDetail(context, siteId: id, asAdmin: true, d: d),
         ),
       ],
     );
@@ -610,7 +584,7 @@ class _MapCard extends StatelessWidget {
                           width: 44,
                           height: 44,
                           child: GestureDetector(
-                            onTap: () => openSiteDetail(context, siteId: s.id, asAdmin: true, d: d, reload: reload),
+                            onTap: () => openSiteDetail(context, siteId: s.id, asAdmin: true, d: d),
                             child: Icon(
                               Icons.location_on,
                               size: 44,
