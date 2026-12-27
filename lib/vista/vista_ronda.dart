@@ -5,14 +5,69 @@ import '../widgets/load_state.dart';
 import 'vista_datos.dart';
 import 'vista_estado.dart';
 import 'vista_ficha.dart';
-import 'vista_lugares.dart' show enMaqueta;
+import 'vista_lugares.dart' show alEditar, enMaqueta;
 import 'vista_piezas.dart';
 import 'vista_recorridos.dart' show sinModuloRondas;
 
 // La ronda de un guarda: qué se lee en su ficha, la ficha de la ronda y su reproductor (docs/disenos/vista-ver-su-ronda.md, "Mensajes").
 // Aquí no se decide qué lectura cuenta ni cómo terminó una ronda: eso lo contesta la base.
 
-const kNoEsElCamino = 'La línea une los puntos que leyó. No es el camino exacto: la app no guarda por dónde caminó.';
+const kNoEsElCamino = 'La línea une los puntos que leyó. No es el camino exacto.';
+const kSinCamino = '$kNoEsElCamino De esta ronda no se guardó por dónde caminó.';
+const kPorDondeCamino = 'La línea sigue las ubicaciones de su teléfono. Es aproximado.';
+
+/// Si una lectura dice por dónde iba: con demasiado margen, o lejos del sitio, ni mueve la línea ni dice "estaba aquí".
+bool _sirve(VistaEstado e, Pisada p) => !p.floja && alEditar(e.sitio!, (p.lat, p.lng)) != null;
+
+/// Lo que se caminó hasta el momento que se mira, un tramo por persona y solo con lecturas que sirven. [corte]: antes de esa hubo un rato
+/// sin lecturas. Nulo: de esta ronda no hay camino que dibujar, ni antes ni después.
+List<(TramoVista, List<({Pisada paso, bool corte})>)>? caminado(VistaEstado e) {
+  if (!(e.camino.valor ?? const <TramoVista>[]).any((t) => t.pasos.any((p) => _sirve(e, p)))) return null;
+  final l = <(TramoVista, List<({Pisada paso, bool corte})>)>[];
+  for (final t in e.camino.valor!) {
+    final van = <({Pisada paso, bool corte})>[];
+    var corte = false;
+    for (final p in t.pasos.takeWhile((p) => !p.hora.isAfter(e.miraRonda))) {
+      corte |= p.hueco;
+      if (!_sirve(e, p)) continue;
+      van.add((paso: p, corte: corte && van.isNotEmpty));
+      corte = false;
+    }
+    if (van.isNotEmpty) l.add((t, van));
+  }
+  return l;
+}
+
+/// Qué quiere decir la línea. Mientras la base no contesta no se afirma que el camino no se guardó.
+String queEsLaLinea(VistaEstado e) => caminado(e) != null ? kPorDondeCamino : e.camino.carga.good && e.camino.valor!.isEmpty ? kSinCamino : kNoEsElCamino;
+
+/// Cada rato sin lecturas en el camino: de cuándo a cuándo.
+List<(DateTime, DateTime)> huecosDe(VistaEstado e) => [
+      for (final t in e.camino.valor ?? const <TramoVista>[])
+        for (var i = 1; i < t.pasos.length; i++)
+          if (t.pasos[i].hueco) (t.pasos[i - 1].hora, t.pasos[i].hora),
+    ];
+
+/// "4:10 y 4:14 PM", o "11:58 AM y 12:03 PM".
+String dosHoras(DateTime de, String une, DateTime a) {
+  final x = timeOf(de).split(' '), y = timeOf(a).split(' ');
+  return '${x.length > 1 && x.last == y.last ? x.first : x.join(' ')} $une ${y.join(' ')}';
+}
+
+String _sinLecturas(DateTime de, DateTime a) => 'Sin lecturas entre ${dosHoras(de, 'y', a)}';
+
+const _huecosALaVista = 5;
+
+/// Lo que hay que saber del camino, debajo de los puntos.
+List<String> notasDelCamino(VistaEstado e) {
+  final tramos = e.camino.valor ?? const <TramoVista>[], huecos = huecosDe(e), mas = huecos.length - _huecosALaVista;
+  return [
+    for (final (i, t) in tramos.indexed)
+      if (i > 0) 'Cambio de guarda a ${lasHoras(t.desde)}',
+    for (final (de, a) in huecos.take(_huecosALaVista)) _sinLecturas(de, a),
+    if (mas > 0) 'y ${mas == 1 ? 'una vez más' : '$mas veces más'}',
+  ];
+}
 
 /// Lo que el sistema espera después del plazo, por si llega algo sin señal, antes de cerrar una ronda (`private.patrol_tick`).
 const _espera = Duration(minutes: 5);
@@ -77,11 +132,21 @@ String _plazo(RondaVista r, DateTime ahora) {
     final x = resultadoDe(e, r);
     return (titulo: x.corto, detalle: x.detalle);
   }
+  if (caminado(e)?.lastOrNull case (final tramo, final van)) {
+    return (titulo: ultimo == null ? 'Todavía no lee ningún punto.' : 'Leyó ${ultimo.nombre}', detalle: _enElCamino(tramo, van.last.paso, t));
+  }
   if (ultimo == null) return (titulo: 'Todavía no lee ningún punto.', detalle: r.abierta && e.rondaAlFinal ? _plazo(r, e.ahora()) : '');
   if (t.difference(ultimo.leido!) > const Duration(minutes: 5)) {
     return (titulo: 'Sin lecturas desde ${ultimo.nombre}.', detalle: 'Se queda en el último punto que leyó: no se sabe por dónde va.');
   }
-  return (titulo: 'Leyó ${ultimo.nombre}', detalle: kNoEsElCamino);
+  return (titulo: 'Leyó ${ultimo.nombre}', detalle: queEsLaLinea(e));
+}
+
+/// Dónde iba a esa hora: su última ubicación que sirve, que es donde está la figura, o entre cuáles no hubo lecturas.
+String _enElCamino(TramoVista tramo, Pisada aqui, DateTime t) {
+  final va = tramo.pasos.lastIndexWhere((p) => !p.hora.isAfter(t)), p = tramo.pasos[va], sigue = tramo.pasos.elementAtOrNull(va + 1);
+  if ((sigue?.hueco ?? false) && t.isAfter(p.hora)) return '${_sinLecturas(p.hora, sigue!.hora)}.';
+  return 'Su teléfono estaba aquí a ${lasHoras(aqui.hora)}, margen de ${aqui.margen.round()} m.';
 }
 
 /// Por qué [g] no tiene ronda que ver, y qué hacer; o quién lleva la suya. Vacío si no hay nada que explicar.
@@ -213,7 +278,8 @@ class FichaRonda extends StatelessWidget {
       for (final p in r.puntos)
         if (p.movido) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p.nombre} se movió después de esta ronda: en el mapa sale en su lugar de hoy.', style: kChico)),
       for (final t in noSalen(s, r.puntos)) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kChico)),
-      const Padding(padding: EdgeInsets.only(top: 12), child: Text(kNoEsElCamino, style: kNota)),
+      for (final t in notasDelCamino(e)) Padding(padding: const EdgeInsets.only(top: 8), child: Text(t, style: kChico)),
+      Padding(padding: const EdgeInsets.only(top: 12), child: Text(queEsLaLinea(e), style: kNota)),
       if (g != null && r.abierta && rep != null)
         Parte('${g.nombre} ahora', [
           if (rep.hora case final h?) Dato('Última señal', haceCuanto(h, e.ahora())),

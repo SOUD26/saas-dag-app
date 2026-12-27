@@ -19,8 +19,17 @@ object DutyNoticeRule {
     enum class Go { APP, APP_PERMISSIONS, LOCATION_SETTINGS }
     data class Notice(val text: String, val go: Go)
 
-    /** [lastReport]: la hora del último reporte que el servidor recibió, ya escrita; null si no hay ninguno. */
-    fun of(authBad: Boolean, hasLocation: Boolean, gpsOn: Boolean, lastReport: String?): Notice = when {
+    /**
+     * [lastReport]: la hora del último reporte que el servidor recibió, ya escrita; null si no hay ninguno.
+     * [following]: el teléfono está siguiendo el camino del guarda. Solo se suma cuando lo demás anda bien: sin permiso o con la
+     * ubicación apagada no hay recorrido que guardar.
+     */
+    fun of(authBad: Boolean, hasLocation: Boolean, gpsOn: Boolean, lastReport: String?, following: Boolean = false): Notice {
+        val notice = plain(authBad, hasLocation, gpsOn, lastReport)
+        return if (following && notice.go == Go.APP && !authBad) notice.copy(text = "${notice.text} Guardando su recorrido.") else notice
+    }
+
+    private fun plain(authBad: Boolean, hasLocation: Boolean, gpsOn: Boolean, lastReport: String?): Notice = when {
         authBad -> Notice("Abra la app: hay que volver a entrar para seguir reportando.", Go.APP)
         !hasLocation -> Notice("Falta el permiso de ubicación. Toque para darlo.", Go.APP_PERMISSIONS)
         !gpsOn -> Notice("Ubicación apagada. Toque para activarla.", Go.LOCATION_SETTINGS)
@@ -37,6 +46,7 @@ object DutyNotice {
             hasLocation = PhoneReady.hasLocation(context),
             gpsOn = PhoneReady.gpsOn(context),
             lastReport = if (lastStoredAt > 0) hour(context, lastStoredAt) else null,
+            following = TrackLane.following,
         )
         val open = when (notice.go) {
             DutyNoticeRule.Go.APP -> Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
