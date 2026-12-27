@@ -114,7 +114,8 @@ void main() {
         'lib/place.dart': (1, 'copia guardada en el teléfono'),
         'lib/modules.dart': (1, 'copia guardada en el teléfono'),
         'lib/errors/error_reporter.dart': (2, 'el reporte de un fallo no puede causar otro'),
-        'lib/alerts/alert_live.dart': (3, 'conexión en vivo: la cubre el sondeo; el contador conserva lo último'),
+        'lib/alerts/alert_live.dart': (2, 'conexión en vivo: la cubre el sondeo; el contador conserva lo último'),
+        'lib/alerts/case_watch.dart': (1, 'sin respuesta: unas líneas después se anota en el LoadState de la pieza o de la parte'),
         'lib/screens/login_screen.dart': (2, 'entrada'),
         'lib/widgets/phone.dart': (2, 'reglas de teléfono del país: quedan las de Guatemala; no es un dato que se muestre'),
         'lib/screens/supervisor/site_board.dart': (1, 'null = sin confirmar: markUnsure'),
@@ -124,7 +125,6 @@ void main() {
         'lib/screens/admin/staff_file.dart': (1, 'borrar la foto vieja'),
         'lib/screens/admin/phones_card.dart': (1, 'lo dice la tarjeta de teléfonos, que lee lo mismo'),
         'lib/screens/super/super_home.dart': (1, 'lo anota en su LoadState después'),
-        'lib/screens/sites/alert_chat.dart': (4, 'conexión en vivo (la cubre el sondeo), marcar visto y ruta alterna de la foto'),
         'lib/screens/sites/novelties.dart': (1, 'marcar visto'),
         'lib/screens/sites/patrol.dart': (1, 'miniatura: donde falta se escribe "Foto: —"'),
         'lib/screens/sites/photo_request.dart': (1, 'miniatura: el estado de cada pedido se muestra igual'),
@@ -143,13 +143,14 @@ void main() {
     );
   });
 
+  // `CaseView` (lib/alerts/case_watch.dart) trae el suyo: lo principal del caso y cada parte.
   test('Toda pantalla que lee del servidor lleva su LoadState', () {
     check(
       {
         for (final e in sources.entries)
           if (e.value.contains('extends State<') &&
               RegExp(r'supabase\s*\.\s*(rpc|from)\(').hasMatch(e.value) &&
-              !RegExp(r'\bLoad(State|Gate|Scope)\b').hasMatch(e.value))
+              !RegExp(r'\b(Load(State|Gate|Scope)|CaseView)\b').hasMatch(e.value))
             e.key: ['lee sin LoadState'],
       },
       const {
@@ -160,6 +161,7 @@ void main() {
         'lib/panic/emergency_calls.dart': (1, 'pánico: usa los números guardados en el teléfono'),
         'lib/push/push_status.dart': (1, 'estado de los avisos de este teléfono: su propia franja dice "No se pudo revisar"'),
         'lib/push/push.dart': (1, 'avisos del teléfono'),
+        'lib/screens/supervisor/cover_off_card.dart': (1, 'queda lo último que se supo; la pantalla que la lleva ya dice que no cargó'),
         'lib/screens/sites/site_survey_page.dart': (1, 'solo guarda; las respuestas llegan de la ficha ya cargada'),
         'lib/screens/condo/client_home.dart': (1, condo),
         'lib/screens/condo/client_novelties.dart': (1, condo),
@@ -179,6 +181,8 @@ void main() {
           // Con toast ya se le dijo a la persona en el momento.
           skip: (l) => l.contains('toast(')),
       const {
+        'lib/util/ritmo.dart': (1, 'false = no se pudo: antes le pasa el error a quien pinta (failed)'),
+        'lib/alerts/case_watch.dart': (1, 'el caso ya se cerró: no hay a quién decirle'),
         'lib/alerts/web_alarm_web.dart': (1, 'notificación del navegador: queda reportado como fallo'),
         'lib/screens/supervisor/cover_arrive.dart': (1, 'permiso de GPS del teléfono, no una carga'),
         'lib/screens/supervisor/cover_beat.dart': (1, 'latido de quien cubre: se reintenta a los 45 s'),

@@ -16,8 +16,13 @@ class WebAlarmState {
   /// Permiso de notificaciones del navegador: granted, denied, default (sin preguntar) o unsupported.
   final String notif;
 
-  /// La página lleva varias preguntas seguidas sin poder hablar con el servidor: no se entera de alarmas nuevas.
+  /// La página lleva [lostAfter] sin respuesta del servidor: no se entera de alarmas nuevas.
   final bool failing;
+
+  /// Cuánto tiempo sin respuesta se le dice a la persona. Se mide por tiempo y no por preguntas fallidas: una base que
+  /// contesta tarde, pero contesta, sí está avisando.
+  static const lostAfter = Duration(seconds: 45);
+  static bool lost(Duration silence) => silence >= lostAfter;
 
   bool get notifOn => notif == 'granted';
 

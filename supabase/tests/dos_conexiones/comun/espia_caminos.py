@@ -1,6 +1,6 @@
 import subprocess,sys,re,collections
 db=sys.argv[1]; out=sys.argv[2]
-D={'site_rows_lock','cover_lock','sites_lock','posts_lock','shift_write_lock','next_case_no'}
+D={'post_person_lock','site_rows_lock','cover_lock','sites_lock','posts_lock','shift_write_lock','next_case_no'}
 v=subprocess.run(['psql',db,'-qAtF','\t','-c',"select camino, tipo, veredicto, count(*) from espia.vio group by 1,2,3"],stdout=subprocess.PIPE,text=True,check=True).stdout
 vistos=collections.defaultdict(collections.Counter)
 def corta(l):

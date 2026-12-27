@@ -274,13 +274,7 @@ jobs:
 
       - name: Pruebas
         if: ${{ steps.ya.outputs.paso != 'true' }}
-        run: |
-          # Si todavía no hay pruebas, no falla: lo dice y sigue.
-          if [ -d test ] && [ -n "$(find test -name '*_test.dart' -print -quit)" ]; then
-            flutter test 2>&1 | tee ci-logs/02b-test.txt
-          else
-            echo "Sin pruebas todavía (no hay archivos *_test.dart en test/)" | tee ci-logs/02b-test.txt
-          fi
+        run: flutter test 2>&1 | tee ci-logs/02b-test.txt # si no encuentra ninguna prueba, falla
 
       # Solo si algo falló: muestra el error exacto (archivo y línea) en la página del PR/build.
       - name: Mostrar el error exacto

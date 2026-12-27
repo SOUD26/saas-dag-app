@@ -65,8 +65,8 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash # con pipefail
         run: |
-          set -o pipefail
           id=$(gh api "repos/${GITHUB_REPOSITORY}/rulesets" --jq '.[] | select(.name == "proteger-app-login") | .id')
           [ -n "$id" ] || { echo "::error::No existe la regla proteger-app-login en GitHub: la rama app-login no está protegida."; exit 1; }
           gh api "repos/${GITHUB_REPOSITORY}/rulesets/${id}" > "$RUNNER_TEMP/regla.json"
@@ -80,8 +80,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NUMERO: ${{ github.event.pull_request.number }}
+        shell: bash # con pipefail
         run: |
-          set -o pipefail
           bash ci/barrera/archivos_tocados.sh "origin/${{ github.base_ref }}" > "$RUNNER_TEMP/tocados.txt"
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMERO}" --jq '.body // ""' > "$RUNNER_TEMP/descripcion.md"
           python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
@@ -111,8 +111,8 @@ jobs:
       # Solo la estructura y las expresiones de los flujos; el estilo de los guiones de bash no se juzga aquí.
       - name: Flujos de GitHub (actionlint)
         if: ${{ !cancelled() }}
+        shell: bash # con pipefail
         run: |
-          set -o pipefail
           curl -fsSL --retry 3 https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash | bash -s -- 1.7.7 "$RUNNER_TEMP"
           "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
 

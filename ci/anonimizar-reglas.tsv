@@ -1,5 +1,6 @@
 # tabla	columna	accion  (acciones: keep name username org phone email digits last4 addr plate text path code secret ip json arr_empty)
 private.alert_kinds	kind	keep
+private.alert_kinds	problem_of	keep
 private.alert_kinds	rule	keep
 private.alert_kinds	title	keep
 private.alert_number_todo	last_code	keep
@@ -227,6 +228,7 @@ public.post_handovers	note	text
 public.post_handovers	result	keep
 public.post_handovers	severity	keep
 public.post_holder_ends	reason	keep
+public.post_stays	reason	keep
 public.presence_justifications	justified_name	name
 public.presence_justifications	justified_role	keep
 public.presence_justifications	kind	keep
@@ -334,6 +336,7 @@ public.works_permits	days	keep
 public.works_permits	description	text
 public.works_permits	review_note	text
 public.works_permits	status	keep
+private.panic_answer_secret	secret	secret
 private.panic_tickets	token_hash	secret
 private.shift_snapshots	facts	keep
 public.company_shift_rules	note	text

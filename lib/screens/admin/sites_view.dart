@@ -264,7 +264,7 @@ class _SitesViewState extends State<SitesView> {
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (!s.approved) Pill(siteStatusLabel(s.status), siteStatusColor(s.status)),
             if (s.approved && !s.active) const Pill('Inactivo', AppColors.muted),
-            if (pend > 0) ...[const SizedBox(height: 4), Pill('$pend alertas', sevColor(worst))],
+            if (pend > 0) ...[const SizedBox(height: 4), Pill('$pend alerta${pend == 1 ? '' : 's'}', sevColor(worst))],
           ]),
         ]),
       ),
@@ -323,7 +323,7 @@ class _SitesViewState extends State<SitesView> {
         if (!d.sites.any((s) => s.approved))
           const EmptyState(
             Icons.place_outlined,
-            'Aún no hay sitios aprobados. Crea uno o aprueba la propuesta de un supervisor.',
+            'Aún no hay sitios aprobados. Cree uno o apruebe la propuesta de un supervisor.',
           )
         else if (gap != null && approved.isEmpty)
           LoadScope(

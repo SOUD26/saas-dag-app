@@ -38,6 +38,22 @@ String fmtWhen(DateTime d, {DateTime? now}) {
   return today ? timeOf(d) : fmtDayTime(d);
 }
 
+/// "hoy 3:05 PM", "ayer 3:05 PM" o "13/12 3:05 PM".
+String fmtNear(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  bool on(DateTime x) => d.year == x.year && d.month == x.month && d.day == x.day;
+  if (on(n)) return 'hoy ${timeOf(d)}';
+  if (on(DateTime(n.year, n.month, n.day - 1))) return 'ayer ${timeOf(d)}';
+  return '${d.day}/${d.month} ${timeOf(d)}';
+}
+
+/// "desde las 3:05 PM" si es de hoy; si no, "desde el 13/12 a las 3:05 PM".
+String fmtSince(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final today = d.year == n.year && d.month == n.month && d.day == n.day;
+  return today ? 'desde las ${timeOf(d)}' : 'desde el ${_dm(d)} a las ${timeOf(d)}';
+}
+
 /// "13/12/2026 3:05 PM".
 String fmtFullDateTime(DateTime d) => '${_dm(d)}/${d.year} ${timeOf(d)}';
 

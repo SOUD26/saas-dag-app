@@ -57,10 +57,11 @@ Cubre la migración `20261224193700_panico_sin_sitio_y_guarda_con_puesto.sql`. L
 | **K9.** El tramo de quien se quedó porque no llegó su relevo se abre en un solo lugar, una sola vez | `private.relief_stay_open(puesto, esperar)`, nueva |
 | **K10.** La numeración de casos va después de todo lo demás: con ella tomada nadie se queda esperando un sitio, un puesto ni un turno. Ni siquiera otra alerta: se toma al final de la acción (`docs/disenos/numero-de-caso.md`) | `private.next_case_no`, la única que la toma; las demás piden todo lo suyo antes |
 | **K11.** Quien le pone número a una alerta la toma antes de pedir el número, y quien llega segundo recibe el número verdadero | `public.alert_case_open`, nueva, para el botón. `public.alert_open_case` queda como nombre viejo que la llama, para el APK y la web anteriores, y devuelve solo el número |
+| **K12.** Los hechos de una misma persona en los puestos (recibir, entregar, cambiar de puesto, "Llegué") entran de uno en uno. Se toma antes que todo lo demás, una sola persona por acción, y solo hace esperar a otra acción de esa misma persona (`docs/disenos/estancias-en-el-puesto.md`) | `private.post_person_lock(persona)`, nueva. La piden `private.post_move_lock` y `private.cover_arrive_lock` |
 
 ## Orden, acciones y vigilantes
 
-**Orden completo.** 1) fila del sitio, solo si se cambia · 2) candado del sitio · 3) filas de sus puestos · 4) turno para escribir turnos (`private.shift_write_lock`) · 5) fila de la alerta · 6) numeración de casos, que la acción pide sola, al final, justo antes de guardarse. Se puede saltar un paso. Volver atrás, nunca, sin excepciones. Las dos que quedaron abiertas en el PR 225, el número de caso y "Marcar llegada", las cierra el PR del número de caso (`docs/disenos/numero-de-caso.md`). Lo que era y cómo quedó está enseguida. Con varios sitios, los pasos 2 y 3 se hacen completos para el primero y después para el siguiente.
+**Orden completo.** 0) la persona que se mueve (`private.post_person_lock`; desde el PR 224, parte 1) · 1) fila del sitio, solo si se cambia · 2) candado del sitio · 3) filas de sus puestos · 4) turno para escribir turnos (`private.shift_write_lock`) · 5) fila de la alerta · 6) numeración de casos, que la acción pide sola, al final, justo antes de guardarse. Se puede saltar un paso. Volver atrás, nunca, sin excepciones. Las dos que quedaron abiertas en el PR 225, el número de caso y "Marcar llegada", las cierra el PR del número de caso (`docs/disenos/numero-de-caso.md`). Lo que era y cómo quedó está enseguida. Con varios sitios, los pasos 2 y 3 se hacen completos para el primero y después para el siguiente.
 
 **Las asignaciones ya no son un paso** (`guard_sites`, `supervisor_sites`; eran el 4 de la versión anterior). Solo se escriben con el candado de su sitio en la mano, así que dos personas nunca compiten por la misma fila: el candado ya las puso en fila. No es una suposición: el guion falla si alguna función las escribe sin él.
 
@@ -161,16 +162,18 @@ Es una guía para leer, **no la prueba**: la prueba es el guion de C126, que lee
 
 **¿Hace esperar al SOS?** Ninguna, y está medido: 65 acciones y relojes contra cuatro personas que aprietan el SOS; siempre se acepta, entre 16 y 77 ms. Repetido con esta cuarta versión: 45 acciones y relojes, entre 11 y 30 ms. Con el código ya escrito: 43 acciones y 25 relojes, hasta 44 ms. Lo garantizan tres cosas: nadie toma `for update` un sitio, un puesto, una persona o una empresa (K1, K7); el candado del sitio no lo pide el SOS; y la numeración la pide sin esperar (K10).
 
-Los números son los pasos del orden: 1 sitio, 2 candado del sitio, 3 puestos, 4 turnos, 5 alerta, 6 numeración. Quien crea o toca una alerta llega después a 5 y 6.
+Los números son los pasos del orden: 0 persona (desde el PR 224, parte 1), 1 sitio, 2 candado del sitio, 3 puestos, 4 turnos, 5 alerta, 6 numeración. Quien crea o toca una alerta llega después a 5 y 6.
 
 **Dueñas de un candado**
 
 | Función | Qué toma | Paso | ¿Espera? |
 |---|---|---|---|
+| `private.post_person_lock` | A la persona que se mueve de puesto (PR 224, parte 1) | 0 | Sí, solo a otra acción de la misma persona |
+| `private.post_move_lock` | A esa persona y, juntos, el puesto al que va y el que tiene: llama a `private.post_person_lock` y a `private.posts_lock` (PR 224, parte 1) | 0 y 3 | Sí |
 | `private.site_rows_lock` | La fila de uno o varios sitios, por `id` | 1 | Sí, a quien toca el mismo sitio |
 | `private.cover_lock` | El candado del sitio y después todos sus puestos | 2 y 3 | Sí; los relojes no |
 | `private.sites_lock` | Lo mismo, sitio por sitio, por `id` | 2 y 3 | Sí |
-| `private.cover_arrive_lock` | Los sitios que toca una llegada, juntos (llama a `private.sites_lock`) | 2 y 3 | Sí |
+| `private.cover_arrive_lock` | Los sitios que toca una llegada, juntos (llama a `private.sites_lock`). Desde el PR 224, parte 1, antes toma a la persona | 0, 2 y 3 | Sí |
 | `private.posts_lock` | La fila de uno o varios puestos, por sitio y por `id` | 3 | Sí; los relojes no |
 | `private.shift_write_lock` | Los turnos de la empresa | 4 | Sí |
 | `private.next_case_no` | La numeración de casos | 6 | Sí; el SOS no |
@@ -187,7 +190,7 @@ Los números son los pasos del orden: 1 sitio, 2 candado del sitio, 3 puestos, 4
 | `private.duty_end` | Cierra un turno y libera el puesto | `post_holder_ends`, `shift_coverages` | 3 |
 | `private.register_verification_do` | Inicia turno | Nada directo | 2 y 3, solo al iniciar turno |
 | `private.shift_cover_do` | Manda a cubrir o cambia a quien va | `shift_coverages`, `shifts` | 2 y 3, después 4 |
-| `private.submit_handover_do` | Recibe o entrega el puesto | `post_handovers` | 3 |
+| `private.submit_handover_do` | Recibe o entrega el puesto | `post_handovers` | 3; desde el PR 224, parte 1, 0 y 3 por `private.post_move_lock` |
 | `private.trg_guard_site_keep_post` | No deja quitar el sitio a quien tiene un puesto | Nada directo | 2 y 3; ya los tomó quien escribe |
 | `private.trg_site_off_keep_post` | No deja apagar un sitio con alguien en un puesto | Nada directo | 2 y 3, con la fila del sitio (paso 1) ya tomada |
 | `private.trg_supervisor_site_keep_post` | Lo mismo para el supervisor | Nada directo | 2 y 3; ya los tomó quien escribe |
@@ -195,7 +198,7 @@ Los números son los pasos del orden: 1 sitio, 2 candado del sitio, 3 puestos, 4
 | `public.cover_cant_arrive` | "No puedo llegar" | Nada directo | 2 y 3 |
 | `public.relief_ack` | "Visto" en "El relevo no llegó" | `shift_coverages` | 2 y 3, por `private.relief_stay_open` |
 | `public.relief_decide` | Decide qué hacer con quien se quedó | `shift_coverages` | 2 y 3, después 4 |
-| `public.rotate_post` | Cambia de puesto | Nada directo | 3, los dos puestos juntos |
+| `public.rotate_post` | Cambia de puesto | Nada directo | 3, los dos puestos juntos; desde el PR 224, parte 1, 0 y 3 por `private.post_move_lock` |
 | `public.save_site` | Guarda la ficha del sitio, sus puestos, guardas y supervisores | `guard_sites`, `site_posts`, `sites`, `supervisor_sites` | 1, 2 y 3, siempre y antes de todo, también si el sitio es nuevo |
 | `public.set_guard_sites` | Sitios de un guarda | `guard_sites` | 2 y 3 de cada sitio, antes de escribir |
 | `public.set_site_guards` | Guardas de un sitio | `guard_sites` | 2 y 3, antes de escribir |

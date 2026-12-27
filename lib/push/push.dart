@@ -16,6 +16,7 @@ import '../theme.dart';
 import 'firebase_options.dart';
 import 'native_alarm.dart';
 import 'push_status.dart';
+import '../widgets/sign_out.dart';
 
 bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -482,7 +483,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 12),
             TextButton(
-              onPressed: () => supabase.auth.signOut(),
+              onPressed: () => confirmSignOut(context),
               child: const Text('Cerrar sesión'),
             ),
           ],

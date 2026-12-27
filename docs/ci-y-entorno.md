@@ -58,11 +58,34 @@
 - En cada PR el chequeo `build` compila también la web y el APK release (sin firma propia, sin publicar): una rotura de Android sale roja en el PR y no al fusionar (2026-12-20).
 - Compilar Android: `build` y `build-staging` guardan la caché de Gradle (`actions/cache` en ~/.gradle; sin cambiar el Java del runner: con setup-java 17 falló el lint). Sin ella, Maven Central respondía 429 y el APK fallaba (2026-12-19 20:58Z).
 
+## Ningún chequeo obligatorio se salta sin salir en rojo (2026-12-26)
+Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta como aprobado. La regla vive en `ci/barrera/obligatorios.py` (`queda_verde_sin_probar`): solo acepta lo que se sabe que corre en todo PR, y rechaza lo demás aunque sea nuevo. Vale para cada chequeo obligatorio, para el trabajo del que depende y para las acciones propias (`.github/actions/`) que use. Cada forma tiene su caso en `ci/barrera/obligatorios_prueba.sh`.
+
+| Forma de quedar verde sin probar | Qué se acepta |
+|---|---|
+| Un paso con `if` (otra salida, la rama, quién lo sube, `false`, `failure()`, solo fuera de un PR) | sin `if`, "solo en un PR", `always()` o `!cancelled()`; el salto por «ya pasó», en su única forma |
+| Un trabajo con `if`, o que depende de otro que se saltó | la condición de `build` (en un PR siempre da "sí") o la forma de `todas-las-pruebas` |
+| `continue-on-error`, escrito o con una expresión | nada |
+| `prueba \| tee registro`: da el resultado de `tee` | `shell: bash` escrito, si la orden trae `\|` en cualquier parte (no se interpreta el texto) |
+| Otro intérprete, otra máquina o un contenedor | bash o sh, en `ubuntu-latest` |
+| Una variable que cambia cómo corre la prueba (`BASH_ENV`, `SHELLOPTS`, `NODE_OPTIONS`…) | solo los nombres de la lista `VARIABLES`: las que leen nuestros guiones |
+| Una acción de otros que no se conoce, en otra versión, o `checkout` con `ref` (probaría otro código) | solo las de la lista `ACCIONES`, con esa versión y esas opciones |
+| Una matriz con `include`, `exclude` o expresiones, dos combinaciones con el mismo nombre, o un nombre que solo calcula GitHub y podría salir igual al de un obligatorio | valores escritos, y cada uno en el nombre |
+| Una acción propia que por dentro se salta un paso o se traga una falla | escrita `./.github/actions/nombre`, y las mismas reglas por dentro |
+| El mismo nombre producido por otro disparador que GitHub también cuenta (`push` a la rama del PR, `pull_request_target`…) | `pull_request`; `push` solo a `app-login` y `main`; a mano o de noche, que no cuentan |
+| Filtro de rutas, de ramas o de tipo de evento | ninguno que deje fuera un PR a `app-login` |
+| Una clave de GitHub que el guion no conoce | nada, hasta agregarla ahí |
+
+- **Pasos que no revisan nada** (copiar un registro, firmar al publicar) van en `NO_REVISAN`, con su archivo, su trabajo, la condición exacta que se les perdona y el motivo; cada nombre, una sola vez en el trabajo. Guardar archivos (`upload-artifact`, `cache/save`) puede saltarse siempre.
+- **Al agregar a un chequeo obligatorio una acción, una versión o una variable nueva,** `barrera` sale en rojo hasta que se sume a su lista. Es a propósito: ahí el revisor ve qué entra.
+- **No cuentan para el PR y por eso no se miran:** una corrida a mano (`workflow_dispatch`), una nocturna, y `[skip ci]` o una corrida cancelada, que dejan el PR sin poder fusionarse.
+- **Lo que no ve, y mira el revisor:** lo que la orden o el guion hacen por dentro (`|| true`, `exit 0`, escribir en `GITHUB_ENV`, una lista de pruebas más corta), los valores de `env`, `with` y `working-directory` (que sí se aceptan por nombre), un paso borrado, una prueba metida dentro de un paso de `NO_REVISAN`, lo que hacen por dentro las acciones de otros, y un cambio en estas mismas listas.
+
 ## Barrera de fusión (2026-12-23, PR 12 del plan; H-33 y H-35)
 - **Por qué:** fallas reales llegaron a staging sin que nada las frenara: una lectura ambigua de `profiles` dejó la bitácora sin cargar desde el PR 96, una línea se perdió al reescribir una función SQL y unas pruebas esperaban un texto viejo. Las pruebas de base no eran obligatorias y solo corrían si el PR tocaba `supabase/`; el candado de Condominios miraba el nombre de la rama; y la base real se migraba antes de compilar.
 - **Lista de chequeos obligatorios: `ci/chequeos-obligatorios.txt`** (única lista; el ruleset `proteger-app-login` debe exigir exactamente esos). `pendiente:` = corre en todo PR pero el ruleset aún no lo exige; solo Isaac cambia el ruleset. Para volver obligatorio un chequeo: quitarle el filtro de rutas, agregarlo a la lista como `pendiente:`, pedir a Isaac el cambio del ruleset y luego quitar `pendiente:`.
 - **Chequeo `barrera`** (`.github/workflows/barrera.yml`, ~1 min, sin secretos ni bases). Cada guion tiene su prueba `ci/barrera/*_prueba.sh`, que corre primero:
-  1. `ci/barrera/obligatorios.py`: cada chequeo de la lista corre en todo PR hacia `app-login`, sin `paths`, sin `if` que lo salte (un chequeo saltado cuenta como aprobado), sin depender de uno no obligatorio; y la lista coincide con el ruleset leído de GitHub. Si alguien quita un chequeo del ruleset, todos los PR salen en rojo.
+  1. `ci/barrera/obligatorios.py` (formas de saltarse un chequeo: sección siguiente): cada chequeo de la lista corre en todo PR hacia `app-login`, sin `paths`, sin `if` que lo salte (un chequeo saltado cuenta como aprobado), sin depender de uno no obligatorio; y la lista coincide con el ruleset leído de GitHub. Si alguien quita un chequeo del ruleset, todos los PR salen en rojo.
   2. `ci/barrera/funciones_reescritas.py`: compara cada función que una migración nueva vuelve a definir con su versión anterior, palabra por palabra (partir renglones no cuenta; dejar de declarar una variable tampoco). Si desapareció un trozo sin reemplazo, o la cabecera perdió `security definer` o `set search_path`, falla hasta que la migración lo diga: `-- barrera: quita líneas de esquema.funcion: qué se quitó y por qué` (motivo de 10 letras o más; el revisor comprueba que sea cierto). El informe completo sale en el resumen del chequeo. También falla si el PR cambia, renombra o borra una migración que ya está en `app-login`. Si la función cambió de cantidad de parámetros se compara con la última del mismo nombre. Medido con las últimas 80 migraciones: 38 habrían tenido que declarar algo.
   3. `ci/barrera/sintaxis.sh`: sintaxis de los guiones que no corren en un PR (`e2e/`, `auditoria/`, `maestro/`, `ci/`, `supabase/tests/`).
   4. `actionlint` sobre todos los flujos (estructura y expresiones; no juzga el bash).

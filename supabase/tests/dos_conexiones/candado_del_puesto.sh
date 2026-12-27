@@ -137,8 +137,12 @@ c145() { local ev="(select e.id from public.shift_events e where e.event = 'cove
   # Lo que se guarda mientras: la ida de Beto terminó. Quien pone al día la alerta tiene que esperar a leerlo.
   local fin="insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, actor_id, actor_name, actor_role, reason, ref_id, source_id) select c.co, c.s, c.sh, c.titular, 'cover_ended', 'app', clock_timestamp(), c.adm, 'Admin', 'admin', 'prueba', $ev, $ev"
   local a="(select cover_state from public.alerts where id = cruces.caso_abierto(c))"
-  monta manda:sync; dos "" "$fin" "" "select private.cover_alert_sync(c.s, c.p1, 'prueba')" "select private.cover_lock(c.s) $(DE)"
-  di "C145 poner al día la alerta de cubrir: espera a que termine quien está tocando el sitio y ve que ya nadie va" "$([ "$A$B" = okok ] && espero && [ "$(v "$a")" = tarde ] && echo 1)" "$(v "$a")"
+  monta manda:vence; q -c "update public.shift_cover_eta set eta = now() - interval '1 minute' where event_id = (select $ev $(DE))" >/dev/null
+  dos "" "$fin" "" "select private.alert_commit('vence', p_event => $ev)" "select private.cover_lock(c.s) $(DE)"
+  local dice="(select count(*) from public.alert_messages m where m.alert_id = cruces.caso_abierto(c) and m.body like '%y no llegó.%')"
+  di "C145 el reloj da por vencida una ida que otro está terminando: espera, ve que ya terminó y no dice que no llegó" "$([ "$A$B" = okok ] && espero && [ "$(v "$dice")" = 0 ] && echo 1)" "$RB"
+  q -c "select private.alert_ladder_tick()" >/dev/null
+  di "C145 y a la vuelta siguiente la alerta vuelve a sonar, porque ya nadie va" "$([ "$(v "$a")" = tarde ] && echo 1)" "$(v "$a")"
   monta manda:llegada; dos "" "$fin" "" "select private.cover_arrive_do(c.beto, c.sh, $ev, null, false, false)" "select private.cover_lock(c.s) $(DE)"
   local l; l="$(v "(select count(*) from public.shift_events e where e.event = 'cover_arrived' and e.shift_id = c.sh)")"
   di "C145 marcar una llegada: espera, ve que esa ida ya terminó y no la marca" "$([ "$A$B" = okok ] && espero && [ "$RB" = f ] && [ "$l" = 0 ] && echo 1)" "contestó $RB, llegadas $l"

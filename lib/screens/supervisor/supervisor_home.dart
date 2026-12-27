@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../../app_version.dart';
 import '../../alerts/alert_live.dart';
-import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../push/push_status.dart';
 import '../../models/profile.dart';
@@ -14,6 +13,7 @@ import '../../push/notice_router.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/run_once.dart';
+import '../../util/ritmo.dart';
 import '../../widgets/app_nav.dart';
 import '../../widgets/company_code_line.dart';
 import '../../widgets/line_icons.dart';
@@ -31,6 +31,7 @@ import '../sites/site_open.dart';
 import '../sites/visit_history.dart';
 import 'cover_active.dart' show CoverActiveBanner;
 import 'site_board.dart';
+import '../../widgets/sign_out.dart';
 
 /// Pantalla del supervisor: lo que hay que atender y cómo está cada sitio ahora
 /// (quién está de turno, próximo relevo, números de emergencia, visitas dentro).
@@ -54,8 +55,33 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   // Así el administrador y monitoreo ven si está activo (y no solo con la app abierta sobre la mesa).
   DateTime _touched = DateTime.now();
   Timer? _beat;
-  // Los avisos de alertas no recargan el inicio más de una vez cada 8 s (ver CoalescedLoader).
-  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+  late final _list = Ritmo(
+    () async {
+      final reliefF = loadPart<MonitorRelief?>(runOnce(MonitorRelief.load()));
+      final board = await loadSiteBoard();
+      return (board: board, relief: await reliefF);
+    },
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: (r) {
+      final ok = r.board.complete && r.relief.ok;
+      setState(() {
+        _sites = r.board.sites;
+        _relief = r.relief.or(_relief);
+        ok ? _state.ok() : _state.fail();
+      });
+      _loadPhotos(r.board.sites);
+      return ok;
+    },
+    failed: (_, __) => setState(() {
+      _state.fail();
+      markUnsure(_sites ?? const []);
+    }),
+  );
+
+  /// Pone el inicio al día ya: al abrirlo, "Reintentar" o por algo que hizo la propia persona.
+  Future<void> _load() => _list.now();
 
   @override
   void initState() {
@@ -64,7 +90,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     NoticeRouter.instance.pending.addListener(_onNotice);
     _onNotice();
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_liveLoad.request);
+    AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
     _sendBeat();
     _beat = Timer.periodic(const Duration(minutes: 1), (_) => _sendBeat());
@@ -85,8 +111,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
   @override
   void dispose() {
     _beat?.cancel();
-    AlertLive.instance.tick.removeListener(_liveLoad.request);
-    _liveLoad.dispose();
+    AlertLive.instance.unfollow(_list);
+    _list.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
@@ -108,27 +134,6 @@ class _SupervisorHomeState extends State<SupervisorHome> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _openSite(m['site_id']!);
     });
-  }
-
-  Future<void> _load() async {
-    try {
-      final reliefF = loadPart<MonitorRelief?>(runOnce(MonitorRelief.load()));
-      final b = await loadSiteBoard();
-      final relief = await reliefF;
-      if (!mounted) return;
-      setState(() {
-        _sites = b.sites;
-        _relief = relief.or(_relief);
-        b.complete && relief.ok ? _state.ok() : _state.fail();
-      });
-      _loadPhotos(b.sites);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _state.fail();
-        markUnsure(_sites ?? const []);
-      });
-    }
   }
 
   /// Fotos de los guardas de turno (perfil con foto; si falla, se ven las iniciales).
@@ -170,11 +175,14 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         child: MonitorHome(profile: widget.profile, covering: true),
       ),
     ));
-    if (mounted) await _load();
+    if (mounted) await _reliefChanged();
   }
 
+  /// Pudo dejar de cubrir: lo que venía en camino todavía dice que cubre.
+  Future<void> _reliefChanged() => _list.renew();
+
   Future<void> _endRelief() async {
-    if (await endMonitorRelief(context) && mounted) await _load();
+    if (await endMonitorRelief(context) && mounted) await _reliefChanged();
   }
 
   /// Franja de Inicio mientras el relevo sigue vigente, también tras salir con "atrás" o reabrir la app.
@@ -240,12 +248,12 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         toast(
             context,
             blocked
-                ? 'Demasiados intentos. Espera 15 minutos.'
+                ? 'Demasiados intentos. Espere 15 minutos.'
                 : 'Código inválido o vencido.');
       }
     } catch (_) {
       if (mounted)
-        toast(context, 'No se pudo usar el código. Revisa tu conexión.');
+        toast(context, 'No se pudo usar el código. Revise su conexión.');
     }
   }
 
@@ -418,7 +426,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
                   child: EmptyState(Icons.place_outlined,
                       covering
                           ? 'No tiene sitios asignados. Mientras cubre ve los de toda la empresa.'
-                          : 'Aún no tienes sitios asignados. Pídele al administrador que te los asigne.'),
+                          : 'Aún no tiene sitios asignados. Pida al administrador que se los asigne.'),
                 )
               : SiteGrid(
                   sites: mine,
@@ -439,7 +447,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
       ]);
     } else if (_tab == 1) {
       body = page([
-        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toca una para ver la conversación.'),
+        _header('Supervisión', 'Alertas', 'Se actualizan solas. Toque una para ver la conversación.'),
         const UnreadAlertsBanner(),
         SiteAlertsCard(
           key: _alerts,
@@ -480,7 +488,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         Panel(
           padding: EdgeInsets.zero,
           child: _moreRow(Icons.logout_rounded, 'Cerrar sesión',
-              () => supabase.auth.signOut()),
+              () => confirmSignOut(context)),
         ),
         const AppVersionText(),
       ]);

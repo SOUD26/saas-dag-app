@@ -148,21 +148,21 @@ class _SiteFormPageState extends State<SiteFormPage> {
   // ───────────────────────── Guardar ─────────────────────────
 
   String? _validate() {
-    if (_ctl(_s, 'name', _s.name).text.trim().isEmpty) return 'Escribe el nombre del sitio.';
-    if (_s.lat == null || _s.lng == null) return 'Marca la ubicación del sitio en el mapa.';
+    if (_ctl(_s, 'name', _s.name).text.trim().isEmpty) return 'Escriba el nombre del sitio.';
+    if (_s.lat == null || _s.lng == null) return 'Marque la ubicación del sitio en el mapa.';
     if (_newClient && _ctl(_s, 'client', _s.proposedClientName).text.trim().isEmpty) {
-      return 'Escribe el nombre del cliente nuevo.';
+      return 'Escriba el nombre del cliente nuevo.';
     }
     if (_s.posts.isEmpty) return 'El sitio necesita al menos un puesto.';
     for (final p in _s.posts) {
       if (p.name.trim().isEmpty) return 'Cada puesto necesita un nombre.';
       if (!validPostTime(p.coverFrom) || !validPostTime(p.coverTo)) {
-        return 'Revisa el horario de "${p.name}": usa el formato 07:00.';
+        return 'Revise el horario de "${p.name}": use el formato 07:00.';
       }
       if (!validShiftHours(p.shiftHours)) return 'El turno de "${p.name}" debe durar de 1 a 24 horas.';
-      if (p.days.isEmpty) return 'Elige los días del puesto "${p.name}".';
+      if (p.days.isEmpty) return 'Elija los días del puesto "${p.name}".';
       for (final i in p.implements) {
-        if (i.quantity < 1) return 'Revisa las cantidades del puesto "${p.name}".';
+        if (i.quantity < 1) return 'Revise las cantidades del puesto "${p.name}".';
       }
     }
     for (final c in _s.contacts) {
@@ -173,7 +173,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         return 'La fecha de capacitación no puede ser futura.';
       }
     }
-    if (_s.roundsRequired && _s.roundsEvery < 15) return 'Indica cada cuánto se hacen las rondas.';
+    if (_s.roundsRequired && _s.roundsEvery < 15) return 'Indique cada cuánto se hacen las rondas.';
     return null;
   }
 
@@ -223,7 +223,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
+        _error = 'No se pudo guardar. Revise su conexión e intente de nuevo.';
       });
     }
   }
@@ -262,7 +262,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
     setState(() => _locating = true);
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        throw const SiteError('Activa la ubicación (GPS) del teléfono.');
+        throw const SiteError('Active la ubicación (GPS) del teléfono.');
       }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
@@ -290,7 +290,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
     } on SiteError catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo obtener la ubicación. Marca el punto en el mapa.');
+      if (mounted) toast(context, 'No se pudo obtener la ubicación. Marque el punto en el mapa.');
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -412,7 +412,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         const Padding(
           padding: EdgeInsets.only(bottom: 16),
           child: Text(
-            'Registra lo que necesita el sitio. El administrador lo revisa, lo aprueba y asigna a los guardas.',
+            'Registre lo que necesita el sitio. El administrador lo revisa, lo aprueba y asigna a los guardas.',
             style: TextStyle(color: AppColors.muted),
           ),
         ),
@@ -492,7 +492,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
     final point = has ? LatLng(_s.lat!, _s.lng!) : _guatemala;
     return FormCard(
       title: 'Ubicación y perímetro',
-      subtitle: 'Si estás en el sitio, usa tu ubicación. Si no, toca el mapa donde está la garita.',
+      subtitle: 'Si está en el sitio, use su ubicación. Si no, toque el mapa donde está la garita.',
       children: [
         Align(
           alignment: Alignment.centerLeft,
@@ -572,6 +572,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
             helperText: _regionBusy
                 ? 'Buscando en el mapa…'
                 : 'Se llena solo al marcar el punto. Corríjalo si no es el correcto.',
+            helperMaxLines: 3,
             counterText: '',
           ),
         ),
@@ -683,34 +684,35 @@ class _SiteFormPageState extends State<SiteFormPage> {
         ),
         if (preset == _kCustom) ...[
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TimeField(
-                  controller: _ctl(p, 'from', p.coverFrom),
-                  label: 'Desde',
-                  onChanged: (v) => setState(() => p.coverFrom = v),
-                ),
-              ),
+          LayoutBuilder(builder: (context, box) {
+            final from = TimeField(
+              controller: _ctl(p, 'from', p.coverFrom),
+              label: 'Desde',
+              onChanged: (v) => setState(() => p.coverFrom = v),
+            );
+            final to = TimeField(
+              controller: _ctl(p, 'to', p.coverTo),
+              label: 'Hasta',
+              onChanged: (v) => setState(() => p.coverTo = v),
+            );
+            final hours = TextField(
+              controller: _ctl(p, 'hours', '${p.shiftHours}'),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Horas/turno'),
+              onChanged: (v) => setState(() => p.shiftHours = int.tryParse(v.trim()) ?? 0),
+            );
+            // En teléfono cada campo ocupa su fila: en tres columnas la hora se partía en dos renglones.
+            if (box.maxWidth < 460) {
+              return Column(children: [from, const SizedBox(height: 10), to, const SizedBox(height: 10), hours]);
+            }
+            return Row(children: [
+              Expanded(child: from),
               const SizedBox(width: 10),
-              Expanded(
-                child: TimeField(
-                  controller: _ctl(p, 'to', p.coverTo),
-                  label: 'Hasta',
-                  onChanged: (v) => setState(() => p.coverTo = v),
-                ),
-              ),
+              Expanded(child: to),
               const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _ctl(p, 'hours', '${p.shiftHours}'),
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Horas/turno'),
-                  onChanged: (v) => setState(() => p.shiftHours = int.tryParse(v.trim()) ?? 0),
-                ),
-              ),
-            ],
-          ),
+              Expanded(child: hours),
+            ]);
+          }),
           const SizedBox(height: 4),
           const Text('Si "Desde" y "Hasta" son iguales, el puesto cubre 24 horas.',
               style: TextStyle(color: AppColors.muted, fontSize: 12)),

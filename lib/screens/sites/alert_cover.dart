@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_card.dart';
+import 'alert_attend.dart';
 import '../supervisor/shift_cover.dart' show coverReplaceLabel, showSiteCoverPicker;
 
 /// "Voy a cubrir" desde una alerta: una sola regla de cuándo sale y un solo botón, para la conversación de la alerta
@@ -19,16 +20,20 @@ bool _open(Map<String, dynamic>? a) => a?['resolved_at'] == null && a?['case_sta
 /// ¿Se le ofrece cubrir a quien mira esta alerta? Tenga o no guarda la alerta: lo que falta es gente en el puesto.
 /// Estas pantallas solo las abren la administración, el supervisor y monitoreo; [role] decide cómo se llama el botón.
 /// A la administración y al supervisor, "Voy a cubrir"; a monitoreo, "Mandar a alguien" (no sale de su puesto: manda a un
-/// guarda; Isaac, 23 dic). No en una alerta cerrada, ni si ya hay alguien en camino o cubriendo ("tarde" = quien iba no
-/// llegó o avisó que no puede llegar: se manda a otro). Si de verdad se puede lo decide el servidor al abrir.
+/// guarda; Isaac, 23 dic). No en una alerta cerrada, ni si ya hay alguien en camino a cubrir o cubriendo. Si quien iba no llegó,
+/// no puede o pidió otra hora, sí: se manda a otro. Si de verdad se puede lo decide el servidor al abrir.
 bool alertOffersCover(Map<String, dynamic>? a, String role) =>
-    alertNeedsCover(a) == true && _open(a) && (a?['cover_state'] == null || a?['cover_state'] == 'tarde');
+    alertNeedsCover(a) == true && _open(a) && !_covered(a) && !alertOffersReplace(a, role);
 
-/// ¿Se le ofrece "Cambiar a quien va"? Solo con alguien EN CAMINO: entonces cubrir no se ofrece (nadie le pasa por encima
+bool _covered(Map<String, dynamic>? a) => AlertTake.of(a)?.phase == TakePhase.covered;
+
+/// ¿Se le ofrece "Cambiar a quien va"? Solo con alguien EN CAMINO a cubrir: entonces cubrir no se ofrece (nadie le pasa por encima
 /// sin enterarse) y esta es la acción secundaria, que pide confirmar con el nombre. Quién puede de verdad lo decide el
 /// servidor (supervisores del sitio y administración; monitoreo, solo a quien mandó monitoreo) y, si no, lo explica.
-bool alertOffersReplace(Map<String, dynamic>? a, String role) =>
-    alertNeedsCover(a) == true && _open(a) && a?['cover_state'] == 'en_camino';
+bool alertOffersReplace(Map<String, dynamic>? a, String role) {
+  final t = AlertTake.of(a);
+  return alertNeedsCover(a) == true && t != null && t.covering && t.valid;
+}
 
 /// Cómo se llama cubrir para quien mira.
 String alertCoverLabel(String role) => role == 'monitor' ? 'Mandar a alguien' : AlertCoverButton.label;
@@ -36,20 +41,18 @@ String alertCoverLabel(String role) => role == 'monitor' ? 'Mandar a alguien' : 
 /// Quién mandó a quien va en camino, si no se mandó solo (`response_name` = quien lo decidió; lo pone el servidor al
 /// guardar la cobertura). Así el supervisor del sitio ve que fue monitoreo u otra persona.
 String? alertCoverSender(Map<String, dynamic> a) {
+  final t = AlertTake.of(a);
   final by = (a['response_name'] as String?)?.trim() ?? '';
-  if (a['cover_state'] != 'en_camino' || a['response_kind'] != 'on_way' || by.isEmpty || by == a['cover_name']) return null;
+  if (t == null || !t.covering || !t.valid || a['response_kind'] != 'on_way' || by.isEmpty || by == t.name) return null;
   return by;
 }
 
-/// Qué decirle a quien abre una alerta de puesto que no tiene guarda, según cómo va su cobertura (`alerts.cover_state`).
-/// Quien cubre cuenta como el guarda desde que llega (contrato de turnos, R17): con alguien ahí no se dice "sin guarda".
-String alertPostHint(Map<String, dynamic> a) => switch (a['cover_state']) {
-      'en_camino' => '${a['cover_name'] ?? 'Alguien'} ya va en camino a cubrir el puesto${alertCoverSender(a) == null ? '' : ' (lo mandó ${alertCoverSender(a)})'}. Si no llega a la hora que dijo o avisa '
-          'que no puede llegar, la alerta vuelve a rojo.',
-      'cubierto' => 'El puesto ya tiene quien lo cubre. La alerta sigue abierta hasta que un guarda lo reciba o se cierre el caso.',
-      'tarde' => 'Quien iba a cubrir no llegó o avisó que no puede llegar: el puesto sigue sin guarda. Se puede mandar a otra persona.',
-      _ => 'El puesto está sin guarda: deja de sonar cuando alguien va a cubrirlo o un guarda lo recibe.',
-    };
+/// Qué decirle a quien abre una alerta de puesto y nadie va a cubrirlo. Con alguien en camino, cubriendo o que falló, o confirmado por
+/// llamada, lo dice su tarjeta ([attendCard]).
+String? alertPostHint(Map<String, dynamic> a) {
+  final t = AlertTake.of(a);
+  return t == null || t.who?.how == 'va' ? 'El puesto está sin guarda: deja de sonar cuando alguien va a cubrirlo o un guarda lo recibe.' : null;
+}
 
 /// Abre "¿quién cubre?" para el puesto de la alerta (el mismo flujo de cubrir turno: en camino, hora estimada y llegada
 /// que se marca sola). Devuelve true si se guardó.

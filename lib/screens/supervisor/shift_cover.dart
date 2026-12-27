@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/alert_card.dart' show alertToNext;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 import '../../util/clock.dart';
 import 'cover_arrive.dart' show askLocationForCover, coverChanged;
+import 'cover_cant_arrive.dart' show tellCover;
+import 'cover_delay.dart' show coverDelayOptions;
 
 /// Mensaje en español de un error del servidor (las funciones del turno ya explican en claro).
 String _msg(Object e, String fallback) =>
@@ -30,6 +33,7 @@ String _hm(DateTime d) {
 /// se pregunta lo mismo, con el nombre: nadie reemplaza a otro sin enterarse.
 /// [fixedUntil] = mandar a alguien a ese puesto cae en el turno de un guarda que otra persona ya iba a cubrir (lo dice el
 /// servidor, `covers_until`): la cobertura dura lo que ese turno, así que se muestra esa hora y no se ofrece elegir otra.
+/// [onWay] = quien va ahora (`on_way`): si su hora ya se cambió una vez y la persona nueva llega más tarde, se avisa antes de guardar.
 Future<bool> showCoverDialog(BuildContext context,
     {String? shiftId,
     String? siteId,
@@ -38,6 +42,7 @@ Future<bool> showCoverDialog(BuildContext context,
     required String guardName,
     required bool inPerson,
     bool replace = false,
+    Map<String, dynamic>? onWay,
     DateTime? fixedUntil}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
@@ -178,7 +183,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   'Quedará "en camino". La llegada se marca sola cuando el teléfono de quien cubre entra al sitio: por eso su '
                   'teléfono usa la ubicación mientras va, y debe tenerla encendida. En un sitio sin GPS la marca en la app: '
                   'con el QR de la entrada o, si no hay QR, con el botón "Llegué al sitio". '
-                  'Si no llega a la hora estimada, la alerta vuelve a rojo y se avisa al administrador.',
+                  'Si a la hora estimada no llegó, la alerta vuelve a sonar y sube al siguiente.',
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ]),
           )),
@@ -197,7 +202,10 @@ Future<bool> showCoverDialog(BuildContext context,
                   return;
                 }
                 setS(() => error = null);
-                final eta = DateTime.now().add(Duration(minutes: etaMin)).toUtc().toIso8601String();
+                final etaAt = DateTime.now().add(Duration(minutes: etaMin));
+                final name = who == null ? 'Usted' : [for (final g in guards) if (g['id'] == who) '${g['name'] ?? 'Esa persona'}'].firstOrNull ?? 'Esa persona';
+                if (replace && !await _confirmLater(ctx, onWay, name: name, me: who == null, eta: etaAt)) return;
+                final eta = etaAt.toUtc().toIso8601String();
                 Future<void> save(bool rep) => open
                     ? supabase.rpc('site_cover_open', params: {
                         'p_site': siteId,
@@ -253,33 +261,177 @@ Future<bool> showCoverDialog(BuildContext context,
 bool coverSomeoneOnWay(Object e) => e is PostgrestException && e.code == 'CV001';
 
 /// "Pedro ya va en camino. ¿Quiere reemplazarlo?" [who] = la frase que dice quién va. Devuelve true solo si confirma.
-Future<bool> confirmReplaceOnWay(BuildContext context, String who) async =>
-    await showDialog<bool>(
+Future<bool> confirmReplaceOnWay(BuildContext context, String who) async => await _askChange(context, who) == _Change.replace;
+
+enum _Change { replace, wait }
+
+/// Con [wait] (el nombre) se ofrece además esperar a esa misma persona a otra hora. Devuelve null si que siga como va.
+Future<_Change?> _askChange(BuildContext context, String who, {String? wait}) => showDialog<_Change>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Cambiar a quien va'),
         content: Text('$who ¿Quiere reemplazarlo?\n\nA esa persona se le avisa que ya no vaya.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('No, que siga')),
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('No, que siga')),
+          if (wait != null)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => Navigator.pop(d, _Change.wait),
+              child: Text('Esperar a $wait a otra hora'),
+            ),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: () => Navigator.pop(d, true),
+            onPressed: () => Navigator.pop(d, _Change.replace),
             child: const Text('Sí, reemplazarlo'),
           ),
         ],
       ),
-    ) ==
-    true;
+    );
+
+/// La hora de quien iba ya se cambió una vez y la persona nueva llega más tarde: se puede, pero le suena a quien decide. Se dice antes.
+Future<bool> _confirmLater(BuildContext context, Map<String, dynamic>? onWay, {required String name, required bool me, required DateTime eta}) async {
+  final until = DateTime.tryParse('${onWay?['until']}');
+  if (onWay?['moved'] != true || until == null || !eta.isAfter(until)) return true;
+  return await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('Llega más tarde'),
+          content: Text('$name llega más tarde que ${onWay!['name'] ?? 'quien va'} y la hora ya se cambió una vez. '
+              '${me ? 'Puede ir' : 'Puede mandarla'}, y le va a sonar ${alertToNext(onWay['next'] as String?)} para que decida si la espera.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Elegir otra hora o persona')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(me ? 'Ir de todos modos' : 'Mandarla'),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+}
+
+/// Qué pasó con "Esperar a [persona]": se guardó, prefirió mandar a otra persona, o nada.
+enum CoverWait { saved, other, none }
+
+/// "Esperar a [persona]" a otra hora: se vuelve a mandar a la misma persona con la hora nueva (`shift_cover`). Qué pasa con la alerta lo
+/// decide el servidor. [deciding] = la alerta ya sonó y a quien mira le toca decidir; si no, es quien manda gente corriéndole la hora: la
+/// primera vez se acepta callada y desde la segunda ([moved]) le suena a [next], y se dice antes de guardar.
+Future<CoverWait> showCoverWait(BuildContext context,
+    {required String shiftId, required String userId, required String name, DateTime? until, DateTime? asked, bool moved = false, bool deciding = false, bool other = true, String? next}) async {
+  final int max;
+  try {
+    max = (await supabase.rpc('cover_arrival_minutes') as num).toInt();
+  } catch (e) {
+    if (context.mounted) toast(context, _msg(e, 'No se pudo cargar hasta qué hora se puede esperar. Revise su conexión.'));
+    return CoverWait.none;
+  }
+  if (!context.mounted) return CoverWait.none;
+  final now = DateTime.now();
+  final last = now.add(Duration(minutes: max));
+  final options = {
+    if (asked != null && asked.isAfter(now) && !asked.isAfter(last)) asked,
+    ...coverDelayOptions(now: now, until: until ?? now, maxMinutes: max),
+  }.toList()..sort();
+  if (options.isEmpty) {
+    await tellCover(context, 'Todavía no puede cambiar su hora',
+        'A $name se le espera a las ${_hm(until!)} y se puede pedir hasta $max minutos desde ahora. Vuelva a intentarlo en unos minutos o mande a otra persona.');
+    return CoverWait.none;
+  }
+  var eta = asked != null && options.contains(asked) ? asked : null;
+  var note = '';
+  String? error;
+  var busy = false;
+  final r = await showDialog<CoverWait>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text('Esperar a $name'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+                deciding
+                    ? '¿Hasta qué hora lo espera? Si a esa hora no llegó, la alerta vuelve a sonar.'
+                    : moved
+                        ? 'La hora de $name ya se cambió una vez. Si la cambia otra vez, le va a sonar ${alertToNext(next)}, que decide si se le espera o va otra persona.'
+                        : 'La hora se puede cambiar una sola vez. Si a esa hora no llegó, la alerta vuelve a sonar y sube ${alertToNext(next)}.',
+                style: const TextStyle(color: AppColors.muted)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final o in options)
+                ChoiceChip(label: Text(o == asked ? '${_hm(o)} (la que pidió)' : _hm(o)), selected: eta == o, onSelected: (_) => setS(() => eta = o)),
+            ]),
+            const SizedBox(height: 8),
+            TextField(
+              maxLength: 200,
+              minLines: 1,
+              maxLines: 3,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(hintText: 'Motivo. Ej.: llamó y ya viene cerca.'),
+              onChanged: (v) => note = v,
+            ),
+            if (error != null) CoverSaveError(error!),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, CoverWait.none), child: const Text('Cancelar')),
+          // Sin él donde la misma pantalla ya tiene cómo mandar a alguien.
+          if (other) OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: busy ? null : () => Navigator.pop(ctx, CoverWait.other),
+            child: const Text('Mandar a otra persona'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: busy
+                ? null
+                : () async {
+                    final missing = eta == null ? 'Elija hasta qué hora.' : note.trim().length < 3 ? 'Escriba el motivo (mínimo 3 letras).' : null;
+                    if (missing != null) return setS(() => error = missing);
+                    setS(() {
+                      error = null;
+                      busy = true;
+                    });
+                    try {
+                      await supabase.rpc('shift_cover', params: {
+                        'p_shift': shiftId, 'p_covered_by': userId, 'p_from': null, 'p_note': note.trim(),
+                        'p_eta': eta!.toUtc().toIso8601String(), 'p_replace': false,
+                      });
+                      if (ctx.mounted) Navigator.pop(ctx, CoverWait.saved);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        setS(() {
+                          busy = false;
+                          error = _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.');
+                        });
+                      }
+                    }
+                  },
+            child: Text(moved && !deciding ? 'Avisar' : 'Esperar'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (r == CoverWait.saved && context.mounted) {
+    toast(context, moved && !deciding
+        ? 'Listo: le suena ${alertToNext(next)}, que decide si se espera a $name.'
+        : 'Listo: se espera a $name hasta las ${_hm(eta!)}. Ya se le avisó.');
+  }
+  return r ?? CoverWait.none;
+}
 
 /// Quién va en camino a un turno o puesto de `site_cover_options` (`on_way`), o null.
 Map<String, dynamic>? coverOnWay(Map<String, dynamic>? entry) =>
     entry?['on_way'] is Map ? Map<String, dynamic>.from(entry!['on_way'] as Map) : null;
 
-/// Con alguien en camino a [entry]: pregunta si lo reemplaza (o dice por qué no puede). Devuelve null si no se sigue;
-/// si se sigue, si es un reemplazo confirmado.
-Future<bool?> _askIfOnWay(BuildContext context, Map<String, dynamic>? entry) async {
+/// Qué se decidió con quien ya va: no va nadie y se cubre, reemplazarlo, esperarlo a otra hora (ya quedó guardado), o dejarlo así.
+enum _OnWay { nobody, replace, waited, leave }
+
+/// Con alguien en camino a [entry]: pregunta si lo reemplaza o lo espera a otra hora, o dice por qué no puede.
+Future<_OnWay> _askIfOnWay(BuildContext context, Map<String, dynamic>? entry) async {
   final o = coverOnWay(entry);
-  if (o == null) return false;
+  if (o == null) return _OnWay.nobody;
   final name = (o['name'] as String?) ?? 'Alguien';
   if (o['can_replace'] != true) {
     await showDialog<void>(
@@ -291,9 +443,22 @@ Future<bool?> _askIfOnWay(BuildContext context, Map<String, dynamic>? entry) asy
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
       ),
     );
-    return null;
+    return _OnWay.leave;
   }
-  return await confirmReplaceOnWay(context, '$name ya va en camino.') ? true : null;
+  // Quien va cambia su propia hora con "Me atraso".
+  final canWait = o['shift_id'] != null && o['user_id'] != null && o['mine'] != true;
+  switch (await _askChange(context, '$name ya va en camino.', wait: canWait ? name : null)) {
+    case null:
+      return _OnWay.leave;
+    case _Change.replace:
+      return _OnWay.replace;
+    case _Change.wait:
+      if (!context.mounted) return _OnWay.leave;
+      final w = await showCoverWait(context,
+          shiftId: '${o['shift_id']}', userId: '${o['user_id']}', name: name, moved: o['moved'] == true, next: o['next'] as String?,
+          until: DateTime.tryParse('${o['until']}')?.toLocal());
+      return switch (w) { CoverWait.saved => _OnWay.waited, CoverWait.other => _OnWay.replace, CoverWait.none => _OnWay.leave };
+  }
 }
 
 /// El motivo por el que "cubrir" no se guardó, dentro de la ventana y a la vista.
@@ -386,16 +551,20 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
   }
   final several = posts.length > 1; // hay que decir a cuál va
   Future<bool> openCover(Map<String, dynamic>? post) async {
-    final rep = await _askIfOnWay(context, post);
-    if (rep == null || !context.mounted) return false;
-    return showCoverDialog(context,
+    final way = await _askIfOnWay(context, post);
+    if (way == _OnWay.waited) return true;
+    if (way == _OnWay.leave || !context.mounted) return false;
+    final ok = await showCoverDialog(context,
         siteId: siteId,
         postId: post?['id'] as String? ?? postId,
         postName: post?['name'] as String?,
         guardName: 'el sitio',
         inPerson: mine,
-        replace: rep,
+        replace: way == _OnWay.replace,
+        onWay: coverOnWay(post),
         fixedUntil: DateTime.tryParse(post?['covers_until'] as String? ?? '')?.toLocal());
+    if (ok && context.mounted) await _tellSent(context, siteId, postId: post?['id'] as String? ?? postId, name: post?['name'] as String?);
+    return ok;
   }
 
   Map<String, dynamic>? pick;
@@ -437,14 +606,33 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
   }
   if (pick == null || !context.mounted) return false;
   if (pick['open'] == true) return openCover(pick['cover_post'] as Map<String, dynamic>?);
-  final rep = await _askIfOnWay(context, pick);
-  if (rep == null || !context.mounted) return false;
-  return showCoverDialog(context,
+  final way = await _askIfOnWay(context, pick);
+  if (way == _OnWay.waited) return true;
+  if (way == _OnWay.leave || !context.mounted) return false;
+  final ok = await showCoverDialog(context,
       shiftId: '${pick['shift_id']}',
       postName: posts.isEmpty ? null : pick['post'] as String?,
       guardName: (pick['guard'] as String?) ?? 'el guarda',
       inPerson: mine,
-      replace: rep);
+      replace: way == _OnWay.replace,
+      onWay: coverOnWay(pick));
+  if (ok && context.mounted) await _tellSent(context, siteId, postId: pick['post_id'] as String?, name: pick['post'] as String?);
+  return ok;
+}
+
+/// Quedó guardado: hasta qué hora se espera a quien va y qué pasa si no llega. Lo contesta el servidor, que es quien lo decidió.
+Future<void> _tellSent(BuildContext context, String siteId, {String? postId, String? name}) async {
+  // Si esta lectura falla, el envío ya quedó guardado: solo no se puede decir la hora.
+  final o = (await loadPart(_coverOptions(siteId).then((r) => [
+            for (final p in r.posts) if (p['id'] == postId) coverOnWay(p),
+            for (final s in r.shifts) if (s['post_id'] == postId) coverOnWay(s),
+          ].nonNulls.firstOrNull)))
+      .or(null);
+  if (!context.mounted) return;
+  final until = DateTime.tryParse('${o?['until']}');
+  toast(context, o == null || until == null
+      ? 'Quedó guardado. En la alerta se ve quién va y hasta qué hora se le espera.'
+      : 'Se espera a ${o['name'] ?? 'quien va'} en ${name ?? 'el sitio'} hasta las ${_hm(until)}. Si a esa hora no llegó, la alerta vuelve y le suena ${alertToNext(o['next'] as String?)}.');
 }
 
 /// Qué se puede cubrir ahora en el sitio: turnos y puestos con una alerta de que les falta gente. [mine]: el sitio es de

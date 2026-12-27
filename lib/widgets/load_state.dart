@@ -267,6 +267,14 @@ class PartResult<T> {
   void mark(LoadState s) => ok ? s.ok() : s.fail();
 }
 
+/// Cuánto se espera el enlace de una foto. El depósito no pasa por el límite de las consultas (`TimedClient`), así que sin esto
+/// una foto que no contesta no fallaría nunca.
+const kPhotoLinkWait = Duration(seconds: 10);
+
+/// Cuánto vale un enlace de foto, y cada cuánto se pide otro para que no venza con la pantalla abierta.
+const kPhotoLinkLife = Duration(hours: 1);
+const kPhotoLinkRenew = Duration(minutes: 50);
+
 /// Carga una parte aparte: si falla lo dice en el resultado, en lugar de volverse una lista vacía o un "no hay".
 Future<PartResult<T>> loadPart<T>(Future<T> f) =>
     f.then<PartResult<T>>(PartResult<T>.ok, onError: (Object _) => PartResult<T>.failed());

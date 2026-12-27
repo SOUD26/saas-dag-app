@@ -36,6 +36,8 @@ begin
   reset role;
   delete from public.push_outbox where company_id = co;
 
+  set constraints all immediate; set constraints all deferred;
+
   -- El guarda no está de acuerdo
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;

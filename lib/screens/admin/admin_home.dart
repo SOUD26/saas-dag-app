@@ -7,14 +7,12 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../alerts/alert_live.dart';
-import '../../alerts/coalesced_loader.dart';
 import '../../alerts/unread_banner.dart';
 import '../../push/push_status.dart';
 import '../../widgets/company_code_line.dart';
 import '../../models/profile.dart';
 import '../../push/native_alarm.dart' show TestAlarmButton;
 import '../../push/notice_router.dart';
-import '../../supabase.dart';
 import '../../theme.dart';
 import 'admin_data.dart';
 import 'alert_catalog_card.dart';
@@ -42,6 +40,8 @@ import 'admin_ui.dart';
 import 'admin_views.dart';
 import 'sites_view.dart';
 import 'staff_form.dart';
+import '../../widgets/sign_out.dart';
+import '../../util/ritmo.dart';
 
 /// Pantalla del administrador de empresa: centro de mando + secciones.
 class AdminHome extends StatefulWidget {
@@ -66,8 +66,25 @@ class _AdminHomeState extends State<AdminHome> {
   final LoadState _state = LoadState();
   String? _companyId; // solo súper administrador: empresa elegida
 
-  // Los avisos de alertas no recargan el panel más de una vez cada 8 s ni dos cargas a la vez (ver CoalescedLoader).
-  late final CoalescedLoader _liveLoad = CoalescedLoader(_load);
+  late final _list = Ritmo(
+    () => loadAdminData(selectedCompanyId: _companyId, last: _data),
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: (d) {
+      setState(() {
+        _data = d;
+        _companyId = d.isSuper ? d.companyId : null;
+        if (d.isSuper) _companies = d.companies;
+        _state.ok();
+      });
+      return true;
+    },
+    failed: (_, __) => setState(_state.fail),
+  );
+
+  /// Pone el panel al día ya: al abrirlo, "Reintentar" o por algo que hizo la propia persona.
+  Future<void> _load() => _list.now();
 
   @override
   void initState() {
@@ -76,7 +93,7 @@ class _AdminHomeState extends State<AdminHome> {
     NoticeRouter.instance.start();
     NoticeRouter.instance.pending.addListener(_onNotice);
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(_liveLoad.request);
+    AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
     _load().then((_) => _onNotice());
   }
@@ -87,8 +104,8 @@ class _AdminHomeState extends State<AdminHome> {
 
   @override
   void dispose() {
-    AlertLive.instance.tick.removeListener(_liveLoad.request);
-    _liveLoad.dispose();
+    AlertLive.instance.unfollow(_list);
+    _list.dispose();
     AlertLive.instance.unread.removeListener(_onUnread);
     AlertLive.instance.stop();
     NoticeRouter.instance.pending.removeListener(_onNotice);
@@ -110,21 +127,6 @@ class _AdminHomeState extends State<AdminHome> {
     final m = NoticeRouter.instance.take(NoticeRouter.isRelief);
     if (m == null) return;
     openSiteDetail(context, siteId: m['site_id']!, asAdmin: true, d: _data, reload: _load);
-  }
-
-  Future<void> _load() async {
-    try {
-      final d = await loadAdminData(selectedCompanyId: _companyId, last: _data);
-      if (!mounted) return;
-      setState(() {
-        _data = d;
-        _companyId = d.isSuper ? d.companyId : null;
-        if (d.isSuper) _companies = d.companies;
-        _state.ok();
-      });
-    } catch (_) {
-      if (mounted) setState(_state.fail);
-    }
   }
 
   void _go(int tab, {String? filter, SiteGap? gap}) => setState(() {
@@ -207,7 +209,7 @@ class _AdminHomeState extends State<AdminHome> {
                           _data = null;
                           _state.reset();
                         });
-                        _load();
+                        _list.renew(); // lo que venía es de la empresa anterior
                       },
                     ),
                   )
@@ -238,7 +240,7 @@ class _AdminHomeState extends State<AdminHome> {
                 IconButton(
                   tooltip: 'Cerrar sesión',
                   icon: const Icon(Icons.logout_rounded),
-                  onPressed: () => supabase.auth.signOut(),
+                  onPressed: () => confirmSignOut(context),
                 ),
             ],
           ),
@@ -266,7 +268,7 @@ class _AdminHomeState extends State<AdminHome> {
                   color: AppColors.amber,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                   child: const Text(
-                    'Súper admin · lo que hagas queda a tu nombre',
+                    'Súper admin · lo que haga queda a su nombre',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.navy),
                   ),
@@ -456,7 +458,7 @@ class _Dashboard extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Toca cualquier tarjeta, alerta o sitio para ir directo al detalle.',
+          'Toque cualquier tarjeta, alerta o sitio para ir directo al detalle.',
           style: TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 12),

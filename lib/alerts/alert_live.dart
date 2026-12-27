@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../supabase.dart';
+import '../util/ritmo.dart';
 
 /// Conversación con mensajes del guarda que esta persona todavía no ha leído.
 class UnreadChat {
@@ -35,7 +36,10 @@ class UnreadChat {
 /// - Escucha en tiempo real `alerts` y `alert_messages` (la base filtra lo que cada persona puede ver).
 /// - Si no hay conexión en vivo, consulta cada 20 segundos y al volver a la app.
 /// - Con la app en segundo plano no consulta (la conexión en vivo la pausa la propia librería); el pánico va aparte.
-/// - [tick] sube cada vez que algo cambió: las pantallas lo escuchan para recargarse solas.
+/// - [tick] dice "algo cambió en la lista": sube con un cambio en vivo, con lo que hace la propia persona ([acted]), si cambió
+///   lo que está sin leer, o cada minuto. No espera a la cuenta de lo sin leer, que se pide aparte. Marcar "leído" sin que nada
+///   cambie no lo sube. Las listas lo siguen con [follow]. Un caso abierto en pantalla no se recarga con esto: lo lleva su
+///   vigilante (`case_watch.dart`).
 /// - [unread] son las conversaciones con mensajes nuevos del guarda; [total] su cantidad.
 class AlertLive with WidgetsBindingObserver {
   AlertLive._();
@@ -46,7 +50,8 @@ class AlertLive with WidgetsBindingObserver {
   int get total => unread.value.length;
 
   int _users = 0;
-  Timer? _poll;
+  Ritmo<List<UnreadChat>>? _unread;
+  bool _paused = false;
   Timer? _debounce;
   RealtimeChannel? _channel;
   String? companyId; // empresa de quien entró; nulo: sin filtro
@@ -56,7 +61,9 @@ class AlertLive with WidgetsBindingObserver {
     _users++;
     if (_users > 1) return;
     WidgetsBinding.instance.addObserver(this);
-    _startPoll();
+    _beats = 0;
+    _told = _paused = false;
+    _unread = Ritmo(_askUnread, every: Every.unread, got: _gotUnread, failed: (_, __) => _told = false, onBeat: _onBeat)..start();
     try {
       _channel = supabase
           .channel('alert-live-${DateTime.now().microsecondsSinceEpoch}')
@@ -76,7 +83,6 @@ class AlertLive with WidgetsBindingObserver {
     } catch (_) {
       // Sin conexión en vivo, el sondeo cada 20 segundos lo cubre.
     }
-    _refreshUnread();
   }
 
   void stop() {
@@ -84,8 +90,8 @@ class AlertLive with WidgetsBindingObserver {
     _users--;
     if (_users > 0) return;
     WidgetsBinding.instance.removeObserver(this);
-    _poll?.cancel();
-    _poll = null;
+    _unread?.dispose();
+    _unread = null;
     _debounce?.cancel();
     try {
       final c = _channel;
@@ -95,58 +101,82 @@ class AlertLive with WidgetsBindingObserver {
     unread.value = const [];
   }
 
-  void _startPoll() {
-    _poll?.cancel();
-    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _pollTick());
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _poll?.cancel();
-      _poll = null;
+      _paused = true;
+      _unread?.pause();
     } else if (state == AppLifecycleState.resumed) {
-      _startPoll();
-      _changed();
+      if (!_paused) return _changed();
+      _paused = false;
+      _tell(now: true);
+      _told = true;
+      unawaited(_unread?.start());
     }
   }
 
-  int _polls = 0;
+  int _beats = 0;
 
-  /// Cada 20 s se mira si hay mensajes nuevos; las pantallas solo se recargan si algo cambió
-  /// (o cada minuto, por si la conexión en vivo no funciona).
-  Future<void> _pollTick() async {
-    final before = _signature();
-    await _refreshUnread();
-    _polls++;
-    if (_signature() != before || _polls % 3 == 0) tick.value++;
+  /// Las listas ya se enteraron de lo que trae la cuenta que viene: no hace falta volver a avisarles.
+  bool _told = false;
+
+  /// Cada minuto, por si la conexión en vivo no funciona.
+  void _onBeat() {
+    if (++_beats % 3 == 0) _tell();
+  }
+
+  /// Algo cambió: se espera un instante por si llegan varios cambios juntos.
+  void _changed() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _tell();
+      _told = true;
+      _unread?.notice();
+    });
+  }
+
+  bool _now = false;
+
+  void _tell({bool now = false}) {
+    _now = now;
+    tick.value++;
+    _now = false;
+  }
+
+  final Map<Ritmo<Object?>, VoidCallback> _following = {};
+
+  /// Una lista que se recarga con los avisos: con uno en vivo espera su turno; con lo que hizo la propia persona, o al volver a la
+  /// app, pregunta ya.
+  void follow(Ritmo<Object?> list) =>
+      tick.addListener(_following[list] = () => _now ? unawaited(list.now()) : list.notice());
+
+  void unfollow(Ritmo<Object?> list) {
+    final told = _following.remove(list);
+    if (told != null) tick.removeListener(told);
+  }
+
+  /// Vuelve a contar ya lo que está sin leer. Si cambió, avisa.
+  Future<void> refresh() async => _unread?.now();
+
+  /// La persona hizo algo y el servidor lo aceptó: la lista se pone al día ya, sin esperar la conexión en vivo.
+  void acted() {
+    _tell(now: true);
+    unawaited(refresh());
   }
 
   String _signature() => unread.value.map((u) => '${u.alertId}:${u.count}').join(',');
 
-  /// Algo cambió (o toca revisar): se espera un instante por si llegan varios cambios juntos.
-  void _changed() {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () async {
-      await _refreshUnread();
-      tick.value++;
-    });
-  }
+  static Future<List<UnreadChat>> _askUnread() async => [
+        for (final x in await supabase.rpc('alert_unread') as List) UnreadChat(Map<String, dynamic>.from(x as Map)),
+      ];
 
-  /// Para cuando la persona abre o contesta una conversación.
-  Future<void> refresh() async {
-    await _refreshUnread();
-    tick.value++;
-  }
-
-  Future<void> _refreshUnread() async {
-    try {
-      final r = await supabase.rpc('alert_unread');
-      final list = [for (final x in (r as List)) UnreadChat(Map<String, dynamic>.from(x as Map))];
-      unread.value = freshOnly(list, DateTime.now());
-    } catch (_) {
-      // Sin señal: se queda lo último que se vio.
-    }
+  bool _gotUnread(List<UnreadChat> list) {
+    final before = _signature();
+    unread.value = freshOnly(list, DateTime.now());
+    final told = _told;
+    _told = false;
+    if (!told && _signature() != before) _tell();
+    return true;
   }
 
   /// Regla: un mensaje de más de 24 horas ya no cuenta como "nuevo" (sigue en la conversación de la alerta).

@@ -233,20 +233,19 @@ class StaffFileError implements Exception {
 }
 
 String friendlyDbError(PostgrestException e) {
-  final m = e.message;
   if (e.code == '23505') {
-    if (m.contains('dpi')) return 'Ese DPI ya está registrado en la empresa.';
-    if (m.contains('code')) return 'Ese código de empleado ya existe en la empresa.';
+    if (e.message.contains('dpi')) return 'Ese DPI ya está registrado en la empresa.';
+    if (e.message.contains('code')) return 'Ese código de empleado ya existe en la empresa.';
     return 'Ese dato ya existe en la empresa.';
   }
   if (e.code == '23514') {
-    if (m.contains('dpi')) return 'El DPI debe tener 13 dígitos.';
-    if (m.contains('phone')) return 'Revisa los teléfonos: mínimo 8 dígitos.';
-    if (m.contains('dates')) return 'Revisa las fechas: el vencimiento no puede ser antes de la emisión.';
+    if (e.message.contains('dpi')) return 'El DPI debe tener 13 dígitos.';
+    if (e.message.contains('phone')) return 'Revise los teléfonos: mínimo 8 dígitos.';
+    if (e.message.contains('dates')) return 'Revise las fechas: el vencimiento no puede ser antes de la emisión.';
     return 'Hay un dato con formato inválido.';
   }
   if (e.code == '22007' || e.code == '22008') return 'Hay una fecha inválida.';
-  if (e.code == '22023' || e.code == '42501') return m; // mensajes en español del servidor
+  if (e.code == '22023' || e.code == '42501') return e.message; // mensajes en español del servidor
   return 'No se pudo guardar la ficha.';
 }
 

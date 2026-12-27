@@ -12,7 +12,7 @@ import 'support/load_fail.dart';
 /// La lista de Sitios que se abre desde una tarjeta del Panel. Vacía puede querer decir tres cosas, y cada una se lee
 /// distinto: no hay sitios, a ninguno le falta eso, o no se pudo saber (con Reintentar). Se mira desde el Panel, a 360 y
 /// a 1280 px, tocando la tarjeta de verdad.
-const noSites = 'Aún no hay sitios aprobados. Crea uno o aprueba la propuesta de un supervisor.';
+const noSites = 'Aún no hay sitios aprobados. Cree uno o apruebe la propuesta de un supervisor.';
 const checkCard = 'Sitios donde ningún guarda verificó en turnos de hoy';
 const supCard = 'Sitios sin supervisor';
 const allChecked = 'En todos los sitios activos ya verificó un guarda en turnos de hoy.';

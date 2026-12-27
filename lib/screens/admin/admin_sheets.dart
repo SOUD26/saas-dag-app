@@ -260,7 +260,7 @@ class _NewClientDialogState extends State<_NewClientDialog> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Escribe el nombre del cliente.');
+      setState(() => _error = 'Escriba el nombre del cliente.');
       return;
     }
     setState(() {

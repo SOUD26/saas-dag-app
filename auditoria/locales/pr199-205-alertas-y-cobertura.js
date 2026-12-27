@@ -90,18 +90,18 @@ module.exports = async (aud) => {
       await pantalla(sup, /Inicio/); const t1 = Date.now(); await mover(sup, GEO);
       await ui.see(sup, /Está cubriendo Garita principal/, { timeout: 200000 });
       const s = Math.round((Date.now() - t1) / 1000);
-      if (await sola().then((a) => a && a.severity === 'red')) throw new Error('la alerta sigue en rojo');
+      if (await sola().then((a) => a && a.color === 'rojo')) throw new Error('la alerta sigue en rojo');
       await pantalla(adm, /Alertas/);
       return `a los ${s} s`;
     });
     await paso('200-6 "Me voy": a los 5 min vuelve a sonar "Puesto sin guarda"', [sup, adm], async () => {
-      const viejas = (await alertas(admin, S)).filter((a) => a.severity === 'red' && !a.resolved_at).map((a) => a.id);
+      const viejas = (await alertas(admin, S)).filter((a) => a.color === 'rojo' && !a.resolved_at).map((a) => a.id);
       await pantalla(sup, /Inicio/);
       await ui.tap(sup, 'Me voy', { wait: 1500 }); await ui.see(sup, /El relevo no ha llegado: el puesto queda sin nadie/);
       await aud.captura(sup, '200-6-ventana-me-voy');
       await ui.tap(sup, 'Me voy', { wait: 2000 }); const t1 = Date.now();
       await ui.see(sup, /Ya no cubre Garita principal/, { timeout: 20000 });
-      const a = await esperar('nace la roja', async () => { const x = await sola(); return x && x.severity === 'red' && !viejas.includes(x.id) && x; }, { max: 720, cada: 5 });
+      const a = await esperar('nace la roja', async () => { const x = await sola(); return x && x.color === 'rojo' && !viejas.includes(x.id) && x; }, { max: 720, cada: 5 });
       const m = (Date.now() - t1) / 60e3;
       for (const p of [sup, adm]) { await pantalla(p, /Alertas/); await ui.see(p, FILA, { timeout: 30000 }); }
       if (m > 6.5) throw new Error(`tardó ${m.toFixed(1)} min`);

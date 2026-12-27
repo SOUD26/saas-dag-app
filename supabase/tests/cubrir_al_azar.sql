@@ -8,7 +8,8 @@
 --   I1. ninguna alerta dice "en camino" sin alguien yendo a tiempo a ese puesto;
 --   I2. nadie deja de ir sin enterarse: o llegó, o lo avisó él mismo, o recibió su aviso ("Ya no vaya", "ya está otro",
 --       "su ida ya no cuenta");
---   I3. ninguna roja de "ya no va nadie" se queda con los supervisores: el caso pasó al administrador y a monitoreo;
+--   I3. ninguna roja de "ya no va nadie" se queda callada: nadie la tiene frenada y está en un paso con quien la oiga
+--       (cuánto tarda en subir lo mira escalera_de_alertas.sql);
 --   I4. nunca van más personas en camino que el cupo del puesto;
 --   I5. lo que dice el puesto (private.post_on_way) y lo que ve cada persona en su pantalla (private.cover_on_way) coinciden;
 --   I6. ningún paso revienta con un error que no sea un rechazo dicho en palabras;
@@ -119,6 +120,8 @@ begin
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
   update public.shift_cover_eta t set eta = t.eta - make_interval(mins => p_min)
    where t.event_id in (select e.id from public.shift_events e where e.site_id = p_site);
+  update public.alerts set attend_eta = attend_eta - make_interval(mins => p_min), step_since = step_since - make_interval(mins => p_min)
+   where site_id = p_site and resolved_at is null and case_state <> 'closed';
 end $f$;
 
 -- Lo que cada quien cubría en los casos anteriores ya terminó (una persona no puede tener dos turnos a la misma hora).
@@ -139,7 +142,7 @@ create function pg_temp.suena(a uuid, quien uuid) returns int language sql as $f
 -- Los relojes de cada minuto que miran a quien va en camino.
 create function pg_temp.relojes() returns void language plpgsql as $f$
 begin
-  perform private.cover_alert_tick(); perform private.cover_arrival_tick();
+  perform private.alert_ladder_tick(); perform private.cover_arrival_tick();
 end $f$;
 -- La alerta del puesto que pide guarda, como está ahora.
 create function pg_temp.roja(p_site uuid) returns public.alerts language sql as $f$
@@ -346,7 +349,7 @@ begin
         perform pg_temp.pasan(x.s, 1);
         -- I1
         select count(*) into v_n from public.alerts al
-         where al.site_id = x.s and al.cover_state = 'en_camino' and al.resolved_at is null and al.case_state <> 'closed'
+         where al.site_id = x.s and al.attend_state = 'en_camino' and al.attend_how = 'cubre' and al.resolved_at is null and al.case_state <> 'closed'
            and not private.alert_cause_over(al)
            and not exists (select 1 from private.post_on_way(al.site_id, al.post_id) o where not o.late);
         if v_n > 0 then v_mal := coalesce(v_mal, format('I1 ronda %s paso %s: alerta "en camino" sin nadie yendo ·%s', v_ronda, v_paso, v_log)); end if;
@@ -366,9 +369,10 @@ begin
         end loop;
         -- I3
         select count(*) into v_n from public.alerts al
-         where al.site_id = x.s and al.source in ('relief', 'late_start') and al.cover_state = 'tarde' and al.resolved_at is null
-           and al.case_state = 'open' and not private.alert_cause_over(al);
-        if v_n > 0 then v_mal := coalesce(v_mal, format('I3 ronda %s paso %s: roja sin subir al administrador ·%s', v_ronda, v_paso, v_log)); end if;
+         where al.site_id = x.s and al.source in ('relief', 'late_start') and al.attend_state = 'tarde' and al.resolved_at is null
+           and al.case_state <> 'closed' and not private.alert_cause_over(al)
+           and (al.step is null or private.alert_hold(al) is not null and private.post_needs_guard(al.post_id));
+        if v_n > 0 then v_mal := coalesce(v_mal, format('I3 ronda %s paso %s: roja de "ya no va nadie" callada ·%s', v_ronda, v_paso, v_log)); end if;
         -- I4
         select count(*) into v_n from pg_temp.van(x.s, x.garita);
         if v_n > v_cupo then v_mal := coalesce(v_mal, format('I4 ronda %s paso %s: van %s y el cupo es %s ·%s', v_ronda, v_paso, v_n, v_cupo, v_log)); end if;

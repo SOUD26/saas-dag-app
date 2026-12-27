@@ -1,6 +1,7 @@
 -- Prueba: "Voy a cubrir" desde la alerta (hora estimada, alerta amarilla En camino, vuelve a rojo si no llega, Cubierto al llegar).
 -- Corre como cada rol y se deshace al final.
 -- Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid();
@@ -50,14 +51,14 @@ begin
   perform public.shift_cover(sh, null, null, 'El guarda no llegó', now() + interval '20 minutes');
   reset role;
   r := r || ' | V2 la alerta baja a amarillo En camino y sigue abierta: ' ||
-       case when (select severity = 'yellow' and cover_state = 'en_camino' and resolved_at is null and case_state <> 'closed'
+       case when (select private.alert_color(alerts) = 'yellow' and cover_state = 'en_camino' and resolved_at is null and case_state <> 'closed'
                          and cover_name = 'Juan Supervisor' and cover_eta > now() + interval '19 minutes' and response_kind = 'on_way'
                     from public.alerts where id = a1) then 'ok' else 'FALLA' end;
   r := r || ' | V3 queda en la conversación (con la hora) y en la bitácora: ' ||
        case when exists (select 1 from public.alert_messages where alert_id = a1 and kind = 'on_way' and body like '%va en camino a cubrir%llega a las%')
              and exists (select 1 from public.site_log where site_id = s and category = 'respuesta' and body like 'Puesto sin guarda%') then 'ok' else 'FALLA' end;
   select count(*) into n from public.push_outbox where user_id in (adm, mon) and body like '%Llega a las%';
-  r := r || ' | V4 administrador y monitoreo reciben aviso con la hora (2): ' || case when n = 2 then 'ok' else 'FALLA ' || n end;
+  r := r || ' | V4 a administración y monitoreo no les llega otro aviso (se ve en la alerta): ' || case when n = 0 then 'ok' else 'FALLA ' || n end;
   r := r || ' | V5 la alerta del guarda de otro sitio sigue roja: ' ||
        case when (select severity = 'red' and cover_state is null from public.alerts where id = a3) then 'ok' else 'FALLA' end;
 
@@ -76,18 +77,18 @@ begin
   perform public.shift_cover(sh3, null, null, 'El guarda no llegó', now() + interval '15 minutes');
   reset role;
   r := r || ' | V7 aviso de turno sin iniciar queda abierto y amarillo: ' ||
-       case when (select resolved_at is null and severity = 'yellow' and cover_state = 'en_camino' from public.alerts where id = a3) then 'ok' else 'FALLA' end;
+       case when (select resolved_at is null and private.alert_color(alerts) = 'yellow' and cover_state = 'en_camino' from public.alerts where id = a3) then 'ok' else 'FALLA' end;
 
-  -- V8 pasa la hora estimada del sitio 1 sin llegar: la MISMA alerta vuelve a rojo y sube al administrador, sin caso nuevo
+  -- V8 pasa la hora estimada del sitio 1 sin llegar: la MISMA alerta vuelve a rojo y le suena al siguiente, sin caso nuevo
   update public.shift_cover_eta set eta = now() - interval '1 minute'
    where event_id = (select id from public.shift_events where shift_id = sh and event = 'covered');
-  perform private.cover_arrival_tick();
-  perform private.cover_arrival_tick();
-  r := r || ' | V8 vuelve a rojo y sube al administrador: ' ||
-       case when (select severity = 'red' and cover_state = 'tarde' and case_state = 'escalated' from public.alerts where id = a1) then 'ok' else 'FALLA' end;
+  perform private.alert_ladder_tick();
+  perform private.alert_ladder_tick();
+  r := r || ' | V8 vuelve a rojo y sube un paso, a monitoreo: ' ||
+       case when (select private.alert_color(alerts) = 'red' and cover_state = 'tarde' and case_state = 'open' and step = 2 and private.alert_unattended(alerts) from public.alerts where id = a1) then 'ok' else 'FALLA' end;
   select count(*) into n from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado' and shift_id = sh;
   r := r || ' | V9 sin caso duplicado: ' || case when n = 0 then 'ok' else 'FALLA n=' || n end;
-  select count(*) into n from public.alert_messages where alert_id = a1 and body like 'Vuelve a rojo%';
+  select count(*) into n from public.alert_messages where alert_id = a1 and body like 'Juan Supervisor iba a llegar a % y no llegó. % Le toca a monitoreo.';
   r := r || ' | V10 avisa una sola vez en la conversación: ' || case when n = 1 then 'ok' else 'FALLA n=' || n end;
 
   -- V12 llega al sitio con GPS: Cubierto, sigue abierta
@@ -96,7 +97,7 @@ begin
   j := public.shift_cover_arrive(sh, 14.6, -90.5);
   reset role;
   r := r || ' | V12 al llegar queda Cubierto y el caso sigue abierto: ' ||
-       case when (j ->> 'ok')::boolean and (select cover_state = 'cubierto' and severity = 'yellow' and resolved_at is null and case_state <> 'closed' from public.alerts where id = a1) then 'ok' else 'FALLA ' || j::text end;
+       case when (j ->> 'ok')::boolean and (select cover_state = 'cubierto' and private.alert_color(alerts) = 'yellow' and private.alert_hold(alerts) = 'infinity' and resolved_at is null and case_state <> 'closed' from public.alerts where id = a1) then 'ok' else 'FALLA ' || j::text end;
   r := r || ' | V12b sale de "por atender" del supervisor (pasa al administrador) y queda la ausencia por decidir: ' ||
        case when (select case_state = 'escalated' and suggested_fault = 'absent' and review_pending and guard_id = g from public.alerts where id = a1) then 'ok' else 'FALLA' end;
   select count(*) into n from public.push_outbox where user_id = adm and title like '%falta por decidir%';
@@ -116,7 +117,7 @@ begin
   end;
   r := r || ' | V13 la llegada queda en la conversación: ' ||
        case when exists (select 1 from public.alert_messages where alert_id = a1 and body like 'Cubierto:%llegó al sitio%') then 'ok' else 'FALLA' end;
-  perform private.cover_arrival_tick();
+  perform private.alert_ladder_tick();
   select count(*) into n from public.alerts where company_id = co and title = 'Dijo que cubría y no ha llegado';
   r := r || ' | V14 ya llegó: ningún aviso nuevo: ' || case when n = 0 then 'ok' else 'FALLA n=' || n end;
 
@@ -128,7 +129,7 @@ begin
   perform public.site_cover_open(s2, g2, now() + interval '4 hours', 'Nadie llegó al puesto', now() + interval '25 minutes');
   reset role;
   r := r || ' | V15 sitio sin turnos: turno de cobertura y alerta en camino con su hora: ' ||
-       case when (select severity = 'yellow' and cover_state = 'en_camino' and cover_name = 'Guarda Dos' and cover_eta is not null from public.alerts where id = a2)
+       case when (select private.alert_color(alerts) = 'yellow' and cover_state = 'en_camino' and cover_name = 'Guarda Dos' and cover_eta is not null from public.alerts where id = a2)
                  and (select count(*) from public.shifts where site_id = s2) = 1 then 'ok' else 'FALLA' end;
 
   raise exception E'\nINFORME:\n%', replace(r, ' | ', E'\n');

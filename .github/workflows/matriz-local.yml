@@ -55,6 +55,7 @@ jobs:
       - name: Las funciones de servidor del PR arrancan
         run: bash ci/arranque-funciones.sh "$STG_URL" "$STG_ANON_KEY"
       - name: Catálogo leído de la base (tablas y funciones que existen de verdad)
+        shell: bash
         run: |
           psql "$MATRIZ_DB_URL" -v ON_ERROR_STOP=1 -Atq -f ci/matriz-roles/catalogo.sql > /tmp/catalogo.json
           jq -r '"Catálogo: \(.tablas|length) tablas y vistas, \(.funciones|length) funciones, \(.sin_nombre|length) con parámetros sin nombre, carpetas de archivos: \(.buckets|join(", "))"' /tmp/catalogo.json
@@ -74,6 +75,7 @@ jobs:
           if-no-files-found: ignore
       - name: Registro de Supabase local si falló
         if: failure()
+        shell: bash
         run: |
           docker ps -a --format '{{.Names}} {{.Status}}' | head -20
           docker logs --tail 60 "supabase_edge_runtime_$(basename "$PWD")" 2>&1 | tail -60 || true

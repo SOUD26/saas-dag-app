@@ -234,8 +234,9 @@ begin
     a := pg_temp.alerta(co, s, 'Portón abierto', gua);
     r := pg_temp.t(r, 'C37 ' || k || ': la alerta dice el papel con que va a quedar anotado', pg_temp.papel(w, a) = v2, pg_temp.papel(w, a));
     v := pg_temp.como(w, format('select public.alert_respond(%L, ''on_way'')::text', a));
-    r := pg_temp.t(r, 'C35 ' || k || ': "Voy en camino" queda ' || case when v2 = 'monitor' then 'tomada' else 'en camino' end,
-      (select attend_state from public.alerts where id = a) = case when v2 = 'monitor' then 'tomada' else 'en_camino' end, coalesce(v, '') || (select attend_state from public.alerts where id = a));
+    r := pg_temp.t(r, 'C35 ' || k || ': "Voy en camino" ' || case when v2 = 'monitor' then 'solo calla su teléfono: monitoreo no se mueve de su sitio' else 'queda en camino, con su hora' end,
+      (select response_by = w and response_kind = 'on_way' and attend_state is not distinct from case when v2 = 'monitor' then null else 'en_camino' end from public.alerts where id = a),
+      coalesce(v, '') || (select coalesce(attend_state, 'nadie') from public.alerts where id = a));
     v := concat_ws(' ', pg_temp.como(w, format('select public.alert_contact_guard(%L, %L)::text', a, titular)),
       pg_temp.como(w, format('select public.alert_respond(%L, ''text'', ''¿Cómo va?'')::text', a)),
       pg_temp.como(w, format('select public.case_escalate(%L, ''Que lo vea la administración'')::text', a)));

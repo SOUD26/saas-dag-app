@@ -57,9 +57,9 @@ class PhoneRules {
   /// null = está bien (vacío también, salvo [required]).
   String? check(String raw, {bool required = false}) {
     final t = raw.trim();
-    if (t.isEmpty) return required ? 'Escribe el teléfono.' : null;
+    if (t.isEmpty) return required ? 'Escriba el teléfono.' : null;
     final n = _digits(t);
-    if (t.startsWith('+')) return n.length >= 8 && n.length <= 15 ? null : 'Revisa el número con su código de país.';
+    if (t.startsWith('+')) return n.length >= 8 && n.length <= 15 ? null : 'Revise el número con su código de país.';
     return n.length == digits ? null : 'El teléfono tiene $digits dígitos (el +$dial se agrega solo).';
   }
 

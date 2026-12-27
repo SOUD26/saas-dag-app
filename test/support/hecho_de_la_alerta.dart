@@ -12,6 +12,7 @@ import 'package:saas_dag_app/screens/sites/phone_grant_box.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 
 import 'fake_supabase.dart';
+import 'quien_va.dart';
 
 /// Qué ofrece cada pantalla según el hecho de la alerta (docs/disenos/que-hecho-es-una-alerta.md, casos C31 y C33 a C36).
 ///
@@ -30,7 +31,8 @@ final List<Hecho> _hechos = [
     (source: l[0], title: l[1], kind: l[2], cover: l[3] == 'true', coverNoSite: l[4] == 'true', phone: l[5] == 'true'),
 ];
 
-/// Cómo va la alerta: lo que le agrega a la fila.
+/// Cómo va la alerta: lo que le agrega a la fila. Lo de quien va está como lo leía aquella app; a la de ahora le llega como lo manda el
+/// servidor ([conQuienVa]).
 const _estados = <String, Map<String, dynamic>>{
   'nadie va': {},
   'va alguien': {'cover_state': 'en_camino', 'cover_name': 'Persona A'},
@@ -71,7 +73,7 @@ void pruebasDelHecho(String rol) {
     if (_guardar) _hoy(rol).writeAsStringSync('${const JsonEncoder.withIndent(' ').convert(guardado)}\n');
   });
 
-  Map<String, dynamic> fila(Hecho h, Map<String, dynamic> estado, {bool sitio = true, String? guarda}) => {
+  Map<String, dynamic> filaDe(Hecho h, Map<String, dynamic> estado, {bool sitio = true, String? guarda}) => {
     'id': 'a1',
     'site_id': sitio ? 's1' : null,
     'post_id': 'p1',
@@ -91,6 +93,14 @@ void pruebasDelHecho(String rol) {
     },
     ...estado,
   };
+
+  Map<String, dynamic> fila(Hecho h, Map<String, dynamic> estado, {bool sitio = true, String? guarda}) {
+    final cubre = const {'en_camino': 'va', 'cubierto': 'cubierto', 'tarde': 'tarde'}[estado['cover_state']];
+    final f = filaDe(h, _guardar || cubre == null ? estado : const {}, sitio: sitio, guarda: guarda);
+    if (_guardar) return f;
+    if (cubre != null) return conQuienVa(f, cubre);
+    return estado['attend_state'] == null || h.source == 'panic' ? f : conQuienVa(f, 'va', who: const {'how': 'va'});
+  }
 
   /// Lo que se ve de lo que depende del hecho.
   String ofrece(WidgetTester t) {
@@ -229,7 +239,8 @@ void pruebasDelHecho(String rol) {
             guardId: guarda,
             relatedGuardId: otro,
             caseState: f['case_state'] as String,
-            coverState: f['cover_state'] as String?,
+            attendState: f['attend_state'] as String?,
+            attendName: f['attend_name'] as String?,
             reviewedAt: f['reviewed_at'] == null ? null : DateTime.utc(2026, 12, 25, 6),
             card: AlertCard.parse(f['alert_card']),
           );

@@ -3,12 +3,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../errors/error_reporter.dart';
+import '../push/native_alarm.dart';
 import '../screens/sites/site_location.dart' show LocationButton;
 import '../supabase.dart';
+import 'panic_answer.dart';
 
 /// "Voy" de un compañero del mismo sitio cuando suena el pánico de otro guarda.
 /// Avisa al servidor (queda en el historial del caso y lo ven supervisor, monitoreo y administración), pero NO detiene
@@ -21,16 +22,24 @@ class PanicVoy {
   /// Resultado de decir "Voy": `ok` true (registrado), `queued` (sin señal; se enviará solo) o `message` si el servidor lo rechazó.
   static Future<({bool ok, bool queued, String? message, Map<String, dynamic>? data})> say(String eventId) async {
     try {
-      final r = await supabase.rpc('panic_coming', params: {'p_id': eventId}).timeout(const Duration(seconds: 8));
-      final m = Map<String, dynamic>.from(r as Map);
+      final m = await _send(eventId);
       return (ok: m['ok'] == true, queued: false, message: m['message'] as String?, data: m);
-    } on PostgrestException catch (e, st) {
-      ErrorReporter.report(e, st, area: 'panico-voy');
-      return (ok: false, queued: false, message: 'No se pudo registrar su "Voy". Llame a su compañero y a su supervisor.', data: null);
-    } catch (_) {
+    } catch (e, st) {
+      if (PanicAnswer.read(e) == PanicStep.refused) {
+        ErrorReporter.report(e, st, area: 'panico-voy');
+        return (ok: false, queued: false, message: 'No se pudo registrar su "Voy". Llame a su compañero y a su supervisor.', data: null);
+      }
       await _enqueue(eventId);
       return (ok: false, queued: true, message: null, data: null);
     }
+  }
+
+  /// Se lo dice al servidor. Con su respuesta (quedó, o el pánico ya se cerró) se calla la sirena de este teléfono:
+  /// abrir la app no la calla.
+  static Future<Map<String, dynamic>> _send(String eventId) async {
+    final r = await supabase.rpc('panic_coming', params: {'p_id': eventId}).timeout(const Duration(seconds: 8));
+    unawaited(NativeAlarm.stopAll());
+    return Map<String, dynamic>.from(r as Map);
   }
 
   static Future<List<Map<String, dynamic>>> _load() async {
@@ -79,11 +88,11 @@ class PanicVoy {
           continue;
         }
         try {
-          await supabase.rpc('panic_coming', params: {'p_id': e['id']}).timeout(const Duration(seconds: 8));
-        } on PostgrestException {
-          // El servidor lo rechazó (cerrado, o ya no está de turno): reintentar no sirve.
-        } catch (_) {
-          offline = true;
+          await _send('${e['id']}');
+        } catch (err) {
+          final step = PanicAnswer.read(err);
+          if (step == PanicStep.refused) continue; // ya no está de turno: reintentar no sirve
+          offline = step != PanicStep.failed; // la base contestó con error: el siguiente puede entrar
           keep.add(e);
         }
       }
@@ -114,7 +123,7 @@ class PanicVoy {
     final sub = failed
         ? (result.message ?? 'No se pudo registrar su "Voy".')
         : result.queued
-            ? 'Sin señal: su "Voy" quedó guardado y se enviará solo. Si puede, llame.'
+            ? 'Todavía no está registrado: su "Voy" quedó guardado y se manda solo. La sirena se calla cuando quede. Si puede, llame.'
             : 'Su supervisor y la central ya saben que va. El aviso a ellos NO se detiene.';
     return showDialog<void>(
       context: context,

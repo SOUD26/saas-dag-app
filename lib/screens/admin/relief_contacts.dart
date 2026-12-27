@@ -13,9 +13,9 @@ import '../../util/clock.dart';
 /// "Puesto sin guarda" después de una entrega: el guarda saliente ya se fue, así que lo principal es
 /// el relevo que debía llegar y el supervisor del sitio (llamada y conversación) o cubrir el turno.
 class ReliefContacts extends StatefulWidget {
-  const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged, this.coverState});
-  /// Si alguien ya va a cubrir (en_camino / cubierto) lo urgente deja de ser "Contactar ahora".
-  final String? coverState;
+  const ReliefContacts({super.key, required this.alertId, required this.title, required this.site, this.onChanged, this.covering = false});
+  /// Si alguien ya va a cubrir o ya está en el puesto, lo urgente deja de ser "Contactar ahora".
+  final bool covering;
   final String alertId;
   final String title;
   final String site;
@@ -120,7 +120,7 @@ class _ReliefContactsState extends State<ReliefContacts> {
     final good = LoadScope.of(context);
     final due = _list('due');
     final sups = _list('supervisors');
-    final covering = widget.coverState == 'en_camino' || widget.coverState == 'cubierto';
+    final covering = widget.covering;
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(covering ? 'Otros contactos' : 'Contactar ahora',

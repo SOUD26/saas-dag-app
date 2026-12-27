@@ -106,17 +106,17 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   DateTime? _date(String key, TextEditingController x, {bool required = false}) {
     final v = x.text.trim();
     if (v.isEmpty) {
-      if (required) _errs[key] = 'Escribe la fecha (dd/mm/aaaa).';
+      if (required) _errs[key] = 'Escriba la fecha (dd/mm/aaaa).';
       return null;
     }
     final d = parseDmy(v);
-    if (d == null) _errs[key] = 'Fecha inválida. Usa dd/mm/aaaa.';
+    if (d == null) _errs[key] = 'Fecha inválida. Use dd/mm/aaaa.';
     return d;
   }
 
   bool _validate() {
     _errs.clear();
-    if (_name.text.trim().isEmpty) _errs['name'] = 'Escribe el nombre de la empresa.';
+    if (_name.text.trim().isEmpty) _errs['name'] = 'Escriba el nombre de la empresa.';
     final phoneError = _rules.check(_phone.text);
     if (phoneError != null) _errs['phone'] = phoneError;
     final email = _email.text.trim();
@@ -128,7 +128,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
     }
     final fee = _fee.text.trim().replaceAll(',', '');
     if (fee.isNotEmpty && (double.tryParse(fee) == null || double.parse(fee) < 0)) {
-      _errs['fee'] = 'Escribe solo el número (ej. 1500).';
+      _errs['fee'] = 'Escriba solo el número (ej. 1500).';
     }
     final day = _billingDay.text.trim();
     if (day.isNotEmpty) {
@@ -143,7 +143,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
   Future<void> _save() async {
     FocusScope.of(context).unfocus();
     if (!_validate()) {
-      setState(() => _error = 'Revisa los campos marcados en rojo.');
+      setState(() => _error = 'Revise los campos marcados en rojo.');
       return;
     }
     setState(() {
@@ -191,7 +191,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
     } on CompanyError catch (e) {
       _fail(e.message);
     } catch (_) {
-      _fail('No se pudo guardar. Revisa tu conexión e intenta de nuevo.');
+      _fail('No se pudo guardar. Revise su conexión e intente de nuevo.');
     }
   }
 
@@ -274,7 +274,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
                         labelText: 'NIT',
                         hintText: '1234567-8',
                         errorText: _errs['nit'],
-                        helperText: nitWarn ? 'Revisa el NIT: el dígito verificador no cuadra.' : null,
+                        helperText: nitWarn ? 'Revise el NIT: el dígito verificador no cuadra.' : null,
                         helperStyle: const TextStyle(color: kWarn),
                       ),
                     ),
@@ -301,7 +301,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
               ),
               FormCard(
                 title: 'Licencia de operación (DIGESSP)',
-                subtitle: 'Te avisamos antes de que venza.',
+                subtitle: 'Le avisamos antes de que venza.',
                 children: [
                   if (lic != null && !_licRenew)
                     Row(
@@ -350,7 +350,7 @@ class _CompanyFormPageState extends State<CompanyFormPage> {
               ),
               FormCard(
                 title: 'Suscripción a SaaS-DAG',
-                subtitle: 'Solo tú la ves. Para cortar el acceso usa "Empresa activa" en la ficha.',
+                subtitle: 'Solo la ve usted. Para cortar el acceso use "Empresa activa" en la ficha.',
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),

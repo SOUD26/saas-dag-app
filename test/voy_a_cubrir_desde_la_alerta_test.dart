@@ -15,6 +15,7 @@ import 'package:saas_dag_app/widgets/app_nav.dart';
 import 'package:saas_dag_app/widgets/line_icons.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/quien_va.dart';
 import 'support/layout_check.dart';
 
 /// "Voy a cubrir" sale según la alerta, tenga o no guarda (contrato de turnos R15 y R17: se cubre desde la alerta del puesto).
@@ -44,7 +45,6 @@ void main() {
         'case_state': 'open',
         'response_kind': null,
         'resolved_at': null,
-        'cover_state': null,
         'sites': {'name': 'Casa'},
         // Lo que contesta la base: a este hecho le falta un guarda.
         'alert_card': const {'needs_cover': true},
@@ -92,12 +92,12 @@ void main() {
     expect(alertOffersCover(roja(), 'admin'), isTrue);
     expect(alertOffersCover(roja({'guard_id': 'g1'}), 'supervisor'), isTrue);
     expect(alertOffersCover(roja({'source': 'late_start', 'title': 'El guarda no ha iniciado su turno'}), 'supervisor'), isTrue);
-    expect(alertOffersCover(roja({'cover_state': 'tarde'}), 'supervisor'), isTrue, reason: 'dijo que iba y no llegó: se manda a otro');
+    expect(alertOffersCover(conQuienVa(roja(), 'tarde'), 'supervisor'), isTrue, reason: 'dijo que iba y no llegó: se manda a otro');
     expect(alertOffersCover(roja(), 'monitor'), isTrue, reason: 'monitoreo no va, pero manda a un guarda (Isaac, 23 dic)');
     expect(alertCoverLabel('monitor'), 'Mandar a alguien');
     expect(alertCoverLabel('supervisor'), 'Voy a cubrir');
-    expect(alertOffersCover(roja({'cover_state': 'en_camino'}), 'supervisor'), isFalse);
-    expect(alertOffersCover(roja({'cover_state': 'cubierto'}), 'supervisor'), isFalse);
+    expect(alertOffersCover(conQuienVa(roja(), 'va'), 'supervisor'), isFalse);
+    expect(alertOffersCover(conQuienVa(roja(), 'cubierto'), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'case_state': 'closed'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'resolved_at': '2026-12-22T10:00:00Z'}), 'supervisor'), isFalse);
     expect(alertOffersCover(roja({'source': 'other', 'title': 'Sitio sin números de emergencia', 'alert_card': const {'needs_cover': false}}), 'supervisor'), isFalse);
@@ -172,16 +172,16 @@ void main() {
   // Quien cubre cuenta como el guarda desde que llega (R17): la hoja no dice "sin guarda" con alguien ahí.
   for (final c in const [
     (null, 'El puesto está sin guarda', true),
-    ('en_camino', 'Josselyn ya va en camino', false),
-    ('cubierto', 'El puesto ya tiene quien lo cubre', false),
-    ('tarde', 'Quien iba a cubrir no llegó o avisó que no puede llegar', true),
+    ('va', 'Josselyn va en camino a cubrir el puesto', false),
+    ('cubierto', 'Cubierto: Josselyn ya está en el puesto', false),
+    ('tarde', 'Josselyn iba a cubrir y no llegó', true),
   ]) {
     testWidgets('la hoja de la roja sin guarda dice cómo va el puesto: ${c.$1 ?? 'nadie va'}', (t) async {
-      await tarjeta(t, fila: roja({'cover_state': c.$1, if (c.$1 != null) 'cover_name': 'Josselyn', if (c.$1 != null) 'severity': 'yellow'}));
+      await tarjeta(t, fila: conQuienVa(roja(), c.$1, name: 'Josselyn'));
       await t.tap(find.textContaining('Puesto sin guarda').first);
       await t.pumpAndSettle();
       expect(find.textContaining(c.$2), findsOneWidget);
-      if (c.$1 == 'en_camino' || c.$1 == 'cubierto') expect(find.textContaining('El puesto está sin guarda'), findsNothing);
+      if (c.$1 == 'va' || c.$1 == 'cubierto') expect(find.textContaining('El puesto está sin guarda'), findsNothing);
       expect(find.widgetWithText(FilledButton, 'Voy a cubrir'), c.$3 ? findsOneWidget : findsNothing);
       expect(narrowTexts(t), isEmpty);
       await FakeSupabase.closeScreen(t);

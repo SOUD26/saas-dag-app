@@ -5,11 +5,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:saas_dag_app/util/timed_http.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Servidor de mentira para ver pantallas completas en las pruebas: cada tabla o función devuelve lo que diga
-/// [answers] (`alerts`, `rpc/alert_rings`…), un valor o una función que recibe la consulta. Lo que no está contesta vacío. Nunca sale a internet.
+/// [answers] (`alerts`, `rpc/alert_rings`…), un valor o una función que recibe la consulta
+/// (y que puede tardar, si devuelve un Future, o cortar la conexión, si lanza). Lo que no está contesta vacío. Nunca sale a internet.
 class FakeSupabase {
   static final Map<String, Object?> answers = {};
 
@@ -20,21 +22,27 @@ class FakeSupabase {
   /// Lo último que se envió a cada función (el cuerpo de la consulta).
   static final Map<String, Object?> sent = {};
 
+  /// Cada consulta que llegó, en orden (`alerts`, `rpc/alert_rings`…): para contar cuántas veces se pide algo.
+  static final List<String> asked = [];
+
   /// Se cayó todo: cualquier consulta contesta con este error.
   static Object? allDown;
 
-  static Future<void> start() async {
+  /// [timed]: con el cliente de la app, que deja de esperar a los 25 s y cancela las lecturas.
+  static Future<void> start({bool timed = false}) async {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'http://prueba.local',
       anonKey: 'prueba',
       debug: false,
+      postgrestOptions: kRestOptions,
       authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage(), detectSessionInUri: false, autoRefreshToken: false),
-      httpClient: MockClient((req) async {
+      httpClient: _client(timed, MockClient((req) async {
         if (req.url.path == '/auth/v1/token') {
           return http.Response(jsonEncode(_session), 200, headers: {'content-type': 'application/json'}, request: req);
         }
         final path = req.url.path.replaceFirst('/rest/v1/', '');
+        asked.add(path);
         var fail = allDown ?? failures[path];
         if (fail is Object? Function(Object?)) fail = fail(req.body.isEmpty ? null : jsonDecode(req.body));
         if (fail == null && path.startsWith('rpc/') && req.body.isNotEmpty) sent[path] = jsonDecode(req.body);
@@ -43,13 +51,16 @@ class FakeSupabase {
         }
         var v = answers[path];
         if (v is Object? Function(Uri)) v = v(req.url); // la prueba mira los filtros de la consulta
+        if (v is Future) v = await v;
         final single = (req.headers['Accept'] ?? req.headers['accept'] ?? '').contains('vnd.pgrst.object');
         if (single && v is List) v = v.isEmpty ? null : v.first;
         return http.Response(jsonEncode(v ?? (path.startsWith('rpc/') ? null : [])), 200,
             headers: {'content-type': 'application/json; charset=utf-8'}, request: req);
-      }),
+      })),
     );
   }
+
+  static http.Client _client(bool timed, http.Client fake) => timed ? TimedClient(inner: fake) : fake;
 
   static const uid = '00000000-0000-0000-0000-000000000001';
 

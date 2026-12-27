@@ -59,9 +59,9 @@ begin
   values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours');
 end $f$;
 create function pg_temp.rojas(p uuid) returns int language sql as $f$
-  select count(*)::int from public.alerts a where a.post_id = p and a.severity = 'red' and private.relief_case_open(a) $f$;
+  select count(*)::int from public.alerts a where a.post_id = p and a.severity = 'red' and private.alert_unattended(a) $f$;
 create function pg_temp.vacias(p uuid) returns int language sql as $f$
-  select count(*)::int from public.alerts a where a.post_id = p and a.title = 'Puesto sin guarda' and private.relief_case_open(a) and a.severity = 'red' $f$;
+  select count(*)::int from public.alerts a where a.post_id = p and a.title = 'Puesto sin guarda' and private.alert_unattended(a) and a.severity = 'red' $f$;
 create function pg_temp.turno(s uuid, g uuid) returns uuid language sql as $f$
   select id from public.shifts where site_id = s and guard_id = g and ends_at > now() order by starts_at limit 1 $f$;
 -- A termina su turno hace p_min y empieza otro en el puesto p2 (null = sin puesto en el turno). B no tiene turno.
@@ -171,6 +171,7 @@ create function pg_temp.pasan(p_site uuid, p_min int) returns void language plpg
 begin
   update public.shift_events set happened_at = least(happened_at, now()) - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
+  update public.shift_cover_eta set eta = eta - make_interval(mins => p_min) where event_id in (select id from public.shift_events where site_id = p_site);
   update private.cover_presence set outside_since = outside_since - make_interval(mins => p_min), last_fix_at = last_fix_at - make_interval(mins => p_min),
          happened_at = happened_at - make_interval(mins => p_min) where site_id = p_site;
   update public.post_handovers set created_at = least(created_at, now()) - make_interval(mins => p_min) where site_id = p_site;
@@ -178,7 +179,7 @@ end $f$;
 create function pg_temp.ticks() returns void language plpgsql as $f$
 begin
   perform private.relief_tick(); perform private.start_tick(); perform private.shift_end_tick(); perform private.post_short_tick();
-  perform private.cover_arrival_tick();
+  perform private.cover_arrival_tick(); perform private.alert_ladder_tick();
 end $f$;
 create function pg_temp.entrega(u uuid, p uuid) returns void language plpgsql as $f$
 begin
@@ -999,6 +1000,8 @@ begin
   r := pg_temp.t(r, 'S12e al irse, el teléfono recibe la orden de callarse', (j ->> 'off_turn')::boolean and not (j ->> 'on_post')::boolean);
 
   -- ============================== AVISOS DE CONFIGURACIÓN ==============================
+  insert into auth.sessions (id, user_id) values (adm, adm);  -- la administración, con la app abierta
+  insert into public.device_tokens (user_id, company_id, token, session_id) values (adm, co, 'ficha-' || adm, adm);
   delete from public.push_outbox;
   insert into public.sites (id, company_id, name, lat, lng) values (gen_random_uuid(), co, 'Sitio Sin Números', 14.6, -90.5) returning id into uid;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, uid, co);
@@ -1007,7 +1010,7 @@ begin
   r := pg_temp.t(r, 'C1 "Sitio sin números": naranja, avisa al administrador y no al supervisor', al.severity = 'orange'
     and (select array_agg(user_id) = array[adm] from public.push_outbox where data ->> 'alert_id' = al.id::text));
   update public.alerts set created_at = now() - interval '3 hours' where id = al.id;
-  perform private.emergency_gap_tick(); perform private.case_escalate_tick(); perform private.alarm_repeat_tick();
+  perform private.emergency_gap_tick(); perform private.alert_ladder_tick(); perform private.alert_ladder_tick();
   r := pg_temp.t(r, 'C2 a las 3 h no se repitió ni subió', (select count(*) from public.push_outbox where data ->> 'alert_id' = al.id::text) = 1
     and (select case_state from public.alerts where id = al.id) = 'open');
   insert into public.site_emergency_numbers (company_id, site_id, kind, label, phone) values (co, uid, 'police', 'PNC', '110'), (co, uid, 'fire', 'Bomberos', '122');
@@ -1019,7 +1022,7 @@ begin
   perform private.monitor_gap_tick();
   select * into al from public.alerts where company_id = co and title = 'Sin monitoreo';
   update public.alerts set created_at = now() - interval '3 hours' where id = al.id;
-  perform private.monitor_gap_tick(); perform private.case_escalate_tick(); perform private.alarm_repeat_tick();
+  perform private.monitor_gap_tick(); perform private.alert_ladder_tick(); perform private.alert_ladder_tick();
   r := pg_temp.t(r, 'C4 "Sin monitoreo": naranja, un solo aviso y solo al administrador', al.severity = 'orange'
     and (select array_agg(user_id) = array[adm] from public.push_outbox where data ->> 'alert_id' = al.id::text));
   insert into public.monitor_shifts (company_id, user_id, via) values (co, mon, 'role');

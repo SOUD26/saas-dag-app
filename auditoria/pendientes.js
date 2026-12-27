@@ -104,7 +104,9 @@ module.exports = (aud) => {
     await admin.rpc('set_site_supervisors', { p_site: id, p_supervisor_ids: supervisores });
     return { id, nombre, posts, puesto: (n) => posts.find((x) => x.name === n).id };
   }
-  const alertas = (quien, s, extra = '') => quien.get(`alerts?site_id=eq.${s.id}&order=created_at.desc${extra}&select=id,case_no,title,detail,severity,case_state,cover_state,post_id,created_at,closed_at,related_alert_id,source,review_pending,resolved_at,reviewed_at`);
+  // `color` y `grupo` son los que pinta la app (alert_card). `severity` es con qué nació: no cambia porque alguien vaya en camino.
+  const alertas = async (quien, s, extra = '') => (await quien.get(`alerts?site_id=eq.${s.id}&order=created_at.desc${extra}&select=id,case_no,title,detail,severity,case_state,cover_state,post_id,created_at,closed_at,related_alert_id,source,review_pending,resolved_at,reviewed_at,cause_ended_at,alert_card`))
+    .map(({ alert_card: c, ...a }) => ({ ...a, color: c.color, grupo: c.group }));
   // Solo en la base desechable de auditoria-local: hace que un guarda lleve `horas` en el puesto.
   function atrasarRecepcion(guardaId, horas) {
     const db = process.env.E2E_DB_URL || '';

@@ -70,8 +70,8 @@ end $$;
 -- Las dueñas avisan antes de tomar.
 do $$ declare f record; s text; begin
   for f in select p.oid, p.proname, pg_get_functiondef(p.oid) d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private'
-       and p.proname in ('site_rows_lock', 'cover_lock', 'posts_lock', 'next_case_no') loop
-    s := case f.proname when 'site_rows_lock' then 'perform espia.toma(1, array(select x::text from unnest(p_sites) x where x is not null));'
+       and p.proname in ('post_person_lock', 'site_rows_lock', 'cover_lock', 'posts_lock', 'next_case_no') loop
+    s := case f.proname when 'post_person_lock' then 'perform espia.toma(0, array[p_guard::text]);' when 'site_rows_lock' then 'perform espia.toma(1, array(select x::text from unnest(p_sites) x where x is not null));'
       when 'cover_lock' then 'perform espia.toma(2, array[p_site::text], p_wait);'
       when 'posts_lock' then 'perform espia.toma(3, array(select sp.id::text from public.site_posts sp where sp.id = any(p_posts)), p_wait);'
       else 'perform espia.toma(7, array[''n''], p_wait);' end;

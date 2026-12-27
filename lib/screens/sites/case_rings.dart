@@ -6,6 +6,7 @@ import 'alert_chat.dart' show chatTime;
 
 /// "A quién se avisó": cada vez que la alarma sonó, a quién le tocó y si de verdad tenía dónde recibirla.
 ///
+/// Sale cerrada: si alguien no recibió, el título lo dice en rojo.
 /// Los datos los da el servidor (`alert_rings`): una fila por persona y por vez que sonó. Aquí solo se muestran.
 class CaseRings extends StatelessWidget {
   const CaseRings({super.key, required this.rings});
@@ -45,28 +46,30 @@ class CaseRings extends StatelessWidget {
     final order = byRing.keys.toList()
       ..sort((x, y) => '${byRing[x]!.first['at']}'.compareTo('${byRing[y]!.first['at']}'));
     final deaf = rings.where((r) => r['state'] == 'nowhere' || r['state'] == 'failed').length;
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.zero,
-        dense: true,
-        initiallyExpanded: deaf > 0,
-        title: Text(
-            'A quién se avisó · sonó ${order.length} ${order.length == 1 ? 'vez' : 'veces'}'
-            '${deaf > 0 ? ' · $deaf sin recibir' : ''}',
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: deaf > 0 ? AppColors.danger : null)),
-        children: [
-          for (final (i, n) in order.indexed)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${i == 0 ? 'Primer aviso' : 'Aviso ${i + 1}'} · ${chatTime(byRing[n]!.first['at'] as String?)}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                for (final r in byRing[n]!) _row(r),
-              ]),
-            ),
-        ],
+    return Material(
+      type: MaterialType.transparency,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(
+              'A quién se avisó · sonó ${order.length} ${order.length == 1 ? 'vez' : 'veces'}'
+              '${deaf > 0 ? ' · $deaf sin recibir' : ''}',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: deaf > 0 ? AppColors.danger : null)),
+          children: [
+            for (final (i, n) in order.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${i == 0 ? 'Primer aviso' : 'Aviso ${i + 1}'} · ${chatTime(byRing[n]!.first['at'] as String?)}',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                  for (final r in byRing[n]!) _row(r),
+                ]),
+              ),
+          ],
+        ),
       ),
     );
   }

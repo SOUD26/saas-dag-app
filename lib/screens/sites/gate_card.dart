@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../supabase.dart';
 import '../../theme.dart';
@@ -29,7 +29,7 @@ String _ago(String? iso) {
   return agoMinutes(m);
 }
 
-String _err(Object e) => e is PostgrestException ? e.message : 'Revisa tu conexión.';
+String _err(Object e) => e is PostgrestException ? e.message : 'Revise su conexión.';
 
 class GateSiteCard extends StatefulWidget {
   const GateSiteCard({super.key, required this.siteId, required this.asAdmin});

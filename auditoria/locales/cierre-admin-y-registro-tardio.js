@@ -19,7 +19,7 @@ module.exports = async (aud) => {
     if (!v) throw new Error('el administrador no halló el turno abierto del guarda');
     await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: motivo });
   };
-  const rojas = async () => (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.severity === 'red' && !a.reviewed_at && !a.resolved_at).map((a) => `${a.title}`);
+  const rojas = async () => (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.color === 'rojo' && !a.reviewed_at && !a.resolved_at).map((a) => `${a.title}`);
   try {
     const adm = await aud.entrar('company_admin');
     const caso = async (clave, titulo, tardio) => paso(titulo, [adm], async () => {

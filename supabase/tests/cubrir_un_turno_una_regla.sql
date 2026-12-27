@@ -151,7 +151,7 @@ begin
   r := pg_temp.t(r, 'N1e pedir el turno terminado se rechaza y dice que se cubre el puesto', v like 'Este turno ya terminó.%puesto%');
   cob := pg_temp.cubre_puesto(sup, x.s, x.garita);
   al := pg_temp.alerta(x.s);
-  r := pg_temp.t(r, 'N1f "Voy a cubrir" se guarda y la roja pasa a amarillo, en camino', cob is not null and al.severity = 'yellow'
+  r := pg_temp.t(r, 'N1f "Voy a cubrir" se guarda y la roja se calla, en camino', cob is not null and al.severity = 'red' and not private.alert_unattended(al)
     and al.cover_state = 'en_camino' and al.cover_by = sup and pg_temp.motor(al.id) = 'tomada');
 
   -- ===== N2: turno doble. El 1.º terminó hace 20 min (llegó tarde), el 2.º corre y no lo ha confirmado; su teléfono calla =====
@@ -214,7 +214,7 @@ begin
   -- manda a un guarda (A) en vez de ir él
   cob := pg_temp.cubre_puesto(sup, x.s, x.garita, x.a);
   al := pg_temp.alerta(x.s);
-  r := pg_temp.t(r, 'N3g mandar a un guarda también se guarda y la roja pasa a amarillo', cob is not null and al.severity = 'yellow'
+  r := pg_temp.t(r, 'N3g mandar a un guarda también se guarda y la roja se calla', cob is not null and al.severity = 'red' and not private.alert_unattended(al)
     and al.cover_state = 'en_camino' and al.cover_by = x.a);
 
   -- ===== N4: lo mismo que N3, pero lo cubre el administrador =====
@@ -239,7 +239,7 @@ begin
   reset role;
   perform pg_temp.pasan(x.s, 6);
   perform pg_temp.ticks(); perform pg_temp.ticks();
-  select a.* into al from public.alerts a where a.site_id = x.s and a.title = 'Puesto sin guarda' and private.relief_case_open(a) and a.severity = 'red'
+  select a.* into al from public.alerts a where a.site_id = x.s and a.title = 'Puesto sin guarda' and private.relief_case_open(a) and private.alert_unattended(a)
    order by a.created_at desc limit 1;
   r := pg_temp.t(r, 'N5a a los 5 min de "Me voy" hay una roja de ese puesto', al.id is not null and al.post_id = x.garita);
   v := pg_temp.ofrecidos_que_no_guardan(adm, x.s);
@@ -247,8 +247,8 @@ begin
   r := pg_temp.t(r, 'N5b desde esa roja se puede cubrir: lo ofrecido guarda y el puesto está en la lista' || coalesce(' (' || v || ')', ''),
     v is null and exists (select 1 from jsonb_array_elements(j -> 'posts') q where q ->> 'id' = x.garita::text));
   uid := pg_temp.cubre_puesto(adm, x.s, x.garita);
-  r := pg_temp.t(r, 'N5c otra persona la cubre: se guarda y la roja pasa a amarillo', uid is not null
-    and (select a.severity = 'yellow' and a.cover_state = 'en_camino' and a.cover_by = adm from public.alerts a where a.id = al.id));
+  r := pg_temp.t(r, 'N5c otra persona la cubre: se guarda y la roja se calla', uid is not null
+    and (select a.severity = 'red' and not private.alert_unattended(a) and a.cover_state = 'en_camino' and a.cover_by = adm from public.alerts a where a.id = al.id));
 
   -- ===== N6: lo que NO cambia =====
   x := pg_temp.sitio(co, sup);

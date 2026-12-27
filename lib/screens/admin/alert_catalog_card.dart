@@ -5,12 +5,10 @@ import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import 'admin_ui.dart' show Panel, Pill;
 
-/// Panel "Alertas y tiempos" del motor nuevo de alertas (contrato v2 §2), SOLO LECTURA en el paso 2.
-///
-/// Muestra cada tipo de alerta: nivel con que nace, si se puede apagar (candado en los que protegen al guarda),
-/// el tiempo de hoy con su mínimo y máximo, y a quién pasa la alarma. No tiene botones para cambiar nada a propósito:
-/// ningún reloj lee todavía estos tiempos (eso llega con el reloj único, paso 4), y un tiempo editable que no cambia
-/// nada sería un control falso (regla del proyecto). Datos: RPC `alert_catalog` (administrador y súper admin).
+/// Panel "Alertas y tiempos" de la empresa, SOLO LECTURA: cada tipo de alerta, su nivel, si se puede apagar (candado en
+/// los que protegen al guarda), sus tiempos y a quién le suena y a los cuántos minutos. Son los pasos de fábrica, los
+/// mismos que lee el reloj de las alertas. Se cambian por sitio en `site_alert_steps_card.dart`, no aquí.
+/// Datos: RPC `alert_catalog` (administrador y súper admin).
 class AlertCatalogCard extends StatefulWidget {
   const AlertCatalogCard({super.key, this.testRows});
 
@@ -168,7 +166,7 @@ class _AlertCatalogCardState extends State<AlertCatalogCard> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const Text('Alertas y tiempos', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  Text('${rows.length} tipos de alerta. Solo para consultar por ahora.',
+                  Text('${rows.length} tipos de alerta: a quién le suenan y a los cuántos minutos.',
                       style: const TextStyle(color: AppColors.muted, fontSize: 13)),
                 ]),
               ),
@@ -178,7 +176,7 @@ class _AlertCatalogCardState extends State<AlertCatalogCard> {
           if (_open) ...[
             const SizedBox(height: 8),
             const Text(
-                'Estos tiempos los usará el motor nuevo de alertas. Mientras tanto, los que mandan son los de "Escalado de alertas" y los tiempos de cada sitio. Cambiarlos desde aquí llega con el motor nuevo.',
+                'Así suenan las alertas en los sitios donde nadie cambió los minutos. Para cambiarlos en un sitio, abra su ficha: Configuración, "A quién le suena y cuándo".',
                 style: TextStyle(color: AppColors.muted, fontSize: 12)),
             const Divider(height: 20),
             for (final r in rows) _type(r),

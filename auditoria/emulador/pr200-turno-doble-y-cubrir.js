@@ -14,7 +14,7 @@ module.exports = async (aud) => {
   }
   const garita = S.puesto('Garita principal'), LEJOS = { ...GEO, lat: GEO.lat + 0.1 };
   const mal = (m, s) => Object.assign(new Error(m), { screen: s });
-  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === 'Puesto sin guarda' && a.severity === 'red' && !a.review_pending && !a.resolved_at);
+  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === 'Puesto sin guarda' && a.color === 'rojo' && !a.review_pending && !a.resolved_at);
   const seVa = async (g) => { const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g }); if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' }); };
   // Al volver a abrir como supervisor, la app muestra "Preparar este teléfono" mientras falte "No molestar".
   const reabrir = async () => {

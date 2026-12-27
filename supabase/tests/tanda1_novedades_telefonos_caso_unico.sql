@@ -1,5 +1,6 @@
 -- Tanda 1 (2026-12-15): novedades del guarda, teléfonos por sitio, un solo caso por incidente, registro rechazado reportado.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null, p_client uuid default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();

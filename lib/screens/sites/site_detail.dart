@@ -22,6 +22,7 @@ import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
 import 'novelties.dart';
+import 'site_alert_steps_card.dart';
 import 'site_entry_qr_card.dart';
 import 'site_phones_card.dart';
 import 'alert_history.dart';
@@ -234,7 +235,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     } on SiteError catch (e) {
       if (mounted) toast(context, e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo completar. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo completar. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -253,7 +254,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         clients = await loadClientOptions(s.companyId);
       } catch (_) {
         // Sin la lista parecería que la empresa no tiene clientes y se crearía uno repetido.
-        if (mounted) toast(context, 'No se pudo cargar la lista de clientes. Revisa tu conexión e intenta de nuevo.');
+        if (mounted) toast(context, 'No se pudo cargar la lista de clientes. Revise su conexión e intente de nuevo.');
         return;
       }
       if (!mounted) return;
@@ -296,7 +297,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         builder: (ctx) => AlertDialog(
           title: const Text('Aún no hay guardas asignados'),
           content: const Text(
-              'Sin guardas asignados nadie podrá iniciar turno en este sitio. Puedes asignarlos con "Editar" antes o después de aprobar.'),
+              'Sin guardas asignados nadie podrá iniciar turno en este sitio. Puede asignarlos con "Editar" antes o después de aprobar.'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.of(ctx).pop(false),
@@ -345,7 +346,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     ctl.dispose();
     if (note == null || note.isEmpty) return;
     await _run(() => returnSite(s.id!, note),
-        'Devuelto al supervisor con tus observaciones.');
+        'Devuelto al supervisor con sus observaciones.');
   }
 
   Future<void> _toggleActive() async {
@@ -516,7 +517,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       } catch (_) {
         if (!mounted) return;
         setState(() => s.siteMode = old);
-        toast(context, 'No se pudo guardar. Revisa tu conexión.');
+        toast(context, 'No se pudo guardar. Revise su conexión.');
       }
     }
 
@@ -686,7 +687,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       toast(context, (n == 1 ? 'Guardada 1 casa / apartamento' : 'Guardadas $n casas / apartamentos'));
     } catch (_) {
       if (mounted)
-        toast(context, 'No se pudo guardar la lista. Revisa tu conexión.');
+        toast(context, 'No se pudo guardar la lista. Revise su conexión.');
     }
   }
 
@@ -716,7 +717,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                         } catch (_) {
                           if (!mounted) return;
                           setState(() => s.entryMode = old);
-                          toast(context, 'No se pudo guardar. Revisa tu conexión.');
+                          toast(context, 'No se pudo guardar. Revise su conexión.');
                         }
                       },
               ),
@@ -751,7 +752,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                           if (!mounted) return;
                           setState(() => s.vehicleDocRule = old);
                           toast(context,
-                              'No se pudo guardar. Revisa tu conexión.');
+                              'No se pudo guardar. Revise su conexión.');
                         }
                       },
               ),
@@ -838,7 +839,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         const Padding(
           padding: EdgeInsets.only(bottom: 14),
           child: Text(
-            'Propuesta del supervisor. Revísala, asigna guardas con "Editar" si quieres, y apruébala o devuélvela.',
+            'Propuesta del supervisor. Revísela, asigne guardas con "Editar" si quiere, y apruébela o devuélvala.',
             style: TextStyle(color: AppColors.muted),
           ),
         ),
@@ -1287,6 +1288,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           small: _alertsOff.isEmpty || !_state.good ? 'GPS, fuera del puesto, sin señales, alerta cerrada' : '${_alertsOff.length} apagada${_alertsOff.length == 1 ? '' : 's'}',
           onTap: () => _sub('Tiempos de alertas',
               (s) => [SiteAlertTimingsCard(siteId: s.id!, onChanged: _load)]),
+        ),
+      if (s.id != null && widget.asAdmin)
+        _hubRow(
+          icon: Icons.stairs_outlined,
+          title: siteAlertStepsTitle,
+          small: 'Minutos para el supervisor, monitoreo y la administración',
+          onTap: () => _sub(siteAlertStepsTitle, (s) => [SiteAlertStepsCard(siteId: s.id!)]),
         ),
       if (s.approved && s.id != null && widget.asAdmin && _withoutGps)
         _hubRow(

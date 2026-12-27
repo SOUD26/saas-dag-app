@@ -46,6 +46,19 @@ begin
     insert into public.audit_log (action, target) values ('cerrar_turno', p_turno);
 end $$;
 SQL
+base; sed -i 's/replace function public.cerrar_turno(p_turno uuid) returns void/replace procedure public.cerrar_turno(p_turno uuid)/' $M/20270101000000_inicio.sql
+git add -A; git commit -qm x; git branch -qf base
+caso "Un procedimiento que pierde una línea: frena igual que una función" 1 "insert into public.audit_log" <<'SQL'
+create or replace procedure public.cerrar_turno(p_turno uuid) language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_guarda uuid;
+begin
+  select guard_id into v_guarda from public.shifts where id = p_turno and active;
+  if v_guarda is null then raise exception 'no existe'; end if;
+  update public.shifts set ended_at = now() where id = p_turno;
+end $$;
+SQL
 base; caso "Se perdió la línea de la bitácora: frena y la nombra" 1 "insert into public.audit_log" <<'SQL'
 create or replace function public.cerrar_turno(p_turno uuid) returns void language plpgsql security definer set search_path to '' as $$
 declare v_guarda uuid;

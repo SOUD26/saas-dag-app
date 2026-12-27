@@ -68,6 +68,15 @@ void main() {
       ..addAll({...healthy(), 'rpc/save_site': 's1', 'implement_types': [], 'rpc/client_options': [], 'site_implements': [], 'site_contacts': []});
   });
 
+  testWidgets('en teléfono Desde, Hasta y Horas van cada uno en su fila: la hora no se parte', (t) async {
+    await abre(t, desde: '19:00', hasta: '23:00', turno: 4, size: const Size(360, 6000));
+    expect(campoHora, findsNWidgets(2));
+    expect(t.getTopLeft(campoHora.last).dy, greaterThan(t.getBottomLeft(campoHora.first).dy));
+    expect(t.getTopLeft(horas).dy, greaterThan(t.getBottomLeft(campoHora.last).dy));
+    expect(narrowTexts(t), isEmpty);
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('C312 no hay "Guardas a la vez"; están la ayuda y "Guardas que se turnan este puesto" (360 y 1280 px)', (t) async {
     for (final w in [360.0, 1280.0]) {
       await abre(t, desde: '19:00', hasta: '23:00', turno: 8, size: Size(w, 6000));

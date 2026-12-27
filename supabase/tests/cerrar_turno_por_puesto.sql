@@ -144,10 +144,10 @@ begin
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into ca from public.alerts where site_id = x.s;
-  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema' where id = ca;
+  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema', step = 3, step_since = now() where id = ca;
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'G3f ya había subido al administrador: sigue en su bandeja como cubierta, sin sonar',
-    pg_temp.motor(ca) = 'en_sitio' and (select q.review_pending and q.severity = 'yellow' and q.cover_name = 'Guarda C' from public.alerts q where q.id = ca));
+    pg_temp.motor(ca) = 'en_sitio' and (select q.review_pending and private.alert_color(q) = 'yellow' and q.cover_name = 'Guarda C' from public.alerts q where q.id = ca));
   j := pg_temp.cierra(adm, x.s, x.c);
   select * into al from public.alerts where site_id = x.s and guard_id = x.c and title = 'Puesto sin guarda';
   r := pg_temp.t(r, 'G3g C también se va: nace otra roja que suena; no se esconde en el caso ya cubierto',
@@ -192,29 +192,36 @@ begin
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into ca from public.alerts where site_id = x.s;
-  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema' where id = ca;
+  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema', step = 3, step_since = now() - interval '1 minute' where id = ca;
   perform pg_temp.como(adm);
   perform public.alert_respond(ca, 'ack');
   reset role;
-  r := pg_temp.t(r, 'H1a alguien la tomó: corre su plazo', (select q.attend_state = 'tomada' and q.attend_eta is not null from public.alerts q where q.id = ca));
+  r := pg_temp.t(r, 'H1a "Entendido" no la toma: calla solo su teléfono, y menos de una hora',
+    (select q.attend_state is null and private.alert_hold(q) is null and private.alert_hold(q, adm) between now() + interval '50 minutes' and now() + interval '1 hour'
+       from public.alerts q where q.id = ca));
   perform pg_temp.recibe(x.c, x.garita);
-  update public.alerts set attend_eta = now() - interval '1 minute' where id = ca;
-  perform private.attend_tick();
-  r := pg_temp.t(r, 'H1b vence el plazo con el puesto ocupado: sigue cubierta, sin volver a rojo ni avisar a nadie',
-    pg_temp.motor(ca) = 'en_sitio' and (select q.severity = 'yellow' from public.alerts q where q.id = ca)
-    and not exists (select 1 from public.push_outbox o where o.data ->> 'alert_id' = ca::text and o.title like '%Vuelve a rojo%'));
-  -- y sin relevo el plazo sí la devuelve a rojo, como siempre
+  update public.alert_messages set created_at = created_at - interval '2 hours' where alert_id = ca;
+  update public.alerts set step_since = step_since - interval '2 hours' where id = ca;
+  update private.alarm_rings set last_ring_at = last_ring_at - interval '2 hours' where subject_id = ca;
+  n := pg_temp.sonidos(ca);
+  perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'H1b pasa la hora con el puesto ocupado: sigue cubierta y no le vuelve a sonar a nadie',
+    pg_temp.motor(ca) = 'en_sitio' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca) and pg_temp.sonidos(ca) = n);
+  -- y sin relevo le vuelve a sonar
   x := pg_temp.sitio(co, sup, 60, false);
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into cb from public.alerts where site_id = x.s;
+  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema', step = 3, step_since = now() where id = cb;
   perform pg_temp.como(adm);
   perform public.alert_respond(cb, 'ack');
   reset role;
-  update public.alerts set attend_eta = now() - interval '1 minute' where id = cb;
-  perform private.attend_tick();
-  r := pg_temp.t(r, 'H1c si nadie recibe el puesto, el plazo sí la devuelve a rojo',
-    pg_temp.motor(cb) = 'tomada_vencida' and (select q.severity = 'red' from public.alerts q where q.id = cb));
+  update public.alert_messages set created_at = created_at - interval '2 hours' where alert_id = cb;
+  update public.alerts set step_since = step_since - interval '2 hours' where id = cb;
+  update private.alarm_rings set last_ring_at = last_ring_at - interval '2 hours' where subject_id = cb;
+  n := pg_temp.sonidos(cb);
+  perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'H1c si nadie recibe el puesto, le vuelve a sonar', pg_temp.motor(cb) = 'nueva' and pg_temp.sonidos(cb) = n + 1);
 
   -- ===== H2: la Garita ya está cubierta y el supervisor va al Portón, pero no llega =====
   x := pg_temp.sitio(co, sup, 40, true);
@@ -222,7 +229,7 @@ begin
   j := pg_temp.cierra(adm, x.s, x.a);
   select id into ca from public.alerts where site_id = x.s and guard_id = x.a;
   select id into cb from public.alerts where site_id = x.s and guard_id = x.b;
-  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema' where id = ca;
+  update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema', step = 3, step_since = now() where id = ca;
   perform pg_temp.recibe(x.c, x.garita);
   select id into uid from public.shifts where site_id = x.s and guard_id = x.b;
   perform pg_temp.como(sup);
@@ -231,9 +238,9 @@ begin
   r := pg_temp.t(r, 'H2a va al Portón: el Portón queda en camino y la Garita sigue cubierta',
     pg_temp.motor(cb) = 'tomada' and pg_temp.motor(ca) = 'en_sitio');
   update public.shift_cover_eta set eta = now() - interval '1 minute' where event_id = (select q.cover_event from public.alerts q where q.id = cb);
-  perform private.cover_arrival_tick();
+  perform private.alert_ladder_tick();
   r := pg_temp.t(r, 'H2b no llega: vuelve a rojo el Portón, la Garita no',
-    pg_temp.motor(cb) = 'tomada_vencida' and pg_temp.motor(ca) = 'en_sitio' and (select q.severity = 'yellow' from public.alerts q where q.id = ca));
+    pg_temp.motor(cb) = 'tomada_vencida' and pg_temp.motor(ca) = 'en_sitio' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca));
 
   -- ===== G6: un turno sin puesto en un sitio con dos: no se adivina =====
   x := pg_temp.sitio(co, sup, 40, true);

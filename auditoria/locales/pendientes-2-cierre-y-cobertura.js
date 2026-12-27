@@ -42,7 +42,7 @@ module.exports = async (aud) => {
     });
     await paso('194-4 Ya no sale en turno y hay UNA sola roja "Puesto sin guarda", también para el supervisor', [adm, sup], async () => {
       const r = await rojas();
-      if (r.length !== 1 || r[0].severity !== 'red') throw new Error(JSON.stringify(r));
+      if (r.length !== 1 || r[0].color !== 'rojo') throw new Error(JSON.stringify(r));
       await ficha(adm);
       const t = await ui.text(adm); if (/Cerrar turno/.test(t)) throw Object.assign(new Error('la ficha todavía ofrece "Cerrar turno"'), { screen: t });
       await pantalla(sup, /Alertas/); await ui.see(sup, /Puesto sin guarda/);
@@ -70,7 +70,7 @@ module.exports = async (aud) => {
       const t = await ui.see(adm, /Por decidir falta \(1\)/);
       if (/Urgente · actuar ya/.test(t)) throw new Error('el administrador la sigue viendo en "Urgente · actuar ya"');
       await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta \(1\)/);
-      return abiertas.map((a) => `${a.title} (${a.severity}, ${a.cover_state})`).join('; ');
+      return abiertas.map((a) => `${a.title} (${a.color}, ${a.cover_state})`).join('; ');
     });
     await paso('194-9 Otro guarda recibe el mismo puesto: al primero le dice quién lo recibió', [], async () => {
       await gb.iniciar(S.id); await gb.puesto(garita);
@@ -83,7 +83,7 @@ module.exports = async (aud) => {
     await paso('197-1 Garita y Portón sin nadie: DOS rojas "Puesto sin guarda", y cada fila dice su puesto', [sup, adm], async () => {
       await cerrarApi(gb); await ga.puesto(porton); await cerrarApi(ga);
       const r = await rojas();
-      if (r.length !== 2 || new Set(r.map((a) => a.post_id)).size !== 2 || r.some((a) => a.severity !== 'red')) throw new Error(JSON.stringify(r));
+      if (r.length !== 2 || new Set(r.map((a) => a.post_id)).size !== 2 || r.some((a) => a.color !== 'rojo')) throw new Error(JSON.stringify(r));
       for (const p of [adm, sup]) {
         await pantalla(p, /Alertas/);
         await ui.see(p, /Puesto sin guarda · Garita principal/); await ui.see(p, /Puesto sin guarda · Portón/);
@@ -97,7 +97,7 @@ module.exports = async (aud) => {
       await sup.page.getByRole('textbox').last().click(); await sup.page.keyboard.type('Prueba de Claude: voy', { delay: 15 });
       await ui.tap(sup, /^Guardar$/, { wait: 5000 });
       const r = await rojas(), x = r.find((a) => a.post_id === va), y = r.find((a) => a.post_id === otro);
-      if (x?.cover_state !== 'en_camino' || y?.severity !== 'red' || y?.cover_state) throw new Error(JSON.stringify(r));
+      if (x?.cover_state !== 'en_camino' || y?.color !== 'rojo' || y?.cover_state) throw new Error(JSON.stringify(r));
       await pantalla(sup, /Alertas/); await pantalla(adm, /Alertas/); await ui.see(adm, /En camino/);
       return `ventana "Cubrir ${n}"`;
     });
@@ -119,7 +119,7 @@ module.exports = async (aud) => {
       await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
       const antes = await ui.text(sup); if (/Cubrir turno/.test(antes)) throw Object.assign(new Error('ofrece cubrir sin ningún puesto solo'), { screen: antes });
       await cerrarApi(ga); await cerrarApi(gb);
-      await esperar('dos rojas otra vez', async () => (await rojas()).filter((a) => a.severity === 'red').length === 2, { max: 60 });
+      await esperar('dos rojas otra vez', async () => (await rojas()).filter((a) => a.color === 'rojo').length === 2, { max: 60 });
       await ui.recargar(sup); await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 5000 });
       await ui.tap(sup, /^Cubrir turno/, { wait: 4000 });
       const t = await ui.see(sup, /¿Qué (puesto|turno) cubre\?/);

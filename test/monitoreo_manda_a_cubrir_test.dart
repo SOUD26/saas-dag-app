@@ -4,6 +4,7 @@ import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 import 'package:saas_dag_app/theme.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/quien_va.dart';
 import 'support/layout_check.dart';
 
 /// Monitoreo no sale de su puesto, así que no ve "Voy a cubrir"; pero sí manda a un guarda (Isaac, 23 dic): en la alerta
@@ -57,7 +58,7 @@ void main() {
                 'id': 'a1', 'site_id': 's1', 'post_id': 'p1', 'guard_id': null, 'source': 'relief', 'severity': 'red',
                 'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
                 'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
-                'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'cover_state': null,
+                'case_state': 'open', 'response_kind': null, 'resolved_at': null,
                 'sites': {'name': 'Casa'}, 'alert_view_role': 'monitor', 'alert_card': {'needs_cover': true}, // lo que contesta la base de este hecho
               },
             ]),
@@ -95,13 +96,13 @@ void main() {
     t.view.physicalSize = const Size(360, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    Map<String, dynamic> fila(String id, String mando) => {
-          'id': id, 'site_id': 's1', 'post_id': 'p1', 'guard_id': null, 'source': 'relief', 'severity': 'yellow',
+    Map<String, dynamic> fila(String id, String mando) => conQuienVa({
+          'id': id, 'site_id': 's1', 'post_id': 'p1', 'guard_id': null, 'source': 'relief', 'severity': 'red',
           'title': 'Puesto sin guarda', 'detail': 'Garita: nadie recibió el puesto.',
           'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 6)).toIso8601String(),
           'case_state': 'open', 'response_kind': 'on_way', 'response_name': mando, 'resolved_at': null,
-          'cover_state': 'en_camino', 'cover_name': 'Juan', 'alert_view_role': 'supervisor',
-        };
+          'alert_view_role': 'supervisor',
+        }, 'va', name: 'Juan');
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(),
       home: Scaffold(
@@ -113,7 +114,7 @@ void main() {
     await settle(t);
     await t.tap(find.textContaining('Atendidas en 48 h'));
     await t.pumpAndSettle();
-    expect(find.textContaining('En camino: Juan · lo mandó Ana Monitoreo'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'En camino: Juan · llega .* · lo mandó Ana Monitoreo')), findsOneWidget);
     expect(find.textContaining('lo mandó Juan'), findsNothing, reason: 'si va él mismo no se repite su nombre');
     expect(narrowTexts(t), isEmpty);
   });

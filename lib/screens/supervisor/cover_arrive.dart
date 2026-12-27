@@ -16,6 +16,7 @@ import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show toast;
 import '../guard/readers.dart' show newId;
 import 'cover_cant_arrive.dart';
+import 'cover_delay.dart';
 
 /// Cambia cada vez que esta persona dice que cubre, llega o se va: las franjas se actualizan al momento.
 final coverChanged = ValueNotifier<int>(0);
@@ -146,13 +147,15 @@ Future<void> _tell(BuildContext context, EntryResult r) => coverNotArrived(conte
 /// Manda las llegadas que esperaban señal y dice las que no quedaron como llegada.
 Future<void> flushCoverArrivals(BuildContext context) async {
   final before = EntryOutbox.waiting.value;
-  final cantBefore = CantArriveOutbox.waiting.value;
+  final noticesBefore = CoverOutbox.waiting.value;
   final tell = await EntryOutbox.flush();
-  // Los avisos de "no puedo llegar" que esperaban señal salen por el mismo camino.
-  final refused = await CantArriveOutbox.flush();
-  if (!setEquals(before, EntryOutbox.waiting.value) || !setEquals(cantBefore, CantArriveOutbox.waiting.value)) coverChanged.value++;
-  for (final r in refused) {
-    if (context.mounted) await coverNotArrived(context, r.message ?? 'El servidor no lo aceptó.', title: 'Su aviso de "No puedo llegar" no se registró');
+  // Lo que dijo quien va ("no puedo llegar", "me atraso") y esperaba señal sale por el mismo camino.
+  final notices = await CoverOutbox.flush();
+  if (!setEquals(before, EntryOutbox.waiting.value) || !setEquals(noticesBefore, CoverOutbox.waiting.value)) coverChanged.value++;
+  for (final r in notices) {
+    if (!context.mounted) return;
+    await tellCover(context, r.state == CoverNoticeState.refused ? '${r.kind.label} no se registró' : 'Su aviso ya salió',
+        r.message ?? 'El servidor no lo aceptó.');
   }
   for (final r in tell) {
     if (context.mounted) await _tell(context, r);
@@ -217,7 +220,8 @@ class CoverPendingCard extends StatelessWidget {
             builder: (label, _) => FilledButton(onPressed: onArrive, child: Text(label)),
           ),
         ],
-        // Quien va en camino y no puede llegar lo dice aquí (también desde la web): la alerta vuelve a rojo al instante.
+        // Quien va en camino y se atrasa o no puede llegar lo dice aquí (también desde la web).
+        CoverDelayButton(item: it, onDone: () => coverChanged.value++),
         CantArriveButton(shiftId: '${it['shift_id']}', siteName: it['site_name'] as String?, onDone: () => coverChanged.value++),
       ]),
     );
@@ -276,6 +280,13 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
     await _load();
   }
 
+  /// Avisó que se atrasa o que no llega.
+  Future<void> _told() async {
+    coverChanged.value++;
+    await widget.onChanged?.call();
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final it = _mine;
@@ -302,15 +313,8 @@ class _CoverArriveButtonState extends State<CoverArriveButton> {
           )
         else
           Text(coverHintFor(it['site_id'] as String?)),
-        CantArriveButton(
-          shiftId: widget.shiftId,
-          siteName: it['site_name'] as String?,
-          onDone: () async {
-            coverChanged.value++;
-            await widget.onChanged?.call();
-            await _load();
-          },
-        ),
+        CoverDelayButton(item: it, onDone: _told),
+        CantArriveButton(shiftId: widget.shiftId, siteName: it['site_name'] as String?, onDone: _told),
       ]),
     );
   }

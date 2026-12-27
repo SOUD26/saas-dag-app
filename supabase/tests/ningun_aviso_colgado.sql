@@ -1,5 +1,6 @@
 -- Prueba Tanda A: ningún aviso queda colgado (segundo reloj, "Llegué al sitio" en toda alerta, pánico que vuelve a sonar).
 -- Corre como cada rol y se deshace al final. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid();
@@ -34,7 +35,7 @@ begin
   perform public.alert_respond(a_round, 'on_way', null, now() + interval '20 minutes');
   reset role;
   r := r || ' | A1 "Voy en camino": amarillo, en camino, con hora: ' ||
-       case when (select severity = 'yellow' and attend_state = 'en_camino' and attend_eta > now() and attend_name = 'Juan Supervisor' and attend_orig_sev = 'red' from public.alerts where id = a_round) then 'ok' else 'FALLA' end;
+       case when (select private.alert_color(a) = 'yellow' and a.severity = 'red' and a.attend_state = 'en_camino' and a.attend_eta > now() and a.attend_name = 'Juan Supervisor' and private.alert_hold(a) = a.attend_eta from public.alerts a where a.id = a_round) then 'ok' else 'FALLA' end;
   r := r || ' | A1b queda en la conversación: ' ||
        case when exists (select 1 from public.alert_messages where alert_id = a_round and body like '%va en camino · llega a las%') then 'ok' else 'FALLA' end;
 
@@ -47,25 +48,32 @@ begin
   exception when others then r := r || ' | A2 hora lejana rechazada: ok'; end;
   reset role;
 
-  -- A3 sin llegada a tiempo: la MISMA alerta vuelve a rojo y sube al admin
-  update public.alerts set attend_eta = now() - interval '1 minute' where id = a_round;
-  n := private.attend_tick();
-  r := r || ' | A3 vuelve a rojo y escala (1 aviso): ' ||
-       case when n = 1 and (select severity = 'red' and case_state = 'escalated' and attend_state = 'tarde' and escalated_auto from public.alerts where id = a_round) then 'ok' else 'FALLA n=' || n end;
-  r := r || ' | A3b aviso al teléfono del admin y de monitoreo: ' ||
-       case when (select count(*) from public.push_outbox where company_id = co and dedupe_key like 'attend_late:' || a_round || '%') = 2 then 'ok' else 'FALLA' end;
-  r := r || ' | A3c queda en la línea de tiempo del caso: ' ||
-       case when exists (select 1 from public.alert_case_events where alert_id = a_round and kind = 'auto_escalated' and note like 'Vuelve a rojo%') then 'ok' else 'FALLA' end;
-  n := private.attend_tick();
+  -- A3 no llegó a su hora: la MISMA alerta vuelve a su color y le suena al siguiente (monitoreo), no todavía a la administración
+  delete from public.push_outbox where company_id = co;
+  perform pg_temp.pasa(a_round, 21);
+  n := private.alert_ladder_tick();
+  r := r || ' | A3 vuelve a su color y sube un paso (1 aviso): ' ||
+       case when n = 1 and (select private.alert_color(a) = 'red' and a.case_state = 'open' and a.step = 2 and a.attend_state = 'tarde' and private.alert_unattended(a) from public.alerts a where a.id = a_round) then 'ok' else 'FALLA n=' || n end;
+  r := r || ' | A3b le suena al supervisor y a monitoreo, y a la administración no: ' ||
+       case when (select array_agg(distinct o.user_id order by o.user_id) from public.push_outbox o where o.data ->> 'alert_id' = a_round::text) = (select array_agg(u order by u) from unnest(array[sup, mon]) u) then 'ok' else 'FALLA' end;
+  r := r || ' | A3c queda en la conversación del caso quién no llegó y a quién le toca: ' ||
+       case when exists (select 1 from public.alert_messages where alert_id = a_round and body like 'Juan Supervisor dijo que llegaba a las % y no llegó. Le toca a monitoreo.') then 'ok' else 'FALLA' end;
+  n := private.alert_ladder_tick();
   r := r || ' | A4 otra vuelta del reloj no repite: ' || case when n = 0 then 'ok' else 'FALLA n=' || n end;
 
-  -- A5 el admin la toma con "Entendido": amarillo con segundo reloj (tomada)
+  -- A5 "Entendido" no se hace cargo: la alerta sigue sonando. Decir a qué hora llega, sí
+  perform pg_temp.pasa(a_round, 1);
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.alert_respond(a_round, 'ack');
   reset role;
-  r := r || ' | A5 "Entendido" no apaga el seguimiento (tomada con reloj): ' ||
-       case when (select severity = 'yellow' and attend_state = 'tomada' and attend_eta > now() from public.alerts where id = a_round) then 'ok' else 'FALLA' end;
+  r := r || ' | A5 "Entendido" no calla la alerta para los demás: ' ||
+       case when (select a.attend_state = 'tarde' and private.alert_unattended(a) and private.alert_hold(a, adm) is not null and private.alert_hold(a, sup) is null from public.alerts a where a.id = a_round) then 'ok' else 'FALLA' end;
+  set local role authenticated;
+  perform public.alert_respond(a_round, 'on_way', null, now() + interval '15 minutes');
+  reset role;
+  r := r || ' | A5b decir la hora sí: amarilla y callada hasta esa hora: ' ||
+       case when (select private.alert_color(a) = 'yellow' and a.attend_state = 'en_camino' and a.attend_by = adm and private.alert_hold(a) = a.attend_eta from public.alerts a where a.id = a_round) then 'ok' else 'FALLA' end;
 
   -- A6 llegada fuera del radio rechazada, dentro aceptada
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
@@ -73,7 +81,7 @@ begin
   j := public.alert_arrive(a_round, 14.7, -90.6);
   reset role;
   r := r || ' | A6 llegada lejos rechazada y anotada: ' ||
-       case when (j->>'ok')::boolean = false and (select attend_state from public.alerts where id = a_round) = 'tomada'
+       case when (j->>'ok')::boolean = false and (select attend_state from public.alerts where id = a_round) = 'en_camino'
                  and exists (select 1 from public.alert_messages where alert_id = a_round and body like '%no se aceptó%') then 'ok' else 'FALLA ' || j::text end;
   set local role authenticated;
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
@@ -94,20 +102,20 @@ begin
   exception when others then r := r || ' | A8b monitoreo no marca llegada: ok'; end;
   reset role;
 
-  -- A9 en sitio y sin resolver a tiempo: vuelve a rojo
-  update public.alerts set attend_eta = now() - interval '1 minute' where id = a_round;
-  n := private.attend_tick();
-  r := r || ' | A9 en sitio sin resolver: vuelve a rojo: ' ||
-       case when n = 1 and (select severity = 'red' and attend_state = 'tarde' from public.alerts where id = a_round) then 'ok' else 'FALLA' end;
+  -- A9 en sitio y sin resolver a tiempo: vuelve a su color y sube
+  perform pg_temp.pasa(a_round, 16);
+  n := private.alert_ladder_tick();
+  r := r || ' | A9 en sitio sin resolver: vuelve a sonar y llega a la administración: ' ||
+       case when n = 1 and (select private.alert_color(a) = 'red' and a.attend_state = 'tarde' and a.step = 3 and a.case_state = 'escalated' from public.alerts a where a.id = a_round) then 'ok' else 'FALLA' end;
 
   -- A10 resolver deja verde y el reloj no la toca
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform public.alert_respond(a_round, 'on_way', null, now() + interval '10 minutes');
+  perform public.alert_respond(a_round, 'on_way', 'Sigo aquí', now() + interval '10 minutes');
   perform public.case_close(a_round, 'justified', null, 'Ronda hecha en persona');
   reset role;
   update public.alerts set attend_eta = now() - interval '1 minute' where id = a_round;
-  n := private.attend_tick();
+  n := private.alert_ladder_tick();
   r := r || ' | A10 resuelta no vuelve a rojo: ' ||
        case when n = 0 and (select resolved_at is not null and attend_state is not null from public.alerts where id = a_round) then 'ok' else 'FALLA n=' || n end;
 
@@ -119,14 +127,15 @@ begin
   r := r || ' | A11 alerta de foto: tomada (no pide llegada): ' ||
        case when (select attend_state = 'tomada' from public.alerts where id = a_photo) then 'ok' else 'FALLA' end;
 
-  -- A12 monitoreo responde "Voy en camino": cuenta como tomada
+  -- A12 monitoreo no sale de su puesto: su "Voy en camino" solo calla su teléfono
   update public.alerts set attend_state = null, severity = 'red', attend_eta = null where id = a_photo;
+  perform pg_temp.pasa(a_photo, 1);
   perform set_config('request.jwt.claims', json_build_object('sub', mon, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.alert_respond(a_photo, 'on_way');
   reset role;
-  r := r || ' | A12 monitoreo no "va en camino": ' ||
-       case when (select attend_state = 'tomada' from public.alerts where id = a_photo) then 'ok' else 'FALLA' end;
+  r := r || ' | A12 monitoreo no "va en camino" ni la calla para los demás: ' ||
+       case when (select a.attend_state is null and private.alert_unattended(a) and private.alert_hold(a, mon) is not null from public.alerts a where a.id = a_photo) then 'ok' else 'FALLA' end;
 
   -- A13 "Supervisor sin actividad" queda fuera del segundo reloj
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);

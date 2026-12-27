@@ -11,6 +11,7 @@ import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/widgets/breathing.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/quien_va.dart';
 import 'support/layout_check.dart';
 
 /// Lo que urge y de qué puesto es lo dice el servidor (`alert_card`) y se ve igual en administrador, supervisor y monitoreo.
@@ -32,7 +33,8 @@ const _resuelto = {'review_pending': true, 'resolved_at': '2026-12-22T14:00:00Z'
 AAlert _a(String id, String motor, Map<String, dynamic> card, {String state = 'open', String sev = 'red', bool review = false, bool auto = false, String? cover}) =>
     AAlert(
       id: id, source: 'relief', severity: sev, title: 'Puesto sin guarda', createdAt: _at, siteId: 's1', caseState: state,
-      motor: motor, card: AlertCard.parse(card), reviewPending: review, escalatedAuto: auto, coverState: cover,
+      motor: motor, card: AlertCard.parse({...card, if (cover != null) ...tarjetaDeQuienVa(cover)}), reviewPending: review, escalatedAuto: auto,
+      attendState: cover == 'cubierto' ? 'cumplido' : null, attendName: cover == null ? null : 'Persona A',
     );
 
 void main() {
@@ -101,7 +103,7 @@ void main() {
   });
 
   testWidgets('Administrador: alguien va en camino = En curso, no "sin prisa"', (t) async {
-    await pump(t, admin([_a('a1', 'tomada', const {'group': 'en_curso', 'color': 'amarillo'}, sev: 'yellow', cover: 'en_camino')]));
+    await pump(t, admin([_a('a1', 'tomada', const {'group': 'en_curso', 'color': 'amarillo'}, sev: 'yellow', cover: 'va')]));
     expect(find.text('En curso (1)'), findsOneWidget);
     expect(find.textContaining('Cuando puedas'), findsNothing);
     await FakeSupabase.closeScreen(t);

@@ -13,6 +13,7 @@
 --   (docs/disenos/candado-del-puesto.md): se acepta, la cobertura termina y se le avisa, igual que antes del candado nuevo.
 --   N. El tercer camino: viene de otro sitio con el inicio estricto apagado. Hoy no recibe permiso (lo completa el PR 224).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir replica/con_telefono.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -130,7 +131,7 @@ begin
   x := pg_temp.sitio(co, 'Portal', 'Garita', sup1, 14.60, fijo);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'voy'));
   r := pg_temp.t(r, '[' || modo || '] ' || 'A0 preparación: mandan a Beto a cubrir Garita; va en camino y la alerta lo dice  [' || v || ', ' || pg_temp.alerta(x.p) || ']',
-    pg_temp.cubre(x.sh, beto) and pg_temp.alerta(x.p) = 'yellow/en_camino'
+    pg_temp.cubre(x.sh, beto) and pg_temp.alerta(x.p) = 'red/en_camino'
     and exists (select 1 from public.guard_sites g where g.guard_id = beto and g.site_id = x.s and g.active));
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', x.s,
          jsonb_build_array(jsonb_build_object('guard_id', x.titular, 'post_id', null))));
@@ -138,9 +139,9 @@ begin
     v = 'sin error' and not pg_temp.cubre(x.sh, beto)
     and not exists (select 1 from public.guard_sites g where g.guard_id = beto and g.site_id = x.s and g.active));
   r := pg_temp.t(r, '[' || modo || '] ' || 'A2 a Beto le llega "Ya no vaya"  [' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
-    pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Portal');
+    pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Garita');
   r := pg_temp.t(r, '[' || modo || '] ' || 'A2b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, beto), 'nada') || ']',
-    pg_temp.aviso_texto(x.sh, beto) like 'La administración le quitó%Usted ya no va a cubrir%Llame a su supervisor para recibir nuevas instrucciones.');
+    pg_temp.aviso_texto(x.sh, beto) = 'Ya no vaya a Garita: usted ya no tiene asignado el sitio Portal. Llame a su supervisor para nuevas instrucciones.');
   r := pg_temp.t(r, '[' || modo || '] ' || 'A3 Garita vuelve a pedir guarda: la alerta vuelve a rojo y lo dice en el caso  [' || pg_temp.alerta(x.p) || ']',
     pg_temp.alerta(x.p) = 'red/tarde'
     and exists (select 1 from public.alert_messages m join public.alerts a on a.id = m.alert_id
@@ -160,9 +161,9 @@ begin
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
   r := pg_temp.t(r, '[' || modo || '] ' || 'B1 (C125) apagar el sitio con Beto en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
     v = 'sin error' and w = 'sin error' and not (select active from public.sites where id = x.s)
-    and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Bodega');
+    and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Porton');
   r := pg_temp.t(r, '[' || modo || '] ' || 'B1b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, beto), 'nada') || ']',
-    pg_temp.aviso_texto(x.sh, beto) like 'El sitio Bodega fue desactivado. Usted ya no va a cubrir %. Llame a su supervisor para recibir nuevas instrucciones.');
+    pg_temp.aviso_texto(x.sh, beto) = 'Ya no vaya a Porton: el sitio Bodega fue desactivado. Llame a su supervisor para nuevas instrucciones.');
   v := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.61, -90.5)', x.sh));
   r := pg_temp.t(r, '[' || modo || '] ' || 'B2 su "Llegué" en el sitio apagado no se marca y dice que el sitio fue desactivado  [' || v || ']',
     v like '42501: Usted no está cubriendo este turno. El sitio Bodega fue desactivado: %Llame a su supervisor para recibir nuevas instrucciones.'
@@ -173,9 +174,9 @@ begin
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
   r := pg_temp.t(r, '[' || modo || '] ' || 'C1 (C125) apagar el sitio con el supervisor en camino: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, sup1), 'nada') || ']',
-    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Norte');
+    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Caseta');
   r := pg_temp.t(r, '[' || modo || '] ' || 'C1b dice por qué no va y a quién llamar  [' || coalesce(pg_temp.aviso_texto(x.sh, sup1), 'nada') || ']',
-    pg_temp.aviso_texto(x.sh, sup1) like 'El sitio Norte fue desactivado. Usted ya no va a cubrir %. Llame a la administración para recibir nuevas instrucciones.');
+    pg_temp.aviso_texto(x.sh, sup1) = 'Ya no vaya a Caseta: el sitio Norte fue desactivado. Llame a la administración para nuevas instrucciones.');
   v := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.62, -90.5)', x.sh));
   r := pg_temp.t(r, '[' || modo || '] ' || 'C2 su "Llegué" no se marca  [' || v || ']',
     v like '42501: Usted no está cubriendo este turno.%'
@@ -194,7 +195,7 @@ begin
   v := pg_temp.dice_como(adm, format('select public.set_site_guards(%L, %L::jsonb)', x.s,
          jsonb_build_array(jsonb_build_object('guard_id', x.titular, 'post_id', null))));
   r := pg_temp.t(r, '[' || modo || '] ' || 'D1 quitarle el sitio: se acepta, su cobertura termina y se le avisa  [' || v || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
-    v = 'sin error' and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Usted ya no cubre Sur');
+    v = 'sin error' and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Usted ya no cubre Entrada');
   update public.guard_presence set outside_since = null, last_beat_at = now() where guard_id = beto;
   r := pg_temp.t(r, '[' || modo || '] ' || 'D2 Beto vuelve a entrar al perímetro: ya no cuenta en Entrada ni "tiene el puesto"',
     not exists (select 1 from private.post_guards(x.p) g where g.guard_id = beto)
@@ -257,7 +258,7 @@ begin
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, sup1, 'voy'));
   w := pg_temp.dice_como(adm, format('select public.set_site_supervisors(%L, %L::uuid[])', x.s, '{}'));
   r := pg_temp.t(r, '[' || modo || '] ' || 'S1 a Sahir, que va en camino a cubrir Muelle, le quitan Lago de sus sitios: se acepta, su ida termina y le llega "Ya no vaya"  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, sup1), 'nada') || ']',
-    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Lago');
+    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, sup1) and pg_temp.aviso(x.sh, sup1) = '✋ Ya no vaya a Muelle');
   r := pg_temp.t(r, '[' || modo || '] ' || 'S2 Muelle vuelve a pedir guarda: la alerta vuelve a rojo  [' || pg_temp.alerta(x.p) || ']', pg_temp.alerta(x.p) = 'red/tarde');
   v := pg_temp.dice_como(sup1, format('select public.shift_cover_arrive(%L, 14.67, -90.5)', x.sh));
   r := pg_temp.t(r, '[' || modo || '] ' || 'S3 su "Llegué" no se marca y no cuenta en Muelle  [' || v || ']',
@@ -337,8 +338,8 @@ begin
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'va él'));
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
   r := pg_temp.t(r, '[' || modo || '] N4 apagan el sitio y va en camino: su ida termina y le llega "Ya no vaya" con el motivo  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
-    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Vega'
-    and pg_temp.aviso_texto(x.sh, beto) like 'El sitio Vega fue desactivado. Usted ya no va a cubrir %. Llame a su supervisor para recibir nuevas instrucciones.');
+    v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Muro'
+    and pg_temp.aviso_texto(x.sh, beto) = 'Ya no vaya a Muro: el sitio Vega fue desactivado. Llame a la administración para nuevas instrucciones.');
 
   x := pg_temp.sitio(co, 'Pinar', 'Portal', sup1, 14.73, null);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'va él'));

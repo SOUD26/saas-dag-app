@@ -74,7 +74,7 @@ class _SitePhonesCardState extends State<SitePhonesCard> {
     } on PostgrestException catch (e) {
       if (mounted) toast(context, siteDbError(e));
     } catch (_) {
-      if (mounted) toast(context, 'No se pudo guardar. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se pudo guardar. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

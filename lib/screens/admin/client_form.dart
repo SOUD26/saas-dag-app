@@ -153,9 +153,9 @@ class _ClientFormPageState extends State<ClientFormPage> {
       if (!mounted) return;
       toast(context, isNew ? 'Cliente creado. Ahora puede asignarle sus sitios.' : 'Cambios guardados.');
     } on PostgrestException catch (e) {
-      if (mounted) setState(() => _error = e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) setState(() => _error = e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se guardó. Revisa tu conexión.');
+      if (mounted) setState(() => _error = 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -210,9 +210,9 @@ class _ClientFormPageState extends State<ClientFormPage> {
       toast(context, 'Sitios del cliente guardados.');
       await widget.reload();
     } on PostgrestException catch (e) {
-      if (mounted) toast(context, e.code == '42501' ? 'No tienes permiso para hacer esto.' : e.message);
+      if (mounted) toast(context, e.code == '42501' ? 'No tiene permiso para hacer esto.' : e.message);
     } catch (_) {
-      if (mounted) toast(context, 'No se guardó. Revisa tu conexión.');
+      if (mounted) toast(context, 'No se guardó. Revise su conexión.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

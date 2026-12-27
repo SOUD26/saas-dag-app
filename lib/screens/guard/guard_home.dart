@@ -52,9 +52,12 @@ import 'guard_ui.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
+import '../../widgets/sign_out.dart';
 import 'stay_on_post.dart' show StayOnPostCard;
 import 'readers.dart' show newId;
 import '../supervisor/cover_cant_arrive.dart' show CantArriveButton;
+import '../supervisor/cover_delay.dart' show CoverDelayButton;
+import '../supervisor/cover_off_card.dart' show CoverOffCard;
 import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor, flushCoverArrivals;
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
@@ -373,7 +376,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     _dutyOn = on;
     if (on) {
       _freshContacts(force: true); // empezó el turno: quién es su supervisor y sus compañeros pudo cambiar
-      NativeAlarm.dutyStart(s.reportsAt);
+      unawaited(_beat?.start() ?? Future<void>.value());
     } else {
       NativeAlarm.dutyStop();
     }
@@ -566,6 +569,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 CircularProgressIndicator(color: gNavy),
                 SizedBox(height: 18),
                 Text('Buscando su ubicación…', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                SizedBox(height: 8),
+                Text('Puede tardar hasta 20 segundos. No cierre la aplicación.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
               ],
             ),
           ),
@@ -1232,7 +1238,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         GuardTitle(title, sub: sub),
         ...extra,
         GuardButton(icon: Icons.refresh_rounded, label: 'Reintentar', color: gNavy, onTap: onRetry ?? () => _s?.refresh()),
-        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: _signOut),
+        GuardButton(icon: Icons.logout_rounded, label: 'Cerrar sesión', color: gSoft, onTap: () => confirmSignOut(context)),
       ],
     );
   }
@@ -1359,6 +1365,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         ),
         _syncCard(s),
         if (duty != null && s.store.recoveredAt != null) _recoveredCard(s),
+        CoverOffCard(tick: s.store.contextAt, supervisorPhone: phone, onCall: _call, padding: const EdgeInsets.only(bottom: 14)),
         if (coverWaiting)
           GuardCard(
             color: const Color(0xFFFFF4E5),
@@ -1389,7 +1396,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                   ),
                 ),
               ],
-              // No puede llegar: lo avisa aquí y la alerta del puesto vuelve a rojo al instante (sin señal, sale al volver).
+              // Se atrasa o no puede llegar: lo avisa aquí (sin señal, sale al volver).
+              CoverDelayButton(item: cov, guard: true, onDone: s.refresh),
               CantArriveButton(shiftId: '${cov['shift_id']}', siteName: cov['site_name'] as String?, onDone: s.refresh),
             ]),
           ),
@@ -1574,7 +1582,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           backgroundColor: gBg,
           extendBody: true,
           body: GuardNavScope(child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab])),
-          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, docs: s.docs.length),
+          bottomNavigationBar: GuardNavBar(tab: _tab, onTab: (i) => setState(() => _tab = i), inside: inside, visits: s.visitorControl, docs: s.docs.length),
         ),
       ),
     );

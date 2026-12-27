@@ -1,5 +1,6 @@
 -- Prueba: la justificación de una alerta de presencia vence a los 30 min, reaparece, queda registrada,
 -- avisa al admin al pasar de 3 y el admin la confirma/rectifica. Se corre DESPUÉS de aplicar 20261212160000. Todo se deshace.
+\ir replica/con_telefono.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
@@ -35,7 +36,6 @@ begin
   insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita J');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g, now() - interval '2 hours', now() + interval '6 hours');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g, now() - interval '2 hours');
-  alter table public.guard_presence disable trigger trg_presence_on_beat;
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, distance_m, outside_since, perms)
   values (g, co, s, now(), now(), 14.7, -90.5, 80, false, 900, now() - interval '40 minutes', '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}');
 

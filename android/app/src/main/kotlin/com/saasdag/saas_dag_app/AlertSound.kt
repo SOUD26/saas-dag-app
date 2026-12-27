@@ -1,0 +1,765 @@
+package com.saasdag.saas_dag_app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.service.notification.StatusBarNotification
+import android.util.Log
+
+/**
+ * UNA regla para el sonido y la vibración de todo aviso (Isaac, 2026-12-26: un sonido por color). Regla pura, sin
+ * Android, para poder probarla: AlertSoundTest. Quien muestra un aviso pregunta aquí; ningún otro archivo elige
+ * sonido, vibración ni canal (lo vigila test/un_solo_dueno_del_sonido_test.dart).
+ *
+ * Fuera de aquí quedan la sirena (PanicAlarm) y el despertador de la ronda (RoundAlarm), con sus canales de siempre:
+ * esta regla solo dice qué aviso va a la ronda y quién puede cortar a quién.
+ */
+object AlertSoundRule {
+    /**
+     * PARA CAMBIAR CUÁNTO DURA UN SONIDO: cambiar el número aquí y correr `herramientas/sonidos_de_alerta.py`, que hace
+     * los archivos con esta duración. El canal lleva la duración en el nombre: Android no deja cambiar el sonido de un
+     * canal ya creado, así que nace otro y el viejo se borra solo.
+     */
+    const val RED_SECONDS = 60
+    const val ORANGE_SECONDS = 10
+
+    /** [rank]: quién corta a quién. Un aviso suena solo si va igual o más arriba que lo que ya está sonando. */
+    enum class Tone(val rank: Int) { SIREN(5), ROUND(4), RED(3), ORANGE(2), SOS(2), SHORT(1) }
+
+    /**
+     * SOUND: su sonido. VIBRATE: callado y con vibración directa. WAIT: se muestra ya y suena al callarse la roja.
+     * HOLD: se muestra ya, vibra directo y suena al colgar. QUIET: se muestra y nada más.
+     */
+    enum class Out { SOUND, VIBRATE, WAIT, HOLD, QUIET }
+
+    /** Con qué está ocupado el teléfono. CALL: timbra o está en llamada. MIC: otra app usa el micrófono, sin llamada. */
+    enum class Busy { NONE, CALL, MIC }
+
+    /** Por qué espera un aviso: a que se calle la roja, a que cuelgue, o a que otra app suelte el micrófono. */
+    enum class Wait { RED, CALL, MIC }
+
+    /** Lo más que una naranja espera a que se callen las rojas. */
+    const val WAIT_MAX_MS = 170_000L
+
+    /** Lo más que un aviso espera a que cuelguen o suelten el micrófono: para entonces la escalera ya siguió. */
+    const val HOLD_MAX_MS = 30 * 60_000L
+
+    /**
+     * Android (desde la versión 15) baja al 30 % el aviso que llega antes de 60 s del anterior de la misma app. Lo que
+     * suena después de otro espera hasta aquí.
+     */
+    const val COOLDOWN_MS = 61_000L
+
+    /** Lo menos a lo que timbra una roja, sobre el máximo de «Alarma» del teléfono; con audífonos, menos, por el oído. */
+    private const val RED_MIN_PERCENT = 80
+    private const val RED_MIN_PERCENT_HEADSET = 50
+
+    const val SHORT_CHANNEL = "avisos_trabajo"
+    const val QUIET_CHANNEL = "avisos_sin_sonido"
+    const val WAIT_CHANNEL = "avisos_en_espera"
+    private const val RED_PREFIX = "alerta_roja"
+    private const val ORANGE_PREFIX = "alerta_naranja"
+    private const val SOS_PREFIX = "sos_sin_salir"
+
+    /** Qué tono lleva un aviso de trabajo. El color ([sev]) lo manda el servidor; sin color, el aviso corto. */
+    fun of(kind: String?, sev: String?): Tone = when {
+        kind == "patrol_alarm" -> Tone.ROUND
+        sev == "red" -> Tone.RED
+        sev == "orange" -> Tone.ORANGE
+        else -> Tone.SHORT
+    }
+
+    /** Cuánto suena, en milisegundos. El corto es el tono del teléfono (un instante): no cuenta como "está sonando". */
+    fun durationMs(tone: Tone): Long = when (tone) {
+        Tone.RED -> RED_SECONDS * 1000L
+        Tone.ORANGE, Tone.SOS -> ORANGE_SECONDS * 1000L
+        else -> 0L
+    }
+
+    /** Hasta cuándo se da por sonando. La roja, un segundo más: lo que la esperaba sale después de [COOLDOWN_MS]. */
+    fun busyMs(tone: Tone): Long = if (tone == Tone.RED) maxOf(durationMs(tone), COOLDOWN_MS) else durationMs(tone)
+
+    /**
+     * Con qué categoría sale. Como alarma, Android no lo baja ni lo calla por venir seguido de otro. La naranja no: se
+     * saltaría «No molestar». En Android 7 ([sdk] < 26) ninguno: ahí PanicAlarm.isAlarm reconoce la sirena por esa
+     * categoría.
+     */
+    fun category(tone: Tone, sdk: Int): String = when {
+        sdk >= Build.VERSION_CODES.O && (tone == Tone.RED || tone == Tone.SOS) -> Notification.CATEGORY_ALARM
+        tone == Tone.SOS -> Notification.CATEGORY_SERVICE
+        else -> Notification.CATEGORY_REMINDER
+    }
+
+    /** A cuánto hay que subir «Alarma» para que esta roja se oiga. Nulo: no se toca. */
+    fun raiseTo(now: Int, max: Int, headset: Boolean): Int? {
+        val percent = if (headset) RED_MIN_PERCENT_HEADSET else RED_MIN_PERCENT
+        val min = (max * percent + 99) / 100
+        return min.takeIf { now < min }
+    }
+
+    /** Si hay que devolverle su volumen a la persona: solo si sigue donde lo puso la app y no suena la sirena. */
+    fun giveBack(now: Int, put: Int, siren: Boolean): Boolean = !siren && now == put
+
+    /** Si un aviso que espera ya puede salir. [age]: hace cuánto llegó. A la roja no la baja Android (sale como alarma). */
+    fun free(why: Wait, tone: Tone, busy: Busy, age: Long): Boolean = when (why) {
+        Wait.RED -> true
+        Wait.CALL -> busy != Busy.CALL
+        Wait.MIC -> busy == Busy.NONE && (tone == Tone.RED || age >= COOLDOWN_MS)
+    }
+
+    fun channel(tone: Tone): String = when (tone) {
+        Tone.RED -> "${RED_PREFIX}_${RED_SECONDS}s"
+        Tone.ORANGE -> "${ORANGE_PREFIX}_${ORANGE_SECONDS}s"
+        Tone.SOS -> "${SOS_PREFIX}_${ORANGE_SECONDS}s"
+        Tone.SHORT -> SHORT_CHANNEL
+        Tone.SIREN, Tone.ROUND -> error("La sirena y la ronda tienen su propio canal")
+    }
+
+    /** De los canales que tiene el teléfono, los que ya no se usan. */
+    fun stale(ids: List<String>): List<String> {
+        val now = listOf(Tone.RED, Tone.ORANGE, Tone.SOS).map { channel(it) }
+        return ids.filter { id -> id !in now && listOf(RED_PREFIX, ORANGE_PREFIX, SOS_PREFIX).any { id.startsWith(it) } }
+    }
+
+    /** Archivo de res/raw, por NOMBRE: el número que le pone la compilación cambia entre versiones. */
+    fun sound(tone: Tone): String? = when (tone) {
+        Tone.RED -> "alerta_roja"
+        Tone.ORANGE, Tone.SOS -> "alerta_naranja"
+        Tone.SIREN -> "siren"
+        else -> null
+    }
+
+    /** Espera, vibra, para, vibra… Suma lo mismo que dura el sonido. */
+    fun vibration(tone: Tone): LongArray = when (tone) {
+        Tone.RED -> beats(tone, 1000, 500)
+        Tone.ORANGE, Tone.SOS -> beats(tone, 700, 300)
+        else -> longArrayOf(0, 400, 200, 400)
+    }
+
+    private fun beats(tone: Tone, on: Long, off: Long): LongArray {
+        val out = mutableListOf(0L)
+        repeat((durationMs(tone) / (on + off)).toInt()) { out += on; out += off }
+        return out.toLongArray()
+    }
+
+    /**
+     * Cómo sale un aviso ahora mismo.
+     *  - [playing]: lo más alto que está sonando en este teléfono.
+     *  - [sosOpen]: esta persona pidió auxilio y su SOS sigue abierto; puede estar escondida (Isaac, 2026-12-26: que
+     *    solo vibre).
+     *  - [audible]: un tono de notificación se oiría ahora (timbre normal, volumen y sin «No molestar»).
+     * Con la sirena o la ronda sonando no se pide otra vibración: cortaría la de ellas.
+     * Una naranja que llega mientras suena una roja espera a que termine (Isaac, 2026-12-26).
+     *  - [busy]: en una llamada Android cambia el sonido por un pitido y no vibra. La naranja y la roja vibran y suenan al
+     *    colgar (Isaac, 2026-12-26); el SOS vibra. Con el micrófono en uso sale como siempre: no siempre lo calla.
+     */
+    fun out(tone: Tone, playing: Tone?, sosOpen: Boolean, audible: Boolean, busy: Busy = Busy.NONE): Out {
+        val color = tone == Tone.RED || tone == Tone.ORANGE
+        val hush = if (color) sosOpen else tone == Tone.SOS && (!audible || busy == Busy.CALL)
+        return when {
+            playing == Tone.SIREN || playing == Tone.ROUND -> Out.QUIET
+            hush -> Out.VIBRATE
+            color && busy == Busy.CALL -> Out.HOLD
+            playing == Tone.RED && tone == Tone.ORANGE -> Out.WAIT
+            playing != null && playing.rank > tone.rank -> Out.QUIET
+            else -> Out.SOUND
+        }
+    }
+
+    /** Si, además de lo que haga ahora, queda esperando para sonar después, y a qué espera. */
+    fun waitsFor(tone: Tone, out: Out, busy: Busy): Wait? = when {
+        out == Out.WAIT -> Wait.RED
+        out == Out.HOLD -> Wait.CALL
+        out == Out.SOUND && busy == Busy.MIC && (tone == Tone.RED || tone == Tone.ORANGE) -> Wait.MIC
+        else -> null
+    }
+
+    /** Lo que dice el aviso fijo y mudo mientras algo espera o el volumen está subido. */
+    fun waitText(why: Set<Wait>, raised: Boolean): String = when {
+        Wait.CALL in why -> "Le llegó una alerta durante la llamada. Sonará al colgar."
+        Wait.RED in why -> "Otra alerta sonará al terminar la roja."
+        Wait.MIC in why -> "Hay una alerta y otra app usa el micrófono. Volverá a sonar cuando lo suelte."
+        raised -> "Una alerta roja está timbrando. Al terminar, el volumen vuelve a como estaba."
+        else -> "Revisando sus alertas."
+    }
+}
+
+/** Hace en Android lo que decide [AlertSoundRule]: canales, mostrar, callar y quitar. */
+object AlertSound {
+    /** La alerta del aviso (vacío si no es de una): con ella se quita al abrir esa alerta. Solo la llevan los de aquí. */
+    private const val EXTRA_ALERT = "saasdag.alert"
+    private const val EXTRA_TONE = "saasdag.tone"
+    /** Hasta cuándo suena, en el contador del teléfono (no se mueve si alguien cambia la hora). */
+    private const val EXTRA_UNTIL = "saasdag.until"
+    /** Este aviso espera para sonar: cuándo llegó, a qué espera, con qué tono y desde cuándo cuenta el tope de la roja. */
+    private const val EXTRA_WAIT = "saasdag.wait"
+    private const val EXTRA_WAIT_WHY = "saasdag.wait_why"
+    private const val EXTRA_WAIT_TONE = "saasdag.wait_tone"
+    private const val EXTRA_WAIT_SINCE = "saasdag.wait_since"
+    /** Número de esta muestra del aviso: con él se sabe si Android ya lista esta o todavía la anterior. */
+    private const val EXTRA_SHOWN = "saasdag.shown"
+    private val WAIT_MARKS = arrayOf(EXTRA_WAIT, EXTRA_WAIT_WHY, EXTRA_WAIT_TONE, EXTRA_WAIT_SINCE)
+
+    /** Cada cuánto se mira si colgó, si soltaron el micrófono o si la roja se calló antes de tiempo. */
+    private const val LOOK_MS = 1_000L
+
+    /** El aviso por el que este teléfono vibra directo, y hasta cuándo. */
+    private var buzzId = 0
+    private var buzzUntil = 0L
+
+    /** Hasta cuándo se cree lo que la app acaba de hacer aunque Android no lo liste. Después manda la lista. */
+    private const val LIST_MS = 5_000L
+
+    /** Lo último que la app hizo con un aviso: mostrarlo, o quitarlo ([notification] nulo). */
+    private class Recent(val notification: Notification?, val shown: Long, val at: Long)
+
+    private val recent = mutableMapOf<Int, Recent>()
+    private var lastShown = 0L
+
+    /** Un aviso como está ahora. [sbn]: el de Android; nulo si todavía no lista esta muestra. [listed]: lista alguna. */
+    private class InBar(val id: Int, val notification: Notification, val sbn: StatusBarNotification?, val listed: Boolean)
+
+    private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)
+
+    /**
+     * La única que dice qué avisos hay. Android lista un aviso un instante después de mostrarlo, y lo quita un instante
+     * después de quitarlo: hasta que se ponga al día vale lo que la app acaba de hacer.
+     */
+    @Synchronized
+    private fun bar(c: Context): List<InBar> {
+        val now = SystemClock.elapsedRealtime()
+        val listed = manager(c)?.activeNotifications?.toList() ?: emptyList()
+        recent.entries.removeAll { (id, r) ->
+            now - r.at !in 0L until LIST_MS || r.notification != null &&
+                listed.any { it.id == id && it.notification.extras.getLong(EXTRA_SHOWN) == r.shown }
+        }
+        val ids = listed.map { it.id }.toSet()
+        return listed.filter { it.id !in recent }.map { InBar(it.id, it.notification, it, true) } +
+            recent.mapNotNull { (id, r) -> r.notification?.let { InBar(id, it, null, id in ids) } }
+    }
+
+    fun ensureChannels(c: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = manager(c) ?: return
+        AlertSoundRule.stale(nm.notificationChannels.map { it.id }).forEach { nm.deleteNotificationChannel(it) }
+        channel(c, AlertSoundRule.Tone.RED, "Alerta roja", "Timbra como una llamada, también con el teléfono en silencio")
+        channel(c, AlertSoundRule.Tone.ORANGE, "Alerta naranja", "Tono fuerte y largo, con vibración")
+        channel(c, AlertSoundRule.Tone.SOS, "SOS sin salir", "Avisa si su SOS no ha salido o no se pudo confirmar")
+        channel(c, AlertSoundRule.Tone.SHORT, "Avisos de trabajo", "Fotos de punto, solicitudes del cliente y relevo")
+        // Sin preguntar si existe: a un canal ya creado, Android solo le cambia el nombre y la descripción.
+        nm.createNotificationChannel(
+            NotificationChannel(AlertSoundRule.WAIT_CHANNEL, "Alerta en espera", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Mientras una alerta espera para sonar, o una roja timbra con el volumen subido"
+                setSound(null, null)
+                enableVibration(false)
+            }
+        )
+        if (nm.getNotificationChannel(AlertSoundRule.QUIET_CHANNEL) != null) return
+        // Importancia alta aunque no suene: con una baja no asoma en pantalla y puede no verse en la bloqueada.
+        nm.createNotificationChannel(
+            NotificationChannel(AlertSoundRule.QUIET_CHANNEL, "Avisos sin sonido", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Avisos que llegan mientras suena otro más importante, o con su SOS abierto"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+    }
+
+    private fun channel(c: Context, tone: AlertSoundRule.Tone, name: String, about: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = manager(c) ?: return
+        val id = AlertSoundRule.channel(tone)
+        if (nm.getNotificationChannel(id) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                description = about
+                enableVibration(true)
+                vibrationPattern = AlertSoundRule.vibration(tone)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(uri(c, tone), attributes(tone))
+            }
+        )
+    }
+
+    /** La dirección de un sonido nuestro para un canal. Se arma solo aquí; la sirena de respaldo (PanicAlarm) también la pide. */
+    fun uri(c: Context, tone: AlertSoundRule.Tone): Uri =
+        AlertSoundRule.sound(tone)?.let { Uri.parse("android.resource://${c.packageName}/raw/$it") }
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+    /** La roja va por el volumen de ALARMA: por eso suena con el teléfono en silencio, como un despertador. */
+    private fun attributes(tone: AlertSoundRule.Tone): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(if (tone == AlertSoundRule.Tone.RED) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    /** Muestra un aviso con el sonido que le toca ahora. [fill] pone el texto y a dónde lleva. */
+    @Synchronized
+    fun post(c: Context, id: Int, tone: AlertSoundRule.Tone, alertId: String?, fill: (Notification.Builder) -> Unit) {
+        ensureChannels(c)
+        val now = SystemClock.elapsedRealtime()
+        val busy = busy(c)
+        // Lo que se reemplaza (el mismo aviso) no cuenta como "está sonando": al cambiarlo deja de sonar.
+        val out = out(c, tone, setOf(id), busy)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(c, AlertSoundRule.QUIET_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(c).setPriority(Notification.PRIORITY_HIGH)
+        }
+        fill(b)
+        b.setCategory(AlertSoundRule.category(tone, Build.VERSION.SDK_INT))
+        b.extras.putString(EXTRA_ALERT, alertId ?: "")
+        val since = waiting(c).filter { it.id != id && why(it) == AlertSoundRule.Wait.RED }
+            .minOfOrNull { it.notification.extras.getLong(EXTRA_WAIT_SINCE) } ?: now
+        if (!show(c, id, tone, out, b, now, busy, since)) {
+            release(c)
+            return
+        }
+        val waits = AlertSoundRule.waitsFor(tone, out, busy) != null
+        if (!waits && !AlertVolume.held(c)) return
+        // Nada espera ni timbra: es un volumen que quedó subido porque la app se cerró a la mitad.
+        if (!waits && ringing(c).isEmpty()) release(c)
+        else if (!AlertSoundService.start(c)) cannotWait(c)
+    }
+
+    /** Le pregunta a la dueña cómo sale un aviso ahora. [gone]: los que se van a reemplazar. */
+    private fun out(c: Context, tone: AlertSoundRule.Tone, gone: Set<Int>, busy: AlertSoundRule.Busy) =
+        AlertSoundRule.out(tone, playing(c, gone), PanicTrackStore.id(c) != null, audible(c), busy)
+
+    /**
+     * Pone el aviso en la barra como diga [out] y, si queda esperando, lo anota en él. Una roja que va a sonar sube antes
+     * el volumen. false: sin permiso de notificaciones (la tarjeta sigue en la app).
+     */
+    private fun show(
+        c: Context, id: Int, tone: AlertSoundRule.Tone, out: AlertSoundRule.Out, b: Notification.Builder, now: Long,
+        busy: AlertSoundRule.Busy, since: Long = now, came: Long = now
+    ): Boolean {
+        AlertSoundRule.waitsFor(tone, out, busy)?.let {
+            b.extras.putLong(EXTRA_WAIT, came)
+            b.extras.putString(EXTRA_WAIT_WHY, it.name)
+            b.extras.putString(EXTRA_WAIT_TONE, tone.name)
+            b.extras.putLong(EXTRA_WAIT_SINCE, since)
+        }
+        val loud = out == AlertSoundRule.Out.SOUND
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            b.setChannelId(if (loud) AlertSoundRule.channel(tone) else AlertSoundRule.QUIET_CHANNEL)
+        } else {
+            // Android 7 no tiene canales: el sonido, su volumen y la vibración van en el aviso.
+            @Suppress("DEPRECATION")
+            if (loud) b.setSound(uri(c, tone), attributes(tone)).setVibrate(AlertSoundRule.vibration(tone)) else b.setSound(null).setVibrate(null)
+        }
+        if (loud && AlertSoundRule.durationMs(tone) > 0L) {
+            b.extras.putString(EXTRA_TONE, tone.name)
+            b.extras.putLong(EXTRA_UNTIL, now + AlertSoundRule.busyMs(tone))
+        }
+        if (loud && tone == AlertSoundRule.Tone.RED && redCanRing(c)) AlertVolume.raise(c)
+        lastShown = maxOf(lastShown + 1, SystemClock.elapsedRealtimeNanos())
+        b.extras.putLong(EXTRA_SHOWN, lastShown)
+        val n = b.build()
+        try {
+            manager(c)?.notify(id, n)
+        } catch (_: SecurityException) {
+            return false
+        }
+        // Sin permiso o con su canal apagado Android no lo va a mostrar nunca.
+        if (shows(c, if (loud) AlertSoundRule.channel(tone) else AlertSoundRule.QUIET_CHANNEL)) recent[id] = Recent(n, lastShown, now)
+        else recent.remove(id)
+        if (out == AlertSoundRule.Out.VIBRATE || out == AlertSoundRule.Out.HOLD) buzz(c, id, now)
+        return true
+    }
+
+    /** Android mostraría un aviso de este canal: hay permiso y la persona no lo apagó. */
+    private fun shows(c: Context, channel: String): Boolean {
+        val nm = manager(c) ?: return false
+        return nm.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            nm.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE)
+    }
+
+    /**
+     * Android tocaría una roja ahora: no hay llamada, hay permiso, su canal está encendido y «No molestar» no lo calla todo.
+     */
+    private fun redCanRing(c: Context): Boolean {
+        if (busy(c) == AlertSoundRule.Busy.CALL) return false
+        val nm = manager(c) ?: return false
+        if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE || !nm.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val ch = nm.getNotificationChannel(AlertSoundRule.channel(AlertSoundRule.Tone.RED)) ?: return false
+        return ch.importance >= NotificationManager.IMPORTANCE_DEFAULT && ch.sound != null
+    }
+
+    /** Con qué está ocupado el teléfono, sin pedir permisos. Una grabación que Android ya calló no cuenta. */
+    private fun busy(c: Context): AlertSoundRule.Busy {
+        val am = c.getSystemService(AudioManager::class.java) ?: return AlertSoundRule.Busy.NONE
+        return when {
+            am.mode != AudioManager.MODE_NORMAL -> AlertSoundRule.Busy.CALL
+            am.activeRecordingConfigurations.any { Build.VERSION.SDK_INT < 29 || !it.isClientSilenced } -> AlertSoundRule.Busy.MIC
+            else -> AlertSoundRule.Busy.NONE
+        }
+    }
+
+    private fun waiting(c: Context) = bar(c).filter { it.notification.extras.containsKey(EXTRA_WAIT) }
+
+    private fun why(sbn: InBar) = AlertSoundRule.Wait.valueOf(sbn.notification.extras.getString(EXTRA_WAIT_WHY)!!)
+    private fun waitTone(sbn: InBar) = AlertSoundRule.Tone.valueOf(sbn.notification.extras.getString(EXTRA_WAIT_TONE)!!)
+
+    /** Las rojas que están timbrando (su aviso). */
+    private fun ringing(c: Context): Set<Int> {
+        val now = SystemClock.elapsedRealtime()
+        return bar(c).filter {
+            it.notification.extras.getString(EXTRA_TONE) == AlertSoundRule.Tone.RED.name &&
+                it.notification.extras.getLong(EXTRA_UNTIL, 0L) > now
+        }.map { it.id }.toSet()
+    }
+
+    /**
+     * La única que suelta a los que esperan y la única que devuelve el volumen. Contesta en cuánto volver a mirar; nulo:
+     * ya nadie espera y el volumen está como lo tenía la persona.
+     */
+    @Synchronized
+    fun release(c: Context): Long? {
+        val waits = releaseWaiting(c)
+        val red = ringing(c)
+        val volume = AlertVolume.look(c, red.isNotEmpty(), playing(c) == AlertSoundRule.Tone.SIREN) {
+            // Con «Alarma» en cero Android no la tocó. Ya hay volumen: que suene.
+            bar(c).filter { it.id in red }.maxByOrNull { it.notification.extras.getLong(EXTRA_UNTIL) }?.let { again(c, it) }
+        }
+        val next = listOfNotNull(waits, if (volume) LOOK_MS else null).minOrNull()
+        if (next == null) AlertSoundService.finish()
+        return next
+    }
+
+    private fun again(c: Context, sbn: InBar) {
+        val b = rebuild(c, sbn, EXTRA_TONE, EXTRA_UNTIL).setOnlyAlertOnce(false)
+        show(c, sbn.id, AlertSoundRule.Tone.RED, AlertSoundRule.Out.SOUND, b, SystemClock.elapsedRealtime(), AlertSoundRule.Busy.NONE)
+    }
+
+    /**
+     * De los que ya pueden salir suena la última roja y después la última naranja; los demás quedan a la vista. Cada uno se
+     * vuelve a preguntar como si llegara ahora.
+     */
+    private fun releaseWaiting(c: Context): Long? {
+        val now = SystemClock.elapsedRealtime()
+        val busy = busy(c)
+        fun came(sbn: InBar) = sbn.notification.extras.getLong(EXTRA_WAIT)
+        var next: Long? = null
+        fun place(sbn: InBar, tone: AlertSoundRule.Tone, out: AlertSoundRule.Out) {
+            val b = rebuild(c, sbn, EXTRA_TONE, EXTRA_UNTIL, *WAIT_MARKS).setOnlyAlertOnce(out != AlertSoundRule.Out.SOUND)
+            show(c, sbn.id, tone, out, b, now, busy)
+            if (AlertSoundRule.waitsFor(tone, out, busy) != null) next = LOOK_MS
+        }
+        val (old, all) = waiting(c).sortedBy { came(it) }
+            .partition { why(it) != AlertSoundRule.Wait.RED && now - came(it) >= AlertSoundRule.HOLD_MAX_MS }
+        old.forEach { place(it, waitTone(it), AlertSoundRule.Out.QUIET) }
+        val (free, held) = all.partition { AlertSoundRule.free(why(it), waitTone(it), busy, now - came(it)) }
+        if (held.isNotEmpty()) next = LOOK_MS
+
+        val reds = free.filter { waitTone(it) == AlertSoundRule.Tone.RED }
+        for (sbn in reds) {
+            val out = if (sbn === reds.last()) out(c, AlertSoundRule.Tone.RED, setOf(sbn.id), busy) else AlertSoundRule.Out.QUIET
+            place(sbn, AlertSoundRule.Tone.RED, out)
+        }
+
+        val oranges = free - reds.toSet()
+        if (oranges.isEmpty()) return next
+        val since = oranges.filter { why(it) == AlertSoundRule.Wait.RED }
+            .minOfOrNull { it.notification.extras.getLong(EXTRA_WAIT_SINCE) } ?: now
+        val late = now - since >= AlertSoundRule.WAIT_MAX_MS
+        val out = out(c, AlertSoundRule.Tone.ORANGE, oranges.map { it.id }.toSet(), busy)
+        if (out == AlertSoundRule.Out.WAIT && !late) {
+            for (sbn in oranges) {
+                if (why(sbn) == AlertSoundRule.Wait.RED) continue
+                val came = came(sbn)
+                val b = rebuild(c, sbn, EXTRA_TONE, EXTRA_UNTIL, *WAIT_MARKS).setOnlyAlertOnce(true)
+                show(c, sbn.id, AlertSoundRule.Tone.ORANGE, out, b, now, busy, since, came)
+            }
+            val end = bar(c).maxOfOrNull { it.notification.extras.getLong(EXTRA_UNTIL, 0L) } ?: now
+            val look = (minOf(end, since + AlertSoundRule.WAIT_MAX_MS) - now).coerceAtLeast(1L)
+            return if (held.isEmpty()) look else minOf(look, LOOK_MS)
+        }
+        for (sbn in oranges) {
+            val mine = if (late || sbn !== oranges.last()) AlertSoundRule.Out.QUIET else out
+            place(sbn, AlertSoundRule.Tone.ORANGE, mine)
+        }
+        return next
+    }
+
+    /**
+     * Android no dejó arrancar el servicio que espera: lo que aguardaba a que colgaran sale ahora como siempre, con el
+     * pitido que Android deja en una llamada. La naranja que aguarda a la roja queda a la vista, y lo que salió con el
+     * micrófono en uso ya salió. El volumen que se subió lo devuelve el reloj de la app (AlertVolume).
+     */
+    @Synchronized
+    fun cannotWait(c: Context) {
+        val now = SystemClock.elapsedRealtime()
+        for (sbn in waiting(c).filter { why(it) == AlertSoundRule.Wait.CALL }) {
+            val tone = waitTone(sbn)
+            val b = rebuild(c, sbn, *WAIT_MARKS).setOnlyAlertOnce(false)
+            show(c, sbn.id, tone, AlertSoundRule.Out.SOUND, b, now, AlertSoundRule.Busy.NONE)
+        }
+    }
+
+    /** El mismo aviso, sin esas marcas. Se quitan antes: al rehacerlo, Android vuelve a poner los datos del original. */
+    private fun rebuild(c: Context, sbn: InBar, vararg marks: String): Notification.Builder {
+        (marks.toList() + EXTRA_SHOWN).forEach { sbn.notification.extras.remove(it) }
+        return Notification.Builder.recoverBuilder(c, sbn.notification)
+    }
+
+    /** Lo que se ve mientras algo espera o el volumen está subido: Android obliga a mostrar el servicio que lo cuida. */
+    fun waitNotice(c: Context): Notification {
+        ensureChannels(c)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(c, AlertSoundRule.WAIT_CHANNEL)
+        else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(c).setPriority(Notification.PRIORITY_LOW)
+        }
+        return b.setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(AlertSoundRule.waitText(waiting(c).map { why(it) }.toSet(), AlertVolume.held(c)))
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .build()
+    }
+
+    /** Lo más alto que suena ahora en este teléfono. */
+    fun playing(c: Context, except: Set<Int> = emptySet()): AlertSoundRule.Tone? {
+        val now = SystemClock.elapsedRealtime()
+        return bar(c).filter { it.id !in except }.mapNotNull { sbn ->
+            when {
+                sbn.sbn?.let { PanicAlarm.isAlarm(it) } == true -> AlertSoundRule.Tone.SIREN
+                sbn.sbn?.let { RoundAlarm.isAlarm(it) } == true -> AlertSoundRule.Tone.ROUND
+                sbn.notification.extras.getLong(EXTRA_UNTIL, 0L) > now ->
+                    sbn.notification.extras.getString(EXTRA_TONE)?.let { AlertSoundRule.Tone.valueOf(it) }
+                else -> null
+            }
+        }.maxByOrNull { it.rank }
+    }
+
+    private fun audible(c: Context): Boolean {
+        val am = c.getSystemService(AudioManager::class.java) ?: return true
+        val dnd = manager(c)?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        return am.ringerMode == AudioManager.RINGER_MODE_NORMAL && am.getStreamVolume(AudioManager.STREAM_NOTIFICATION) > 0 &&
+            (dnd == NotificationManager.INTERRUPTION_FILTER_ALL || dnd == NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
+    }
+
+    /**
+     * La persona ya está en la app, o acaba de pedir auxilio: lo que suena se calla y el aviso se queda en la barra.
+     * La naranja que esperaba a la roja sale ahora: nadie la ha oído. La que salió con el micrófono en uso ya no se repite.
+     * Android deja de sonar cuando el mismo aviso pasa a un canal sin sonido. El que Android no lista no se rehace: pudo
+     * quitarse solo, porque la persona lo tocó para abrir la app.
+     */
+    @Synchronized
+    fun silence(c: Context) {
+        stopBuzz(c)
+        val now = SystemClock.elapsedRealtime()
+        val sounding = bar(c).filter {
+            it.listed && (it.notification.extras.getLong(EXTRA_UNTIL, 0L) > now ||
+                it.notification.extras.getString(EXTRA_WAIT_WHY) == AlertSoundRule.Wait.MIC.name)
+        }
+        for (sbn in sounding) {
+            val b = rebuild(c, sbn, EXTRA_TONE, EXTRA_UNTIL, *WAIT_MARKS).setOnlyAlertOnce(true)
+            show(c, sbn.id, AlertSoundRule.Tone.SHORT, AlertSoundRule.Out.QUIET, b, now, AlertSoundRule.Busy.NONE)
+        }
+        release(c)
+    }
+
+    /** Se abrió esa alerta: su aviso ya no hace falta. Los de otras alertas siguen, y la que esperaba a esa suena. */
+    @Synchronized
+    fun seen(c: Context, alertId: String) {
+        if (alertId.isEmpty()) return
+        bar(c).filter { it.notification.extras.getString(EXTRA_ALERT) == alertId }.forEach { cancel(c, it.id) }
+        release(c)
+    }
+
+    /** Quita un aviso, su sonido y, si vibraba directo por él, la vibración. */
+    @Synchronized
+    fun cancel(c: Context, id: Int) {
+        manager(c)?.cancel(id)
+        recent[id] = Recent(null, 0L, SystemClock.elapsedRealtime())
+        if (buzzId == id) stopBuzz(c)
+    }
+
+    /** Los avisos de trabajo que están en la barra (los de esta versión y los que dejó una anterior). */
+    fun clearWork(c: Context) = bar(c).filter {
+        it.notification.extras.containsKey(EXTRA_ALERT) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && it.notification.channelId == AlertSoundRule.SHORT_CHANNEL)
+    }.forEach { cancel(c, it.id) }
+
+    /** Vibración que no depende de la notificación (en silencio Android no la dejaría): se pide como alarma. */
+    private fun buzz(c: Context, id: Int, now: Long) {
+        val v = c.getSystemService(Vibrator::class.java) ?: return
+        val pattern = AlertSoundRule.vibration(AlertSoundRule.Tone.SOS)
+        val alarm = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+        if (Build.VERSION.SDK_INT >= 33) {
+            v.vibrate(VibrationEffect.createWaveform(pattern, -1), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else if (Build.VERSION.SDK_INT >= 26) {
+            @Suppress("DEPRECATION")
+            v.vibrate(VibrationEffect.createWaveform(pattern, -1), alarm)
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(pattern, -1, alarm)
+        }
+        buzzId = id
+        buzzUntil = now + AlertSoundRule.durationMs(AlertSoundRule.Tone.SOS)
+    }
+
+    private fun stopBuzz(c: Context) {
+        val on = buzzUntil > SystemClock.elapsedRealtime()
+        buzzId = 0
+        buzzUntil = 0L
+        // Si entretanto empezó la sirena o la ronda, la vibración de ahora es de ellas.
+        val p = if (on) playing(c) else return
+        if (p != AlertSoundRule.Tone.SIREN && p != AlertSoundRule.Tone.ROUND) c.getSystemService(Vibrator::class.java)?.cancel()
+    }
+}
+
+/**
+ * El volumen de «Alarma» mientras timbra una roja: lo sube hasta donde diga [AlertSoundRule] y después lo deja como lo
+ * tenía la persona. Lo guardado vive en el teléfono: si Android cierra la app a la mitad, se devuelve al abrirla o con el
+ * siguiente aviso. Unos teléfonos llevan un volumen por salida (altavoz, audífonos) y otros uno solo para las dos: lo
+ * guardado va por salida, y pasa a la otra si el volumen es el mismo ([current]).
+ */
+object AlertVolume {
+    /** [mine]: el de la persona. [put]: el que puso la app. [took]: Android hizo caso. [moved]: la persona lo cambió, y [put] es el suyo. */
+    private data class Saved(val mine: Int, val put: Int, val took: Boolean, val moved: Boolean = false)
+
+    private const val STREAM = AudioManager.STREAM_ALARM
+    private const val SPEAKER = "altavoz"
+    private const val HEADSET = "audifonos"
+    private val headsets = setOf(
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_HEARING_AID
+    )
+
+    /** La salida que estaba en uso la última vez que se miró: solo al cambiar se vuelve a preguntar si hay que subir. */
+    private var lastOutput: String? = null
+    private val clock = Handler(Looper.getMainLooper())
+    private var pending: Runnable? = null
+
+    private fun audio(c: Context) = c.getSystemService(AudioManager::class.java)
+    private fun prefs(c: Context) = c.getSharedPreferences("alert_volume", Context.MODE_PRIVATE)
+
+    private fun output(am: AudioManager) =
+        if (am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in headsets }) HEADSET else SPEAKER
+
+    private fun saved(c: Context, output: String): Saved? = prefs(c).getString(output, null)?.split(",")?.let {
+        Saved(it[0].toInt(), it[1].toInt(), it[2].toBoolean(), it[3].toBoolean())
+    }
+
+    /** Se escribe en el momento (commit): si Android cierra la app justo después de subir, no puede faltar. */
+    private fun save(c: Context, output: String, s: Saved?) {
+        val e = prefs(c).edit()
+        if (s == null) e.remove(output) else e.putString(output, "${s.mine},${s.put},${s.took},${s.moved}")
+        e.commit()
+    }
+
+    /** Hay un volumen por devolver, en cualquier salida. */
+    fun held(c: Context): Boolean = prefs(c).all.isNotEmpty()
+
+    /** Pone el volumen y contesta el que quedó: Android puede no hacer caso sin decir nada. */
+    private fun set(am: AudioManager, level: Int): Int {
+        try {
+            am.setStreamVolume(STREAM, level, 0)
+        } catch (e: SecurityException) {
+            Log.w("AlertVolume", "Android no dejó mover el volumen de «Alarma»", e)
+        }
+        return am.getStreamVolume(STREAM)
+    }
+
+    /**
+     * Lo guardado que vale para esta salida, y si viene de la otra. Si al cambiar de salida el volumen sigue donde se dejó,
+     * el teléfono lleva uno solo para las dos: lo que tenía la persona sigue valiendo.
+     */
+    private fun current(c: Context, output: String, now: Int): Pair<Saved?, Boolean> {
+        val other = if (output == HEADSET) SPEAKER else HEADSET
+        val own = saved(c, output)
+        val that = saved(c, other)
+        if (that == null || that.put != now || own != null && (own.put == now || !own.took && own.mine == now)) return own to false
+        save(c, other, null)
+        save(c, output, that)
+        return that to true
+    }
+
+    /** Pone el volumen de una roja en esta salida, partiendo del de la persona. Si no hace falta subir, deja el de ella. */
+    private fun level(c: Context, am: AudioManager, output: String, mine: Int) {
+        val to = AlertSoundRule.raiseTo(mine, am.getStreamMaxVolume(STREAM), output == HEADSET)
+        if (to == null) {
+            val now = am.getStreamVolume(STREAM)
+            save(c, output, if (now == mine || set(am, mine) == mine) null else Saved(mine, now, took = true))
+            return
+        }
+        save(c, output, Saved(mine, to, took = false))
+        if (set(am, to) == to) save(c, output, Saved(mine, to, took = true))
+    }
+
+    /** Una roja va a sonar: la deja al menos en el mínimo. Si ya estaba subido por otra, sigue valiendo el de la persona. */
+    fun raise(c: Context) {
+        val am = audio(c) ?: return
+        val output = output(am)
+        lastOutput = output
+        val now = am.getStreamVolume(STREAM)
+        val (s, carried) = current(c, output, now)
+        val ours = s != null && !s.moved && s.put == now // también si Android hizo caso tarde
+        if (!ours || !s!!.took || carried) level(c, am, output, if (ours) s!!.mine else now)
+        if (held(c)) giveBackLater(c.applicationContext)
+    }
+
+    /** Por si el servicio no arranca o nunca llega: la app mira sola al terminar la roja. */
+    private fun giveBackLater(app: Context) {
+        pending?.let { clock.removeCallbacks(it) }
+        pending = Runnable { AlertSound.release(app) }.also {
+            clock.postDelayed(it, AlertSoundRule.busyMs(AlertSoundRule.Tone.RED) + 500L)
+        }
+    }
+
+    /**
+     * Cómo va el volumen. [ringing]: una roja timbra; [siren]: suena la sirena, que lo sube al máximo y manda.
+     * Contesta si hay que volver a mirar. [again]: Android no la tocó por estar en cero y ahora sí puede.
+     */
+    fun look(c: Context, ringing: Boolean, siren: Boolean, again: () -> Unit): Boolean {
+        val before = lastOutput
+        if (!held(c)) return false
+        val am = audio(c) ?: return false
+        val output = output(am)
+        lastOutput = output
+        val now = am.getStreamVolume(STREAM)
+        val (s, carried) = current(c, output, now)
+        if (!ringing) {
+            if (s != null) giveBack(c, am, output, s, now, siren)
+            return false
+        }
+        when {
+            s == null -> if (before != null && before != output) raise(c)
+            s.moved || s.took && now != s.put -> save(c, output, s.copy(put = now, moved = true))
+            s.took -> if (carried && !siren) level(c, am, output, s.mine)
+            now == s.mine || now == s.put -> if (now == s.put || set(am, s.put) == s.put) {
+                save(c, output, s.copy(took = true))
+                if (s.mine == 0) again()
+            }
+            else -> save(c, output, s.copy(put = now, moved = true))
+        }
+        return true
+    }
+
+    /** Lo guardado se borra solo cuando se ve que el volumen quedó devuelto. Si no, se intenta al abrir la app. */
+    private fun giveBack(c: Context, am: AudioManager, output: String, s: Saved, now: Int, siren: Boolean) {
+        if (s.moved || !AlertSoundRule.giveBack(now, s.put, siren) || set(am, s.mine) == s.mine) save(c, output, null)
+        else Log.w("AlertVolume", "Android no dejó devolver el volumen de «Alarma»: se intenta al abrir la app")
+    }
+}

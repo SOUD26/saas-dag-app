@@ -1,6 +1,7 @@
 -- Avisos al supervisor, respuesta al guarda y pánico en la bitácora. Datos propios; todo se deshace (INFORME). Esperado: todo "ok".
 -- Pruebas del botón de pánico (como cada rol real), con datos propios creados aquí dentro.
 -- Se deshace sola: termina en error con el INFORME. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -45,13 +46,14 @@ begin
   r := pg_temp.t(r, 'P1 el incidente avisa al supervisor del sitio', v like '%Supervisor Avisos%');
   perform pg_temp.as_user(u_sup);
   perform public.alert_respond(a, 'on_way', 'Llego en 10 min');
-  perform public.alert_respond(a, 'on_way', 'Llego en 10 min');
+  perform public.alert_respond(a, 'on_way', 'Llego en 10 min');  -- el mismo botón otra vez: no dice nada nuevo
+  perform public.alert_respond(a, 'on_way', 'Ya voy saliendo');
   reset role;
   select count(*) into n from public.site_log where site_id = s and category = 'respuesta';
-  -- Desde el chat de alertas cada respuesta es un mensaje: dos respuestas = dos líneas en la bitácora.
-  r := pg_temp.t(r, 'R1a cada respuesta queda en la bitácora (2)', n = 2);
+  r := pg_temp.t(r, 'R1a cada respuesta distinta queda en la bitácora (2) y la segunda no le cambia la hora', n = 2
+    and (select q.attend_state = 'en_camino' and not q.attend_moved from public.alerts q where q.id = a));
   select count(*) into n from public.push_outbox o where o.dedupe_key like 'alert_resp:' || a::text || ':on_way:%';
-  r := pg_temp.t(r, 'R1b el guarda recibe un solo aviso de la misma respuesta repetida', n = 1);
+  r := pg_temp.t(r, 'R1b el guarda recibe un aviso por respuesta distinta, y uno solo de la repetida', n = 2);
   perform pg_temp.as_user(u_guard);
   j := public.guard_context();
   r := pg_temp.t(r, 'R2 el guarda ve la respuesta del supervisor', (j -> 'responses' -> 0 ->> 'kind') is not null and (j -> 'responses' -> 0 ->> 'name') = 'Supervisor Avisos');

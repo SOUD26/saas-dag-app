@@ -1,5 +1,6 @@
 -- Prueba: la cobertura del supervisor termina SOLA cuando el guarda inicia turno con GPS dentro del sitio.
 -- Corre como cada rol y se deshace al final. Esperado: todo "ok".
+\ir replica/con_telefono.sql
 do $$
 declare
   co uuid := gen_random_uuid();
@@ -74,7 +75,8 @@ begin
   r := r || ' | 3e el guarda no sale "cubriendo": ' ||
        case when private.guard_covering(sup, s) is null then 'ok' else 'FALLA' end;
   select count(*) into n from public.push_outbox where body like '%queda libre%' and user_id in (adm, mon, sup);
-  r := r || ' | 3f avisan administrador, monitoreo y supervisor (3): ' || case when n = 3 then 'ok' else 'FALLA ' || n end;
+  r := r || ' | 3f se le avisa a quien cubría, y a nadie más: ' ||
+       case when n = 1 and exists (select 1 from public.push_outbox where body like '%queda libre%' and user_id = sup) then 'ok' else 'FALLA ' || n end;
   r := r || ' | 3g en el caso quedan llegada del supervisor, hora del guarda y cierre: ' ||
        case when exists (select 1 from public.alert_messages where alert_id = a1 and body like '%Guarda Uno inició turno a las%la cobertura terminó sola%'
                           and body like '%llegó al sitio a las%')

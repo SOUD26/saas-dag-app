@@ -10,6 +10,7 @@ import '../place.dart';
 import '../push/native_alarm.dart' show NativeAlarm;
 import '../supabase.dart';
 import '../util/orden.dart';
+import '../util/ritmo.dart';
 
 /// SOS en ruta (supervisor y administrador): mientras su pánico siga abierto y la ayuda no haya llegado, su posición
 /// se sigue mandando para que quien va a ayudar llegue adonde la persona está AHORA, no adonde apretó.
@@ -51,19 +52,38 @@ class PanicTrack {
 
   /// Al apretar SOS. El pánico puede no haber llegado todavía al servidor: se insiste igual.
   static Future<void> start(String id, String key) async {
+    stopAsking();
     if (await nativeStart(id, key)) return;
     _follow(id);
   }
 
+  static Ritmo<String?>? _asking;
+  static int _turn = 0; // cambia al dejar de preguntar: lo que conteste después ya no cuenta
+
   /// Al abrir la app o la página: si este usuario tiene un SOS en ruta abierto, se sigue mandando su posición.
+  /// Se pregunta hasta que el servidor conteste: con mala señal, callar dejaría de mandarla sin que nadie lo sepa.
   static Future<void> resume(String uid) async {
-    if (await nativeResume()) return;
-    try {
-      final id = await readOpen(uid);
-      if (id != null) _follow(id);
-    } catch (e, st) {
-      ErrorReporter.reportUnlessOffline(e, st, area: 'sos-ruta'); // sin señal: lo retoma la próxima vez que abra
-    }
+    stopAsking();
+    final turn = _turn;
+    if (await nativeResume() || turn != _turn) return; // mientras tanto apretó SOS o cerró sesión
+    final asking = _asking = Ritmo<String?>(
+      () => readOpen(uid),
+      every: Every.untilKnown,
+      got: (id) {
+        stopAsking();
+        if (id != null) _follow(id);
+        return true;
+      },
+      failed: (e, st) => ErrorReporter.reportUnlessOffline(e, st, area: 'sos-ruta'),
+    );
+    await asking.start();
+  }
+
+  /// Contestó, apretó un SOS nuevo o cerró sesión: ya no hay qué averiguar.
+  static void stopAsking() {
+    _turn++;
+    _asking?.dispose();
+    _asking = null;
   }
 
   /// El servidor rechazó ese pánico para siempre: no hay nada que seguir.
@@ -133,8 +153,7 @@ class PanicTrack {
         .isFilter('help_arrived_at', null)
         .gt('created_at', since)
         .primeroLoMasNuevo('created_at')
-        .limit(1)
-        .timeout(const Duration(seconds: 8));
+        .limit(1);
     return rows.isEmpty ? null : rows.first['id'] as String;
   }
 

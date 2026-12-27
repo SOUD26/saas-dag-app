@@ -22,7 +22,7 @@ module.exports = async (aud) => {
     } else fs.copyFileSync('/tmp/camara/pared.png', '/tmp/camara/nuevo.png');
     fs.renameSync('/tmp/camara/nuevo.png', '/tmp/camara/ahora.png');
   };
-  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === 'Puesto sin guarda' && a.severity === 'red' && !a.review_pending && !a.resolved_at);
+  const roja = async () => (await alertas(admin, S, '&case_state=neq.closed')).find((a) => a.title === 'Puesto sin guarda' && a.color === 'rojo' && !a.review_pending && !a.resolved_at);
   const activa = async () => (await supervisor.rpc('my_cover_active', {}))[0];
   const adm = await aud.entrar('company_admin');
   for (const k of ['gps', 'outside']) await admin.rpc('set_site_alert_timing', { p_site: S.id, p_kind: k, p_orange_s: null, p_red_s: null, p_enabled: false, p_note: 'Prueba de Claude: sin señal' });
@@ -60,7 +60,7 @@ module.exports = async (aud) => {
   await paso('206-3 A los 11 min no hay ninguna roja por ubicación, y el turno dice "llegó con QR"', [adm], async () => {
     if (!inicio) throw new Error('el turno no se inició');
     await dormir(Math.max(0, inicio + 11 * 60e3 - Date.now()));
-    const r = (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.severity === 'red'); if (r.length) throw new Error(JSON.stringify(r));
+    const r = (await alertas(admin, S, '&case_state=neq.closed')).filter((a) => a.color === 'rojo'); if (r.length) throw new Error(JSON.stringify(r));
     await pantalla(adm, /Turnos/); await ui.tapText(adm, new RegExp(yo.nombre), { wait: 5000 });
     return (await ui.see(adm, /[^\n]*llegó con QR[^\n]*/, { timeout: 30000 })).match(/[^\n]*llegó con QR[^\n]*/)[0];
   });

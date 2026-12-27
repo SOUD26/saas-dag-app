@@ -168,7 +168,7 @@ void main() {
         'id': 'a1', 'alert_view_role': 'supervisor', 'site_id': null, 'post_id': null, 'guard_id': null, 'source': 'panic', 'source_id': 'p1', 'severity': 'red', 'title': 'PÁNICO',
         'detail': 'SOS del supervisor Sahir Monterroso, en ruta (no está en un sitio).',
         'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 3)).toIso8601String(),
-        'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'cover_state': null, 'sites': null,
+        'case_state': 'open', 'response_kind': null, 'resolved_at': null, 'sites': null,
         ...mas,
       };
 

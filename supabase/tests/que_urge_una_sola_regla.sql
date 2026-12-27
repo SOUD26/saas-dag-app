@@ -20,6 +20,12 @@ begin
   return i;
 end $f$;
 
+-- "Entendido" desde el teléfono de una persona.
+create function pg_temp.entendido(p_alert uuid, p_user uuid) returns void language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'role', 'authenticated')::text, true);
+  perform public.alert_respond(p_alert, 'ack');
+end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
@@ -81,19 +87,19 @@ begin
   r := pg_temp.t(r, 'D3 pasada al administrador y ya cubierta: por decidir y no rojo',
     pg_temp.ve(adm, a6) ->> 'group' = 'por_decidir' and pg_temp.ve(adm, a6) ->> 'color' <> 'rojo');
   r := pg_temp.t(r, 'D4 por decidir es lo mismo haya subido o no: mismo grupo, mismo color, y las dos suman al administrador',
-    pg_temp.ve(adm, a5) - 'post' = pg_temp.ve(adm, a6) - 'post'
+    (pg_temp.ve(adm, a5) ->> 'group', pg_temp.ve(adm, a5) ->> 'color') = (pg_temp.ve(adm, a6) ->> 'group', pg_temp.ve(adm, a6) ->> 'color')
     and (select sum(por_decidir) = 2 from private.alert_counts(co, 'admin', adm)));
   r := pg_temp.t(r, 'D5 al supervisor y a monitoreo no les suma lo que falta decidir',
     (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'supervisor', sup))
     and (select coalesce(sum(por_decidir), 0) = 0 from private.alert_counts(co, 'monitoreo', mon)));
 
   -- ===== El resto del ciclo =====
-  update public.alerts set cover_state = 'en_camino', cover_name = 'Sup' where id = a1;
+  update public.alerts set attend_state = 'en_camino', attend_how = 'cubre', attend_by = sup, attend_name = 'Sup', attend_eta = now() + interval '10 minutes' where id = a1;
   r := pg_temp.t(r, 'C1 alguien va en camino: en curso', pg_temp.ve(adm, a1) ->> 'group' = 'en_curso');
-  update public.alerts set cover_state = 'tarde' where id = a1;
+  update public.alerts set attend_state = 'tarde', attend_eta = null where id = a1;
   r := pg_temp.t(r, 'C2 no llegó a la hora: vuelve a actuar ya, en rojo',
     pg_temp.ve(adm, a1) ->> 'group' = 'actuar_ya' and pg_temp.ve(adm, a1) ->> 'color' = 'rojo');
-  update public.alerts set attend_state = 'tomada', attend_orig_sev = 'red', severity = 'yellow', response_kind = 'ack' where id = a2;
+  perform pg_temp.entendido(a2, sup);
   r := pg_temp.t(r, 'C3 "Entendido" no la baja: sigue en actuar ya, en rojo',
     pg_temp.ve(sup, a2) ->> 'group' = 'actuar_ya' and pg_temp.ve(sup, a2) ->> 'color' = 'rojo');
   a3 := pg_temp.al(co, s, p1, g, 'yellow', 'Aviso menor', 'other', p_kind => 'otro');
@@ -112,13 +118,13 @@ begin
   r := pg_temp.t(r, 'C7 el número del administrador es lo que ve en Urgente, Para hoy y Por decidir',
     (select sum(numero) from private.alert_counts(co, 'admin', adm))
     = (select count(*) from public.alerts q where q.company_id = co and private.alert_group(q) in ('actuar_ya', 'hoy', 'por_decidir')));
-  update public.alerts set attend_state = 'en_camino', attend_orig_sev = 'red', severity = 'yellow', case_state = 'escalated',
+  update public.alerts set attend_state = 'en_camino', attend_how = 'va', attend_by = sup, attend_eta = now() + interval '10 minutes', step = 3, step_since = now(), case_state = 'escalated',
          escalated_auto = true, escalated_at = now() where id = a2;
   r := pg_temp.t(r, 'C8 subió sola y después alguien va en camino: en curso, en amarillo, y no suma como pasada',
     pg_temp.ve(adm, a2) ->> 'group' = 'en_curso' and pg_temp.ve(adm, a2) ->> 'color' = 'amarillo'
     and (select sum(con_admin) = 1 from private.alert_counts(co, 'admin', adm)));
-  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
-  values (co, a2, s, g, 'Guarda', 'guard', 'text', 'Hola');
+  insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body, created_at)
+  values (co, a2, s, g, 'Guarda', 'guard', 'text', 'Hola', now() + interval '1 second');
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
   r := pg_temp.t(r, 'P7 el aviso de mensaje nuevo dice el puesto', (select title = 'Puesto sin guarda · Portón' from public.alert_unread() where alert_id = a2));
@@ -128,18 +134,19 @@ begin
   update public.alerts set case_state = 'closed' where company_id = co and case_state <> 'closed' and id not in (a1, a2);
   foreach sv in array array['red', 'red_camino', 'red_tarde', 'red_vieja', 'red_decidir', 'orange', 'yellow'] loop
     u := pg_temp.al(co, s, null, null, split_part(sv, '_', 1), 'Caso ' || sv, 'other', p_kind => 'otro');
-    update public.alerts set case_state = 'escalated', escalated_at = now(),
+    update public.alerts set case_state = 'escalated', escalated_at = now(), step = 3, step_since = now(),
            created_at = now() - case when sv = 'red_vieja' then interval '25 hours' else interval '30 minutes' end,
-           attend_state = case sv when 'red_camino' then 'en_camino' when 'red_tarde' then 'tarde' end,
-           review_pending = sv = 'red_decidir', cover_state = case when sv = 'red_decidir' then 'cubierto' end
+           attend_state = case sv when 'red_camino' then 'en_camino' when 'red_tarde' then 'tarde' when 'red_decidir' then 'cumplido' end,
+           attend_how = case sv when 'red_camino' then 'va' end, attend_by = case sv when 'red_camino' then sup end,
+           attend_eta = case sv when 'red_camino' then now() + interval '10 minutes' end, review_pending = sv = 'red_decidir'
      where id = u;
     subidas := subidas || u;
   end loop;
-  update private.alarm_rings set last_ring_at = now() - interval '10 minutes' where subject_id = any (subidas);
+  update private.alarm_rings set last_ring_at = now() - interval '61 minutes' where subject_id = any (subidas);
   delete from public.push_outbox where subject_id = any (subidas);
-  perform private.alarm_repeat_tick();
-  r := pg_temp.t(r, 'S1 el reloj hizo sonar solo la roja sin atender y la que venció',
-    (select string_agg(distinct q.title, ',' order by q.title) = 'Caso red,Caso red_tarde'
+  perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'S1 el reloj hizo sonar solo las que nadie lleva (también la de ayer) y la que venció',
+    (select string_agg(distinct q.title, ',' order by q.title) = 'Caso orange,Caso red,Caso red_tarde,Caso red_vieja'
        from public.push_outbox o join public.alerts q on q.id = o.subject_id where o.subject_id = any (subidas) and o.dedupe_key like 'alert_ring:%'));
   r := pg_temp.t(r, 'S2 supervisor y monitoreo: en rojo si y solo si les sonó',
     (select count(*) = 14 and bool_and((pg_temp.ve(x, y) ->> 'rings')::boolean
@@ -169,7 +176,7 @@ begin
   -- ===== Interruptor apagado: la regla de siempre, pero el puesto sí se dice =====
   update public.company_alert_engine set new_engine = false where company_id = co;
   j := pg_temp.ve(adm, a2);
-  r := pg_temp.t(r, 'M1 motor apagado: sin grupo ni color; el puesto sí', j ->> 'group' is null and j ->> 'color' is null and j ->> 'post' = 'Portón');
+  r := pg_temp.t(r, 'M1 motor apagado: sin grupo; el color (alguien va) y el puesto sí', j ->> 'group' is null and j ->> 'color' = 'amarillo' and j ->> 'post' = 'Portón');
 
   raise exception E'\nINFORME:%', r;
 end $$;

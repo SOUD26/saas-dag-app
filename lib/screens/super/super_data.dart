@@ -209,16 +209,15 @@ class CompanyError implements Exception {
 }
 
 String _friendly(PostgrestException e) {
-  final m = e.message;
-  if (e.code == '23505' && m.contains('nit')) return 'Ya existe una empresa con ese NIT.';
+  if (e.code == '23505' && e.message.contains('nit')) return 'Ya existe una empresa con ese NIT.';
   if (e.code == '23514') {
-    if (m.contains('nit')) return 'El NIT no tiene un formato válido.';
-    if (m.contains('phone')) return 'El teléfono debe tener al menos 8 dígitos.';
-    if (m.contains('email')) return 'El correo no tiene un formato válido.';
-    if (m.contains('billing_day')) return 'El día de cobro va de 1 a 28.';
+    if (e.message.contains('nit')) return 'El NIT no tiene un formato válido.';
+    if (e.message.contains('phone')) return 'El teléfono debe tener al menos 8 dígitos.';
+    if (e.message.contains('email')) return 'El correo no tiene un formato válido.';
+    if (e.message.contains('billing_day')) return 'El día de cobro va de 1 a 28.';
     return 'Hay un dato con formato inválido.';
   }
-  if (e.code == '22023' || e.code == '42501') return m;
+  if (e.code == '22023' || e.code == '42501') return e.message;
   return 'No se pudo guardar la empresa.';
 }
 

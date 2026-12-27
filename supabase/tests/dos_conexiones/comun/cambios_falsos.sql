@@ -26,6 +26,12 @@ create function public.zz07(a uuid, b uuid) returns void language plpgsql as $$ 
 -- falso: zz08 · escribe con texto armado
 create function public.zz08(b uuid) returns void language plpgsql as $$ begin execute 'delete from public.shift_coverages'; end $$;
 
+-- falso: zz70 · toma a la persona con el puesto ya en la mano
+create function public.zz70(a uuid, g uuid) returns void language plpgsql as $$ begin perform private.posts_lock(array[a]); perform private.post_person_lock(g); end $$;
+
+-- falso: zz71 · toma a dos personas distintas
+create function public.zz71(a uuid, b uuid) returns void language plpgsql as $$ begin perform private.post_person_lock(a); perform private.post_person_lock(b); end $$;
+
 -- falso: zz09 · si lo consigue hace algo, y si no, sigue igual
 create function public.zz09(s uuid) returns void language plpgsql as $x$ begin if private.cover_lock(s,false) then perform 1; end if; update public.shift_coverages set ended_at=now() where site_id=s; end $x$;
 

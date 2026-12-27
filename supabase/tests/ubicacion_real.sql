@@ -126,7 +126,7 @@ begin
   end loop;
   for i in 1..2 loop
     perform private.presence_tick(); perform private.patrol_tick(); perform private.relief_tick(); perform private.start_tick(); perform private.shift_rules_tick();
-    perform private.post_release_tick(); perform private.case_escalate_tick(); perform private.alarm_repeat_tick(); perform private.track_cleanup_tick();
+    perform private.post_release_tick(); perform private.alert_ladder_tick(); perform private.track_cleanup_tick();
     if i = 1 then
       if con and (select count(*) from private.guard_track g where g.company_id = e.co) < 15 then raise exception 'la jornada con recorrido no guardó lecturas'; end if;
       perform private.duty_end(h[4], 'admin_closed', adm, now(), 'Cerrado por la administración', 'lo cerró la administración');

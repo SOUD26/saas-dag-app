@@ -86,11 +86,13 @@ begin
      and not exists (select 1 from public.alert_messages m where m.alert_id = al.id and m.author_role = 'guard'));
 
   -- ===== Nadie responde: pasa al admin =====
-  update public.alerts set created_at = now() - interval '20 minutes' where id = al.id;
-  perform private.case_escalate_tick();
-  r := pg_temp.t(r, 'E1 sin respuesta en 15 min pasa al admin y a monitoreo',
+  with ses as (insert into auth.sessions (id, user_id) values (gen_random_uuid(), adm) returning id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select adm, co, 'ficha-' || adm, id from ses;
+  update public.alerts set step_since = now() - interval '16 minutes' where id = al.id;
+  perform private.alert_ladder_tick();
+  r := pg_temp.t(r, 'E1 sin respuesta en los minutos del supervisor, y sin nadie en monitoreo, pasa a la administración',
      (select case_state from public.alerts where id = al.id) = 'escalated'
-     and exists (select 1 from public.push_outbox where user_id = adm and dedupe_key = 'case_auto:' || al.id || ':' || adm));
+     and exists (select 1 from public.push_outbox where user_id = adm and subject_id = al.id and title like '⏱ Nadie la atendió: %'));
 
   -- ===== Cerrada por el supervisor/admin: sale de la pantalla del guarda =====
   update public.alerts set case_state = 'closed', closed_at = now(), resolved_at = now() where id = al.id;

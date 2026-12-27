@@ -265,8 +265,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
     if (_error != null) {
       return NoAccessScreen(
-        title: 'No pudimos cargar tu cuenta',
-        message: 'Revisa tu conexión e intenta de nuevo.',
+        title: 'No pudimos cargar su cuenta',
+        message: 'Revise su conexión e intente de nuevo.',
         onRetry: _load,
         emergency: true,
         // Sin señal no se ofrece cerrar la sesión: después no podría volver a entrar.
@@ -276,16 +276,16 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final profile = _profile;
     if (profile == null) {
       return const NoAccessScreen(
-        title: 'Tu cuenta aún no tiene acceso',
+        title: 'Su cuenta aún no tiene acceso',
         message:
-            'Ingresaste correctamente, pero tu correo no está dado de alta. '
-            'Pide a tu administrador que te cree el usuario.',
+            'Ingresó correctamente, pero su correo no está dado de alta. '
+            'Pida a su administrador que le cree el usuario.',
       );
     }
     if (!profile.active) {
       return const NoAccessScreen(
         title: 'Cuenta desactivada',
-        message: 'Tu acceso fue desactivado. Habla con tu administrador.',
+        message: 'Su acceso fue desactivado. Hable con su administrador.',
       );
     }
     // Cliente y condómino no tienen botón de pánico: a ellos sí se les puede exigir actualizar ya.

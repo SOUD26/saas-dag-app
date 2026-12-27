@@ -10,17 +10,19 @@ cd "$RAIZ"
 mala() { echo "INFORME: FALLA $1"; exit 1; }
 sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql > "$TMP/sitio.sql"
 echo "select prueba.mundo();" > "$TMP/mundo.sql"
-# La segunda empresa: su sitio, su administración y su supervisor.
+# La segunda empresa: su sitio, su administración, su supervisor y su monitoreo.
 cat > "$TMP/otra.sql" <<'SQL'
-select prueba.n(x) from unnest(array['otra', 'otro-sitio', 'adm-otra', 'sup-otra']) x;
+select prueba.n(x) from unnest(array['otra', 'otro-sitio', 'adm-otra', 'sup-otra', 'mon-otra']) x;
 insert into public.companies (id, name, time_format, monitoring_required) values (prueba.u('otra'), 'Empresa Otra', '24h', false);
 insert into public.company_alert_engine (company_id, new_engine) values (prueba.u('otra'), true) on conflict (company_id) do update set new_engine = true;
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
-select prueba.u(x), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', x || '@prueba.invalid', '', now(), now(), now(), '{}', '{}' from unnest(array['adm-otra', 'sup-otra']) x;
+select prueba.u(x), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', x || '@prueba.invalid', '', now(), now(), now(), '{}', '{}' from unnest(array['adm-otra', 'sup-otra', 'mon-otra']) x;
 insert into public.profiles (id, company_id, role, full_name, email) values (prueba.u('adm-otra'), prueba.u('otra'), 'company_admin', 'Administración Otra', 'adm-otra@prueba.invalid'),
-  (prueba.u('sup-otra'), prueba.u('otra'), 'supervisor', 'Supervisor Otra', 'sup-otra@prueba.invalid');
-insert into auth.sessions (id, user_id) select prueba.u(x), prueba.u(x) from unnest(array['adm-otra', 'sup-otra']) x;
-insert into public.device_tokens (user_id, company_id, token, session_id) select prueba.u(x), prueba.u('otra'), 'ficha-' || x, prueba.u(x) from unnest(array['adm-otra', 'sup-otra']) x;
+  (prueba.u('sup-otra'), prueba.u('otra'), 'supervisor', 'Supervisor Otra', 'sup-otra@prueba.invalid'),
+  (prueba.u('mon-otra'), prueba.u('otra'), 'monitoreo', 'Monitoreo Otra', 'mon-otra@prueba.invalid');
+insert into public.company_modules (company_id, module, enabled) values (prueba.u('otra'), 'monitoreo', true) on conflict (company_id, module) do update set enabled = true;
+insert into auth.sessions (id, user_id) select prueba.u(x), prueba.u(x) from unnest(array['adm-otra', 'sup-otra', 'mon-otra']) x;
+insert into public.device_tokens (user_id, company_id, token, session_id) select prueba.u(x), prueba.u('otra'), 'ficha-' || x, prueba.u(x) from unnest(array['adm-otra', 'sup-otra', 'mon-otra']) x;
 insert into public.sites (id, company_id, name, lat, lng, radius_m, status) values (prueba.u('otro-sitio'), prueba.u('otra'), 'Sitio Otro', 14.6, -90.5, 100, 'approved');
 insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (prueba.u('sup-otra'), prueba.u('otro-sitio'), prueba.u('otra'));
 insert into public.company_case_counter (company_id, last_no) values (prueba.u('otra'), 40);
@@ -67,10 +69,11 @@ t "C29 el reloj le pone número y la vieja dice una sola vez en qué caso sigue:
 # ── C30: un reloj de verdad sube cinco alertas de dos empresas ──
 cinco() { b -c "select private.alert_open(p_kind => 'no_inicio_turno', p_company_id => prueba.u(e), p_source => 'other', p_source_id => md5('cinco' || i)::uuid, p_severity => 'orange',
   p_title => 'Prueba ' || i, p_site_id => prueba.u(s)) from (values (1, 'empresa', 'garita-sitio'), (2, 'otra', 'otro-sitio'), (3, 'empresa', 'garita-sitio'), (4, 'otra', 'otro-sitio'), (5, 'empresa', 'garita-sitio')) v(i, e, s)" >/dev/null; }
+# Les toca subir a administración en la próxima vuelta: a los 16 minutos pasaron a monitoreo, y ya van otros 20.
+toca() { haz "pasa: 17"; haz "reloj: select private.alert_ladder_tick()"; haz "pasa: 21"; b -c "truncate public.push_outbox" >/dev/null; }
 suben() { b -c "select count(*) from public.push_outbox where user_id = prueba.u('$1')"; }
-nueva; cinco; haz "pasa: 40"; t "C30 (antes) hay cinco alertas sin número ni subir: $(hay)" "$(uno "(select count(*) = 5 from public.alerts where case_no is null and case_state = 'open')")"
-b -c "truncate public.push_outbox" >/dev/null
-ocupa 7 "$NUMERACION"; mide "reloj: select private.case_escalate_tick()"
+nueva; cinco; toca; t "C30 (antes) hay cinco alertas sin número ni subir: $(hay)" "$(uno "(select count(*) = 5 from public.alerts where case_no is null and case_state = 'open')")"
+ocupa 7 "$NUMERACION"; mide "reloj: select private.alert_ladder_tick()"
 avisos="$(suben adm) a una administración y $(suben adm-otra) a la otra"
 t "C30 suben las cinco y salen sus avisos ($avisos); espera 2 segundos en total y no por cada una ($(espero)): $(hay)" \
   "$([ "$tardo" -ge 1800 ] && [ "$tardo" -lt 3500 ] && [ "$(suben adm)" -ge 1 ] && [ "$(suben adm-otra)" -ge 1 ] && uno "(select count(*) = 5 from public.alerts where case_no is null and case_state = 'escalated') and (select count(*) = 5 from private.alert_number_todo)")"
@@ -78,7 +81,7 @@ libre; haz "$RELOJ"
 t "C30 el reloj les pone número, cada empresa con los suyos: $(hay)" \
   "$(uno "(select string_agg(case_no::text, ',' order by case_no) from public.alerts where company_id = prueba.u('empresa')) = '1,2,3' and (select string_agg(case_no::text, ',' order by case_no) from public.alerts where company_id = prueba.u('otra')) = '41,42'")"
 t "C30 a cada administración le llegó lo mismo que con la numeración libre" "$(
-  antes="$(suben adm) $(suben adm-otra)"; nueva; cinco; haz "pasa: 40"; b -c "truncate public.push_outbox" >/dev/null; haz "reloj: select private.case_escalate_tick()"; [ "$antes" = "$(suben adm) $(suben adm-otra)" ] && echo 1)"
+  antes="$(suben adm) $(suben adm-otra)"; nueva; cinco; toca; haz "reloj: select private.alert_ladder_tick()"; [ "$antes" = "$(suben adm) $(suben adm-otra)" ] && echo 1)"
 
 # ── C31: el reloj no espera por una alerta que otro tiene, ni por la vieja de un corte a mano ──
 nueva; callado; haz "sup: select public.case_close((select id from public.alerts), 'justified', null, 'nota')"; cinco

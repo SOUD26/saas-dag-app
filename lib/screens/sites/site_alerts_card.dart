@@ -6,6 +6,7 @@ import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/alert_engine.dart';
 import '../../alerts/alert_live.dart';
+import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../util/orden.dart';
@@ -15,10 +16,12 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_cover.dart';
+import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'alert_history.dart';
 import 'case_panel.dart' show alertRole, faultLabel;
 import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
+import '../../util/ritmo.dart';
 
 // Alertas rojas y naranjas de un sitio (o de todos los sitios del usuario).
 // - "Por atender": sin respuesta y sin revisar (7 días). Arriba, compactas; al tocar se abren
@@ -30,16 +33,7 @@ import '../../util/clock.dart';
 
 String _hm(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
-  if (d == null) return '';
-  final now = DateTime.now();
-  final t =
-      timeOf(d);
-  if (d.year == now.year && d.month == now.month && d.day == now.day)
-    return 'hoy $t';
-  final y = now.subtract(const Duration(days: 1));
-  if (d.year == y.year && d.month == y.month && d.day == y.day)
-    return 'ayer $t';
-  return '${d.day}/${d.month} $t';
+  return d == null ? '' : fmtNear(d);
 }
 
 const _respLabel = {
@@ -57,8 +51,8 @@ String emptyPendingText({required int held, required int decide, int back = 0, i
   final open = held + decide + back + going;
   if (open == 0) return 'Todo atendido.';
   return open == 1
-      ? 'Nada por atender por ti, pero 1 sigue abierta.'
-      : 'Nada por atender por ti, pero $open siguen abiertas.';
+      ? 'Nada por atender por usted, pero 1 sigue abierta.'
+      : 'Nada por atender por usted, pero $open siguen abiertas.';
 }
 
 const kRingingTitle = 'Sin atender, también la tiene el administrador';
@@ -114,7 +108,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       return;
     }
     AlertLive.instance.start();
-    AlertLive.instance.tick.addListener(reload);
+    AlertLive.instance.follow(_list);
     AlertLive.instance.unread.addListener(_onUnread);
     reload();
   }
@@ -122,16 +116,29 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   @override
   void dispose() {
     if (widget.testRows == null) {
-      AlertLive.instance.tick.removeListener(reload);
+      AlertLive.instance.unfollow(_list);
       AlertLive.instance.unread.removeListener(_onUnread);
       AlertLive.instance.stop();
     }
+    _list.dispose();
     super.dispose();
   }
 
   void _onUnread() {
-    if (mounted) setState(() {});
+    if (mounted) setState(_order);
   }
+
+  /// Primero las que tienen mensaje nuevo; luego las rojas; dentro, la más nueva arriba.
+  void _order() => _rows.sort((a, b) {
+        final ua = AlertLive.instance.unreadOf(a['id'] as String) > 0 ? 0 : 1;
+        final ub = AlertLive.instance.unreadOf(b['id'] as String) > 0 ? 0 : 1;
+        if (ua != ub) return ua.compareTo(ub);
+        final s = (_level(a) == 'red' ? 0 : 1)
+            .compareTo(_level(b) == 'red' ? 0 : 1);
+        return s != 0
+            ? s
+            : (b['created_at'] as String).compareTo(a['created_at'] as String);
+      });
 
   /// En qué parte de la tarjeta va: una sola, siempre. Con el motor nuevo lo contesta el servidor (`alert_card.group`); lo
   /// que ya está con el administrador va aparte para quien no es administrador: sigue abierto, pero ya no es suyo.
@@ -155,7 +162,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   static _Part _partOff(Map<String, dynamic> a) {
     if (a['reviewed_at'] != null) return _Part.done;
     final state = a['case_state'];
-    if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && a['cover_state'] == null && a['attend_state'] == null) {
+    if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && attendSummary(a) == null) {
       return _Part.maybe;
     }
     if (state == 'escalated') return _Part.pending;
@@ -163,6 +170,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
     // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
+    // Le sigue sonando a alguien: "Entendido" solo calla el teléfono de quien lo toca.
+    if (_card(a).unattended == true) return _Part.pending;
     final kind = a['response_kind'];
     if (kind == null || kind == 'text') return _Part.pending;
     final reply = DateTime.tryParse(a['guard_reply_at'] as String? ?? '');
@@ -186,73 +195,72 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
   static String _level(Map<String, dynamic> a) => _card(a).level((a['severity'] as String?) ?? 'yellow');
   static String _title(Map<String, dynamic> a) => _card(a).title((a['title'] as String?) ?? '');
 
+  static String _since(Map<String, dynamic> a) => _card(a).sinceText(DateTime.tryParse('${a['created_at']}'));
+
   static AlertReturn? _ret(Map<String, dynamic> a) => AlertReturn.parse(a['alert_return_card']);
 
   int get pendingCount => _rows.where(_pending).length;
 
-  Future<void> reload() async {
-    try {
-      final engine = await AlertEngine.load();
-      final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
-      var q = supabase
-          .from('alerts')
-          .select(
-              'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
-              'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-              'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_state, cover_name, cover_eta, $attendColumns, sites(name), alert_card, alert_view_role'
-              '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
-      // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
-      q = engine
-          ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
-          : q.or(attendOrFilter).gte('created_at', since);
-      if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
-      final rows = await q.primeroLoMasNuevo('created_at').limit(80);
-      final cut = DateTime.now().subtract(const Duration(hours: 48));
-      final list = <Map<String, dynamic>>[
-        for (final r in rows)
-          if (_part(r) != _Part.done ||
-              r['case_state'] == 'escalated' ||
-              (DateTime.tryParse(r['created_at'] as String? ?? '')
-                      ?.isAfter(cut) ??
-                  false))
-            Map<String, dynamic>.from(r),
-      ];
-      // Rojas primero, luego naranjas; dentro, la más nueva arriba.
-      list.sort((a, b) {
-        final ua = AlertLive.instance.unreadOf(a['id'] as String) > 0 ? 0 : 1;
-        final ub = AlertLive.instance.unreadOf(b['id'] as String) > 0 ? 0 : 1;
-        if (ua != ub) return ua.compareTo(ub);
-        final s = (_level(a) == 'red' ? 0 : 1)
-            .compareTo(_level(b) == 'red' ? 0 : 1);
-        return s != 0
-            ? s
-            : (b['created_at'] as String).compareTo(a['created_at'] as String);
-      });
-      if (!mounted) return;
+  late final _list = Ritmo(
+    _ask,
+    every: Every.notices,
+    gap: Every.notices,
+    clock: false,
+    got: (list) {
       setState(() {
         _rows = list;
+        _order();
         _load.ok();
       });
-    } catch (_) {
-      if (mounted) setState(_load.fail);
-    }
+      return true;
+    },
+    failed: (_, __) => setState(_load.fail),
+  );
+
+  /// Pide la lista ya; si una venía en camino, sale otra al terminar. Termina cuando se pintó.
+  Future<void> reload() => _list.now();
+
+  Future<List<Map<String, dynamic>>> _ask() async {
+    final engine = await AlertEngine.load();
+    final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
+    var q = supabase
+        .from('alerts')
+        .select(
+            'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
+            'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
+            'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
+            '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
+    // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
+    q = engine
+        ? q.or('and(or($attendOrFilter),created_at.gte.$since),case_state.in.(open,escalated)')
+        : q.or(attendOrFilter).gte('created_at', since);
+    if (widget.siteId != null) q = q.eq('site_id', widget.siteId!);
+    final rows = await q.primeroLoMasNuevo('created_at').limit(80);
+    final cut = DateTime.now().subtract(const Duration(hours: 48));
+    return <Map<String, dynamic>>[
+      for (final r in rows)
+        if (_part(r) != _Part.done ||
+            r['case_state'] == 'escalated' ||
+            (DateTime.tryParse(r['created_at'] as String? ?? '')
+                    ?.isAfter(cut) ??
+                false))
+          Map<String, dynamic>.from(r),
+    ];
   }
 
   Future<void> _respond(Map<String, dynamic> a, String kind, {String? note}) async {
     final id = a['id'] as String;
     setState(() => _busy.add(id));
     try {
-      await supabase.rpc('alert_respond',
+      final r = await supabase.rpc('alert_respond',
           params: {'p_alert_id': id, 'p_kind': kind, 'p_note': note});
-      if (mounted)
-        toast(context,
-            a['guard_id'] != null ? 'Se avisó al guarda' : 'Marcada como atendida');
+      if (mounted) toast(context, (r is Map ? r['message'] as String? : null) ?? 'Queda anotado que usted la vio.');
       await reload();
       widget.onChanged?.call();
     } catch (e) {
       if (mounted)
         toast(context,
-            'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+            'No se envió: ${e is PostgrestException ? e.message : 'revise su conexión'}');
     } finally {
       if (mounted) setState(() => _busy.remove(id));
     }
@@ -266,6 +274,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       if (!mounted) return;
       a = _rows.firstWhere((r) => r['id'] == a['id'], orElse: () => a);
     }
+    NativeAlarm.seen(a['id'] as String);
     final red = _level(a) == 'red' && !_notMine(a);
     final color = _color(a);
     final site = (a['sites'] as Map?)?['name'] as String?;
@@ -273,6 +282,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final resp = a['response_kind'] as String?;
     final role = alertRole(a);
     final person = _aboutPerson(a);
+    final take = AlertTake.of(a);
     if (person) {
       await openAlertChat(context, a['id'] as String, title: _title(a), site: site, onChanged: widget.onChanged);
       if (mounted) await reload();
@@ -301,9 +311,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
               ]),
               const SizedBox(height: 4),
               Text(
-                  [if (site != null) site, _hm(a['created_at'] as String?)]
+                  [if (site != null) site, _since(a)]
                       .join(' · '),
                   style: const TextStyle(color: AppColors.muted)),
+              if (_card(a).quiet case final quiet?) Text(quiet, style: const TextStyle(fontWeight: FontWeight.w700)),
               if ((a['detail'] as String?)?.isNotEmpty == true) ...[
                 const SizedBox(height: 10),
                 Text(a['detail'] as String,
@@ -331,14 +342,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                   },
                 ),
               ] else ...[
-                Text(
-                    switch (alertNeedsCover(a)) {
+                attendCard(a, onWait: () => Navigator.pop(ctx, 'wait')),
+                if (switch (alertNeedsCover(a)) {
                       true => alertPostHint(a),
                       false => 'Esta alerta es del sitio, no de un guarda: se cierra sola cuando se corrige.',
                       null => 'Esta alerta es del sitio, no de un guarda.',
-                    },
-                    style: const TextStyle(color: AppColors.muted)),
-                const SizedBox(height: 10),
+                    }
+                    case final hint?) ...[
+                  Text(hint, style: const TextStyle(color: AppColors.muted)),
+                  const SizedBox(height: 10),
+                ],
                 // Puesto sin guarda (p. ej. quien lo cubría tocó "Me voy"): se resuelve poniendo a alguien, igual que en la conversación.
                 if (alertOffersCover(a, role))
                   Padding(
@@ -362,10 +375,9 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                       label: const Text('Ir al sitio a corregirlo'),
                     ),
                   ),
-                attendCard(a),
                 // Monitoreo atiende a distancia: no va en persona.
-                if (role != 'monitor' && alertNeedsPresence(a) && alertNeedsCover(a) == false && a['cover_state'] == null && a['attend_state'] != 'en_sitio') ...[
-                  if (a['attend_state'] == null || a['attend_state'] == 'tarde' || a['attend_state'] == 'tomada')
+                if (role != 'monitor' && alertNeedsPresence(a) && alertNeedsCover(a) == false && !(take?.covering ?? false) && !const {TakePhase.onSite, TakePhase.covered}.contains(take?.phase)) ...[
+                  if (take?.phase != TakePhase.going)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: OutlinedButton.icon(
@@ -383,7 +395,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                     ),
                   ),
                 ],
-                if (resp == null || a['attend_state'] == 'tarde')
+                if (resp == null || take?.phase == TakePhase.late)
                   OutlinedButton(
                     onPressed: () => Navigator.pop(ctx, 'ack'),
                     child: const Text('Entendido, ya lo veo'),
@@ -399,8 +411,14 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       if (siteId != null) widget.onOpenSite?.call(siteId);
       return;
     }
-    if (action == 'cover') {
-      final ok = await coverFromAlert(context, a);
+    if (action == 'cover' || action == 'wait') {
+      final w = take?.who;
+      final waited = action == 'wait' && w?.id != null && a['cover_shift'] is String
+          ? await showCoverWait(context,
+              shiftId: a['cover_shift'] as String, userId: w!.id!, name: w.name, until: w.until, asked: w.asked, moved: w.moved, deciding: true)
+          : CoverWait.other;
+      if (waited == CoverWait.none || !mounted) return;
+      final ok = waited == CoverWait.saved || await coverFromAlert(context, a);
       if (ok) {
         await reload();
         widget.onChanged?.call();
@@ -421,16 +439,16 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
       final id = a['id'] as String;
       setState(() => _busy.add(id));
       try {
-        await supabase.rpc('alert_respond', params: {
+        final r = await supabase.rpc('alert_respond', params: {
           'p_alert_id': id,
           'p_kind': 'on_way',
           'p_eta': eta.toUtc().toIso8601String(),
         });
-        if (mounted) toast(context, 'En camino. Marque "Llegué al sitio" al llegar.');
+        if (mounted) toast(context, (r is Map ? r['message'] as String? : null) ?? 'En camino. Marque "Llegué al sitio" al llegar.');
         await reload();
         widget.onChanged?.call();
       } catch (e) {
-        if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revisa tu conexión'}');
+        if (mounted) toast(context, 'No se envió: ${e is PostgrestException ? e.message : 'revise su conexión'}');
       } finally {
         if (mounted) setState(() => _busy.remove(id));
       }
@@ -450,7 +468,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
 
   Widget _tile(Map<String, dynamic> a, {required bool done}) {
     final red = _level(a) == 'red' && !_notMine(a);
-    final cover = a['cover_state'] as String?;
+    final take = attendSummary(a);
+    final sender = alertCoverSender(a);
     final ret = _ret(a);
     final back = _card(a).serverGroup == AlertGroup.backAlone;
     final color = done || back ? AppColors.muted : _color(a);
@@ -458,7 +477,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
     final site = (a['sites'] as Map?)?['name'] as String?;
     final sub = [
       if (widget.siteId == null && site != null) site,
-      _hm(a['created_at'] as String?),
+      _since(a),
     ].join(' · ');
     final resp = a['response_kind'] as String?;
     final unread = done ? 0 : AlertLive.instance.unreadOf(id);
@@ -505,16 +524,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                               ? '$sub · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}${a['closed_role'] == 'system' ? '' : ' (${a['closed_name'] ?? ''})'}'
                               : back
                                   ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
-                              : cover == 'en_camino'
-                                  ? '$sub · En camino: ${a['cover_name'] ?? ''}${_hm(a['cover_eta'] as String?).isEmpty ? '' : ' · llega ${_hm(a['cover_eta'] as String?)}'}${alertCoverSender(a) == null ? '' : ' · lo mandó ${alertCoverSender(a)}'}'
-                              : cover == 'cubierto'
-                                  ? '$sub · Cubierto: ${a['cover_name'] ?? ''} · lo decide el administrador'
-                              : cover == 'tarde'
-                                  ? '$sub · No llegó a la hora: ${a['cover_name'] ?? ''}'
-                              : attendSummary(a) != null
-                                  ? '$sub · ${attendSummary(a)}'
+                              : take != null
+                                  ? '$sub · $take${sender == null ? '' : ' · lo mandó $sender'}'
                               : a['case_state'] == 'escalated'
-                                  ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Nadie la atendió, pasó al administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
+                                  ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Con el administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
                                       ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
@@ -529,6 +542,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> {
                           style: const TextStyle(
                               color: AppColors.muted, fontSize: 13),
                         ),
+                        if (!done && _card(a).quiet != null)
+                          Text(_card(a).quiet!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                       ]),
                 ),
                 if (unread > 0)

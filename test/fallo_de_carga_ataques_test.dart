@@ -23,6 +23,8 @@ import 'package:saas_dag_app/screens/admin/time_format_card.dart';
 import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/alert_history.dart';
 import 'package:saas_dag_app/screens/sites/alert_timings_card.dart';
+import 'package:saas_dag_app/screens/sites/alert_attend.dart' show AlertTake;
+import 'package:saas_dag_app/screens/sites/site_alert_steps_card.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 import 'package:saas_dag_app/screens/sites/implement_catalog.dart';
 import 'package:saas_dag_app/screens/sites/novelties.dart';
@@ -45,6 +47,7 @@ import 'package:saas_dag_app/widgets/company_code_line.dart';
 import 'package:saas_dag_app/widgets/load_state.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/quien_va.dart';
 import 'support/load_fail.dart';
 
 /// Los 9 ataques del revisor al PR 202 (todos fallaban en 0f2f4a4) y los que salieron al barrer el resto de la app:
@@ -269,7 +272,7 @@ void main() {
     'Licencia': (() => const CompanyLicensePage(companyId: 'c1'), true),
     'Relevos cubiertos': (() => CoveragePage(d: data()), true),
     'Relevo por llamar': (() => const ReliefContacts(alertId: 'a1', title: 'T', site: 'S'), false),
-    'Va en camino': (() => const CoverNowBlock(alertId: 'a1', state: 'tarde', name: 'Ana'), false),
+    'Va en camino': (() => CoverNowBlock(alertId: 'a1', take: AlertTake.of(conQuienVa(const {'source': 'relief'}, 'tarde', name: 'Ana'))!), false),
     'Foto de la llegada': (() => const ShiftFacePhoto(shiftId: 't1'), false),
     'Reglas de la empresa': (() => const CompanyRulesCard(companyId: 'c1'), false),
     'Empresa': (() => CompanyPage(companyId: 'c1', profile: person(AppRole.superAdmin)), true),
@@ -278,6 +281,7 @@ void main() {
     'Puestos que cubre': (() => const CoverActiveBanner(), false),
     'Llegué al sitio': (() => const CoverArriveButton(shiftId: 't1'), false),
     'Tiempos de alertas': (() => const SiteAlertTimingsCard(siteId: 's1'), false),
+    'A quién le suena': (() => const SiteAlertStepsCard(siteId: 's1'), false),
     'QR de la entrada': (() => const SiteEntryQrCard(siteId: 's1', siteName: 'S'), false),
     'Llegada en la entrada': (() => const ShiftEntryScans(shiftId: 't1'), false),
     'Últimas llegadas del sitio': (() => const ShiftEntryScans.ofSite(siteId: 's1'), false),
