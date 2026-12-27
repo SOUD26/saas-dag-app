@@ -26,6 +26,16 @@ create function public.zz07(a uuid, b uuid) returns void language plpgsql as $$ 
 -- falso: zz08 · escribe con texto armado
 create function public.zz08(b uuid) returns void language plpgsql as $$ begin execute 'delete from public.shift_coverages'; end $$;
 
+-- falso: zz80_tick · un reloj compartido corre una revisión que cambia una cobertura sin candado
+create function private.zz80_tick() returns integer language plpgsql as $$ begin update public.shift_coverages set ended_at=now(); return 1; end $$;
+insert into private.clock_steps (step, clock) values ('zz80_tick', 'reloj-minuto');
+
+-- falso: select private.zz81_tick() · un reloj compartido nombra una revisión que no existe
+insert into private.clock_steps (step, clock) values ('zz81_tick', 'reloj-minuto');
+
+-- falso: call private.clock_lap('zz82') · un reloj de una vuelta que no tiene ninguna revisión
+insert into cron.job(jobname,schedule,command) values ('zz82','* * * * *','call private.clock_lap(''zz82'')');
+
 -- falso: zz70 · toma a la persona con el puesto ya en la mano
 create function public.zz70(a uuid, g uuid) returns void language plpgsql as $$ begin perform private.posts_lock(array[a]); perform private.post_person_lock(g); end $$;
 
