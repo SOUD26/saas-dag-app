@@ -56,15 +56,15 @@ class MonitorDuty {
     required bool good,
     required DateTime? at,
   }) {
-    if (!good) {
-      final when = 'a las ${timeOf(at ?? DateTime.now())}';
-      return (text: names.isEmpty ? 'No había ninguna persona de turno $when' : 'De turno $when: ${names.join(', ')}', nobody: false);
-    }
     final list = [
       if (me != null && me.counting && !names.contains(me.name)) me.name,
       for (final n in names)
-        if (me == null || me.counting || n != me.name) n,
+        if (!good || me == null || me.counting || n != me.name) n,
     ];
+    if (!good) {
+      final when = 'a las ${timeOf(at ?? DateTime.now())}';
+      return (text: list.isEmpty ? 'No había ninguna persona de turno $when' : 'De turno $when: ${list.join(', ')}', nobody: false);
+    }
     return (text: 'De turno ahora: ${list.isEmpty ? 'nadie' : list.join(', ')}', nobody: list.isEmpty);
   }
 }

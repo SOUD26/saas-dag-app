@@ -340,7 +340,7 @@ void main() {
       ('terminado', 'Su relevo de monitoreo ya se terminó. Ya solo ve sus sitios. Para volver a cubrir, pida otro código.'),
       ('modulo_apagado', 'Su empresa ya no tiene activo Monitoreo. Ya solo ve sus sitios. Si cree que es un error, llame al administrador.'),
     ]) {
-      testWidgets('$estado: su mensaje, sin "Sin conexión" y sin más latidos', (t) async {
+      testWidgets('$estado: su mensaje, sin "Sin respuesta" y sin más latidos', (t) async {
         servidor();
         await abrirCubriendo(t);
         expect(find.text('Conectado'), findsOneWidget);
@@ -355,7 +355,7 @@ void main() {
         await settle(t);
         expect(latidos, 1);
         expect(find.textContaining(texto), findsOneWidget);
-        expect(find.textContaining('Sin conexión'), findsNothing);
+        expect(find.textContaining('Sin respuesta'), findsNothing);
         expect(find.text('Terminar relevo'), findsNothing);
         await t.pump(const Duration(minutes: 3));
         await settle(t);
@@ -373,7 +373,7 @@ void main() {
       FakeSupabase.allDown = down;
       await t.pump(const Duration(seconds: 46));
       await settle(t);
-      expect(find.text('Sin conexión'), findsOneWidget);
+      expect(find.text('Sin respuesta'), findsOneWidget);
       expect(find.text('Volver a mis sitios'), findsNothing);
       expect(find.text('Terminar relevo'), findsOneWidget);
       await FakeSupabase.closeScreen(t);

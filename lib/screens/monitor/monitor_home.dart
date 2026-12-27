@@ -39,6 +39,10 @@ class MonitorHome extends StatefulWidget {
   /// El administrador cubre con su propio usuario: al salir de esta pantalla se cierra el turno.
   final bool asAdmin;
 
+  /// El reloj de la pantalla, separado para probar lo que cambia con los minutos.
+  @visibleForTesting
+  static DateTime Function() time = DateTime.now;
+
   @override
   State<MonitorHome> createState() => _MonitorHomeState();
 }
@@ -51,14 +55,14 @@ class _MonitorHomeState extends State<MonitorHome> {
   DateTime? _silentSince; // el sistema no recibe su señal desde entonces; null = contesta
   DateTime? _answeredAt; // última señal que el sistema recibió
   bool _wasCounting = true;
-  MonitorDuty get _duty => MonitorDuty.of(since: _since, confirmed: !_lost, silentSince: _silentSince, now: DateTime.now());
+  MonitorDuty get _duty => MonitorDuty.of(since: _since, confirmed: !_lost, silentSince: _silentSince, now: MonitorHome.time());
   MonitorRelief? _over; // quien cubría con un código y ya no: por qué, dicho por la base
 
   // Presencia: si no hay actividad durante [presencia - 1] minutos se pide confirmar (60 s).
   bool _lost = false;
   bool _prompt = false;
   int _promptLeft = 60;
-  DateTime _lastActive = DateTime.now();
+  DateTime _lastActive = MonitorHome.time();
   bool _activeSinceBeat = true;
 
   Timer? _beat;
@@ -150,7 +154,7 @@ class _MonitorHomeState extends State<MonitorHome> {
 
   void _touch() {
     if (_prompt || _lost) return;
-    _lastActive = DateTime.now();
+    _lastActive = MonitorHome.time();
     _activeSinceBeat = true;
   }
 
@@ -199,7 +203,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     if (r.status == null) return true;
     setState(() {
       _status = r.status;
-      _state.ok();
+      _state.ok(now: MonitorHome.time());
       _onDuty = r.open != null;
       _since = DateTime.tryParse((r.open?['started_at'] as String?) ?? '')?.toLocal();
     });
@@ -250,7 +254,7 @@ class _MonitorHomeState extends State<MonitorHome> {
       }
       return;
     }
-    final idle = DateTime.now().difference(_lastActive);
+    final idle = MonitorHome.time().difference(_lastActive);
     if (idle >= Duration(minutes: _presMin - 1)) {
       setState(() {
         _prompt = true;
@@ -265,7 +269,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     sirenUnlock();
     setState(() {
       _prompt = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
     });
     _sendBeat();
@@ -284,7 +288,7 @@ class _MonitorHomeState extends State<MonitorHome> {
     sirenUnlock();
     setState(() {
       _lost = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
     });
     _sendBeat();
@@ -308,7 +312,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         return;
       }
       setState(() {
-        _answeredAt = DateTime.now();
+        _answeredAt = MonitorHome.time();
         _silentSince = null;
       });
     } catch (_) {
@@ -318,7 +322,7 @@ class _MonitorHomeState extends State<MonitorHome> {
         final over = await loadPart(_reliefOver());
         if (over.or(false)) return;
       }
-      if (mounted) setState(() => _silentSince ??= _answeredAt ?? DateTime.now());
+      if (mounted) setState(() => _silentSince ??= _answeredAt ?? MonitorHome.time());
     }
   }
 
@@ -332,9 +336,9 @@ class _MonitorHomeState extends State<MonitorHome> {
       await supabase.rpc('monitor_start');
       _lost = false;
       _prompt = false;
-      _lastActive = DateTime.now();
+      _lastActive = MonitorHome.time();
       _activeSinceBeat = true;
-      _answeredAt = DateTime.now();
+      _answeredAt = MonitorHome.time();
       _silentSince = null;
       await _dutyChanged();
     } catch (e) {
@@ -466,7 +470,6 @@ class _MonitorHomeState extends State<MonitorHome> {
       if (mounted) toast(context, 'No se pudo generar el código. ${_err(e)}');
     }
   }
-
 
 
   Widget _dutyCard() {
