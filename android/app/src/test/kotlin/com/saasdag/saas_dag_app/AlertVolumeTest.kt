@@ -86,6 +86,7 @@ class AlertVolumeTest {
         SordoAudioManager.sordo = false
         servicio?.destroy()
         PanicTrackStore.clear(app)
+        PanicAlarm.stopAll(app)
         nm.cancelAll()
         ListaAtrasada.olvidar(app)
     }
@@ -253,11 +254,11 @@ class AlertVolumeTest {
             shadowOf(am).setStreamMaxVolume(maximo)
             alarma(1)
             llega("a", "red")
-            am.setStreamVolume(AudioManager.STREAM_ALARM, maximo, 0) // PanicAlarmService.maxVolume
-            nm.notify(5, PanicAlarm.buildNotification(app, mapOf("event_id" to "p")))
+            enciendeLaSirena(app)
             pasan(62)
             assertEquals(maximo, volumen())
             assertTrue(apagado())
+            PanicAlarm.stopAll(app)
             nm.cancelAll()
             pasan(1)
         }
@@ -554,22 +555,33 @@ class AlertVolumeTest {
         assertTrue(apagado())
     }
 
-    // C34
+    // C34. También es el C14 de la-roja-suena-despues-de-un-panico.md: en Android 7 la sirena sí, la roja y la ronda no.
     @Test
     fun c34EnAndroid7LaRojaNoSeConfundeConLaSirena() {
         val real = Build.VERSION.SDK_INT
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 24)
         try {
             llega("a", "red")
-            assertFalse(nm.activeNotifications.any { PanicAlarm.isAlarm(it) })
+            assertFalse(PanicAlarm.sounding(app))
             assertEquals(Tone.RED, AlertSound.playing(app))
             llega("b", "red")
             @Suppress("DEPRECATION")
             assertEquals("el siguiente suena", "android.resource://${app.packageName}/raw/alerta_roja", aviso("b")!!.sound.toString())
             PanicAlarm.stopAll(app)
             assertTrue("callar un pánico no la borra", aviso("a") != null && aviso("b") != null)
+            RoundAlarm.show(app, mapOf("title" to "Ronda"))
+            assertFalse("la ronda tampoco es la sirena", PanicAlarm.sounding(app))
+            assertEquals(Tone.ROUND, AlertSound.playing(app))
+            RoundAlarm.stop(app)
             pasan(62)
             assertEquals(1, volumen())
+            enciendeLaSirena(app)
+            assertEquals("y la sirena sí", Tone.SIREN, AlertSound.playing(app))
+            PanicAlarm.stopAll(app)
+            nm.notify(9, PanicAlarm.buildNotification(app, mapOf("event_id" to "p"), "panic_alarm_fallback_v2"))
+            assertEquals("también la de respaldo", Tone.SIREN, AlertSound.playing(app))
+            PanicAlarm.stopAll(app)
+            assertFalse(PanicAlarm.sounding(app))
         } finally {
             ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", real)
         }

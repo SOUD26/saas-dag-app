@@ -57,6 +57,7 @@ class AlertSoundTest {
     @After
     fun fin() {
         PanicTrackStore.clear(app)
+        PanicAlarm.stopAll(app)
         nm.cancelAll()
         ListaAtrasada.olvidar(app)
     }
@@ -170,7 +171,7 @@ class AlertSoundTest {
         assertEquals("la roja sí corta a la naranja", AlertSoundRule.channel(Tone.RED), canal("roja2"))
     }
 
-    // C7
+    // C7. También es el C15 de la-roja-suena-despues-de-un-panico.md: la ronda sigue callando a los demás.
     @Test
     fun c7LaRojaNoCortaLaRondaNiLaSirena() {
         alerta("r", null, kind = "patrol_alarm")
@@ -178,7 +179,7 @@ class AlertSoundTest {
         alerta("a", "red")
         assertEquals("avisos_sin_sonido", canal("a"))
         RoundAlarm.stop(app)
-        nm.notify(5, PanicAlarm.buildNotification(app, mapOf("event_id" to "p")))
+        enciendeLaSirena(app)
         assertEquals(Tone.SIREN, AlertSound.playing(app))
         alerta("b", "red")
         assertEquals("avisos_sin_sonido", canal("b"))
@@ -225,9 +226,9 @@ class AlertSoundTest {
         alerta("a", "red")
         alerta("b", "orange")
         alerta("c", null)
-        nm.notify(5, PanicAlarm.buildNotification(app, mapOf("event_id" to "p")))
+        enciendeLaSirena(app)
         GuardNotice.clearAll(app)
-        assertEquals("el pánico no se toca", listOf(5), nm.activeNotifications.map { it.id })
+        assertEquals("el pánico no se toca", listOf(PanicAlarm.idFor("p")), nm.activeNotifications.map { it.id })
     }
 
     // C9
