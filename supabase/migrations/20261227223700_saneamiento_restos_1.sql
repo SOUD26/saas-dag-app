@@ -1,7 +1,7 @@
 -- Saneamiento de la base, paso 1: restos sin lector (docs/disenos/saneamiento-paso-1.md). No cambia ninguna función.
 -- 1. La tabla de ensayo de la escalera (su reloj está apagado y nadie la lee) se guarda fuera de la app, con todas sus filas.
 --    Para devolverla: alter table private.alert_ladder_shadow set schema public;
--- 2. alert_rules sí está viva (la leen las alertas y el pánico): se toma al final, con candado completo.
+-- 2. alert_rules sí está viva (la leen las alertas al nacer y al subir, y la tarjeta de cada alerta; pedir auxilio no la lee): se toma al final, con candado completo.
 -- Cada una espera 2 segundos como mucho. Si está ocupada se suelta y se reintenta, para que nada se quede formado detrás de la
 -- publicación.
 do $$

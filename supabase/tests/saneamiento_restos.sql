@@ -6,6 +6,7 @@ declare
   u uuid := gen_random_uuid();
   co uuid := gen_random_uuid();
   j jsonb;
+  esperado jsonb;
   quien text;
   paso boolean;
 begin
@@ -38,8 +39,12 @@ begin
   set local role authenticated;
   j := public.alert_catalog();
   reset role;
-  r := r || ' | C3 el catálogo del administrador responde con sus 27 tipos y sus tiempos: ' || case when jsonb_array_length(j) = 27
-    and (select e ->> 'today_min' from jsonb_array_elements(j) e where e ->> 'kind' = 'puesto_sin_guarda') = '10' then 'ok' else 'FALLA' end;
+  -- Los mismos tipos y los mismos datos que tiene la tabla, sin escribir aquí cuántos son: un tipo nuevo no rompe la prueba.
+  select jsonb_agg(to_jsonb(a) - '{seen_by,sort,call_max_min,straight_to_admin}'::text[] order by a.kind) into esperado
+    from public.alert_rules a where a.kind not in ('otro', 'roja', 'naranja');
+  select jsonb_agg(e - 'steps' order by e ->> 'kind') into j from jsonb_array_elements(j) e;
+  r := r || ' | C3 el catálogo del administrador trae los mismos tipos, datos y tiempos que alert_rules (' || jsonb_array_length(esperado) || ' tipos): '
+    || case when j = esperado then 'ok' else 'FALLA' end;
 
   raise exception E'\nINFORME:\n%', replace(r, ' | ', E'\n');
 end $$;
