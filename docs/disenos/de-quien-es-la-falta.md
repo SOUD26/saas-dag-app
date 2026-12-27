@@ -65,7 +65,7 @@ La conversación de Beto le entrega hoy todo mensaje que no sea del sistema: tam
 
 **Pregunta 1. ¿Quién debía llegar, y llegó?** Sale del **turno**. No importa si el puesto quedó solo: que otro lo llene no borra la ausencia (R19). Los turnos de un caso los da `private.case_shifts(a)`, uno por uno con cada hecho del caso, el suyo y los que se le juntaron (`alert_merged`):
 - **"No ha iniciado su turno"** (`late_start`): el turno que nombra su propia llave. Ese y ningún otro.
-- **Alerta de puesto** (`relief`): los turnos de ese puesto que corren en algún momento entre que le tocaba salir a quien lo tenía, o que se fue si se fue antes, y que lo recibió o cubrió **otra** persona (si nadie, ahora). Si quien lo tenía no tiene turno, desde que nació el hecho. Que él se haya quedado, y que ya se haya ido, no cambia ninguna de las dos horas.
+- **Alerta de puesto** (`relief`): los turnos de ese puesto que corren en algún momento entre que le tocaba salir a quien lo tenía, o que se fue si se fue antes, y que lo recibió o cubrió **otra** persona (si nadie, ahora). Si quien lo tenía no tiene turno, desde que nació el hecho. Que él se haya quedado, y que ya se haya ido, no cambia ninguna de las dos horas. **No entra el turno con el que quien lo tenía recibió el puesto**, aunque todavía corra: por ese turno contesta solo en la pregunta 2. Su segundo turno, en un turno doble, sí entra.
 
 **Pregunta 2. ¿Quién dejó el puesto, y podía?** Sale del **tramo en que el puesto quedó solo**, que da `private.case_gaps(a)` con las estancias de `public.post_stays` (PR 224, parte 1). Solo para los hechos `relief`: "no ha iniciado su turno" habla de quien llega, nunca de quien se va.
 - **Quién lo tenía:** la estancia del acta que nombra la llave del hecho. Si no nombra ninguna, la última que había empezado cuando nació el hecho.
@@ -83,7 +83,7 @@ En las dos, **la hora** es la comprobada del acta o de la llegada, no la de cuan
 | Orden | Pregunta | Quién | Falta |
 |---|---|---|---|
 | 1 | 1 | Pasó su tolerancia, no hay llegada y tampoco seguía en el puesto desde antes (turno doble) | `absent` |
-| 2 | 1 | Inició su turno, el puesto estaba libre o se lo podían entregar, y nunca recibió ese puesto ni otro, se haya ido después o no | `not_received` (nueva: "No recibió el puesto") |
+| 2 | 1 | Inició su turno, a tiempo o tarde, el puesto estaba libre o se lo podían entregar, y nunca recibió ese puesto ni otro, se haya ido después o no | `not_received` (nueva: "No recibió el puesto") |
 | 3 | 1 | Llegó después de su tolerancia, o llegó a tiempo y recibió después de ella aunque el puesto ya estaba libre | `late` |
 | 4 | 2 | Lo dejó solo más de 5 min **antes** de su hora de terminar | `off_site` |
 | 5 | 2 | Se fue **sin entregar**, aunque ya hubiera terminado, o la administración le cerró el turno | `off_site` |
@@ -97,9 +97,10 @@ Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo c
 | No llegó y Ana recibió a tiempo | Juan, ausencia | no pasa | Juan, ausencia | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
 | No llegó y Ana cubrió tarde | Juan, ausencia | Juan, ausencia | Juan, ausencia | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
 | No llegó y nadie cubrió | Juan, ausencia | Juan, ausencia | no pasa | Juan, ausencia; Beto | Juan, ausencia; Beto | Juan, ausencia |
-| Llegó tarde, haya recibido o no | Juan, tarde | Juan, tarde | Juan, tarde | Juan, tarde; Beto | Juan, tarde; Beto | Juan, tarde |
-| Inició a tiempo y nunca recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió; Beto | Juan, no recibió; Beto | Juan, no recibió |
+| Llegó tarde y recibió | Juan, tarde | Juan, tarde | no pasa | Juan, tarde; Beto | Juan, tarde; Beto | Juan, tarde |
+| Inició, a tiempo o tarde, y nunca recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió | Juan, no recibió; Beto | Juan, no recibió; Beto | Juan, no recibió |
 | Llegó a tiempo y Ana ya tenía el puesto | nadie | no pasa | nadie | Beto, si estuvo solo más de 5 min | Beto | nadie |
+| Llegó tarde y Ana ya tenía el puesto | Juan, tarde | no pasa | Juan, tarde | Juan, tarde; Beto, si estuvo solo más de 5 min | Juan, tarde; Beto | Juan, tarde |
 | Le tocó otro puesto por cambio | nadie | nadie | nadie | Beto | Beto | nadie |
 | No había turno | nadie | nadie | nadie | Beto | Beto | nadie |
 
@@ -114,6 +115,7 @@ Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo c
 | Turno doble: Beto tenía también el turno de las 6:00 y sigue | Nadie: ya estaba en el puesto al empezar | Nadie, no se fue |
 | Turno doble y se va a las 9:00 | Nadie | Beto, antes de la hora de su segundo turno. Una sola falta |
 | Turno doble y entrega a las 6:00 en punto, sin hacer el segundo | Beto, ausencia en su segundo turno | Nadie: completó el primero |
+| Juan recibe a las 6:20, tarde, y a las 9:00 deja el puesto solo | Nadie: el turno con el que recibió no entra | Juan, por dejar el puesto. Su tardanza se decide en su propio aviso |
 | Eva, enviada en lugar de Juan, recibe y se va a las 9:00 | Juan, ausencia; si ya tiene su caso, no se repite | Eva, antes de la hora del turno que cubre |
 | Ana recibe sin turno propio y se va a las 9:00 | Igual | Ana. Su hora de terminar es la del turno del puesto que corría cuando recibió |
 | Ana recibe sin turno propio y no corría ningún turno | Nadie | Solo si se fue sin entregar |
@@ -132,7 +134,8 @@ Beto es quien sale, Juan quien debía llegar a las 6:00, Ana cualquiera que lo c
 - **Le dieron el turno a otro cuando ya había empezado.** La falta es de quien lo tenía al vencer su tolerancia: `private.shift_guard_at(turno, hora)`. Juan no llega a las 6:00 y a las 6:30 le ponen Luis a ese turno: ausencia de Juan. A Luis no se le propone tarde ni ausencia por ese turno, porque la base no sabe a qué hora le dijeron que llegara, y el caso lo cuenta. Si el cambio fue antes de vencer la tolerancia, a Juan tampoco.
 - La llegada vale por la hora comprobada que ya usa `private.shift_facts`, no por cuándo entró el aviso.
 - Los 5 min son los de R19: es falta posible justo cuando la roja habría sonado dentro de su turno.
-- No se repite: si esa ausencia o esa salida ya tiene su propio caso, no sale, y la explicación da su número.
+- **Inició tarde y nunca recibió:** es una sola falta, "No recibió el puesto", y la explicación agrega cuántos minutos tarde inició.
+- **No se repite:** si esa persona ya tiene un caso, abierto o decidido, por ese mismo turno (pregunta 1) o por esa misma salida (pregunta 2), no sale, y la explicación da su número.
 
 ## Quién tenía el turno
 Hoy el cambio de guarda de un turno solo queda como texto en la bitácora. Tabla nueva `public.shift_guard_changes`: turno, quién lo tenía, quién lo tiene, quién lo cambió y a qué hora. La escribe un disparador en `public.shifts` cada vez que cambia `guard_id`, venga de donde venga. Solo se agrega: nadie la edita ni la borra, y la leen administración y súper admin de esa empresa.
@@ -200,6 +203,7 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 |---|---|---|
 | Quien cierra | No llegó | "Posible falta de Juan: ausencia. Debía recibir Garita a las 6:00 PM y no llegó. Usted decide." |
 | Quien cierra | No recibió | "Posible falta de Juan: no recibió el puesto. Inició turno a las 5:58 PM y nunca recibió Garita. Usted decide." |
+| Quien cierra | Inició tarde y no recibió | "Posible falta de Juan: no recibió el puesto. Inició turno a las 6:20 PM, 20 min tarde, y nunca recibió Garita. Usted decide." |
 | Quien cierra | Tarde | "Posible falta de Juan: llegada tarde. Recibió Garita a las 6:20 PM, 20 min después de su hora. Usted decide." |
 | Quien cierra | Se fue antes | "Posible falta de Beto: dejó Garita sola a las 5:20 PM, 40 min antes de terminar. Usted decide." |
 | Quien cierra | Opciones, ninguna marcada | "Falta de Juan. Se registra y se le avisa." y "Justificada" |
@@ -207,7 +211,7 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Quien cierra | Cambió de puesto | "Beto pasó de Garita a Portón a las 3:10 PM. El sistema no guarda quién lo ordenó: si nadie lo autorizó, puede registrar la falta." |
 | Quien cierra | Lo mandaron a cubrir | "Beto dejó Garita a las 3:10 PM porque Sahir lo mandó a cubrir Casa." |
 | Quien cierra | Se fue el supervisor | "Sahir cubría Garita y se fue a las 9:10 PM sin que nadie recibiera. Lo revisa la administración." |
-| Quien cierra | Ya tiene su caso | "La ausencia de Juan ya está en su caso #41." |
+| Quien cierra | Ya tiene su caso | "La ausencia de Juan ya está en su caso #41." Igual con "La llegada tarde", "No recibió el puesto" y "La salida" |
 | Quien cierra | No se sabe el puesto | "Juan tenía turno y no llegó, pero su turno no dice a qué puesto iba. Asígnele un puesto para saberlo la próxima vez." |
 | Quien cierra | Cambió la persona | "No se guardó: ahora la posible falta es de Juan, no de Beto. Revise el caso y vuelva a cerrarlo." |
 | Quien cierra | App vieja, recién cambió | "No se guardó: la posible falta acaba de cambiar a Juan. Vuelva a intentarlo en un minuto." |
@@ -238,7 +242,7 @@ Así un caso ya está bien cuando alguien lo abre, también desde un APK viejo.
 | Alertas v2 | Solo esa persona ve su falta y su consecuencia | `supabase/tests/de_quien_es_la_falta.sql` |
 
 ## Casos
-Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantalla en `test/de_quien_es_la_falta_test.dart`. C1, C14, C20, C26, C27, C31, C38, C44, C47, C48, C55, C58 y C65 se corren primero contra el código de hoy y tienen que fallar.
+Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantalla en `test/de_quien_es_la_falta_test.dart`. C1, C14, C20, C26, C27, C31, C38, C44, C47, C48, C55, C58, C65 y C72 se corren primero contra el código de hoy y tienen que fallar.
 
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
@@ -307,12 +311,15 @@ Los de la base van en `supabase/tests/de_quien_es_la_falta.sql` y los de pantall
 | C63 | Beto entrega a las 6:00, Ana recibe a las 6:01 y Juan no llega: el puesto no quedó solo y la ausencia es de Juan. Igual por la pantalla, el cierre a mano, el reloj (diez vueltas) y reabrir | `supabase/tests/de_quien_es_la_falta.sql` |
 | C64 | Igual que C63, pero el aviso de Juan se juntó a otro caso del mismo puesto: Juan no se pierde, y si ese caso es de otro, tiene el suyo | `supabase/tests/de_quien_es_la_falta.sql` |
 | C65 | Beto se queda dos horas y Ana recibe directo de él: la ausencia es de Juan antes y después de que Ana recibe. Igual por la pantalla, el cierre a mano, el reloj y reabrir | `supabase/tests/de_quien_es_la_falta.sql` |
-| C66 | Las nueve filas por las seis columnas del cruce: cada casilla da lo que dice la tabla, y las "no pasa" no se pueden armar | `supabase/tests/de_quien_es_la_falta.sql` |
-| C67 | Las ocho situaciones de la segunda tabla: cada una da lo que dice | `supabase/tests/de_quien_es_la_falta.sql` |
+| C66 | Las diez filas por las seis columnas del cruce: cada casilla da lo que dice la tabla, y las "no pasa" no se pueden armar | `supabase/tests/de_quien_es_la_falta.sql` |
+| C67 | Las nueve situaciones de la segunda tabla: cada una da lo que dice | `supabase/tests/de_quien_es_la_falta.sql` |
 | C68 | Juan inicia a tiempo y Ana ya tenía el puesto: nada para Juan, y el caso dice quién lo tenía | `supabase/tests/de_quien_es_la_falta.sql` |
 | C69 | Juan inicia a las 5:58 y Beto le entrega a las 6:20: Juan no llegó tarde. Si el puesto estaba libre desde las 6:00, sí | `supabase/tests/de_quien_es_la_falta.sql` |
 | C70 | Turno doble que entrega a las 6:00 y no hace el segundo: una sola falta, ausencia en el segundo | `supabase/tests/de_quien_es_la_falta.sql` |
 | C71 | Ana recibe sin turno propio y se va antes: su hora es la del turno que corría en el puesto. Si no corría ninguno, solo si se fue sin entregar | `supabase/tests/de_quien_es_la_falta.sql` |
+| C72 | Juan recibe a las 6:20, tarde, y a las 9 PM deja Garita sola: el caso propone que dejó el puesto, no la tardanza. Igual si se va antes, si se va sin entregar y si le cierran el turno | `supabase/tests/de_quien_es_la_falta.sql` |
+| C73 | Juan inicia a las 6:20 con el puesto libre y nunca recibe: "No recibió el puesto", una sola falta, y la explicación dice que inició 20 min tarde | `supabase/tests/de_quien_es_la_falta.sql` |
+| C74 | La tardanza de Juan ya se decidió en su aviso y después se cierra el caso del puesto: no se le propone otra vez, y dice en qué caso está. Igual si se decidió "No recibió el puesto" | `supabase/tests/de_quien_es_la_falta.sql` |
 
 ## Le toca a Isaac antes de fusionar
 **¿Quien entrega a su hora sin que haya llegado su relevo tiene falta?** Él dijo que el guarda "es responsable del lugar y sus implementos hasta que el otro guarda reciba el turno" (23 dic). Recomiendo que no, mientras la app no le avise que no se vaya, y volver a mirarlo al construir la regla base 27. El diseño sigue esa recomendación. Si él dice que sí, cambia un solo renglón de la dueña.
@@ -324,6 +331,7 @@ Se le muestra a Isaac antes de fusionar. No cambia quién puede, a quién le sue
 - "No recibió el puesto" es un tipo de falta nuevo.
 - Cambiar de puesto no propone falta mientras la base no guarde quién lo ordenó.
 - Quien llega a tiempo y encuentra el puesto ocupado por otro no tiene falta.
+- Quien esperó a que le entregaran el puesto no llegó tarde.
 - Quien recibe sin turno propio responde hasta la hora del turno que corría en ese puesto.
 - En un turno doble, entregar al terminar el primero y no hacer el segundo se propone como ausencia en el segundo.
 - A quien le dan un turno que ya empezó no se le propone tarde ni ausencia por ese turno.
