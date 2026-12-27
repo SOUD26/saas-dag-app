@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 
 import 'vista_datos.dart';
 import 'vista_edicion.dart';
+import 'vista_edicion_contorno.dart';
 import 'vista_edicion_marcas.dart';
 import 'vista_estado.dart';
 import 'vista_lleva.dart' show Puesta;
+import 'vista_panel_contorno.dart';
 import 'vista_panel_marcas.dart';
 import 'vista_piezas.dart';
 import 'vista_recorridos.dart';
 
-// El panel de editar: las dos pestañas, en qué va y la barra de Guardar. Es uno solo para los recorridos (`PartesRecorridos`) y para las entradas y
-// cámaras (`PartesMarcas`), que ponen su contenido y sus palabras. Qué pasa después de cada toque lo decide `Edicion`.
+// El panel de editar: las dos pestañas, en qué va y la barra de Guardar. Es uno solo para los recorridos (`PartesRecorridos`), las entradas y
+// cámaras (`PartesMarcas`) y el contorno (`PartesContorno`), que ponen su contenido y sus palabras. Qué pasa después de cada toque lo decide `Edicion`.
 
 const kEspacio = SizedBox(height: 10);
 
@@ -32,6 +34,15 @@ class BotonMarcas extends StatelessWidget {
   @override
   Widget build(BuildContext context) => estado.ficha.marcas?.puede ?? false
       ? Padding(padding: const EdgeInsets.only(top: 10), child: BotonPanel('Entradas y cámaras', estado.editarMarcas))
+      : const SizedBox.shrink();
+}
+
+class BotonContorno extends StatelessWidget {
+  const BotonContorno(this.estado, {super.key});
+  final VistaEstado estado;
+  @override
+  Widget build(BuildContext context) => estado.ficha.contorno?.puede ?? false
+      ? Padding(padding: const EdgeInsets.only(top: 10), child: BotonPanel('Contorno del sitio', estado.editarContorno))
       : const SizedBox.shrink();
 }
 
@@ -149,6 +160,19 @@ abstract class PartesPanel {
   /// Qué se lee de lo último que se quitó, encima de Deshacer.
   List<Widget> alQuitar(SitioVista s);
 
+  /// El botón de devolver lo último.
+  Widget get deshacer => BotonPanel('Deshacer', x.editable ? x.deshacer : null);
+
+  /// Lo que va abajo mientras se ponen cosas.
+  List<Widget> get alPoner => const [];
+
+  /// Otra persona se adelantó: qué se dice, y las dos salidas.
+  ({String dice, String mio, String suyo}) get conflicto => (
+        dice: 'Otra persona cambió $loQueCambio de este sitio mientras usted editaba. Lo suyo sigue aquí, sin guardar.',
+        mio: 'Poner lo mío sobre lo nuevo',
+        suyo: 'Descartar lo mío',
+      );
+
   /// Lo que se quitó y todavía se puede volver a poner.
   List<Widget> losQuitados(List<Puesta> quitados) => [
         if (quitados.isNotEmpty)
@@ -181,6 +205,7 @@ class PanelDeEditar extends StatelessWidget {
     final PartesPanel? p = switch (e.edicion) {
       final EdicionRecorridos x => PartesRecorridos(e, x),
       final EdicionMarcas x => PartesMarcas(e, x),
+      final EdicionContorno x => PartesContorno(e, x),
       _ => null,
     };
     if (p == null || s == null) return const SizedBox.shrink();
@@ -222,7 +247,7 @@ class PanelDeEditar extends StatelessWidget {
   static Widget _pestanas(VistaEstado e, PartesPanel p) {
     final marcas = e.edicion is EdicionMarcas;
     final ambas = (marcas || (e.ficha.marcas?.puede ?? false)) && (!marcas || (e.ficha.rondas?.puedeEncender ?? false));
-    if (!ambas) return Padding(padding: const EdgeInsets.only(bottom: 4), child: Titular(p.titulo));
+    if (!ambas || e.edicion is EdicionContorno) return Padding(padding: const EdgeInsets.only(bottom: 4), child: Titular(p.titulo));
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 10),
       child: Opciones<bool>(const [(true, 'Entradas y cámaras'), (false, 'Recorridos')], marcas, (v) {
@@ -248,7 +273,7 @@ class PanelDeEditar extends StatelessWidget {
       if (dice != null)
         Semantics(liveRegion: true, child: Text(dice.texto, style: TextStyle(color: dice.mal ? kMal : kTinta, fontSize: 15, height: 1.35, fontWeight: FontWeight.w600))),
     ];
-    if (x.poniendo) return aviso;
+    if (x.poniendo && !x.guardaPoniendo) return [...aviso, if (aviso.isNotEmpty) const SizedBox(height: 8), ...p.alPoner];
     if (x.sinReleer) {
       return [
         Text('Guardado. No se pudo volver a leer ${p.lo}.', style: kFuerte),
@@ -260,22 +285,22 @@ class PanelDeEditar extends StatelessWidget {
       return [
         Semantics(
           liveRegion: true,
-          child: Text('Otra persona cambió ${p.loQueCambio} de este sitio mientras usted editaba. Lo suyo sigue aquí, sin guardar.', style: kFuerte),
+          child: Text(p.conflicto.dice, style: kFuerte),
         ),
         if (aviso.isNotEmpty) ...[const SizedBox(height: 6), ...aviso],
         kEspacio,
-        BotonPanel(x.ocupada ? 'Leyendo…' : 'Poner lo mío sobre lo nuevo', x.ocupada ? null : x.ponerLoMio, fuerte: true),
+        BotonPanel(x.ocupada ? 'Leyendo…' : p.conflicto.mio, x.ocupada ? null : x.ponerLoMio, fuerte: true),
         const SizedBox(height: 8),
-        BotonPanel('Descartar lo mío', x.ocupada ? null : x.descartarLoMio),
+        BotonPanel(p.conflicto.suyo, x.ocupada ? null : x.descartarLoMio),
       ];
     }
-    final quito = x.borrador.ultimoQuitado != null;
+    final quito = x.borrador.puedeDeshacer;
     return [
       ...aviso,
       if (quito) ...[
         ...p.alQuitar(s),
         const SizedBox(height: 8),
-        BotonPanel('Deshacer', x.editable ? x.deshacer : null),
+        p.deshacer,
       ],
       if (x.ocupada)
         const Padding(padding: EdgeInsets.only(top: 8), child: BotonPanel('Guardando…', null))

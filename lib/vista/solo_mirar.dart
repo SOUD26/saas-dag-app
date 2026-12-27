@@ -22,8 +22,8 @@ const kColumnasDelModelo = 'id,updated_at,modelo:survey->modelo';
 /// Dueña de qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 ///
 /// Lista cerrada de servidor + método + ruta exactos, revisada en CADA petición. Lo que no está, no sale. Escribe en dos cosas: los
-/// recorridos de un sitio con sus ajustes (docs/disenos/vista-editar-recorridos.md), y sus entradas y cámaras
-/// (docs/disenos/vista-entradas-y-camaras.md).
+/// recorridos de un sitio con sus ajustes (docs/disenos/vista-editar-recorridos.md), sus entradas y cámaras
+/// (docs/disenos/vista-entradas-y-camaras.md) y su contorno (docs/disenos/vista-contorno.md).
 class SoloMirar extends http.BaseClient {
   SoloMirar({http.Client? red, this.tope = const Duration(seconds: 25)}) : _red = TimedClient(inner: red, limit: tope);
 
@@ -53,6 +53,9 @@ class SoloMirar extends http.BaseClient {
     '/rest/v1/rpc/save_patrol_settings', // escribe
     '/rest/v1/rpc/site_marks_view',
     '/rest/v1/rpc/save_site_marks', // escribe
+    '/rest/v1/rpc/site_outline_view',
+    '/rest/v1/rpc/site_outline_outside',
+    '/rest/v1/rpc/save_site_outline', // escribe
   };
 
   /// La foto de perfil de una persona: solo ese archivo de solo ese bucket (`<uuid>/<archivo>`). Ni listar, ni firmar un enlace.

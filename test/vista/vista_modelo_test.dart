@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/vista/vista_modelo.dart';
@@ -20,7 +21,13 @@ void main() {
 
   test('M4 un modelo entero se lee igual después de pasar por la base, y a la escena no le llega lo de muestra', () {
     final m = ModeloSitio.leer(jsonDecode(jsonEncode(modeloInventado())), demo: true)!;
-    expect(m.puestos, {'Garita', 'Ronda'});
+    // Al este y al sur, ya con el giro del modelo: lo que se compara con el contorno.
+    final o = modeloInventado()['origen'] as Map, giro = o['giro'] as num, c = math.cos(giro), n = math.sin(giro);
+    for (final (puesto, x, z) in [('Garita', 35 - (o['x'] as num), 8 - (o['z'] as num)), ('Ronda', -20 - (o['x'] as num), 5 - (o['z'] as num))]) {
+      final (este, sur) = m.puestos[puesto]!;
+      expect([este, sur], [closeTo(x * c - z * n, .001), closeTo(x * n + z * c, .001)], reason: puesto);
+    }
+    expect(m.puestos, hasLength(2));
     expect(m.muestra!.puestos['Ronda']!.aviso!.corto, 'Fuera del puesto, 7 min (de muestra)');
     expect(m.escena, isNot(anyOf(contains('muestra'), contains('Rosa'), contains('Fuera del puesto'))));
   });

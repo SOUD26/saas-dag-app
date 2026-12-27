@@ -19,8 +19,15 @@ create temp view foto as
          (select jsonb_agg(x.site_id order by x.site_id) from public.supervisor_sites x where x.company_id = c.id) supervisor,
          (select jsonb_agg(to_jsonb(x) order by x.id) from public.site_emergency_numbers x where x.company_id = c.id) numeros,
          (select jsonb_agg(to_jsonb(x) order by x.id) from public.patrol_points x where x.company_id = c.id) puntos,
-         (select jsonb_agg(to_jsonb(x) order by x.id) from public.sites x where x.company_id = c.id) sitios
+         (select jsonb_agg(to_jsonb(x) order by x.id) from public.sites x where x.company_id = c.id) sitios,
+         (select jsonb_agg(jsonb_build_array(o.site_id, o.active, (select jsonb_agg(jsonb_build_array(k.lat, k.lng) order by k.corner) from public.site_outline_corners k where k.site_id = o.site_id)))
+            from public.site_outlines o where o.company_id = c.id) contornos
     from public.companies c where c.id = 'de300000-0000-4000-8000-000000000001';
+-- C313 de docs/disenos/vista-contorno.md: el contorno nace con una forma que sirve; después lo editan y lo quitan.
+create temp table nacio as select count(*) as cuantos, bool_and(active) as puesto from public.site_outlines where company_id = 'de300000-0000-4000-8000-000000000001';
+select private.outline_check((select jsonb_agg(jsonb_build_array(lat, lng) order by corner) from public.site_outline_corners where site_id = 'de300000-0000-4000-8000-000000000011'));
+update public.site_outline_corners set lat = lat + 0.0001 where site_id = 'de300000-0000-4000-8000-000000000011' and corner = 1;
+update public.site_outlines set active = false where site_id = 'de300000-0000-4000-8000-000000000011';
 update public.sites set name = 'Nombre que puso Isaac' where id = 'de300000-0000-4000-8000-000000000013';
 update public.guard_sites set site_id = 'de300000-0000-4000-8000-000000000012', post_id = 'de300000-0000-4000-8000-000000000023'
  where guard_id = 'de300000-0000-4000-8000-000000000045';
@@ -85,9 +92,11 @@ begin
    where p.company_id = demo and p.active and a.banned_until is null and a.email like any (array['%@demo.test', 'guarda@demo.guardas.invalid'])
      and a.encrypted_password = extensions.crypt('clave-inventada-2', a.encrypted_password);
   r := r || E'\nD3 las cinco cuentas quedan activas, con su correo y la clave del secreto: ' || case when n = 5 then 'ok' else 'FALLA ' || n end;
+  select cuantos into n from nacio;
+  r := r || E'\nC313 el contorno de muestra nace una vez, puesto: ' || case when n = 1 and (select puesto from nacio) then 'ok' else 'FALLA ' || n end;
   for c in select a.key, a.value is not distinct from f.value as igual
              from antes, foto, jsonb_each(to_jsonb(antes)) a join lateral jsonb_each(to_jsonb(foto)) f on f.key = a.key loop
-    r := r || format(E'\nD4 lo cambiado a mano queda igual (%s): ', c.key) || case when c.igual then 'ok' else 'FALLA' end;
+    r := r || format(E'\nD4 lo cambiado a mano queda igual (%s%s): ', c.key, case c.key when 'contornos' then ', C313: lo editado no se deshace y lo quitado no revive' end) || case when c.igual then 'ok' else 'FALLA' end;
   end loop;
 
   -- Otra empresa, con una fila en cada tabla. Sin disparadores ni llaves: solo importa de quién es la fila.

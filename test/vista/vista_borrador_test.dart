@@ -98,8 +98,8 @@ void main() {
 
     test('un nombre de menos de 2 letras se encuentra, salvo en uno quitado', () {
       final b = de([p('a'), p('b')])..renombrar('b', ' x ');
-      expect(b.sinNombre?.id, 'b');
-      expect((b..quitar('b')).sinNombre, isNull);
+      expect(b.incompleta?.id, 'b');
+      expect((b..quitar('b')).incompleta, isNull);
     });
 
     test('con una sola ronda por sitio, el recorrido es de todos', () => expect(ids(de([p('a'), p('c', puesto: 'patio')], porPuesto: false).de(null)), ['a', 'c']));

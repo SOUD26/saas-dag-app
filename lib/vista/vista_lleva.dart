@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-/// Algo puesto en el mapa de un sitio mientras se edita: un punto de ronda, una entrada o una cámara.
+/// Algo puesto en el mapa de un sitio mientras se edita: un punto de ronda, una entrada, una cámara o el contorno entero.
 abstract class Puesta<P extends Puesta<P>> {
   const Puesta({required this.id, required this.nombre, this.activo = true, this.lat, this.lng, this.nuevo = false, this.movido = false});
 
@@ -35,7 +35,7 @@ abstract class Puesta<P extends Puesta<P>> {
 }
 
 /// Lo que una persona lleva cambiado de una lista del sitio: qué cambió, en qué orden, qué se manda y cómo se junta con lo que guardó otra.
-/// Es una sola para los recorridos ([Borrador]) y para las entradas y cámaras ([BorradorMarcas]). No habla con nadie.
+/// Es una sola para los recorridos ([Borrador]), las entradas y cámaras ([BorradorMarcas]) y el contorno ([BorradorContorno]). No habla con nadie.
 abstract class LoQueLleva<P extends Puesta<P>, B extends LoQueLleva<P, B>> {
   /// [leido]: toda la lista del sitio, también lo quitado, en el orden de la base. [_aparteBase]: lo que la base dice [aparte].
   LoQueLleva(List<P> leido, [this._aparteBase])
@@ -72,6 +72,9 @@ abstract class LoQueLleva<P extends Puesta<P>, B extends LoQueLleva<P, B>> {
   (P, int)? _quitado;
   P? get ultimoQuitado => _quitado?.$1;
 
+  /// Hay algo que devolver.
+  bool get puedeDeshacer => _quitado != null;
+
   static const tope = 60;
 
   List<P> get activos => [for (final p in _l) if (p.activo) p];
@@ -85,6 +88,12 @@ abstract class LoQueLleva<P extends Puesta<P>, B extends LoQueLleva<P, B>> {
     final i = _donde(id);
     if (i < 0) return;
     _l[i] = como(_l[i]);
+    _quitado = null;
+  }
+
+  /// Queda esta lista, y nada que devolver.
+  void dejar(List<P> l) {
+    _l = l;
     _quitado = null;
   }
 
@@ -155,8 +164,8 @@ abstract class LoQueLleva<P extends Puesta<P>, B extends LoQueLleva<P, B>> {
     return {...distintos, for (var i = 0; i < a.length; i++) if (a[i] != b[i]) b[i]}.length + (aparte == _aparteBase ? 0 : 1);
   }
 
-  /// La primera que la base no aceptaría por su nombre.
-  P? get sinNombre => activos.where((p) => p.nombre.trim().length < 2).firstOrNull;
+  /// La primera a la que le falta algo para mandarla: aquí, el nombre.
+  P? get incompleta => activos.where((p) => p.nombre.trim().length < 2).firstOrNull;
 
   /// Qué se manda: lo activo de todo el sitio, en su orden, y después lo que se quitó aquí. Lo que ya estaba quitado no va.
   List<P> get envio => [
