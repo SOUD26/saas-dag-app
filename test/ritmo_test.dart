@@ -153,6 +153,47 @@ void main() {
       });
     }
 
+    test('un guardado de varios envíos avisa una vez al terminar, también si se corta; después de cerrar no calla a los que siguen', () async {
+      final heard = <Set<String>>[];
+      void broken(Set<String> _) => throw StateError('quien escucha falla');
+      void hear(Set<String> n) => heard.add(n);
+      Saves.listen(broken);
+      Saves.listen(hear);
+      final before = FlutterError.onError;
+      FlutterError.onError = (_) {};
+      addTearDown(() {
+        FlutterError.onError = before;
+        Saves.unlisten(broken);
+        Saves.unlisten(hear);
+      });
+
+      final late = Completer<void>();
+      final done = await Saves.group(() async {
+        Saves.sent(() => {'save_staff_file'});
+        await Saves.group(() async => Saves.sent(() => {'profiles'})); // uno dentro de otro es el mismo guardado
+        expect(heard, isEmpty, reason: 'todavía no termina');
+        unawaited(late.future.then((_) => Saves.sent(() => {'panic_route'})));
+        return 'listo';
+      });
+      expect(done, 'listo', reason: 'el formulario termina aunque falle quien escucha');
+      expect(heard, [{'save_staff_file', 'profiles'}], reason: 'y los demás se enteran');
+
+      late.complete();
+      await pumpEventQueue();
+      expect(heard.last, {'panic_route'}, reason: 'lo que sale después de cerrar avisa por su cuenta');
+
+      await expectLater(
+          Saves.group<void>(() async {
+            Saves.sent(() => {'admin-users'});
+            throw StateError('se cortó a la mitad');
+          }),
+          throwsStateError);
+      expect(heard.last, {'admin-users'}, reason: 'lo que alcanzó a salir');
+      Saves.sent(() => {'sites'});
+      expect(heard.last, {'sites'});
+      expect(heard, hasLength(4));
+    });
+
     testWidgets('C11: una lectura que pasa de 25 s se cancela, también si la respuesta se queda a medias', (t) async {
       final s = Servidor();
       final c = TimedClient(inner: s);

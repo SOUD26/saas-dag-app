@@ -410,8 +410,15 @@ void main() {
     final asked = Asked();
     await t.tap(find.byType(DropdownButton<String>).first);
     await settle(t);
+    final alerts = FakeSupabase.answers['alerts'];
+    FakeSupabase.answers['alerts'] = (Uri _) => Future.delayed(const Duration(seconds: 3), () => <Object>[]);
     await t.tap(find.text('Empresa Dos').last);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    expect(find.textContaining('Alerta de la Uno'), findsNothing, reason: 'tampoco mientras llega lo de la Dos');
+    await t.pump(const Duration(seconds: 3));
     await settle(t);
+    FakeSupabase.answers['alerts'] = alerts;
     expect(asked.take(), containsAll({..._everything}..remove(_photosOfPeople)), reason: 'la Dos no tiene personas con foto');
     expect(find.textContaining('Alerta de la Uno'), findsNothing);
     await goTo(t, 'Sitios');
