@@ -106,10 +106,13 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 | Carlos | Quedó | "QUEDÓ REGISTRADO A LAS 12:05: USTED LO ATIENDE A DISTANCIA. A Beto se le avisa. Abra la app para seguir el caso." |
 | Pedro | Quedó | "QUEDÓ REGISTRADO A LAS 12:05: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene." |
 | Ana, que iba | Lo atiende otro | "Ahora lo atiende Carlos. Llame a la central o a la administración para saber si usted sigue yendo." |
+| Carlos, que lo atendía | Lo atiende otro | Pantalla roja: "Ahora lo atiende Ana. Abra la app para ver el caso." App y web, donde ya está dentro: "Ahora lo atiende Ana. Puede ver el caso en la lista de alertas." |
 | Quien tocó atender y otro ya lo tenía | Al contestar el servidor | "Ya lo atiende Carlos. La sirena se calló aquí." (como hoy) |
+| Quien tocó atender en la app o la web, y ya no era suyo | Mientras se lee si lo atiende otro o si se cerró (el servidor contesta lo mismo en los dos casos) | "Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí." Después, el texto que toque |
 | Quien no había contestado | Lo atiende otro | Aviso "Pánico atendido": "Carlos lo está atendiendo (desde la web u otro teléfono). Por eso la sirena se calló aquí." (como hoy) |
 | Ana, Josselyn, Pedro | Se cierra | "PÁNICO CERRADO A LAS 12:19. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración." |
 | Carlos | Se cierra | "PÁNICO CERRADO A LAS 12:19. Ya no tiene que atenderlo." |
+| Ana, Josselyn, que ya marcaron «Llegué» | Se cierra, en la app o la web | "PÁNICO CERRADO A LAS 12:19." Nada más: ya están ahí |
 | Todos | Se cierra y no vino la hora | "ESTE PÁNICO YA SE CERRÓ." y lo mismo de arriba |
 | Todos | Contestado o cerrado, pantalla roja | Botón "QUITAR ESTA PANTALLA" |
 | Todos | Se cierra, en grande en la app o la web | El mismo texto, "Beto · Casa" y ENTENDIDO |
@@ -136,6 +139,9 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 | C12 | La tabla de la regla 2 celda por celda | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C30 | Ana mira la pantalla roja de Beto y entra el pánico de Luis, sin permiso de mostrar sobre otras apps: el aviso de Luis flota. Con el permiso, la pantalla pasa a Luis y el aviso queda en la barra. Lo mismo con la pantalla grande de la app | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C31 | En la app, Ana lo atendió desde la web: su teléfono pasa a "AYUDA EN CAMINO", no a "lo atiende otro" | `test/panico_pantalla_roja_test.dart` |
+| C32 | Carlos lo atendía desde la web y lo toma Ana: lee que puede ver el caso en la lista de alertas, y no "Abra la app" | `test/panico_pantalla_roja_test.dart` |
+| C33 | Ana ya marcó «Llegué» y se cierra: lee que se cerró y la hora, y no "Ya no tiene que ir" | `test/panico_pantalla_roja_test.dart` |
+| C34 | Toca atender y ya no era suyo: antes de saber por qué no afirma cuál de los dos fue; después dice quién lo atiende, o que se cerró | `test/panico_pantalla_roja_test.dart` |
 | C13 | Vuelve a sonar con el teléfono apagado y sin permiso de mostrar sobre otras apps: aviso con número nuevo que enciende la pantalla, y uno solo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C14 | Cuelga una llamada con el teléfono apagado y sin ese permiso: lo mismo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C15 | Con la pantalla roja delante el aviso está en la barra; al irse a otra app con la sirena sonando, flota | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` y `auditoria/emulador/pantalla-roja-del-panico.js` |
@@ -163,5 +169,7 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 
 ## Aparte, no entra aquí
 
+- La pantalla roja del teléfono no sabe si la persona ya marcó «Llegué», porque eso se marca en la app: si vuelve a mirarla al cierre, lee "Ya no tiene que ir".
+- Quien va en camino y ya no tenía nada de ese pánico a la vista (guardó el teléfono) no recibe un aviso del cierre: sería un aviso nuevo y lo decide Isaac. Va al tablero.
 - Con dos pánicos a la vez, callar o cerrar uno calla la sirena de los dos: tiene su propio diseño pendiente. Aquí solo deja de cerrarse la pantalla del otro.
 - Una alarma que Google entrega tarde, después del cierre, todavía puede sonar: mismo diseño pendiente.
