@@ -64,7 +64,7 @@ module.exports = async (aud) => {
       await ga.iniciar(S.id); await ga.puesto(garita);
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
       const abiertas = await alertas(admin, S, '&case_state=neq.closed&source=eq.relief');
-      if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir: ${JSON.stringify(abiertas)}`);
+      if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir; hay ${abiertas.length}: ${JSON.stringify(abiertas.map((x) => ({ id: x.id.slice(0, 8), title: x.title, review_pending: x.review_pending, resolved_at: x.resolved_at, cover_state: x.cover_state, created_at: x.created_at })))}`);
       // El puesto ya tiene guarda: en ninguna pantalla sigue como urgente, solo falta decidir la falta.
       await pantalla(adm, /Alertas/);
       const t = await ui.see(adm, /Por decidir falta \(1\)/);
