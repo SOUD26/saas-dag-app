@@ -934,7 +934,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   String _words(_LeftPanic x) => PanicAnswer.text(x.step!,
-      remote: _remote, site: x.row['site_id'] != null, name: x.row['attended_name'] as String? ?? '', at: x.closedAt, was: x.was);
+      remote: _remote, site: x.row['site_id'] != null, name: x.row['attended_name'] as String? ?? '', at: x.closedAt, was: x.was,
+      arrived: x.row['help_arrived_at'] != null && x.row['attended_by'] == _me, sure: x.row['attended_at'] != null);
 
   /// Pánicos abiertos que este usuario puede ver (los permisos de la base deciden cuáles), atendidos o no y sin
   /// tope de horas: mientras el caso siga abierto, la franja sigue arriba.
@@ -1240,7 +1241,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         _mine[id] = e;
         _left.remove(id);
       } else {
-        // Ya no es suyo: se dice con lo que se sabe, y [_whatHappened] trae quién lo tiene o a qué hora se cerró.
+        // Ya no es suyo: [_whatHappened] trae quién lo tiene o a qué hora se cerró.
         _left[id] = _LeftPanic(e, PanicStep.other, big: true);
       }
       _open.removeWhere((x) => x['id'] == id);

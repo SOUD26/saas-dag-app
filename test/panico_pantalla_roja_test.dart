@@ -146,9 +146,10 @@ void main() {
       if (p.first == 'texto' && p[2] != 'companero' && p[1].contains(RegExp('cerrado|ahora'))) {
         final sure = p[1] == 'cerrado';
         expect(
+            // En la pantalla roja se le manda a la app; aquí ya está dentro.
             PanicAnswer.text(p[1].startsWith('cerrado') ? PanicStep.closed : PanicStep.other,
                 remote: p[2] == 'atiende', site: true, name: 'Carlos', at: sure ? '12:19' : '', was: p[1] == 'ahora_otro'),
-            p[4],
+            p[4].replaceFirst('Abra la app para ver el caso.', 'Puede ver el caso en la lista de alertas.'),
             reason: row);
         texts++;
       }
@@ -241,6 +242,62 @@ void main() {
     expect(find.text('$cerrado. $sinDudas'), findsOneWidget);
     await finish(t);
   });
+
+  testWidgets('C32: monitoreo lo atendía en la app o la web y lo toma otro: ya está dentro, no se le manda abrir la app', (t) async {
+    panic();
+    await open(t, role: AppRole.monitoreo);
+    FakeSupabase.answers['rpc/attend_panic'] = (Uri _) {
+      taken(FakeSupabase.uid, 'Ana');
+      return true;
+    };
+    await tap(t, button('ATENDIENDO'));
+    taken('carlos');
+    await nextRead(t);
+    expect(find.text('Ahora lo atiende Carlos. Puede ver el caso en la lista de alertas.'), findsOneWidget);
+    expect(find.textContaining('Abra la app'), findsNothing);
+    await finish(t);
+  });
+
+  testWidgets('C33: ya marcó "Llegué" y se cierra: dice que se cerró y la hora, nada más', (t) async {
+    panic();
+    await open(t);
+    await anaGoes(t);
+    // La llegada se lee de la base: esta pantalla no la marcó.
+    db['p1']!['help_arrived_at'] = DateTime.now().toUtc().toIso8601String();
+    close();
+    await nextRead(t);
+    expect(find.text('$cerrado.'), findsOneWidget);
+    expect(find.textContaining('Ya no tiene que ir'), findsNothing);
+    expect(find.text('Beto · Casa'), findsOneWidget);
+    await tap(t, button('ENTENDIDO'));
+    expect(find.textContaining('CERRADO'), findsNothing);
+    await finish(t);
+  });
+
+  for (final (label, then, words) in [
+    ('lo atiende otro', () => taken('carlos'), 'Ya lo atiende Carlos. La sirena se calló aquí.'),
+    ('se cerró', () => close(), '$cerrado. $sinDudas'),
+  ]) {
+    testWidgets('C34: toca atender y ya no era suyo: no afirma cuál de los dos fue hasta saberlo; $label', (t) async {
+      const unsure = 'Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.';
+      panic();
+      await open(t);
+      FakeSupabase.answers['rpc/attend_panic'] = (Uri _) {
+        then();
+        unreadable = true;
+        return false;
+      };
+      await tap(t, button('VOY EN CAMINO'));
+      expect(hushed, greaterThan(0));
+      expect(find.text(unsure), findsOneWidget);
+      unreadable = false;
+      await t.pump(const Duration(minutes: 1));
+      await settle(t);
+      expect(find.text(words), findsOneWidget);
+      expect(find.text(unsure), findsNothing);
+      await finish(t);
+    });
+  }
 
   testWidgets('C24: iba y vuelve a sonar: la alarma empieza de cero, y no dice cerrado', (t) async {
     panic();

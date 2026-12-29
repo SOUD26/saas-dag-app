@@ -129,19 +129,22 @@ abstract final class PanicAnswer {
 
   /// Lo que se lee. [remote]: monitoreo, que atiende a distancia. [name]: quien ya lo atiende. [site]: hay sitio al cual
   /// llamar. [at]: la hora en que se cerró; vacía, no se sabe. [was]: esta persona ya iba (o ya lo atendía) cuando lo tomó
-  /// otro. Que quedó registrado lo dice la pantalla "AYUDA EN CAMINO".
-  static String text(PanicStep step, {required bool remote, required bool site, String name = '', String at = '', bool was = false}) {
+  /// otro. [arrived]: ya marcó «Llegué». [sure]: se leyó quién lo tiene; el servidor solo contesta que ya no es suyo.
+  /// Que quedó registrado lo dice la pantalla "AYUDA EN CAMINO".
+  static String text(PanicStep step, {required bool remote, required bool site, String name = '', String at = '', bool was = false, bool arrived = false, bool sure = true}) {
     final you = _thatYou(remote);
     final call = site ? 'llame al sitio' : 'llame a la persona';
     final other = name.trim().isEmpty ? 'otra persona' : name;
     return switch (step) {
       PanicStep.sending => 'AVISANDO QUE ${you.toUpperCase()}… La sirena se calla cuando quede registrado.',
       PanicStep.done => '',
+      PanicStep.other when !sure => 'Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.',
       PanicStep.other => !was
           ? 'Ya lo atiende $other. La sirena se calló aquí.'
           : remote
-              ? 'Ahora lo atiende $other. Abra la app para ver el caso.'
+              ? 'Ahora lo atiende $other. Puede ver el caso en la lista de alertas.'
               : 'Ahora lo atiende $other. ${_ask[0].toUpperCase()}${_ask.substring(1)} para saber si usted sigue yendo.',
+      PanicStep.closed when arrived && !remote => '${closedAt(at)}.',
       PanicStep.closed =>
         '${closedAt(at)}. ${remote ? 'Ya no tiene que atenderlo.' : 'Ya no tiene que ir. Si tiene dudas, $_ask.'}',
       PanicStep.failed => 'No se pudo registrar que $you: el sistema no responde. Toque REINTENTAR o $call.',

@@ -158,7 +158,7 @@ void main() {
     await settle(t);
     expect(hushed, greaterThan(0));
     expect(button('VOY EN CAMINO'), findsNothing);
-    expect(find.text('Ya lo atiende otra persona. La sirena se calló aquí.'), findsOneWidget);
+    expect(find.text('Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.'), findsOneWidget);
     await t.pump(const Duration(seconds: 30));
     await finish(t);
   });
@@ -302,6 +302,7 @@ void main() {
         if (s == null) continue; // "sin llave" y la prueba de sonidos solo existen en la pantalla roja del teléfono
         // Que quedó lo dice la pantalla "AYUDA EN CAMINO"; el "Voy" del compañero tiene la suya.
         if (s == PanicStep.done || p[2] == 'companero') continue;
+        if (p[1] == 'ahora_otro' && p[2] == 'atiende') continue; // aquí ya está dentro de la app: panico_pantalla_roja_test.dart, C32
         expect(PanicAnswer.text(s, remote: p[2] == 'atiende', site: p[3] == 'sitio', name: 'Carlos', at: p[1] == 'cerrado' ? '12:19' : '', was: p[1] == 'ahora_otro'), p[4], reason: row);
         texts++;
       } else if (p.first == 'respuesta' && !p[2].contains('"result"')) {
@@ -318,7 +319,7 @@ void main() {
         replies++;
       }
     }
-    expect((texts, replies), (19, 9));
+    expect((texts, replies), (18, 9));
     for (final s in PanicStep.values) {
       expect(PanicAnswer.text(s, remote: false, site: false), isNot(contains('llame al sitio')));
     }
