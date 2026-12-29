@@ -44,13 +44,13 @@ Nace en el teléfono y en la app. La base decide bien a quién le suena y a qui�
 - **Dónde se lee: donde estaba.** Pantalla roja a la vista: ahí. Si no, una notificación sin sonido que reemplaza las que hubiera de ese pánico. En la app y la web: si estaba en grande, en grande con ENTENDIDO; si estaba reducido, en la pastilla de arriba con ENTENDIDO. Si no enseñaba nada de ese pánico, no aparece nada. Un pánico que suena va siempre por encima.
 - **"Se quita" por otro que atiende** conserva el aviso de hoy, "Pánico atendido", que lo pone el mismo camino.
 - **Se guarda en el teléfono** (respuesta, nombre y horas de cada pánico, 24 h; nunca la llave), también el cierre de uno que no había contestado. Si Android cierra la app, la pantalla se rehace con lo guardado.
-- **En la app y la web** el hecho no llega como aviso: un pánico deja de venir en la lectura de la base. Entonces una sola función, `_whatHappened`, lee esa fila y lo traduce: `closed_at` con hora es "se cerró"; atendido por otro es "lo atiende otro"; abierto sin nadie es "vuelve a sonar". Si no pudo leer, no se dice nada y pregunta otra vez. `_whoAttends` se borra: era esa misma pregunta. `_syncAlarm` (qué suena) y `_reshowDue` (la pantalla reducida vuelve a los 2 minutos) no deciden esto y siguen igual.
+- **En la app y la web** el hecho no llega como aviso: un pánico deja de venir en la lectura de la base. Entonces una sola función, `_whatHappened`, lee esa fila y lo traduce: `closed_at` con hora es "se cerró"; atendido por otro es "lo atiende otro"; atendido por esta misma persona desde otro teléfono o la web es "quedó", y sigue la pantalla de siempre de quien atiende; abierto sin nadie es "vuelve a sonar". Si no pudo leer, no se dice nada y pregunta otra vez. `_whoAttends` se borra: era esa misma pregunta. `_syncAlarm` (qué suena) y `_reshowDue` (la pantalla reducida vuelve a los 2 minutos) no deciden esto y siguen igual.
 
 **Las horas.** La del cierre es `created_at` de la fila de `push_outbox`, escrita en la misma transacción que cierra; `send-push` la agrega al mensaje como `queued_at`. En la app y la web es `closed_at`. Sin ese dato se dice que se cerró, sin hora. La de "QUEDÓ REGISTRADO" es el reloj del teléfono al recibir la respuesta: es la que dice la verdad si el aviso de cierre nunca llega.
 
 ## Regla 2. El aviso de la sirena: `PanicNotice.place(qué disparó, pantalla roja delante, teléfono encendido)`
 
-"Delante" es la pantalla roja nativa o la grande de la app. "Flota" enciende la pantalla y asoma; "barra" no asoma.
+"Delante" es la pantalla roja nativa, o la grande de la app, **enseñando ese mismo pánico**. Si enseña otro, cuenta como "sin ella": Ana mira el pánico de Beto, entra el de Luis y el aviso flota. "Flota" enciende la pantalla y asoma; "barra" no asoma.
 
 | Disparó | Pantalla roja delante | Sin ella, encendido | Sin ella, apagado |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 ## Qué más cambia
 
 - `supabase/functions/send-push/mensaje.ts`, nuevo: arma el mensaje, sacado de `index.ts` sin cambiarlo, y agrega `queued_at`. Un APK anterior lo ignora.
-- `.github/workflows/barrera.yml`: corre la prueba de ese archivo con Deno, que ya está ahí.
+- `.github/workflows/barrera.yml`: corre la prueba de ese archivo con Deno, que ya está ahí. `.github/workflows/auditoria-emulador.yml`: instala el mismo Deno, para que el guion arme el mensaje con ese archivo.
 - `android/app/src/main/AndroidManifest.xml`: el receptor, no exportado, de "deslizó el aviso".
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/MainActivity.kt` y `lib/push/native_alarm.dart`: la pantalla grande de la app está a la vista o no.
 - Canal nuevo de Android `panic_alarm_quiet`, el de "barra".
@@ -101,14 +101,14 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 | Quién | Cuándo | Texto |
 |---|---|---|
 | Todos | Suena, bajo el nombre y el sitio | "La sirena sigue hasta que quede registrado que usted va o toque SOLO CALLAR ESTE TELÉFONO. Abrir la app no la calla." (Carlos: "que usted lo atiende") |
-| Todos | Bajo cada botón que calla | "Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar." |
+| Todos | Bajo cada botón que calla | "Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar." (en la web: "Calla solo este equipo…") |
 | Ana, Josselyn | Quedó | "QUEDÓ REGISTRADO A LAS 12:05: USTED VA. A Beto se le avisa. Al llegar, abra la app y marque «Llegué»." |
 | Carlos | Quedó | "QUEDÓ REGISTRADO A LAS 12:05: USTED LO ATIENDE A DISTANCIA. A Beto se le avisa. Abra la app para seguir el caso." |
 | Pedro | Quedó | "QUEDÓ REGISTRADO A LAS 12:05: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene." |
-| Ana, que iba | Lo atiende otro | "Ahora lo atiende Carlos. Llame a la central para saber si usted sigue yendo." |
+| Ana, que iba | Lo atiende otro | "Ahora lo atiende Carlos. Llame a la central o a la administración para saber si usted sigue yendo." |
 | Quien tocó atender y otro ya lo tenía | Al contestar el servidor | "Ya lo atiende Carlos. La sirena se calló aquí." (como hoy) |
 | Quien no había contestado | Lo atiende otro | Aviso "Pánico atendido": "Carlos lo está atendiendo (desde la web u otro teléfono). Por eso la sirena se calló aquí." (como hoy) |
-| Ana, Josselyn, Pedro | Se cierra | "PÁNICO CERRADO A LAS 12:19. Ya no tiene que ir. Si tiene dudas, llame a la central." |
+| Ana, Josselyn, Pedro | Se cierra | "PÁNICO CERRADO A LAS 12:19. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración." |
 | Carlos | Se cierra | "PÁNICO CERRADO A LAS 12:19. Ya no tiene que atenderlo." |
 | Todos | Se cierra y no vino la hora | "ESTE PÁNICO YA SE CERRÓ." y lo mismo de arriba |
 | Todos | Contestado o cerrado, pantalla roja | Botón "QUITAR ESTA PANTALLA" |
@@ -129,11 +129,13 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 | C5 | Android cerró la app. Con notificación de ese pánico, el cierre la reemplaza; con la pantalla roja abierta y sin notificación, al volver dice CERRADO y no "ATENDER" | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
 | C6 | Se cierra mientras se avisa que Ana va: dice cerrado, y la respuesta que llega tarde no lo cambia | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
 | C7 | La tabla de la regla 1 celda por celda, con los diez estados, igual en Kotlin y en Dart: la leen del mismo `test/fixtures/panico_respuesta_frases.txt` | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` y `test/panico_pantalla_roja_test.dart` |
-| C8 | Ana iba y lo atiende Carlos: lee que llame a la central. A Pedro no le cambia nada | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
+| C8 | Ana iba y lo atiende Carlos: lee que llame a la central o a la administración. A Pedro no le cambia nada | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
 | C9 | Se cierra un pánico mientras la pantalla enseña otro: la del otro sigue | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
 | C10 | El cierre viene sin hora: lo dice sin inventarla | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicAnswerTest.kt` y `test/panico_pantalla_roja_test.dart` |
 | C11 | "QUEDÓ REGISTRADO" dice la hora en que contestó el servidor, y no cambia al volver a abrir la pantalla | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` |
 | C12 | La tabla de la regla 2 celda por celda | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
+| C30 | Ana mira la pantalla roja de Beto y entra el pánico de Luis, sin permiso de mostrar sobre otras apps: el aviso de Luis flota. Con el permiso, la pantalla pasa a Luis y el aviso queda en la barra. Lo mismo con la pantalla grande de la app | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
+| C31 | En la app, Ana lo atendió desde la web: su teléfono pasa a "AYUDA EN CAMINO", no a "lo atiende otro" | `test/panico_pantalla_roja_test.dart` |
 | C13 | Vuelve a sonar con el teléfono apagado y sin permiso de mostrar sobre otras apps: aviso con número nuevo que enciende la pantalla, y uno solo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C14 | Cuelga una llamada con el teléfono apagado y sin ese permiso: lo mismo | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` |
 | C15 | Con la pantalla roja delante el aviso está en la barra; al irse a otra app con la sirena sonando, flota | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicNoticeTest.kt` y `auditoria/emulador/pantalla-roja-del-panico.js` |
@@ -148,13 +150,13 @@ Con menos de 480 puntos de alto y más ancho que alto: dos columnas. A la izquie
 | C24 | Deja de venir porque lo atiende otro o porque volvió a sonar: no dice cerrado. Si no se pudo leer, tampoco, y pregunta otra vez | `test/panico_pantalla_roja_test.dart` |
 | C25 | Lo cerró esta misma persona desde el caso: no se le dice lo que acaba de hacer | `test/panico_pantalla_roja_test.dart` |
 | C26 | Llega otro pánico con el "cerrado" en pantalla: la alarma nueva va por encima | `test/panico_pantalla_roja_test.dart` |
-| C27 | "SOLO CALLAR" calla y no atiende, en la nativa, en la app y en la web con su nombre; en la app vuelve a los 2 minutos, como hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` y `test/panico_pantalla_roja_test.dart` |
+| C27 | "SOLO CALLAR" calla y no atiende, en la nativa, en la app y en la web con su nombre y su frase ("teléfono" o "equipo"); en la app vuelve a los 2 minutos, como hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreenTest.kt` y `test/panico_pantalla_roja_test.dart` |
 | C28 | El mensaje lleva `queued_at` con la hora de la fila, y lo demás sale igual que antes | `supabase/functions/send-push/mensaje_test.ts` |
 | C29 | La hora viaja de verdad: el guion cierra un caso, toma la fila que escribió la base, la arma con `mensaje.ts` y se la entrega al teléfono | `auditoria/emulador/pantalla-roja-del-panico.js` |
 
 ## Decidido por Claude
 
-- "Ya no tiene que ir. Si tiene dudas, llame a la central": se le pregunta a Isaac con una tarjeta en el hilo del proyecto. Mientras no conteste, este PR no se fusiona. Si elige otra frase, cambia solo esa línea.
+- "Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración": se le pregunta a Isaac con una tarjeta en el hilo del proyecto. Mientras no conteste, este PR no se fusiona. Si elige otra frase, cambia solo esa línea.
 - El cierre llega sin sonido, como hoy: que suene cambiaría a quién le suena.
 - "Ahora lo atiende Carlos. Llame a la central…" no le dice que deje de ir.
 - El botón de callar con su nombre también en la app y en la web, donde ya se callaba.
