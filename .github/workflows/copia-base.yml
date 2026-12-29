@@ -1,0 +1,60 @@
+name: copia-base
+
+# Copia completa de la base real, para poder volver atrás antes de un cambio grande. Supabase gratis no guarda copias.
+#  - SOLO LEE: una transacción de lectura (ci/copia-base/sacar.sh). Nunca escribe en la real.
+#  - Repo público: nada sale sin cifrar, no sube artefactos ni cachés y el registro solo muestra cantidades.
+#    La cifra para la clave pública de ci/copia-base/para-quien.txt; la privada nunca está en GitHub.
+#  - El archivo cifrado pasa 20 minutos por una carpeta privada de staging y se borra solo (ci/copia-base/entregar.sh).
+#  - Que se puede recuperar se prueba fuera de aquí, con la clave: ci/copia-base/probar.sh.
+# Se lanza a mano o al fusionar en app-login un cambio de ci/copia-base-lanzar.txt: cada copia queda como una fusión revisada.
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-login]
+    paths: ['ci/copia-base-lanzar.txt']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copia-base
+  cancel-in-progress: false
+
+env:
+  REAL_REF: tkjgavqmiyinhnvvckvo
+  STG_REF: vculwfdymwjfekrhwiwj
+
+jobs:
+  copiar:
+    if: ${{ github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Preparar
+        run: |
+          set -e
+          sudo apt-get install -y -qq age >/dev/null
+          docker pull -q postgres:17
+      - name: Leer la base real y cifrar
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          supabase link --project-ref "$REAL_REF" --password "$PGPASSWORD" >/dev/null
+          PGURL="$(sed "s/:6543/:5432/" supabase/.temp/pooler-url)"; export PGURL   # 5432: la misma conexión de principio a fin
+          case "$PGURL" in *"$REAL_REF"*) ;; *) echo "::error::La dirección no es la de la real"; exit 1 ;; esac
+          salida="$(mktemp -d)"; trap 'sudo rm -rf "$salida"' EXIT
+          docker run --rm -e PGURL -e PGPASSWORD -v "$PWD/ci/copia-base:/guion:ro" -v "$salida:/sal" postgres:17 bash /guion/sacar.sh /sal
+          sudo chown -R "$(id -u)" "$salida"
+          tar -C "$salida" -cf - . | age -R ci/copia-base/para-quien.txt -o "$RUNNER_TEMP/copia.age"
+          echo "::notice::Copia cifrada: $(stat -c %s "$RUNNER_TEMP/copia.age") bytes, $(grep -c '^tabla|' "$salida/huellas.txt") tablas, $(awk -F'|' '$1=="tabla"{s+=$3} END{print s}' "$salida/huellas.txt") filas"
+      - name: Entregar la copia cifrada (y borrarla de staging)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: bash ci/copia-base/entregar.sh "$RUNNER_TEMP/copia.age" 20

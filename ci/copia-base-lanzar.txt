@@ -1,0 +1,3 @@
+Marcador: cambiar este archivo y fusionar en app-login lanza el workflow copia-base
+(copia completa y cifrada de la base real, solo leyendo). No guardar nada más aquí.
+Última petición: 2026-12-29 (antes de la limpieza de la base: quién está en el puesto)
