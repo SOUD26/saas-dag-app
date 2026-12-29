@@ -28,6 +28,8 @@ Nace en la base (SQL). Quince funciones contestan por su cuenta quién tiene o c
 | `private.duty_end` | si hay un acta más nueva en el sitio |
 | `private.shift_double` | la última acta de la persona a una hora |
 
+Con eso va pegada otra pregunta: **¿en qué puesto está quien ya llegó a cubrir?** Seis funciones la contestan con el puesto que diga hoy el turno, no con el puesto donde llegó: `private.my_covers`, `private.cover_fills_post`, `private.cover_release`, `private.cover_stand_down`, `private.cover_end_without_site` y `public.shift_cover_leave`. Si solo se arregla la primera pregunta, la alarma dice que Sahir está en Garita y su propio teléfono dice Portón, "Me voy" no lo saca de Garita, y la roja de Portón se cierra y nace otra vez cada 3 minutos diciendo que él lo cubre (salió en los recorridos).
+
 Fallas que salen de ahí y se ven hoy:
 - **Dos puestos a la vez.** Ana recibe en otro sitio sin entregar: la alarma la cuenta en el nuevo, y la tarjeta, el SOS, las fotos y las rondas la siguen teniendo en el viejo.
 - **La foto se le pide a quien ya no está.** `private.photo_duty` no mira los cierres: con Ana relevada o con el turno cerrado, le sigue tocando a ella.
@@ -36,26 +38,38 @@ Fallas que salen de ahí y se ven hoy:
 
 ## Función dueña de la regla
 
-- Quién está en este puesto: `private.post_guards`
+- Quién está en este puesto: `private.post_people`
+- En qué puesto está quien ya llegó a cubrir: `private.cover_post`
 
 ## Cómo decide
 
-Sale de la estancia abierta del puesto, y de si la persona sigue ahí según sus reportes (los tiempos de hoy, sin tocar ninguno). Devuelve lo de hoy, en el mismo orden, y columnas nuevas al final para que nadie tenga que volver a las actas:
+`private.post_people` sale de la estancia abierta del puesto, y de si la persona sigue ahí según sus reportes (los tiempos de hoy, sin tocar ninguno). Devuelve las nueve columnas que hoy da `private.post_guards`, con el mismo significado y en el mismo orden, y estas al final, para que nadie tenga que volver a las actas:
 
 | Columna nueva | Para qué | Quién la usa |
 |---|---|---|
-| `outside` | salió del sitio, o dejó de reportar | el motivo de "Puesto sin guarda" |
 | `held_since` | desde cuándo lo tiene, sin contar las veces que lo volvió a recibir | relevo y cierre de alertas |
 | `event_id`, `shift_id`, `cover_until` | qué cobertura es y hasta cuándo va el turno | cubrir y rondas |
 | `gone_at`, `inside_at` | cuándo se dio por ido quien cubría y cuándo se le vio adentro por última vez | cierre de coberturas |
 
-La recepción vencida a las 14 horas se decide adentro, con la misma cuenta de hoy (la falla 70 la cambia el paso siguiente). "¿Recibió después otro puesto?" desaparece: al recibir otro, su estancia ya terminó.
+`outside` ya existe y no cambia: es verdad solo si el teléfono reportó afuera, no si calló.
 
-**Las que conservan su nombre no deciden nada.** Solo recortan la respuesta: `private.post_holders` (los que lo tienen, puesto por puesto de un sitio), `private.photo_duty` (de esos, el último que recibió) y `private.guard_post_held` (los puestos de una persona). Se quedan para no tocar el pánico ni a sus otras lectoras, que siguen con el mismo texto.
+`private.cover_post` contesta el puesto donde llegó, que quedó guardado en su estancia; si va en camino, el que dice el turno.
 
-**Quién puede leer `public.post_stays`.** La dueña; `private.guard_post_held`, solo para saber en qué puestos preguntarle; y tres que preguntan por algo que ya pasó, no por quién está: `private.post_empty` (el último que estuvo y por qué salió), `private.post_manned_since` (si alguien entró después de una hora) y `private.shift_double` (qué puesto tenía a la hora de llegar). La regla R21 de `supabase/tests/una_regla_un_dueno.sql` tiene esa lista y falla con cualquier otra.
+**Tenerlo no es lo mismo que estar ahí.** La dueña contesta las dos cosas y cada quien usa una:
 
-**La roja del puesto nuevo.** `private.post_empty` devuelve al guarda del turno que nadie recibió, el mismo que nombra `private.start_tick`. Los dos relojes dejan la alerta igual.
+| Quién pregunta | Usa |
+|---|---|
+| La alarma "Puesto sin guarda" y todo lo que cuenta presentes | si está (`counts`), con acta o cubriendo |
+| Tarjeta, SOS, fotos, visitas y el teléfono del guarda (`private.guard_duty_now`) | quién lo tiene con acta, aunque haya salido o su teléfono haya callado |
+| Rondas del puesto | quién lo tiene con acta, y quien cubre mientras dure el turno que cubre |
+
+La recepción vencida a las 14 horas se decide adentro, con la misma cuenta de hoy: desde la última vez que recibió, no desde `held_since` (la falla 70 la cambia el paso siguiente). "¿Recibió después otro puesto?" desaparece: al recibir otro, su estancia ya terminó.
+
+**Las que conservan su nombre no deciden nada.** Solo recortan la respuesta: `private.post_guards` (las nueve columnas de siempre), `private.post_holders` (los que lo tienen, puesto por puesto de un sitio), `private.photo_duty` (de esos, el último que recibió) y `private.guard_post_held` (los puestos de una persona). Se quedan para no tocar el pánico ni a sus otras lectoras, que siguen con el mismo texto. La sección 1 del contrato de turnos dice que el PR 224 borra `post_holders` y `photo_duty`: es el paso 3, junto con lo que las lee.
+
+**Quién puede leer `public.post_stays`.** Las dos dueñas; `private.guard_post_held`, solo para saber en qué puestos preguntar; y cuatro que preguntan por algo que ya pasó, no por quién está: `private.post_empty` (el último que estuvo y por qué salió), `private.post_manned_since` (si alguien entró después de una hora), `private.shift_double` (qué puesto tenía a la hora de llegar) y `private.patrol_tick` (si el último lo entregó). La regla R21 de `supabase/tests/una_regla_un_dueno.sql` tiene esa lista y falla con cualquier otra; una lista igual dice quién puede preguntarle el puesto a un turno (`private.shift_post`).
+
+**La roja del puesto nuevo.** `private.post_empty` devuelve al guarda del turno que nadie recibió, el mismo que nombra `private.start_tick`. Los dos relojes dejan la alerta igual. Juntarlos en una sola pregunta es del paso 3.
 
 ## Qué se borra
 
@@ -70,19 +84,47 @@ Preguntan a la dueña en vez de a las borradas, y hacen lo mismo con la respuest
 - Recibir y cambiar de puesto: `private.handover_displace`, `private.submit_handover_do`, `public.rotate_post`.
 - Cubrir: `private.cover_allowed`, `private.cover_end_without_site`, `private.cover_excess`, `private.cover_leave`, `private.cover_left_check`, `private.cover_relieved_by`, `private.is_relief_for`, `public.my_cover_active`.
 - Alertas: `private.post_empty`, `private.post_manned_since`, `private.post_guard_back`, `private.handover_ends`, `private.relief_check`.
+- Dónde está quien cubre: `private.my_covers`, `private.cover_fills_post`, `private.cover_release`, `private.cover_stand_down`, `private.cover_end_without_site` y `public.shift_cover_leave` le preguntan a `private.cover_post`.
 - Turno y cuenta: `private.duty_end`, `private.close_duty_on_deactivation`, `private.shift_double`, `public.guard_duty_for_admin`, `public.password_reset_effects`.
-- Rondas: `private.patrol_people`, solo la mitad de quien cubre, con la misma ventana de horas.
-- Recortes de la dueña: `private.post_holders`, `private.photo_duty`, `private.guard_post_held`.
+- Rondas: `private.patrol_people`, solo la mitad de quien cubre, con la misma ventana de horas; y `private.patrol_tick`, para que la ronda de todo el sitio que ya empezó siga como hoy (ver abajo).
+- Recortes de la dueña: `private.post_guards`, `private.post_holders`, `private.photo_duty`, `private.guard_post_held`.
 
-Datos: la migración anota las estancias de antes del 26 de diciembre con `private.post_stay_open`, la misma que escribe las de hoy. Sin eso, quien recibió antes y no ha entregado quedaría en ninguno. En la base real no hay ninguna abierta (29 de diciembre, solo lectura).
-
-Van dos migraciones en el mismo PR (`docs/contrato-y-revision.md` §10): la primera carga lo anterior y cambia las funciones; la segunda borra las cinco. Así, lo que empezó con el texto viejo todavía las encuentra. `private.post_guards` se borra y se crea en la misma transacción, porque gana columnas; conserva su nombre, sus parámetros y el orden de las de hoy.
+En `private.submit_handover_do` y `public.rotate_post` esas preguntas están en la rama de varios guardas por puesto, que no corre desde el PR 260. La que sí corre, "el turno anterior no entregó", mira la última acta: es qué pasó, y se queda.
 
 Pruebas: las que nombran lo borrado le preguntan a la dueña, sin quitar ningún caso. Las que simulan que pasaron horas cambiando la hora de un acta recargan las estancias con `supabase/tests/dos_conexiones/comun/mover_los_hechos.sql`; la app nunca cambia un acta, así que la base no lo hace sola. La deducción de hoy queda copiada en `supabase/tests/dos_conexiones/comun/deduccion_de_antes.sql`, solo como juez de las pruebas de la parte 1. Dos pruebas de rondas tenían al mismo guarda en dos puestos a la vez: ahora pasa de uno al otro.
 
-**Velocidad.** La dueña guarda su plan en la conexión en vez de armarlo en cada pregunta. En la misma base local, con 60 relevos: la dueña baja de 13,4 a 0,8 ms, y a quién le llega el SOS (`private.panic_peers`) queda igual (15,6 y 14,0 ms). Sin eso, el SOS subía a 30.
+**Velocidad.** La dueña guarda su plan en la conexión en vez de armarlo en cada pregunta. En la misma base local, con 60 relevos: la respuesta baja de 13,4 a 0,8 ms, y a quién le llega el SOS (`private.panic_peers`) queda igual (15,6 y 14,0 ms). Sin eso, el SOS subía a 30.
 
 La app no cambia: sin APK nuevo.
+
+## Publicar, y volver atrás
+
+Dos migraciones en el mismo PR (`docs/contrato-y-revision.md` §10):
+1. **La primera** crea `private.post_people` y `private.cover_post`, carga el pasado y cambia el texto de las demás. No borra nada, y ninguna función cambia sus parámetros ni sus columnas.
+2. **La segunda** espera a que termine lo que ya había empezado (el bloque de `20261224213900_que_hecho_es_una_alerta.sql`) y borra las cinco. Si no entra, todo funciona igual sin ella.
+
+Por eso la dueña tiene nombre nuevo. Agregarle columnas a `private.post_guards` obliga a borrarla y crearla, y lo que iba a la mitad falla con "cache lookup failed": salió al ensayarlo.
+
+**Lo que ya empezó** sigue con su texto viejo hasta el final, y todo lo que usa sigue existiendo. En seis situaciones hoy y después contestan distinto. Vale terminar entero de una de las dos formas:
+
+| Acción a medias | Bien con lo de antes | Bien con lo nuevo |
+|---|---|---|
+| Pedir una foto, o el reloj de fotos | a quien recibió de último en el sitio | a quien además lo sigue teniendo |
+| SOS mientras Ana tiene acta en dos sitios | Ana sale en los dos | sale solo en el nuevo |
+| El reloj de "Puesto sin guarda", con el turno cambiado | mira el puesto que dice el turno | mira donde llegó |
+| El mismo reloj, puesto nuevo | roja sin nombre | roja con el guarda del turno |
+| "Llegué" que entra después de haber entregado | cuenta cubriendo | no cuenta |
+| Avisos de visitas | a quien recibió de último | a quien además lo sigue teniendo |
+
+El SOS sale igual en los dos casos: solo cambia si Ana aparece también en el sitio que dejó.
+
+**El pasado.** La base guarda estancias desde el 26 de diciembre; en la real hay 13, y 169 recepciones sin la suya (29 de diciembre, solo lectura). La primera migración las anota **todas, también las terminadas**, con su hora y su motivo, con la misma función que escribe las de hoy (`private.post_stay_open`). Así "se entregó a las X y nadie lo ha recibido" sigue diciendo lo mismo en un puesto que no se usa desde antes. Nadie queda como presente por eso: en la real no hay ninguna abierta.
+
+**Las alertas abiertas** siguen siendo las mismas, con su llave y su texto, sea cual sea el motivo (C37).
+
+**Con datos de verdad:** el CI la aplica primero en staging, que tiene la copia de la real. Antes de fusionar se aplica también a la copia recién sacada de la real, recuperada en un contenedor sin red: se compara, puesto por puesto, el motivo, la llave y el texto de antes y de después.
+
+**Volver atrás:** una migración que repone los textos de hoy (tomados de la base antes de publicar) y las cinco borradas. No se pierde nada: actas, cierres y llegadas se siguen escribiendo igual y son lo único que esas funciones leen. Lo ya cargado en `public.post_stays` se queda: el texto viejo no lo mira. Lo único que no se repone es el permiso abierto de `private.photo_duty`. El guion se deja escrito y probado en el PR, en `supabase/vuelta-atras/`, fuera de la carpeta de migraciones.
 
 ## Qué cambia para la gente
 
@@ -91,17 +133,36 @@ Isaac lo ve antes de fusionar, porque cambia a quién se le pide algo y quién s
 | Situación | Hoy | Con esto |
 |---|---|---|
 | Ana recibe en otro sitio y no entregó Garita | La alarma la cuenta en el nuevo; la tarjeta, el SOS, las fotos y las rondas, en los dos | Solo en el nuevo, en todas partes |
-| Relevaron a Ana, o la administración le cerró el turno, y piden una foto sin elegir a quién | Se le pide a Ana | Se le pide al último que recibió y sigue teniendo su puesto. Si nadie lo tiene, no se pide |
-| Sahir ya cubre Garita y alguien le cambia el puesto o la hora a ese turno | Sahir deja de contar en Garita | Sigue contando donde está |
+| Sahir ya cubre Garita y alguien le cambia el puesto o el sitio a ese turno | Deja de contar en Garita, aparece en el otro, y su franja, "Me voy" y la bitácora dicen el otro | Sigue contando en Garita, y su franja, "Me voy" y la bitácora dicen Garita. El otro puesto queda en rojo hasta que alguien llegue |
 | Nadie recibió un puesto nuevo que tenía turno | "Puesto sin guarda", sin decir quién faltó | La misma alerta, a los mismos minutos y a los mismos, con el nombre del guarda del turno y su conversación |
 | Juan llegó, lo cambiaron por otro y ya había entregado (D6) | Cuenta cubriendo | No cuenta: entregó |
+| Ana recibe otro puesto sin señal, y el acta entra cuando la administración ya le cerró el turno en Garita | El motivo de la roja cambia a "Ana recibió otro puesto" | Sigue diciendo que la administración lo cerró |
 | Ana lleva 15 días sin volver a recibir y sin turno | Deja de contar por la fecha del acta | Deja de contar por las 14 horas, como cualquiera; si sigue reportando, sigue |
+
+**Le cierran el turno a Ana, desactivan su cuenta o recibe en otro sitio.** Hoy `private.photo_duty` la sigue dando. Tiene once lectoras:
+
+| Quién la lee | Hoy | Con esto |
+|---|---|---|
+| Foto pedida sin elegir a quién (`public.photo_request`) | Se le pide a Ana | Al último que recibió y sigue teniendo su puesto. Si nadie lo tiene, no se pide y quien la pide lee "no hay guarda de turno en este sitio ahora" |
+| Fotos programadas: nacer, avisar y recordar (`private.photo_schedule`, `private.photo_tick`, `private.photo_notify_one`, `private.photo_remind_due`) | Siguen naciendo para Ana | Para quien sigue. Si no hay nadie, no nacen, y la que esperaba se cancela, como hoy cuando el guarda entrega |
+| Pantalla de fotos del administrador (`public.photo_overview`) | "De turno: Ana" | Quien sigue, o nadie |
+| "No ha salido" y "Trabajador dentro después del cierre" (`private.overstay_tick`) | El aviso al guarda le llega a Ana | A quien sigue; si no hay nadie, a ningún guarda. La alerta a supervisor, monitoreo y administración sale igual |
+| "Marque la salida" (`public.entry_resident_reply`) | Le llega a Ana | A quien sigue; si no hay nadie, a nadie |
+| Ronda nueva de todo el sitio (`private.patrol_schedule_one`) | Sigue naciendo para Ana | Para quien sigue; si no hay nadie, no nace (contrato de rondas, "Cuándo no hay ronda") |
+| Ronda de todo el sitio que ya empezó (`private.patrol_tick`) | Sigue y, al vencer, avisa | **Igual que hoy.** Sigue y avisa (regla base 9). Solo se cancela si el guarda entregó, también como hoy: eso lo cambia el PR 277 |
+| Quién sale en esa ronda (`private.patrol_open_rounds`) | Ana | Quien sigue, o nadie |
+
+La ronda del primer caso suena igual para supervisor, monitoreo y administración. La alarma en el teléfono de Ana ya no le suena si está trabajando en otro sitio.
 
 No cambia a qué rol le suena ninguna alerta, ni sus minutos, ni quién puede hacer algo.
 
+## Textos que se corrigen en el mismo PR
+
+`docs/modulos-y-turnos.md`, `docs/guarda-y-rondas.md`, `docs/alertas-y-panico.md` y `docs/contrato-y-revision.md` (nombran a las borradas o a la dueña anterior). Del contrato de turnos, fuera del repositorio: sección 1 y las tablas de dueñas de R16 a R20.
+
 ## Mensajes
 
-Ninguno nuevo y ningún texto cambia. La roja del puesto nuevo dice lo mismo; ahora trae al guarda.
+Ninguno nuevo y ningún texto se reescribe. La roja del puesto nuevo dice lo mismo; ahora trae al guarda.
 
 ## Qué no cambia, y por qué
 
@@ -109,6 +170,8 @@ Ninguno nuevo y ningún texto cambia. La roja del puesto nuevo dice lo mismo; ah
 |---|---|
 | Cómo termina la cobertura de un guarda enviado; Eva con un puesto propio y otro cubierto | Es "quién va a cubrir", el cambio siguiente. Aquí contesta lo mismo que hoy |
 | Las 14 horas (falla 70) | Cambio siguiente |
+| `private.guard_covering`, `private.guard_turn_site` y qué coberturas tiene abiertas una persona (`private.my_covers`) | Leen las llegadas para saber si alguien cubre: es "quién va a cubrir". Aquí solo se corrige en qué puesto |
+| Fotos y visitas toman a una sola persona por sitio | Regla base 1: lo cambia el paso 3 |
 | El cupo de `private.handover_displace` y `private.submit_handover_do` | Es "¿cabe uno más?", no quién está. Un puesto ya lleva uno solo (PR 260); las líneas viejas salen con las demás que lo leen, en el paso 3 |
 | Qué teléfono es el del turno | Tiene su propia dueña y su propio diseño |
 | `private.patrol_round_for`, `private.track_turn`, `private.track_round` | Preguntan dónde estaba alguien a la hora en que **tocó** el punto; la estancia guarda la hora de entrada. Las lleva el PR 277 |
@@ -141,15 +204,31 @@ Ninguno nuevo y ningún texto cambia. La roja del puesto nuevo dice lo mismo; ah
 | C18 | Ningún rol puede llamar a la dueña ni a sus recortes | `supabase/tests/quien_esta_en_el_puesto.sql` |
 | C19 | Ninguna función nombra a las cinco borradas | `supabase/tests/quien_esta_en_el_puesto.sql` |
 | C20 | Ana recibió hace 16 días: sin turno y sin reportar no cuenta; con turno en curso, sigue siendo su puesto para todas | `supabase/tests/quien_esta_en_el_puesto.sql` |
-| C21 | Una función nueva que lea actas, cierres, llegadas o estancias para decidir quién está: el vigilante la encuentra. Y si una de la lista deja de leerlas, pide tacharla | `supabase/tests/una_regla_un_dueno.sql` |
+| C21 | Una función nueva que lea actas, cierres, llegadas o estancias para decidir quién está, o que le pregunte el puesto a un turno: el vigilante la encuentra. Y si una de la lista deja de leerlas, pide tacharla | `supabase/tests/una_regla_un_dueno.sql` |
 | C22 | Una recepción y una llegada de antes del 26 de diciembre, sin estancia: la migración las anota con su hora, y la dueña las cuenta | `supabase/tests/quien_esta_en_el_puesto.sql` |
 | C23 | Todos los órdenes en que pueden entrar los hechos de una persona: la dueña contesta lo que quedó guardado | `supabase/tests/estancias_en_cualquier_orden.sql` |
 | C24 | Dos personas reciben, llegan o entregan en el mismo segundo: nadie queda en dos puestos ni se traba | `supabase/tests/dos_conexiones/estancias_a_la_vez.sh` |
 | C25 | Se publica con guardas recibiendo y alertas abiertas: ninguna acción falla, ni entre la primera migración y la segunda | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 | C26 | Las alertas de hoy y las de después son las mismas, salvo el guarda que ahora trae la del puesto nuevo | `supabase/tests/hecho_antes_y_despues.sql` |
 | C27 | Cada rol ve lo mismo del mismo puesto | `supabase/tests/coherencia_roles.sql` |
+| C29 | Ana sale del sitio a mitad de turno sin entregar: pasado el tiempo rojo no cuenta para la alarma; tarjeta, SOS, foto, ronda y su teléfono la siguen teniendo | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C30 | Ana terminó su turno, no entregó y su teléfono calló hace 6 minutos: lo mismo | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C31 | Ana, sin turno, vuelve a recibir a las 13 horas: a las 15 sigue contando, porque las 14 horas van desde la última vez | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C32 | Lo que cree el teléfono de Ana: Garita; al recibir en otro sitio, el nuevo; con el turno cerrado, ninguno | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C33 | Ronda de todo el sitio a medias y a Ana le cierran el turno, la desactivan o recibe en otro sitio: sigue, y al vencer avisa. Si entrega, se cancela, como hoy | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C34 | Visita que no ha salido y a Ana le cerraron el turno: el aviso le llega a Beto, que sigue en Portón. Sin nadie, a ningún guarda, y la alerta sale igual | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C35 | Le cambian el puesto al turno que Sahir cubre: su franja sigue diciendo Garita, "Me voy" termina Garita, y la roja del otro puesto no se cierra diciendo que él lo cubre ni nace otra vez | `supabase/tests/quien_esta_en_el_puesto.sql` |
+| C36 | El último guarda entregó antes del 26 de diciembre: después de publicar, la roja dice "se entregó a las X y nadie lo ha recibido", con la misma llave | `supabase/tests/dos_conexiones/publicar_con_rojas_abiertas.sh` |
+| C37 | Una roja abierta al publicar, por cada motivo: entregó, cambió de puesto, recibió en otro sitio, le cerraron el turno, la desactivaron, salió, calló, se fue quien cubría, pasaron 12 horas desde el turno que cubría, nadie recibió. Sigue siendo una sola, la misma, con su llave y su texto | `supabase/tests/dos_conexiones/publicar_con_rojas_abiertas.sh` |
+| C38 | Una acción que preguntó antes de publicar vuelve a preguntar después, en la misma transacción: no da error | `supabase/tests/dos_conexiones/publicar_con_rojas_abiertas.sh` |
+| C39 | La vuelta atrás deja los textos de hoy, y las respuestas de cada puesto son las de antes de publicar | `supabase/tests/dos_conexiones/publicar_con_rojas_abiertas.sh` |
 | C28 | En la web: "Puesto sin guarda" de un puesto nuevo abre con su conversación, y al guardar "Voy a cubrir" la pantalla sigue abierta, nazca del reloj que nazca | `e2e/simulacro.js` |
 
 ## Comprobado antes de pedir la revisión
 
-En una base local, con un prototipo (no está en el repositorio): C1 a C20 en rojo donde hoy falla y en verde con el cambio. Un comparador corre además 119 recorridos de turno completos en las dos versiones; en los primeros 65, la única diferencia es el guarda que ahora trae la roja del puesto nuevo.
+En una base local, con un prototipo (no está en el repositorio):
+- Los casos de `quien_esta_en_el_puesto.sql`: en rojo con lo de hoy C5, C6, C9, C12, C15, C16, C18, C19, C20, C32, C34 y C35; los demás ya están bien hoy y tienen que seguir así. Con el cambio, todos en verde.
+- C36 y C37: los diez motivos, con las estancias de hoy y sin ninguna. La alerta es la misma en las veinte corridas. Una salió distinta en el ensayo (quien cubría y pasaron 12 horas) y se corrigió.
+- C39: repuestos los textos de hoy, las funciones quedan idénticas.
+- 124 recorridos de turno completos en las dos versiones, comparando cada alerta, aviso, mensaje y pantalla. Cuatro ya no se pueden armar (piden dos guardas en un puesto). De los otros 120, cambian ocho: tres donde Ana deja el puesto sin entregar (otro sitio, cierre, cuenta desactivada), cuatro donde le cambian el turno a quien ya cubre, y el acta que entra tarde. Las ocho están en la tabla de arriba. Además, la roja del puesto nuevo trae a su guarda. No cuentan dos cosas que ya hoy salen en cualquier orden: el tablero del supervisor entre turnos que empiezan a la misma hora, y los puntos de una ronda sin lugar en la lista.
+- Las 150 pruebas SQL y cinco de dos conexiones (`candado_del_puesto`, `cubrir_a_la_vez`, `estancias_a_la_vez`, `estancias_en_cualquier_orden`, `recibir_y_quitar_del_sitio`): en verde. Las de publicar y las demás de dos conexiones se corren con el código. La única que marca diferencias es `hecho_antes_y_despues.sql`, porque la roja del puesto nuevo ahora trae a su guarda (C26).
