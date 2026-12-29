@@ -126,7 +126,7 @@ def revisar_casos(lineas, raiz, existe):
     fallas, vistos = [], set()
     for i, p in enumerate(puntos, 1):
         numero, rutas = CASO.search(p), [x.rstrip(".") for x in d.RUTA.findall(p.replace("\\", "/"))]
-        pruebas = [x for x in rutas if (d.es_prueba(x, raiz) if existe else x.startswith(d.PRUEBAS) or d.PRUEBA_DE_CI.match(x))]
+        pruebas = [x for x in rutas if (d.es_prueba(x, raiz) if existe else d.ruta_de_prueba(x))]
         n = numero.group(0) if numero else ""
         if not numero:
             fallas.append(f'Diseño, "Casos", renglón {i} ("{d.muestra(p)}…"): le falta su número (C1, C2…).')
