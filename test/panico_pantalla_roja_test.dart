@@ -356,7 +356,7 @@ void main() {
         'La sirena sigue hasta que quede registrado que usted lo atiende o toque SOLO CALLAR ESTE EQUIPO.');
   });
 
-  testWidgets('C16: Android sabe qué pánico enseña la app en grande, y se le repite al volver', (t) async {
+  testWidgets('C16: Android sabe qué pánico enseña la app en grande', (t) async {
     panic();
     await open(t);
     expect(shown, ['p1']);
@@ -364,12 +364,6 @@ void main() {
     expect(shown, ['p1', ''], reason: 'reducido ya no está en grande');
     await tap(t, find.textContaining('PÁNICO ACTIVO'));
     expect(shown.last, 'p1');
-    final before = shown.length;
-    for (final s in const [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
-      t.binding.handleAppLifecycleStateChanged(s);
-    }
-    await settle(t);
-    expect(shown.skip(before), ['p1']);
     await finish(t);
   });
 

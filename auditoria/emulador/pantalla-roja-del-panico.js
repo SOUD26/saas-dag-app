@@ -40,8 +40,8 @@ module.exports = async (aud) => {
   const canal = () => (t.sh('dumpsys notification --noredact').split('NotificationRecord(')
     .filter((x) => x.includes(`pkg=${t.APP}`)).map((x) => (x.match(/channel=(panic_alarm\w*)/) || [])[1]).filter(Boolean))[0];
   // ¿El elemento con ese texto se ve entero en la pantalla de ahora?
-  function cabe(r) {
-    const alto = Math.min(...t.sh('wm size').match(/\d+/g).slice(-2).map(Number));
+  function cabe(r, parado) {
+    const alto = (parado ? Math.max : Math.min)(...t.sh('wm size').match(/\d+/g).slice(-2).map(Number));
     const x = t.nodos().find((n) => new RegExp(r).test(`${n.text || ''} ${n.accessibilityText || ''}`) && n.bounds);
     if (!x) throw Object.assign(new Error(`no está "${r}"`), { screen: t.texto() });
     const [, y1, , y2] = x.bounds.match(/-?\d+/g).map(Number);
@@ -81,13 +81,13 @@ module.exports = async (aud) => {
     if (!era.includes((dice || '').replace(/^0/, ''))) throw new Error(`dice ${dice} y la base escribió ${era.join(' o ')}`);
     return `a las ${dice}`;
   });
-  await paso('C20 Acostado, dentro de la app', [], async () => {
+  await paso('C20 Teléfono acostado, dentro de la app: la app no gira (solo la web lo hace) y se ve entera', [], async () => {
     acostado(false); t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(8000); lista(); t.ver('PRUEBA Pendientes', 60);
     acostado(true); await dormir(3000);
     id = uuid();
     await ga.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng });
     t.ver('VOY EN CAMINO', 90); await dormir(2000); t.foto('c20-app-acostado');
-    for (const x of ['PRUEBA Pendientes', 'VOY EN CAMINO', 'SOLO CALLAR']) cabe(x);
+    for (const x of ['PRUEBA Pendientes', 'VOY EN CAMINO', 'SOLO CALLAR']) cabe(x, true);
   });
   await paso('C22 En la app iba en camino y se cierra: lo dice y espera ENTENDIDO', [], async () => {
     acostado(false); await dormir(3000); t.foto('c22-app-parado');

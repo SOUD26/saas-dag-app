@@ -91,6 +91,7 @@ class PanicNoticeTest : PantallaRoja() {
     fun c30LoMismoConLaPantallaGrandeDeLaApp() {
         sobreOtrasApps(false)
         entra()
+        PanicNotice.appOpen(true)
         PanicNotice.appShows(event)
         assertTrue(enLaBarra())
         entra(alarma("event_id" to "luis", "sender_name" to "Luis"))
@@ -161,11 +162,37 @@ class PanicNoticeTest : PantallaRoja() {
     @Test
     fun c16ConLaPantallaGrandeDeLaAppIgual() {
         encendido(true)
+        PanicNotice.appOpen(true)
         entra()
         assertTrue(flota())
         PanicNotice.appShows(event)
         assertTrue(enLaBarra())
         PanicNotice.appShows(null)
+        assertTrue(flota())
+    }
+
+    // C15 y C16: lo que mostró el emulador. La app está detrás, se entera del pánico y lo dibuja: nadie lo ve.
+    @Test
+    fun c16LaAppDetrasDeOtraNoCuentaComoPantallaDelante() {
+        encendido(true)
+        PanicNotice.appOpen(false)
+        entra()
+        PanicNotice.appShows(event)
+        assertTrue("nadie lo ve: flota", flota())
+        PanicNotice.appOpen(true)
+        assertTrue("abre la app, sin que Flutter lo repita: a la barra", enLaBarra())
+        PanicNotice.appOpen(false)
+        assertTrue("se va: flota", flota())
+    }
+
+    @Test
+    fun c15LaAppDetrasNoEstorbaAlSalirDeLaPantallaRoja() {
+        encendido(true)
+        PanicNotice.appOpen(false)
+        suenaLaAlarma()
+        PanicNotice.appShows(event)
+        assertTrue(enLaBarra())
+        apaga()
         assertTrue(flota())
     }
 

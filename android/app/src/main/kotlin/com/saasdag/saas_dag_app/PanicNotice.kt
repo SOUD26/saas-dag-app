@@ -31,18 +31,28 @@ object PanicNotice {
         Cue.SWIPED -> Place.BAR
     }
 
-    /** El pánico que enseña en grande la app abierta. Lo dice Flutter; al salir de la app deja de contar. */
-    @Volatile private var inApp: String? = null
+    // Son dos datos: Flutter sigue dibujando con la app detrás de otra, y ahí nadie lo ve.
+    private var drawn: String? = null
+    private var appOpen = false
+
+    /** El pánico que enseña en grande la app, y se ve. */
+    private val inApp: String? get() = drawn.takeIf { appOpen }
 
     /** ¿Alguna pantalla roja, la nativa o la grande de la app, enseña ese pánico ahora? */
     fun inFront(event: String?): Boolean = !event.isNullOrEmpty() && (PanicAnswerRun.front == event || inApp == event)
 
-    /** La app enseña ese pánico en grande. Nulo: ninguno. */
-    fun appShows(event: String?) {
+    /** Flutter tiene ese pánico en grande, se vea la app o no. Nulo: ninguno. Desde el hilo principal, como lo que sigue. */
+    fun appShows(event: String?) = appChanges { drawn = event }
+
+    /** La app está a la vista, o ya no. */
+    fun appOpen(yes: Boolean) = appChanges { appOpen = yes }
+
+    private fun appChanges(change: () -> Unit) {
         val before = inApp
-        if (before == event) return
-        inApp = event
-        if (event != null) came(event)
+        change()
+        val now = inApp
+        if (before == now) return
+        if (now != null) came(now)
         if (before != null) left(before)
     }
 

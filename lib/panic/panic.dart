@@ -571,10 +571,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   String? _shown; // lo último que se le dijo a Android
 
   /// Android baja a la barra el aviso del pánico que la app ya enseña en grande.
-  void _tellShown({bool again = false}) {
+  void _tellShown() {
     if (widget.testOpen != null) return;
     final id = _current?.e['id'] as String?;
-    if (id == _shown && !(again && id != null)) return;
+    if (id == _shown) return;
     _shown = id;
     unawaited(NativeAlarm.panicShown(id));
   }
@@ -1023,7 +1023,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    _tellShown(again: true); // al salir de la app, Android lo olvidó
     unawaited(_load());
     if (_ownContacts) _freshContacts(force: true);
   }

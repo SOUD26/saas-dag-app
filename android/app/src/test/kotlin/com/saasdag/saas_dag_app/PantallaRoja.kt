@@ -82,6 +82,8 @@ abstract class PantallaRoja {
         server.close()
         screen?.pause()?.stop()?.destroy()
         PanicAlarm.stopAll(app)
+        PanicNotice.appShows(null)
+        PanicNotice.appOpen(false)
         idle()
         sirena?.destroy()
         muereLaApp()

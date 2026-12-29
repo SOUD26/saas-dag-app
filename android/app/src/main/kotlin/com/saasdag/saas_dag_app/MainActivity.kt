@@ -96,9 +96,14 @@ class MainActivity : FlutterActivity() {
         AlertSound.silence(this)
     }
 
-    /** Salió de la app: su pantalla grande ya no se ve. Al volver, Flutter la anota de nuevo. */
+    override fun onStart() {
+        super.onStart()
+        PanicNotice.appOpen(true)
+    }
+
+    /** Salió de la app: su pantalla grande ya no se ve, aunque Flutter la siga dibujando. */
     override fun onStop() {
-        PanicNotice.appShows(null)
+        PanicNotice.appOpen(false)
         super.onStop()
     }
 
@@ -112,6 +117,7 @@ class MainActivity : FlutterActivity() {
         if (registered !== flutterEngine) {
             super.configureFlutterEngine(flutterEngine)
             registered = flutterEngine
+            PanicNotice.appShows(null) // la app empieza de nuevo y todavía no dibuja nada
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {
