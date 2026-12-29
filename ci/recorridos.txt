@@ -1,0 +1,16 @@
+# Recorridos de auditoria/locales que corren en CADA pull request (flujo recorridos). Única lista y único lugar.
+# grupo | tema | recorrido. Un grupo es un trabajo del CI; los de un grupo van uno tras otro, cada uno con base nueva.
+# Tope (Isaac, 2026-12-29): la entrega no espera más de 5 minutos extra; ningún grupo pasa de unos 40 minutos.
+# Los demás recorridos (pesados, del teléfono simulado o con una falla sin arreglar) corren una vez al día
+# (auditoria-local y auditoria-emulador).
+turnos  turnos  pendientes-2-cierre-y-cobertura
+turnos  turnos  un-puesto-un-guarda
+turnos  turnos  pr202-206-carga-y-qr
+cubrir  turnos  pr213-cubrir-cambiar-no-puedo-llegar
+alertas alertas pr249-numero-de-caso
+alertas alertas reloj-del-latido
+alertas alertas pr237-alertas-iguales
+alertas alertas pr199-205-alertas-y-cobertura
+panico  panico  pr222-panico-en-dos-tiempos
+panico  panico  sos-web-mantener
+panico  panico  pr210-212-sos-bitacora-avisos

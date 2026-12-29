@@ -9,6 +9,9 @@ on:
     branches: ['claude/**']
     paths: ['auditoria/locales/**', 'auditoria/*.js', 'ci/sembrar-auditoria-local.sh', '.github/workflows/auditoria-local.yml']
   workflow_dispatch:
+  # Todos, una vez al día (GitHub puede atrasarlo horas; con base propia da igual la hora).
+  schedule:
+    - cron: '17 7 * * *'
 
 permissions:
   contents: read

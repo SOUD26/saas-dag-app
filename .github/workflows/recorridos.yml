@@ -1,0 +1,81 @@
+name: recorridos
+
+# Los recorridos de fallas ya corregidas de turnos, alertas y pánico, en cada pull request y solo los del tema tocado.
+# Qué recorridos: ci/recorridos.txt. Qué tema toca un cambio: ci/recorridos-temas.sh. Cada recorrido con base local nueva:
+# nunca toca staging ni la real. Los trabajos corren SIEMPRE (si el tema no se tocó terminan en segundos), para que se
+# puedan exigir en la regla de la rama.
+on:
+  pull_request:
+    branches: [app-login]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorridos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recorrido:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { grupo: turnos, tema: turnos }
+          - { grupo: cubrir, tema: turnos }
+          - { grupo: alertas, tema: alertas }
+          - { grupo: panico, tema: panico }
+    name: recorridos ${{ matrix.grupo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: '3600'
+      AUD_MODO: simular
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # En un pull request el código ya es "lo que quedaría al fusionar": el primer padre es app-login.
+      - name: ¿El cambio toca este tema?
+        id: tema
+        run: |
+          temas="turnos alertas panico"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            temas="$(git diff --name-only --no-renames HEAD^1 HEAD | bash ci/recorridos-temas.sh)"
+          fi
+          case " $temas " in *" ${{ matrix.tema }} "*) echo "toca=true" ;; *) echo "toca=false" ;; esac | tee -a "$GITHUB_OUTPUT"
+      - uses: supabase/setup-cli@v1
+        if: steps.tema.outputs.toca == 'true'
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        if: steps.tema.outputs.toca == 'true'
+        with:
+          node-version: 22
+      - uses: subosito/flutter-action@v2
+        if: steps.tema.outputs.toca == 'true'
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Instalar Playwright y dependencias
+        if: steps.tema.outputs.toca == 'true'
+        run: |
+          flutter pub get
+          cd e2e && npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Correr los recorridos del grupo
+        if: steps.tema.outputs.toca == 'true'
+        env:
+          NODE_PATH: ${{ github.workspace }}/e2e/node_modules
+        run: bash ci/recorridos-correr.sh "${{ matrix.grupo }}"
+      - name: Capturas e informe
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorridos-${{ matrix.grupo }}
+          path: auditoria/salida
+          retention-days: 7
+          if-no-files-found: ignore
