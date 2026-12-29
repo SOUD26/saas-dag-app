@@ -6,7 +6,7 @@ name: copia-base
 #    Cifra para la clave pública de ci/copia-base/para-quien.txt; la privada nunca está en GitHub.
 #  - Dos trabajos: "copiar" entrega y termina (así su registro ya se puede leer); "borrar" espera y limpia staging pase lo que pase con el otro.
 #  - La primera línea de ci/copia-base-lanzar.txt dice si es "ensayo" (un archivo de mentira, no se conecta a la real) o "real".
-# Cómo se recoge, se prueba y se vuelve atrás: docs/copia-de-la-base.md
+# Cómo se recoge y se prueba: docs/copia-de-la-base.md
 on:
   push:
     branches: [app-login]

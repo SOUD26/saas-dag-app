@@ -27,8 +27,11 @@ entregar)
   echo "Disponible $minutos minutos." ;;
 limpiar)
   pedir "$api/bucket" > "$tmp/carpetas" || falla "No se pudo leer qué carpetas hay en staging" "$tmp/err"
+  # Si no contesta una lista, no se sabe qué hay: es una falla, no "0 borradas".
+  jq -er 'if type == "array" then ([.[].id | select(test("^copias-[0-9]+$"))] | join("\n")) else error("no es una lista") end' "$tmp/carpetas" > "$tmp/nombres" 2>"$tmp/err" \
+    || falla "Staging no contestó la lista de carpetas" "$tmp/err"
   mal=0; n=0
-  for b in $(jq -r '.[].id | select(test("^copias-[0-9]+$"))' "$tmp/carpetas"); do
+  for b in $(cat "$tmp/nombres"); do
     pedir -X DELETE "$api/object/$b" "${json[@]}" -d '{"prefixes":["copia.age"]}' >/dev/null || true   # sin archivo también sigue
     if pedir -X DELETE "$api/bucket/$b" "${json[@]}" -d '{}' >/dev/null; then n=$((n+1)); else mal=1; echo "::error::Quedó la carpeta $b en staging."; fi
   done

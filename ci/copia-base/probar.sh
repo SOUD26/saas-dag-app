@@ -2,7 +2,7 @@
 # Recupera una copia en una base vacía y propia (un contenedor sin red) y la compara con lo que se leyó.
 # Uso: probar.sh <carpeta de la copia>. Sale en rojo si algo falta, sobra o cambió.
 # Sin red a propósito: lo copiado trae relojes y funciones que llaman a la base de verdad. Los relojes quedan apagados.
-# DEJAR=nombre conserva el contenedor (para ensayar volver.sh).
+# DEJAR=nombre conserva el contenedor (para sacar de ahí una parte).
 set -euo pipefail
 dir="$(cd "$1" && pwd)"; aqui="$(cd "$(dirname "$0")" && pwd)"; tmp="$(mktemp -d)"
 c="${DEJAR:-copia-prueba-$$}"
