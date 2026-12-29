@@ -4,7 +4,6 @@ name: recorridos
 # Qué recorridos: ci/recorridos.txt. Qué tema toca un cambio: ci/recorridos-temas.sh. Cada recorrido con base local nueva:
 # nunca toca staging ni la real. Todavía no es obligatorio en la regla de la rama (ci/chequeos-obligatorios.txt): para
 # exigirlo, ci/barrera/obligatorios.py tendría que aceptar sus pasos saltados por tema.
-# puedan exigir en la regla de la rama.
 on:
   pull_request:
     branches: [app-login]
