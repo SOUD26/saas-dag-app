@@ -1,3 +1,3 @@
-Marcador: cambiar este archivo y fusionar en app-login lanza el workflow copia-base
-(copia completa y cifrada de la base real, solo leyendo). No guardar nada más aquí.
-Última petición: 2026-12-29 (antes de la limpieza de la base: quién está en el puesto)
+ensayo
+La primera línea dice qué hace copia-base al fusionar un cambio de este archivo en app-login: "ensayo" (un archivo de mentira, no toca la real) o "real".
+Con "real": no fusionarlo a la vez que un PR con migración, e Isaac ya tiene la clave guardada (docs/copia-de-la-base.md).

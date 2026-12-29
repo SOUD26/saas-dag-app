@@ -1,14 +1,13 @@
 name: copia-base
 
 # Copia completa de la base real, para poder volver atrás antes de un cambio grande. Supabase gratis no guarda copias.
-#  - SOLO LEE: una transacción de lectura (ci/copia-base/sacar.sh). Nunca escribe en la real.
-#  - Repo público: nada sale sin cifrar, no sube artefactos ni cachés y el registro solo muestra cantidades.
-#    La cifra para la clave pública de ci/copia-base/para-quien.txt; la privada nunca está en GitHub.
-#  - El archivo cifrado pasa 20 minutos por una carpeta privada de staging y se borra solo (ci/copia-base/entregar.sh).
-#  - Que se puede recuperar se prueba fuera de aquí, con la clave: ci/copia-base/probar.sh.
-# Se lanza a mano o al fusionar en app-login un cambio de ci/copia-base-lanzar.txt: cada copia queda como una fusión revisada.
+#  - SOLO LEE: las dos conexiones a la real abren transacciones `read only`; Postgres rechaza cualquier escritura (ci/copia-base/sacar.sh).
+#  - Repo público: nada sale sin cifrar, no sube artefactos ni cachés, y el registro solo muestra cantidades, la huella y el enlace cifrado.
+#    Cifra para la clave pública de ci/copia-base/para-quien.txt; la privada nunca está en GitHub.
+#  - Dos trabajos: "copiar" entrega y termina (así su registro ya se puede leer); "borrar" espera y limpia staging pase lo que pase con el otro.
+#  - La primera línea de ci/copia-base-lanzar.txt dice si es "ensayo" (un archivo de mentira, no se conecta a la real) o "real".
+# Cómo se recoge, se prueba y se vuelve atrás: docs/copia-de-la-base.md
 on:
-  workflow_dispatch:
   push:
     branches: [app-login]
     paths: ['ci/copia-base-lanzar.txt']
@@ -23,10 +22,61 @@ concurrency:
 env:
   REAL_REF: tkjgavqmiyinhnvvckvo
   STG_REF: vculwfdymwjfekrhwiwj
+  MINUTOS: 30
 
 jobs:
   copiar:
-    if: ${{ github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Preparar
+        id: modo
+        run: |
+          set -euo pipefail
+          modo="$(head -1 ci/copia-base-lanzar.txt)"
+          case "$modo" in ensayo|real) echo "modo=$modo" >> "$GITHUB_OUTPUT" ;; *) echo "::error::La primera línea debe decir ensayo o real"; exit 1 ;; esac
+          { sudo apt-get update -qq && sudo apt-get install -y -qq age; } >/dev/null 2>&1 || { echo "::error::No se pudo instalar age"; exit 1; }
+      - name: Limpiar lo que haya dejado una corrida anterior
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: bash ci/copia-base/staging.sh limpiar
+      - name: Ensayo (archivo de mentira)
+        if: ${{ steps.modo.outputs.modo == 'ensayo' }}
+        run: head -c 8000000 /dev/urandom | age -R ci/copia-base/para-quien.txt -o "$RUNNER_TEMP/copia.age"
+      - name: Leer la base real y cifrar
+        if: ${{ steps.modo.outputs.modo == 'real' }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          # postgres:17 fijada por su huella: recibe la clave de la real.
+          IMAGEN: postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        run: |
+          set -euo pipefail
+          umask 077
+          . ci/copia-base/errores.sh
+          err="$RUNNER_TEMP/err"
+          docker pull -q "$IMAGEN" >/dev/null 2>"$err" || falla "No bajó la imagen de Postgres" "$err"
+          supabase link --project-ref "$REAL_REF" --password "$PGPASSWORD" >/dev/null 2>"$err" || falla "No se pudo enlazar con la real" "$err"
+          PGURL="$(sed "s/:6543/:5432/" supabase/.temp/pooler-url)"; export PGURL   # 5432: la misma conexión de principio a fin
+          case "$PGURL" in *"$REAL_REF"*) ;; *) echo "::error::La dirección no es la de la real"; exit 1 ;; esac
+          salida="$(mktemp -d)"; trap 'sudo rm -rf "$salida"' EXIT
+          docker run --rm -e PGURL -e PGPASSWORD -v "$PWD/ci/copia-base:/guion:ro" -v "$salida:/sal" "$IMAGEN" bash /guion/sacar.sh /sal 2>"$err" \
+            || falla "No se sacó la copia" "$err"
+          sudo chown -R "$(id -u)" "$salida"
+          tar -C "$salida" -cf - . | age -R ci/copia-base/para-quien.txt -o "$RUNNER_TEMP/copia.age"
+          echo "::notice::Copia cifrada: $(stat -c %s "$RUNNER_TEMP/copia.age") bytes, $(grep -c '^tabla|' "$salida/huellas.txt") tablas, $(awk -F'|' '$1=="tabla"{s+=$3} END{print s}' "$salida/huellas.txt") filas"
+      - name: Entregar
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: bash ci/copia-base/staging.sh entregar "$RUNNER_TEMP/copia.age" "$MINUTOS"
+
+  borrar:
+    needs: copiar
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -34,27 +84,11 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.75.0
-      - name: Preparar
-        run: |
-          set -e
-          sudo apt-get install -y -qq age >/dev/null
-          docker pull -q postgres:17
-      - name: Leer la base real y cifrar
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-          supabase link --project-ref "$REAL_REF" --password "$PGPASSWORD" >/dev/null
-          PGURL="$(sed "s/:6543/:5432/" supabase/.temp/pooler-url)"; export PGURL   # 5432: la misma conexión de principio a fin
-          case "$PGURL" in *"$REAL_REF"*) ;; *) echo "::error::La dirección no es la de la real"; exit 1 ;; esac
-          salida="$(mktemp -d)"; trap 'sudo rm -rf "$salida"' EXIT
-          docker run --rm -e PGURL -e PGPASSWORD -v "$PWD/ci/copia-base:/guion:ro" -v "$salida:/sal" postgres:17 bash /guion/sacar.sh /sal
-          sudo chown -R "$(id -u)" "$salida"
-          tar -C "$salida" -cf - . | age -R ci/copia-base/para-quien.txt -o "$RUNNER_TEMP/copia.age"
-          echo "::notice::Copia cifrada: $(stat -c %s "$RUNNER_TEMP/copia.age") bytes, $(grep -c '^tabla|' "$salida/huellas.txt") tablas, $(awk -F'|' '$1=="tabla"{s+=$3} END{print s}' "$salida/huellas.txt") filas"
-      - name: Entregar la copia cifrada (y borrarla de staging)
+      - name: Dar tiempo a recogerla
+        if: ${{ needs.copiar.result == 'success' }}
+        run: sleep $((MINUTOS*60))
+      - name: Borrarla de staging
+        if: ${{ always() }}
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
-        run: bash ci/copia-base/entregar.sh "$RUNNER_TEMP/copia.age" 20
+        run: bash ci/copia-base/staging.sh limpiar
