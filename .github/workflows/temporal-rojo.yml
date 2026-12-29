@@ -1,0 +1,117 @@
+name: temporal-rojo-sin-arreglo
+
+# TEMPORAL (se borra antes de fusionar): cada recorrido de hoy contra el código de ANTES de su arreglo. Debe salir en rojo.
+on:
+  push:
+    branches: ['claude/project-thread-x4ssgg']
+    paths: ['.github/workflows/temporal-rojo.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  guion:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { guion: pendientes-2-cierre-y-cobertura, base: ce91787048bbf846bc5506b9a9ccb64d97f2b8db }
+          - { guion: pr222-panico-en-dos-tiempos, base: 14f022c688adb751dd862505f4b9886c3b5a8c52 }
+          - { guion: sos-web-mantener, base: 7d809de825971f5e57256d77eeef796d7fe2c280 }
+          - { guion: pr210-212-sos-bitacora-avisos, base: a63ab1034aad6bb87c0691b1e962b9380c828ffa }
+          - { guion: pr249-numero-de-caso, base: dd03a9ebae966fd8d44ebe40fef6de022a5a4973 }
+          - { guion: reloj-del-latido, base: 15acb3223161decd15a33bb67d817f60b336323b }
+          - { guion: pr237-alertas-iguales, base: ded23580954acedbe7eb068627275237ebb84023 }
+          - { guion: pr199-205-alertas-y-cobertura, base: c260aee4ecf81cced5044fabc9a21e348dc0a582 }
+          - { guion: un-puesto-un-guarda, base: f6e81bd339ef367a135d2913ad4d9a0945ec6a8a }
+          - { guion: pr202-206-carga-y-qr, base: 59c8b9cde59d60dadf77233e99162db0cb8e4355 }
+          - { guion: pr213-cubrir-cambiar-no-puedo-llegar, base: 36cbd848f3c08123441dd133eb7831b347d15217 }
+    name: guion ${{ matrix.guion }} # con una palabra fija: así nunca sale igual a un chequeo obligatorio
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_OUT: ${{ github.workspace }}/auditoria/salida/capturas
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: '3600'
+      AUD_MODO: simular
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Código de antes del arreglo, con los recorridos y ayudas de hoy
+        run: |
+          git checkout -q ${{ matrix.base }}
+          git checkout -q "$GITHUB_SHA" -- auditoria ci e2e
+          git log --oneline -1
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Levantar Supabase local (con las migraciones del PR)
+        run: |
+          # Una sola regla de cómo se levanta la base local: ci/supabase-local.sh.
+          bash ci/supabase-local.sh
+          . /tmp/sb.env
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          {
+            echo "E2E_API_URL=$API_URL"
+            echo "E2E_SUPABASE_URL=$API_URL"
+            echo "E2E_SUPABASE_KEY=$ANON_KEY"
+            echo "E2E_SERVICE_KEY=$SERVICE_ROLE_KEY"
+            echo "E2E_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+          # Clave de las cuentas de prueba de ESTA corrida: se inventa y muere con la base.
+          PW="$(openssl rand -hex 12)"; echo "::add-mask::$PW"; echo "E2E_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Compilar la web apuntando a la base local
+        run: |
+          flutter pub get
+          flutter build web --release --pwa-strategy=none \
+            --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
+
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
+      - name: Dejar lista la empresa de prueba
+        run: |
+          bash ci/sembrar-e2e-local.sh
+          bash ci/sembrar-auditoria-local.sh
+
+      - name: Servir la web
+        run: |
+          nohup python3 -m http.server 8080 --directory build/web > /tmp/web.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:8080/ >/dev/null && break; sleep 1; done
+
+      - name: Correr el guion
+        timeout-minutes: 65
+        shell: bash
+        env:
+          NODE_PATH: ${{ github.workspace }}/e2e/node_modules
+        run: |
+          mkdir -p auditoria/salida/capturas
+          node auditoria/correr.js "auditoria/locales/${{ matrix.guion }}.js" 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]+/[OCULTO]/g'
+
+      - name: Resumen
+        if: always()
+        run: if [ -f auditoria/salida/informe-auditoria.md ]; then cat auditoria/salida/informe-auditoria.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Capturas e informe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rojo-${{ matrix.guion }}
+          path: auditoria/salida
+          retention-days: 7
+          if-no-files-found: ignore
