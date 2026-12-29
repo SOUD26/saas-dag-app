@@ -217,6 +217,15 @@ cambia '| C2 |' '| C9 |'; caso "la prueba no menciona el caso: frena" 1 "no menc
 cambia '| C2 | Nadie llega |' '| C2 | |'; caso "C13 un caso que no dice qué tiene que pasar: frena" 1 "caso C2: no dice" "$APRUEBA"
 cambia 'Nadie llega | `supabase/tests/puesto.sql`' 'Nadie llega | se prueba a mano'; caso "caso sin prueba: frena" 1 "caso C2: no nombra" "$APRUEBA"
 cambia 'Nadie llega | `supabase/tests/puesto.sql`' 'Nadie llega | `supabase/tests/no.sql`'; caso "prueba que no existe: frena" 1 "caso C2: no nombra" "$APRUEBA"
+# La prueba de una función de servidor vale en "Casos", al aprobar (todavía puede no existir) y al revisar (ya existe).
+con_archivo() { mkdir -p "$R/$(dirname "$1")"; echo '// C1 y C2' > "$R/$1"; guarda 2026-01-01T12:30:00Z; }
+prueba_c2() { cambia 'Nadie llega | `supabase/tests/puesto.sql`' "Nadie llega | \`$1\`"; }
+F=supabase/functions/send-push
+prueba_c2 $F/mensaje_test.ts; con_archivo $F/mensaje_test.ts; caso "caso probado junto a su función de servidor: pasa" 0 "existe, está aprobado" "$APRUEBA"
+prueba_c2 $F/mensaje_test.ts; caso "la prueba de la función no se escribió: frena" 1 "caso C2: no nombra" "$APRUEBA"
+for f in $F/index.ts $F/mensaje.ts supabase/functions/suelta_test.ts; do
+  prueba_c2 $f; con_archivo $f; caso "caso que nombra $f como prueba: frena" 1 "caso C2: no nombra" "$APRUEBA"
+done
 monta "$(cat "$RAIZ/docs/disenos/PLANTILLA.md")"; caso "la plantilla sin llenar: frena" 1 "o está vacía" "$APRUEBA"
 
 echo "--- Texto ajeno"

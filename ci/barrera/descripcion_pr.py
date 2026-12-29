@@ -50,9 +50,11 @@ import unicodedata
 # Lo único que NO obliga a traer las secciones: pruebas y documentos. Todo lo demás obliga.
 FUERA = ("docs/", "supabase/tests/", "test/", "e2e/", "auditoria/", "maestro/", "ci/matriz-roles/",
          "android/app/src/test/", "android/app/src/androidTest/", "integration_test/")
-# Qué cuenta como prueba al nombrarla en "Reglas del contrato": un archivo de estas carpetas, o un guion `…prueba.sh` del CI.
+# Qué cuenta como prueba al nombrarla (lo decide `ruta_de_prueba`): un archivo de estas carpetas, un guion `…prueba.sh` del
+# CI, o un `…_test.ts` junto a su función de servidor. El resto de `supabase/functions/` sigue siendo código.
 PRUEBAS = tuple(c for c in FUERA if c != "docs/")
 PRUEBA_DE_CI = re.compile(r"^(?:ci|\.github)/(?:[\w.\-]+/)*[\w.\-]*prueba\.sh$")
+PRUEBA_DE_FUNCION = re.compile(r"^supabase/functions/[\w.\-]+/[\w.\-]+_test\.ts$")
 # Dónde puede vivir una regla de negocio: obliga además a causa, función dueña y qué se borró.
 REGLAS = ("supabase/", "android/", "lib/")
 ASPECTO = ("lib/theme.dart",)
@@ -194,11 +196,15 @@ def sin_marca(punto):
     return re.sub(r"isaac lo vio:\s*\S*(?:\s*\(?<?https://\S+)?", " ", t)
 
 
+def ruta_de_prueba(ruta):
+    """True si por su ruta es un archivo de prueba, exista o no todavía. El único lugar donde se decide."""
+    return ".." not in ruta and (ruta.startswith(PRUEBAS) or bool(PRUEBA_DE_CI.match(ruta) or PRUEBA_DE_FUNCION.match(ruta)))
+
+
 def es_prueba(ruta, raiz):
     """True si la ruta es un archivo de prueba que existe: no vale una carpeta, un documento ni un archivo de la app."""
     ruta = ruta.rstrip(".")
-    return (".." not in ruta and (ruta.startswith(PRUEBAS) or bool(PRUEBA_DE_CI.match(ruta)))
-            and os.path.isfile(os.path.join(raiz, ruta)))
+    return ruta_de_prueba(ruta) and os.path.isfile(os.path.join(raiz, ruta))
 
 
 def revisar_contrato(renglones, raiz):
