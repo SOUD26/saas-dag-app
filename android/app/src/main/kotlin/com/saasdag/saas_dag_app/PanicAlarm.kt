@@ -19,13 +19,14 @@ object PanicAlarm {
     const val CHANNEL = "panic_alarm_v2"
     const val ANSWER_TITLE = "Pánico"
     // Respaldo si el teléfono no deja arrancar la sirena: aquí el sonido lo pone la notificación.
-    private const val FALLBACK_CHANNEL = "panic_alarm_fallback_v2"
+    const val FALLBACK_CHANNEL = "panic_alarm_fallback_v2"
+    // La sirena suena y la pantalla roja ya está delante: el aviso se queda en la barra, sin tapar el nombre ni el sitio.
+    const val QUIET_CHANNEL = "panic_alarm_quiet"
     // Los que ya no se usan. El de respaldo guardaba la sirena por número, y al agregar sonidos quedó apuntando a otro.
     private val OLD_CHANNELS = listOf("panic_alarm", "panic_alarm_fallback")
     private const val INFO_CHANNEL = "panic_info"
     // Mientras se avisa que alguien va, y cuando quedó registrado: se lee, no suena.
     private const val ANSWER_CHANNEL = "panic_answer"
-    const val ACTION_STOP = "com.saasdag.saas_dag_app.PANIC_STOP"
 
     // Todo aviso de la sirena lleva una de estas dos: la normal (el sonido lo pone el servicio) o la de respaldo (lo pone el aviso).
     private const val EXTRA_SIREN = "saasdag.siren"
@@ -50,6 +51,16 @@ object PanicAlarm {
                     lightColor = Color.RED
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     setBypassDnd(true)
+                }
+            )
+        }
+        if (nm.getNotificationChannel(QUIET_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(QUIET_CHANNEL, "Pánico con la pantalla roja abierta", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "La sirena está sonando y la pantalla roja ya se ve: este aviso solo queda en la barra"
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
         }
@@ -90,10 +101,19 @@ object PanicAlarm {
      * porque ahí el que suena es el aviso.
      */
     fun sounding(context: Context): Boolean = PanicAlarmService.sounding ||
-        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().any {
-            val x = it.notification.extras
-            x.getString(EXTRA_SIREN) == BY_NOTICE && x.getLong(EXTRA_SIREN_AT) > quietedAt
-        }
+        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().any { rangByNotice(it.notification.extras) }
+
+    /** ¿Es el aviso de respaldo, y nadie lo ha callado? */
+    fun rangByNotice(marks: Bundle): Boolean = marks.getString(EXTRA_SIREN) == BY_NOTICE && marks.getLong(EXTRA_SIREN_AT) > quietedAt
+
+    fun isSiren(n: Notification): Boolean = n.extras.containsKey(EXTRA_SIREN)
+
+    /** Con qué se reconoce el aviso de la sirena. Siempre después de lo último que se calló, aunque sea en el mismo milisegundo. */
+    fun sirenMarks(byNotice: Boolean) = Bundle().apply {
+        putString(EXTRA_SIREN, if (byNotice) BY_NOTICE else BY_SERVICE)
+        shownAt = maxOf(SystemClock.elapsedRealtime(), quietedAt + 1)
+        putLong(EXTRA_SIREN_AT, shownAt)
+    }
 
     fun idFor(eventId: String?) = (eventId ?: "panic").hashCode()
 
@@ -111,41 +131,6 @@ object PanicAlarm {
             // Todo lo que trae la alarma: quién, dónde, y con qué contesta esta persona sin desbloquear.
             data.forEach { (k, v) -> putExtra(k, v) }
         }
-    }
-
-    fun buildNotification(context: Context, data: Map<String, String>, channel: String = CHANNEL): Notification {
-        ensureChannels(context)
-        val eventId = data["event_id"]
-        val body = bodyFor(data)
-        val pi = PendingIntent.getActivity(
-            context, idFor(eventId), alarmIntent(context, data),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, channel)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context).setPriority(Notification.PRIORITY_MAX)
-        }
-        val marks = Bundle().apply {
-            putString(EXTRA_SIREN, if (channel == FALLBACK_CHANNEL) BY_NOTICE else BY_SERVICE)
-            // Siempre después de lo último que se calló, aunque sea en el mismo milisegundo.
-            shownAt = maxOf(SystemClock.elapsedRealtime(), quietedAt + 1)
-            putLong(EXTRA_SIREN_AT, shownAt)
-        }
-        return builder
-            .addExtras(marks)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(if (data["peer"] == "1") "PÁNICO DE UN COMPAÑERO" else "PÁNICO")
-            .setContentText("$body · toque para abrir")
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setColor(Color.RED)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(pi)
-            .setFullScreenIntent(pi, true)
-            .build()
     }
 
     /** Aviso que no suena: "Avisando que usted va…" y "QUEDÓ REGISTRADO". */
@@ -170,48 +155,37 @@ object PanicAlarm {
     /** Llega un pánico: arranca la sirena (servicio en primer plano) y la pantalla roja. */
     fun show(context: Context, data: Map<String, String>) {
         ensureChannels(context)
-        PanicAnswerRun.rings(context, data["event_id"])
+        PanicAnswerRun.happened(context, data, PanicAnswer.Fact.RINGS)
         val i = Intent(context, PanicAlarmService::class.java)
         data.forEach { (k, v) -> i.putExtra(k, v) }
         try {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         } catch (_: Exception) {
             // Si el teléfono no deja iniciar el servicio: notificación que suena y vibra hasta que la abran.
-            val n = buildNotification(context, data, FALLBACK_CHANNEL)
-            n.flags = n.flags or Notification.FLAG_INSISTENT
-            context.getSystemService(NotificationManager::class.java)?.notify(idFor(data["event_id"]), n)
+            PanicNotice.fallback(context, data)
         }
     }
 
-    /** Alguien tocó Atendiendo: se calla en este teléfono y queda un aviso normal. */
-    fun attended(context: Context, data: Map<String, String>) {
+    /** Otra persona lo atiende, y esta no había contestado: queda dicho por qué se calló. */
+    fun attendedNotice(context: Context, name: String): Notification {
         ensureChannels(context)
-        stopAll(context)
-        PanicAnswerRun.over(context, data["event_id"])
-        val who = data["attended_name"] ?: "Otra persona"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, INFO_CHANNEL)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
-        context.getSystemService(NotificationManager::class.java)?.notify(
-            idFor(data["event_id"]) + 1,
-            builder.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Pánico atendido")
-                .setContentText("$who lo está atendiendo (desde la web u otro teléfono). Por eso la sirena se calló aquí.")
-                .setAutoCancel(true)
-                .build()
-        )
+        return builder.setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Pánico atendido")
+            .setContentText("${name.ifBlank { "Otra persona" }} lo está atendiendo (desde la web u otro teléfono). Por eso la sirena se calló aquí.")
+            .setAutoCancel(true)
+            .build()
     }
 
-    /** El pánico se cerró: la sirena y la pantalla roja se apagan en silencio (sin aviso nuevo). */
-    fun closed(context: Context, data: Map<String, String>) {
-        stopAll(context)
-        PanicAnswerRun.over(context, data["event_id"])
-    }
-
-    /** Detiene la sirena y la pantalla roja en este teléfono. Al volver, la sirena ya no suena ni cuenta como que suena. */
+    /**
+     * Apaga la sirena en este teléfono, y nada más: qué queda a la vista lo decide PanicAnswer. Al volver, la sirena ya no
+     * suena ni cuenta como que suena.
+     */
     fun stopAll(context: Context) {
         quietedAt = maxOf(SystemClock.elapsedRealtime(), shownAt)
         PanicAlarmService.hush()
@@ -221,8 +195,7 @@ object PanicAlarm {
         }
         val nm = context.getSystemService(NotificationManager::class.java)
         nm?.activeNotifications?.forEach { sbn ->
-            if (sbn.notification.extras.containsKey(EXTRA_SIREN)) nm.cancel(sbn.id)
+            if (isSiren(sbn.notification)) nm.cancel(sbn.id)
         }
-        context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName))
     }
 }

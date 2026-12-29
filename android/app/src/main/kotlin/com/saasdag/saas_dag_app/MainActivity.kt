@@ -96,6 +96,12 @@ class MainActivity : FlutterActivity() {
         AlertSound.silence(this)
     }
 
+    /** Salió de la app: su pantalla grande ya no se ve. Al volver, Flutter la anota de nuevo. */
+    override fun onStop() {
+        PanicNotice.appShows(null)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -109,7 +115,10 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {
-                "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
+                // La persona calló este teléfono desde la app, o la app supo que ya no hay por qué sonar.
+                "stopAll" -> { PanicAnswerRun.hushed(this); result.success(true) }
+                // La pantalla grande de la app enseña ese pánico. Sin número: ninguno.
+                "panicShown" -> { PanicNotice.appShows(call.argument<String>("id")?.ifEmpty { null }); result.success(true) }
                 "takeNotice" -> result.success(GuardNotice.take())
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
                 // Se abrió esa alerta en la app: su aviso sale de la barra y deja de sonar.

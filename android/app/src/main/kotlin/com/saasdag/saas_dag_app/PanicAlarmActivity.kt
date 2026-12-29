@@ -2,22 +2,25 @@ package com.saasdag.saas_dag_app
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.saasdag.saas_dag_app.PanicAnswer.Fact
 import com.saasdag.saas_dag_app.PanicAnswer.Step
 import org.json.JSONObject
 
@@ -27,17 +30,10 @@ import org.json.JSONObject
  */
 class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
     override val event: String? get() = intent.getStringExtra("event_id")
-    private val answer get() = PanicAnswerRun.of(event)
+    private val answer get() = PanicAnswerRun.of(this, event)
 
-    private val stopReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val id = intent.getStringExtra("event_id")
-            if (id != null && id != event) return
-            // Lo que esta persona contestó se sigue leyendo aunque la sirena ya se haya callado.
-            val step = answer?.step
-            if (step == null || !(step == Step.SENDING || step.quiet)) finish()
-        }
-    }
+    /** Ya no hay sirena que callar ni nada por contestar: se puede quitar. */
+    private val done get() = answer?.step?.quiet == true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,27 +47,22 @@ class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
+        PanicAnswerRun.opens(this)
         changed()
-
-        val filter = IntentFilter(PanicAlarm.ACTION_STOP)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(stopReceiver, filter)
-        }
     }
 
     /** Vuelve a sonar, o suena otro pánico, con la pantalla roja ya abierta. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val before = event
         setIntent(intent)
-        PanicAnswerRun.shows(this, this)
+        PanicAnswerRun.shows(this, this, before)
         changed()
     }
 
     override fun onStart() {
         super.onStart()
+        if (isFinishing) return // se quitó mientras no se veía
         PanicAnswerRun.shows(this, this)
         changed()
     }
@@ -87,12 +78,20 @@ class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
         super.finish()
     }
 
+    override fun quit() = finish()
+
+    /** Giraron el teléfono o cambió el tamaño de la letra: se acomoda sin volver a empezar. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        changed()
+    }
+
     /** Dibuja la pantalla según en qué va la respuesta. */
     override fun changed() {
         val a = answer
         val step = a?.step
         // Con la respuesta dada ya no hace falta tener la pantalla encendida.
-        if (step?.quiet == true) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (done) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val phone = intent.getStringExtra("sender_phone")
@@ -102,66 +101,95 @@ class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
         val lng = intent.getStringExtra("lng")?.toDoubleOrNull()
         val posAge = if (peer && lat != null && lng != null) ageText(intent.getStringExtra("pos_at")) else ""
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-        }
-        fun say(words: String, size: Float, top: Int = 0, bottom: Int = 0, bold: Boolean = false) = root.addView(TextView(this).apply {
+        // Acostado no cabe una columna: a la izquierda quién, dónde y qué pasa; a la derecha los botones.
+        val wide = resources.configuration.run { screenHeightDp < 480 && screenWidthDp > screenHeightDp }
+        val told = column(if (wide) 12 else 16)
+        val buttons = if (wide) column(12) else told
+        fun say(where: LinearLayout, words: String, size: Float, top: Int = 0, bold: Boolean = false) = where.addView(TextView(this).apply {
             text = words
             setTextColor(Color.WHITE)
             textSize = size
             if (bold) typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, top, 0, bottom)
+            setPadding(0, dp(top), 0, 0)
         })
-        fun big(label: String, white: Boolean = false, onClick: () -> Unit) = root.addView(Button(this).apply {
+        fun big(label: String, white: Boolean = false, onClick: () -> Unit) = buttons.addView(Button(this).apply {
             text = label
-            textSize = 22f
+            textSize = if (wide) 18f else 22f
             setTextColor(if (white) RED else Color.WHITE)
             setBackgroundColor(if (white) Color.WHITE else DARK)
-            setPadding(24, 40, 24, 40)
+            (if (wide) 10 else 15).let { setPadding(dp(9), dp(it), dp(9), dp(it)) }
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 24 }
+            ).apply { topMargin = dp(9) }
         })
+        // Un botón que calla lleva debajo qué hace y qué no hace.
+        fun hush(label: String, and: () -> Unit = {}) {
+            big(label) {
+                PanicAnswerRun.happened(this, data(), Fact.HUSHED)
+                and()
+                finish()
+            }
+            say(buttons, PanicAnswer.HUSHES, if (wide) 13f else 15f, top = 4)
+        }
 
-        say(if (peer) "PÁNICO\nDE UN COMPAÑERO" else "PÁNICO", if (peer) 40f else 52f, bold = true)
-        say(PanicAlarm.bodyFor(data()), 24f, top = 24, bottom = 8)
-        if (posAge.isNotEmpty()) say("Última ubicación: $posAge", 18f)
-        if (a != null) say(a.text, 22f, top = 32, bottom = 8, bold = true)
+        val who = a?.who ?: PanicAnswer.who(peer, intent.getStringExtra("answer_role"))
+        say(told, if (!peer) "PÁNICO" else if (wide) "PÁNICO DE UN COMPAÑERO" else "PÁNICO\nDE UN COMPAÑERO",
+            if (wide) (if (peer) 24f else 32f) else if (peer) 40f else 52f, bold = true)
+        say(told, PanicAlarm.bodyFor(data()), if (wide) 20f else 24f, top = if (wide) 4 else 9)
+        if (posAge.isNotEmpty()) say(told, "Última ubicación: $posAge", if (wide) 15f else 18f, top = 3)
+        if (step != null) say(told, a.text(this), if (wide) 17f else 22f, top = if (wide) 8 else 12, bold = true)
+        if (step != Step.SENDING && PanicAlarm.sounding(this)) say(told, PanicAnswer.ringing(who), if (wide) 14f else 16f, top = if (wide) 6 else 9)
 
         if (step == null || step.again) {
             val label = if (step != null) "REINTENTAR" else if (peer) "VOY" else "ATENDER: VOY EN CAMINO"
             big(label, white = true) { PanicAnswerRun.start(this, data()) }
-            if (peer && step != null) say(PanicAnswer.PEER_QUEUE, 16f, top = 16)
+        }
+        if (step == Step.NO_KEY) big("ABRIR LA APP", white = true) { openApp() }
+        if (done) big("QUITAR ESTA PANTALLA") { finish() } else hush(PanicAnswer.HUSH)
+        if (!phone.isNullOrBlank()) {
+            val dial = { startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            if (done) big("LLAMAR") { dial(); finish() } else hush("LLAMAR", dial)
         }
         if (peer && lat != null && lng != null) big("VER UBICACIÓN") { showPlace(lat, lng) }
-        if (step != Step.TEST) big("ABRIR LA APP", white = step == Step.NO_KEY) { openApp() }
-        if (step?.quiet == true) {
-            big("CERRAR") { finish() }
-        } else {
-            say(PanicAnswer.APP_KEEPS_RINGING, 16f, top = 16)
-            if (!peer) say("Callar no atiende el pánico: sigue sonando a los demás y a usted le vuelve a sonar.", 16f, top = 32)
-            big(if (peer) "DETENER" else "SOLO CALLAR ESTE TELÉFONO") {
-                PanicAlarm.stopAll(this)
-                finish()
-            }
-        }
-        if (!phone.isNullOrBlank()) {
-            big("LLAMAR") {
-                PanicAlarm.stopAll(this)
-                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                finish()
-            }
-        }
-        // Con letra grande no cabe todo: se desplaza.
-        setContentView(ScrollView(this).apply {
+        if (step != Step.TEST && step != Step.NO_KEY) big("ABRIR LA APP") { openApp() }
+        if (peer && step?.again == true) say(buttons, PanicAnswer.PEER_QUEUE, if (wide) 13f else 16f, top = 6)
+
+        val page = LinearLayout(this).apply {
             setBackgroundColor(RED)
-            isFillViewport = true
-            addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        })
+            for (part in setOf(told, buttons)) addView(scroll(part), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            // La cámara y las barras del teléfono no tapan nada.
+            setOnApplyWindowInsetsListener { v, i -> v.keepOff(i); i }
+        }
+        setContentView(page)
+        page.requestApplyInsets()
+    }
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+
+    private fun column(pad: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
+    }
+
+    /** Con letra grande no cabe todo: se desplaza, y la barra que lo dice se ve siempre. */
+    private fun scroll(part: LinearLayout) = ScrollView(this).apply {
+        isFillViewport = true
+        isScrollbarFadingEnabled = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) verticalScrollbarThumbDrawable = ColorDrawable(Color.WHITE)
+        addView(part, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun View.keepOff(i: WindowInsets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val x = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            setPadding(x.left, x.top, x.right, x.bottom)
+            return
+        }
+        @Suppress("DEPRECATION")
+        setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
     }
 
     /** Los datos de la alarma, como llegaron a esta pantalla. */
@@ -222,17 +250,14 @@ class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
         }
     }
 
-    // El botón "atrás" no calla la alarma: hay que atender o callar. Con la respuesta dada, cierra.
+    // El botón "atrás" no calla la alarma: hay que atender o callar. Con la respuesta dada, la quita.
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (answer?.step?.quiet == true) finish()
+        if (done) finish()
     }
 
     override fun onDestroy() {
-        try {
-            unregisterReceiver(stopReceiver)
-        } catch (_: Exception) {
-        }
+        PanicAnswerRun.dies(this)
         super.onDestroy()
     }
 
