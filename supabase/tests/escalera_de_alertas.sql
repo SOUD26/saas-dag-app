@@ -644,7 +644,7 @@ begin
   select string_agg(kind, ' ' order by kind) into v from private.alert_kinds where problem_of = 'guarda';
   select string_agg(kind, ' ' order by kind) into w from private.alert_kinds where problem_of = 'puesto';
   r := pg_temp.t(r, 'C57 los del guarda y los del puesto son los del diseño; los demás, de cada alerta', v = 'fuera_del_puesto sin_senales sin_ubicacion vieja_presencia'
-    and w = 'no_inicio_turno puesto_incompleto puesto_no_entregado puesto_sigue_sin_guarda puesto_sin_guarda quien_cubria_no_llego relevo_no_llego relevo_sigue_sin_llegar relevo_sin_decision sitio_sin_guarda viejo_inicio viejo_relevo', v || ' / ' || w);
+    and w = 'ausencia_por_decidir entrego_sin_relevo no_inicio_turno no_recibio_puesto puesto_incompleto puesto_no_entregado puesto_sigue_sin_guarda puesto_sin_guarda quien_cubria_no_llego relevo_no_llego relevo_sigue_sin_llegar relevo_sin_decision salida_por_decidir sitio_sin_guarda viejo_inicio viejo_relevo', v || ' / ' || w);
   -- Toda alerta tiene un hecho de la tabla (llave foránea): con la columna obligatoria, ninguna forma de crearla nace sin su dueño.
   r := pg_temp.t(r, 'C57 ... y ninguna forma de crear una alerta puede nacer con un hecho que no esté en la tabla', exists (
     select 1 from pg_constraint c where c.conrelid = 'public.alerts'::regclass and c.confrelid = 'private.alert_kinds'::regclass and c.contype = 'f' and c.convalidated));

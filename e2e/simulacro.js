@@ -248,7 +248,8 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /¿En cuántos minutos llega al sitio\?/);
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
     await ui.tap(sup, 'Guardar', { wait: 4000 });
-    await ui.see(sup, /En camino/);
+    // La etiqueta está arriba y la base puede escribir en ese momento "Posible falta de…", que baja la conversación.
+    await verEnConversacion(sup, /[Ee]n camino/, /En camino/, { timeout: 20000 });
     // La conversación de la alerta debe seguir abierta y decirlo. Por el camino relief hoy no hay conversación (falla
     // conocida, paso 2b): ahí el supervisor lo ve en la fila de su lista ("En camino", ya comprobado arriba).
     conversacionSigueAbierta = await ui.see(sup, /va en camino a cubrir el puesto · llega a las/, { timeout: 8000 }).then(() => true, () => false);

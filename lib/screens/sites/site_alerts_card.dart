@@ -31,6 +31,9 @@ import '../../util/ritmo.dart';
 // la revisa. Las alertas de condición (p. ej. "Sitio sin números de emergencia") se cierran solas
 // cuando se corrige el problema.
 
+/// " de Juan": de quién es la falta, que puede no ser el guarda de quien habla la alerta. Lo dice la base (`alert_fault_name`).
+String _ofWhom(Map<String, dynamic> a) => a['alert_fault_name'] == null ? '' : ' de ${a['alert_fault_name']}';
+
 String _hm(String? iso) {
   final d = DateTime.tryParse(iso ?? '')?.toLocal();
   return d == null ? '' : fmtNear(d);
@@ -246,7 +249,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
         .select(
             'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
             'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-            'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
+            'case_state, case_outcome, fault_type, review_pending, suggested_fault, alert_fault_name, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
             '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
     // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
     q = engine
@@ -539,7 +542,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                         if (ret != null) ReturnVerdictLine(ret),
                         Text(
                           a['case_state'] == 'closed'
-                              ? '$sub · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}${a['closed_role'] == 'system' ? '' : ' (${a['closed_name'] ?? ''})'}'
+                              ? '$sub · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta${_ofWhom(a)}: ${faultLabel(a['fault_type'] as String?)}')}${a['closed_role'] == 'system' ? '' : ' (${a['closed_name'] ?? ''})'}'
                               : back
                                   ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
                               : take != null
@@ -547,7 +550,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                               : a['case_state'] == 'escalated'
                                   ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Con el administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
                                   : a['review_pending'] == true
-                                      ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
+                                      ? a['suggested_fault'] == null ? '$sub · Por revisar' : '$sub · Por revisar · Posible falta${_ofWhom(a)}: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done

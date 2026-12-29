@@ -116,7 +116,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       for (final r in rows)
         if ((widget.siteId == null || r['site_id'] == widget.siteId) &&
             (_site == null || r['site_name'] == _site) &&
-            (_guard == null || r['guard_name'] == _guard) &&
+            (_guard == null || r['guard_name'] == _guard || r['fault_guard_name'] == _guard) &&
             (_who == null || r['first_response_name'] == _who || r['closed_name'] == _who) &&
             (_state == null || r['case_state'] == _state) &&
             (_outcome == null ||
@@ -130,7 +130,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   }
 
   bool _needsConsequence(Map<String, dynamic> r) =>
-      r['case_state'] == 'closed' && r['case_outcome'] == 'fault' && r['guard_id'] != null && r['cons_state'] == null;
+      r['case_state'] == 'closed' && r['case_outcome'] == 'fault' && r['fault_guard_id'] != null && r['cons_state'] == null;
 
   List<String> _opts(String key, {bool Function(Map<String, dynamic>)? where, List<String> alt = const []}) {
     final s = <String>{};
@@ -198,7 +198,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                         if (widget.siteId == null)
                           _dd('Sitio', _site, {for (final s in _opts('site_name')) s: s}, (v) => _site = v),
                         _dd('Atendió / cerró', _who, {for (final s in people) s: s}, (v) => _who = v),
-                        _dd('Guarda', _guard, {for (final s in _opts('guard_name')) s: s}, (v) => _guard = v),
+                        _dd('Guarda', _guard, {for (final s in _opts('guard_name', alt: const ['fault_guard_name'])) s: s}, (v) => _guard = v),
                         _dd('Estado', _state, const {'open': 'Abierto', 'escalated': 'Escalado', 'closed': 'Cerrado'}, (v) => _state = v),
                         _dd('Resultado', _outcome, const {'justified': 'Justificada', 'fault': 'Falta del guarda', 'none': 'Sin resultado'},
                             (v) => _outcome = v),
@@ -237,10 +237,12 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
   Widget _tile(Map<String, dynamic> a) {
     final state = a['case_state'] as String? ?? 'open';
     final fault = a['case_outcome'] == 'fault';
+    // De quién es la falta, que puede no ser el guarda de quien habla el caso.
+    final who = a['fault_guard_name'] == null ? '' : ' de ${a['fault_guard_name']}';
     final (String, Color) st = switch (state) {
-      'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
+      'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta$who: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
       'escalated' => (a['escalated_auto'] == true && AlertReturn.parse(a['alert_return_card'])?.needsPerson != true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
-      _ => (a['review_pending'] == true ? 'Por revisar · ${faultLabel(a['suggested_fault'] as String?)}' : 'Abierto', a['review_pending'] == true ? kOrange : AppColors.navy),
+      _ => (a['review_pending'] == true ? (a['suggested_fault'] == null ? 'Por revisar' : 'Por revisar · Posible falta$who: ${faultLabel(a['suggested_fault'] as String?)}') : 'Abierto', a['review_pending'] == true ? kOrange : AppColors.navy),
     };
     final created = DateTime.tryParse(a['created_at'] as String? ?? '');
     final first = DateTime.tryParse(a['first_response_at'] as String? ?? '');
@@ -262,7 +264,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
             chatTime(a['created_at'] as String?),
           ].join(' · ')),
           Text(st.$1, style: TextStyle(color: st.$2, fontWeight: FontWeight.w800)),
-          if (fault && a['guard_id'] != null)
+          if (fault && a['fault_guard_id'] != null)
             Text(
                 a['cons_state'] == null
                     ? 'Consecuencia: por decidir'

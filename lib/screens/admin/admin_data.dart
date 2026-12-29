@@ -232,6 +232,9 @@ class AShift {
     this.coverArrivedAt,
     this.coverNoGps = false,
     this.doubleShift = false,
+    this.assignedAt,
+    this.assignedFrom,
+    this.absenceOf,
   });
   final String id;
   final String siteId;
@@ -251,6 +254,9 @@ class AShift {
   final DateTime? coverArrivedAt; // cuándo llegó al sitio quien cubre
   final bool coverNoGps; // la llegada la marcó con el botón, sin una ubicación que lo pruebe
   final bool doubleShift; // el mismo guarda venía de otro turno en el mismo puesto
+  final DateTime? assignedAt; // se lo dieron cuando ya había empezado: no se le cuenta tarde
+  final String? assignedFrom; // quién lo tenía antes
+  final String? absenceOf; // de quién sería la ausencia, si el turno cambió de guarda ya empezado
 
   /// Una fila de la vista `shift_log` (columnas de [kShiftLogCols]).
   factory AShift.fromRow(Map<String, dynamic> r) => AShift(
@@ -272,12 +278,15 @@ class AShift {
         coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
         coverNoGps: r['cover_no_gps'] == true,
         doubleShift: r['double_shift'] == true,
+        assignedAt: r['assigned_at'] == null ? null : DateTime.parse(r['assigned_at'] as String),
+        assignedFrom: r['assigned_from'] as String?,
+        absenceOf: r['absence_of'] as String?,
       );
 }
 
 /// Columnas que el panel pide a la vista `shift_log`.
 const kShiftLogCols =
-    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift';
+    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift, assigned_at, assigned_from, absence_of';
 
 /// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
 const kShiftHistoryDays = 30;

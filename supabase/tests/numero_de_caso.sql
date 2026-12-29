@@ -184,8 +184,8 @@ begin
     r := pg_temp.t(r, 'C11 (antes) la falta se guarda aunque no se le pueda dar número, y queda en la lista con el motivo',
       pg_temp.hay() = 'sin_senales sin número closed · va en 0' and x.last_error = 'falla de prueba en la numeración' and x.tries >= 1, pg_temp.hay() || ' ' || coalesce(x.last_error, 'no está en la lista'));
     perform pg_temp.pasos('adm: select public.case_consequence_set(prueba.al(''Sin señales%''), ''verbal'', ''nota'')');
-    select p.body into v from public.push_outbox p where p.title = 'Tienes una consecuencia por firmar';
-    r := pg_temp.t(r, 'C11 la consecuencia se guarda y el guarda lee el título de la alerta, nunca un caso sin número', v like (select title from public.alerts) || ' · %' and v !~* 'caso|#', v);
+    select p.body into v from public.push_outbox p where p.title = 'Tiene una consecuencia por firmar';
+    r := pg_temp.t(r, 'C11 la consecuencia se guarda y al guarda se le dice dónde firmarla, nunca un caso sin número', v like 'Abra Mis faltas%' and v !~* 'caso|#', v);
     perform prueba.haz('sup: select public.alert_case_open(prueba.al(''Sin señales%''))');
     r := pg_temp.t(r, '"Abrir caso" con una falla que no es la numeración ocupada: dice que no cambió nada y con qué motivo avisar a soporte',
       pg_temp.dijo() = 'ERROR 22023 No se pudo abrir el caso por una falla del sistema. No cambió nada. Avise a soporte con este motivo: falla de prueba en la numeración', pg_temp.dijo());

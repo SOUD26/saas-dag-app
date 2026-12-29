@@ -51,6 +51,9 @@
 --      private.alert_open crea alertas y solo private.alert_fact les cambia el hecho o el título. El título es para mostrarlo:
 --      toda función que nombra uno está en la lista cerrada pg_temp.titulos, con cuántas veces y por qué. Para decidir, lea el
 --      hecho o la tabla private.alert_kinds.
+--   R25 "¿De quién es la falta?" (docs/disenos/de-quien-es-la-falta.md, C61): la contesta private.case_faults y la escriben en el caso solo
+--      private.case_faults_write, public.case_close y public.case_change (alerts.fault_guard_id). alerts.guard_id es con quien se conversa: todo
+--      el que lo lea está en la lista cerrada pg_temp.destinos_guarda, con su destino. No ve lo que lea la app (test/de_quien_es_la_falta_test.dart).
 --   R14 "¿Esta alerta es un caso, y con qué número?" (docs/disenos/numero-de-caso.md, C27): si lo es, lo dice private.alert_is_case, y si
 --   R15 "Lo que es parte de la llave de una fila no se cambia" (docs/disenos/numero-de-caso-no-es-llave.md, C305): si otras tablas
 --       apuntan a ella, cambiarlo espera a todo el que esté guardando algo suyo, y puede chocar con él. Llave es toda columna de un
@@ -83,7 +86,8 @@
 --      alerts.fact_at, que escribe solo private.alert_fact, al empeorar.
 --   R21 "¿Quién está en este puesto, desde cuándo y hasta cuándo?", guardado (docs/disenos/estancias-en-el-puesto.md, C19): si una
 --      estancia ya terminó lo decide solo private.post_stay_over; la escriben solo private.post_stay_open y private.post_stay_close.
---      Hasta el paso 2 de ese rumbo ninguna función decide con public.post_stays: la leen solo las que la mantienen y el candado.
+--      Hasta el paso 2 de ese rumbo, con public.post_stays solo se decide de quién es la falta (R25): private.case_gaps, private.case_faults
+--      y sus ayudantes. Además la leen las que la mantienen y el candado.
 --   R22 "¿Cambió algo en este caso?" (docs/disenos/el-caso-abierto-no-se-pide-solo.md, C25): dueña public.alert_case_stamp. Arma la huella
 --      preguntando a las mismas funciones que la pantalla (alert_card, alert_view_role, alert_admin_only, alert_own_panic, alert_rings y
 --      alert_return_info): no copia sus reglas, y del pánico no mira la posición. Nadie más arma una huella de una alerta.
@@ -215,6 +219,9 @@ insert into pg_temp.titulos values
     ('private.alert_return_join', 1, 'solo lo muestra'),
     ('private.alert_return_settle', 2, 'solo lo muestra'),
     ('private.alert_ring', 3, 'solo lo muestra'),
+    ('private.case_faults_write', 7, 'dice el título que se verá en el caso propio de cada persona, y lo escribe al abrirlo'),
+    ('private.case_gaps', 2, 'mira si un aviso juntado era de puesto sin guarda, para no contarlo dos veces'),
+    ('private.case_place', 1, 'solo lo muestra'),
     ('private.cover_arrived_apply', 3, 'solo lo muestra'),
     ('private.cover_failed_open', 1, 'dice el título que se verá'),
     ('private.cover_link', 2, 'solo lo muestra'),
@@ -225,6 +232,7 @@ insert into pg_temp.titulos values
     ('private.emergency_gap_tick', 1, 'dice el título que se verá'),
     ('private.entry_alert_open', 3, 'dice el título que se verá'),
     ('private.entry_insert', 1, 'dice el título que se verá'),
+    ('private.fault_push', 1, 'otro título: no es el de una alerta'),
     ('private.hand_cut_after_close', 2, 'dice el título que se verá'),
     ('private.location_flag', 2, 'dice el título que se verá'),
     ('private.monitor_gap_tick', 1, 'dice el título que se verá'),
@@ -263,9 +271,7 @@ insert into pg_temp.titulos values
     ('public.alert_respond', 2, 'solo lo muestra'),
     ('public.alert_unread', 3, 'solo lo muestra'),
     ('public.case_consequence_answer', 1, 'solo lo muestra'),
-    ('public.case_consequence_set', 1, 'solo lo muestra'),
-    ('public.case_change', 1, 'solo lo muestra'),
-    ('public.case_close', 2, 'solo lo muestra'),
+    ('public.case_close', 1, 'solo lo muestra'),
     ('public.case_escalate', 1, 'solo lo muestra'),
     ('public.case_files', 2, 'solo lo muestra'),
     ('public.case_reopen', 1, 'solo lo muestra'),
@@ -312,13 +318,13 @@ insert into pg_temp.escalera values
   (7, 'escribe "Ya no vaya"', 'Ya no vaya', array['private.cover_off_text']),
   -- Todo lo que manda un aviso al teléfono. Una función nueva que mande uno tiene que entrar aquí a propósito: si es una alerta, no entra
   -- (la hace sonar private.alert_ring).
-  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
+  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.fault_push', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
       'private.cover_off_notify', 'private.entry_alert_open', 'private.entry_apply_pass', 'private.handover_displace', 'private.monitor_gap_tick', 'private.on_account_deactivated',
       'private.overstay_tick', 'private.panic_arrive_do', 'private.panic_message_notify', 'private.panic_ring', 'private.patrol_alarm_missed', 'private.patrol_notify',
       'private.photo_notify_one', 'private.photo_remind_due', 'private.photo_request_guard_msg', 'private.photo_request_outcome', 'private.presence_check',
       'private.relief_coverage_notify', 'private.relief_notify_due', 'private.shift_cover_do', 'private.start_tick', 'private.works_rejected_notify', 'public.alert_arrive',
-      'public.alert_reply', 'public.alert_respond', 'public.attend_panic', 'public.case_change', 'public.case_close', 'public.case_consequence_answer',
-      'public.case_consequence_set', 'public.case_escalate', 'public.case_reopen', 'public.cover_cant_arrive', 'public.duty_close_by_admin', 'public.entry_resident_reply',
+      'public.alert_reply', 'public.alert_respond', 'public.attend_panic', 'public.case_consequence_answer',
+      'public.case_escalate', 'public.case_reopen', 'public.cover_cant_arrive', 'public.duty_close_by_admin', 'public.entry_resident_reply',
       'public.fault_reply', 'public.password_reset_effects', 'public.phone_request', 'public.publish_notice', 'public.push_test_self', 'public.relief_ack',
       'public.submit_incident_report']),
   -- Qué termina una alerta lo dice una función por cada hecho: private.cover_ends (alguien cubre), private.start_ends (su guarda inició) y
@@ -537,6 +543,70 @@ create function pg_temp.copian_ventana(permitidas text[]) returns text language 
    where n.nspname in ('public', 'private') and pg_temp.copia_ventana(p.prosrc)
      and (n.nspname || '.' || p.proname) <> all (permitidas) $f$;
 
+-- R25 (C61 de docs/disenos/de-quien-es-la-falta.md): qué hace cada uno que nombra el `guard_id` de una alerta o de su expediente. alerts.guard_id es
+-- la persona con quien se conversa y de quien habla el caso; quien faltó es fault_guard_id. "otra tabla": el guard_id que lee es de turnos, rondas…
+create function pg_temp.destinos_guarda() returns table (destino text, quien text) language sql as $f$
+  select v.d, x from (values
+    ('falta', '
+    private.alert_case_auto_event private.case_faults private.case_faults_write private.consequence_void_on_change private.fault_home_post
+    private.shift_events_from_alert public.case_change public.case_close public.case_consequence_answer public.case_consequence_set public.case_files
+    public.case_reopen public.fault_reply public.guard_faults'),
+    ('los dos', '
+    private.fault_person_check public.case_escalate public.case_fault_person public.guard_alert_threads'),
+    ('conversación', '
+    private.alert_card_who private.guard_in_alert private.panic_message_to public.alert_arrive public.alert_contact_guard public.alert_contacts
+    public.alert_guard_location public.alert_guard_name public.alert_mark_read public.alert_reply public.alert_respond public.guard_context
+    public.guard_return_pending public.report_op_saved public.report_rejected_op public.submit_incident_report'),
+    ('caso', '
+    private.alert_case_sync private.alert_cause_end private.alert_climb private.alert_first_people private.alert_one_case private.alert_problem
+    private.alert_shift private.alert_who_goes private.case_gaps private.cover_arrived_apply private.cover_ends private.cover_fills_post
+    private.cover_release private.duty_end private.duty_fault_case private.hand_cut_after_close private.late_start_close private.location_marks_tick
+    private.outside_justified private.outside_to_case private.panic_case_to_admin private.patrol_missed_alert private.patrol_tick
+    private.post_closed_case private.post_guard_back private.post_release_tick private.presence_check private.presence_just_track
+    private.shift_end_close private.shift_log_counts private.start_ends public.phone_grant_decide public.phone_grant_info public.supervisor_overview'),
+    ('otra tabla', '
+    private.alert_alarm_plan private.alert_cause_resume private.alert_commit private.alert_open private.alert_return_settle private.cover_decides
+    private.cover_keep private.cover_link private.cover_moved private.cover_next private.patrol_my_missed private.patrol_record
+    private.phone_sleep_check private.photo_request_alert private.photo_request_outcome private.post_empty_check private.post_short_tick
+    private.shift_location_tick private.track_cleanup_tick public.cover_cant_arrive public.entry_resident_reply public.panic_coming
+    public.patrol_missed_seen public.presence_justifications_list public.record_handover public.record_verification public.reopen_verification
+    public.report_phone_setup public.review_verification public.shift_cover_arrive public.site_cover_open public.site_rounds
+    case_consequences.case_consequences_select case_consequence_events.case_consequence_events_select public.shift_log')) v(d, l), unnest(regexp_split_to_array(btrim(v.l, E' \n'), '\s+')) x $f$;
+-- Lo que hay de verdad: funciones (también las que reciben la fila de la alerta y los disparadores de esas tablas), vistas y políticas.
+create function pg_temp.leen_guarda() returns table (quien text) language sql as $f$
+  with t as (select '\m(alerts|alert_case_events|case_consequences|case_consequence_events)\M' as re),
+  todo as (
+    select n.nspname || '.' || p.proname as q, regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'gs'), '--[^\n]*', '', 'g') || ' ' || pg_get_function_arguments(p.oid)
+           || ' ' || coalesce((select string_agg(g.tgrelid::regclass::text, ' ') from pg_trigger g where g.tgfoid = p.oid), '') as s
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind in ('f', 'p')
+    union all select schemaname || '.' || viewname, definition from pg_views where schemaname in ('public', 'private')
+    union all select tablename || '.' || policyname, tablename || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '') from pg_policies where schemaname = 'public')
+  select distinct q from todo, t where s ~ '\mguard_id\M' and s ~ t.re $f$;
+create function pg_temp.guarda_sin_destino() returns text language sql as $f$
+  select string_agg(x, '; ' order by x) from (
+    select 'sin destino: ' || quien as x from pg_temp.leen_guarda() where quien not in (select quien from pg_temp.destinos_guarda())
+    union all select 'ya no lo lee: ' || quien from pg_temp.destinos_guarda() where quien not in (select quien from pg_temp.leen_guarda())
+    union all select 'dos veces: ' || quien from pg_temp.destinos_guarda() group by quien having count(*) > 1) z $f$;
+-- Quién arma un texto que dice de quién es una falta ("la ausencia de ' || alguien", "alguien || ': decida si fue falta'"), y quién escribe que falta
+-- decidir una. La lista es exacta: una función nueva que nombre a quien faltó sale en rojo, y lo que tiene que hacer es decir lo que contesta
+-- private.case_faults_write.
+create function pg_temp.nombran_falta() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as s
+               from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
+  select 'nombra: ' || coalesce((select string_agg(q, ', ' order by q) from f
+            where s ~* '\m(falta|ausencia|llegada tarde|salida|tardanza) (es )?de (''\s*\|\||%)' or s ~* '\|\|\s*''\s*[:,]\s*(falta )?decid(a|ir) si (la|fue)\M'), '')
+      || '; pide: ' || coalesce((select string_agg(q, ', ' order by q) from f where s ~* '\msi fue falta\M|\mfalta o justificada\M'), '') $f$;
+-- Quién escribe la persona de la falta en el caso, quién escribe un mensaje que habla de una falta, y quién propone cuál es en un caso de puesto.
+create function pg_temp.escriben_falta() returns text language sql as $f$
+  with f as (select n.nspname || '.' || p.proname as q, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as s
+               from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private'))
+  select 'caso: ' || coalesce((select string_agg(q, ', ' order by q) from f where s ~ '\mupdate\s+(public\.)?alerts\M[^;]*\mfault_guard_id\s*=[^;]*\mwhere\M'
+                                 and (select bool_or(m[1] ~ '\mfault_guard_id\s*=') from regexp_matches(s, '\mupdate\s+(?:public\.)?alerts\M.*?\mset\M(.*?)\mwhere\M', 'g') m)), '')
+      || '; mensaje: ' || coalesce((select string_agg(q, ', ' order by q) from f where s ~ '\malert_messages\s*\([^)]*\mfault_guard_id\M'), '')
+      || '; propone: ' || coalesce((select string_agg(q, ', ' order by q) from f
+                                     where (select bool_or(m[1] ~ '\msuggested_fault\s*=') from regexp_matches(s, '\mupdate\s+(?:public\.)?alerts\M.*?\mset\M(.*?)\mwhere\M', 'g') m)), '')
+      || '; decide: ' || coalesce((select string_agg(q, ', ' order by q) from f where s ~ '\mfault_person_check\M' and q <> 'private.fault_person_check'), '') $f$;
+
 do $$
 declare
   r text := ''; v text; w text;
@@ -602,12 +672,13 @@ declare
   duenas_vacio constant text[] := array['private.post_empty_check', 'private.duty_end'];
   -- R18: el porqué de cada una, por grupo, en docs/disenos/sitios-al-cubrir-monitoreo.md; las dos que suma la escalera, en
   -- docs/disenos/una-alerta-no-se-calla-gratis.md. Aquí están además las dos dueñas. private.panic_ring lo manda en la alarma solo para el
-  -- texto de la pantalla, y public.panic_answer no lo lee: "role" es parte de la sesión que arma (R23).
+  -- texto de la pantalla, y public.panic_answer no lo lee: "role" es parte de la sesión que arma (R23). private.case_faults mira si quien
+  -- tenía el puesto era un guarda: a un supervisor que cubría no se le propone una falta de guarda.
   leen_rol constant text[] := array[
     'private.acting_role', 'private.alert_case_sync', 'private.alert_rings_data', 'private.can_manage_shifts',
     'private.can_upload_incident_photo', 'private.can_upload_photo_report', 'private.can_upload_visitor_doc',
     'private.can_view_incident_photo', 'private.can_view_patrol_photo', 'private.can_view_person',
-    'private.can_view_photo_report', 'private.case_can_act', 'private.close_duty_on_deactivation',
+    'private.can_view_photo_report', 'private.case_can_act', 'private.case_faults', 'private.close_duty_on_deactivation',
     'private.condo_my_managed_sites', 'private.cover_arrive_do', 'private.cover_arrived_apply',
     'private.cover_end_without_site', 'private.cover_leave', 'private.cover_not_yours', 'private.cover_off_who',
     'private.cover_people', 'private.cover_release', 'private.cover_release_from_handover', 'private.cover_what_now',
@@ -1183,9 +1254,10 @@ begin
 
   -- R21 (C19 de docs/disenos/estancias-en-el-puesto.md): quién está en cada puesto, guardado.
   v := pg_temp.estancias();
-  r := pg_temp.t(r, 'R21 C19 las estancias tienen una sola dueña, dos que escriben y nadie que decida con ellas (' || v || ')',
-    v = 'escribe: private.post_stay_close, private.post_stay_open; lee: private.post_move_lock, private.post_stay_expire, private.post_stay_write; '
-      || 'pregunta si terminó: private.post_stay_close, private.post_stay_expire, private.post_stay_open');
+  r := pg_temp.t(r, 'R21 C19 las estancias tienen una sola dueña, dos que escriben, y con ellas solo se decide de quién es la falta (' || v || ')',
+    v = 'escribe: private.post_stay_close, private.post_stay_open; lee: private.case_faults, private.case_faults_write, private.case_gaps, '
+      || 'private.fault_home_post, private.had_post, private.post_move_lock, private.post_stay_expire, private.post_stay_write, private.reception_left; '
+      || 'pregunta si terminó: private.post_stay_close, private.post_stay_expire, private.post_stay_open, private.reception_left');
   create function private.zz_termina(p uuid) returns void language sql as $f$ update public.post_stays set ended_at = now(), reason = 'moved' where id = p $f$;
   create function private.zz_quien(p uuid) returns uuid language sql as $f$ select guard_id from public.post_stays where post_id = p and ended_at is null limit 1 $f$;
   create function private.zz_termino(p uuid) returns boolean language sql as $f$ select exists (select 1 from private.post_stay_over(p, p, null, now())) $f$;
@@ -1252,6 +1324,37 @@ begin
     v = 'secreto: private.panic_answer_key, private.zz_r23_firma; llave: private.panic_ring, private.zz_r23_pide, public.panic_answer; '
       || 'teléfono: private.can_hear, public.panic_answer; lo miran aparte: private.zz_r23_vivo, public.push_outbox_tokens');
   drop function private.zz_r23_firma(uuid); drop function private.zz_r23_pide(uuid); drop function private.zz_r23_vivo(uuid);
+
+  -- R25 (C61, docs/disenos/de-quien-es-la-falta.md): de quién es la falta. Nadie lee el guarda de una alerta sin decir para qué, y a la persona
+  -- de la falta la escribe la dueña o quien cierra y corrige el caso, que le preguntan a private.fault_person_check.
+  v := pg_temp.guarda_sin_destino();
+  r := pg_temp.t(r, 'R25 C61 todo lector del guarda de una alerta tiene su destino' || coalesce(' (' || v || ')', ''), v is null);
+  w := 'caso: private.case_faults_write, public.case_change, public.case_close; mensaje: private.fault_message; propone: private.case_faults_write, '
+    || 'private.photo_request_alert, private.photo_request_outcome, public.set_company_module, public.set_monitoring; decide: public.case_change, public.case_close';
+  v := pg_temp.escriben_falta();
+  r := pg_temp.t(r, 'R25 C61 la falta y su mensaje los escriben solo sus dueñas' || case when v <> w then ' (' || v || ')' else '' end, v = w);
+  w := 'nombra: private.case_faults, private.case_faults_write, private.fault_elsewhere, private.fault_person_check, public.case_change, public.case_close, '
+    || 'public.close_shift_absence; pide: private.alert_card_who, private.case_faults, private.case_faults_write, private.cover_arrived_apply, '
+    || 'private.cover_release, private.duty_fault_case, private.fault_to_decide';
+  v := pg_temp.nombran_falta();
+  r := pg_temp.t(r, 'R25 C61 a quien faltó lo nombran solo sus dueñas, y que falta decidirlo lo dice una lista cerrada' || case when v <> w then ' (' || v || ')' else '' end, v = w);
+  create function private.zz_r25_nombra(p uuid) returns text language sql as $f$ select 'Falta decidir si la ausencia de ' || p.full_name || ' va.' from public.profiles p where p.id = $1 $f$;
+  create function private.zz_r25_avisa(p uuid) returns text language sql as $f$ select p.full_name || ': decida si fue falta o justificada.' from public.profiles p where p.id = $1 $f$;
+  v := pg_temp.nombran_falta();
+  r := pg_temp.t(r, 'S25 C61 detecta a quien nombra al que faltó por su cuenta  [' || v || ']', (length(v) - length(replace(v, 'private.zz_r25_nombra', ''))) / length('private.zz_r25_nombra') = 1
+    and (length(v) - length(replace(v, 'private.zz_r25_avisa', ''))) / length('private.zz_r25_avisa') = 2);
+  drop function private.zz_r25_nombra(uuid); drop function private.zz_r25_avisa(uuid);
+  create function private.zz_r25_lee(p uuid) returns uuid language sql as $f$ select guard_id from public.alerts where id = p $f$;
+  create view private.zz_r25_vista as select a.guard_id, a.fault_type from public.alerts a;
+  create function private.zz_r25_escribe(p uuid) returns void language sql as $f$ update public.alerts set fault_guard_id = related_guard_id, suggested_fault = 'late' where id = p $f$;
+  v := pg_temp.guarda_sin_destino();
+  r := pg_temp.t(r, 'S25 C61 detecta un lector nuevo, función o vista  [' || coalesce(v, '') || ']', v = 'sin destino: private.zz_r25_lee; sin destino: private.zz_r25_vista');
+  v := pg_temp.escriben_falta();
+  r := pg_temp.t(r, 'S25 C61 detecta a quien escribe la falta por su cuenta  [' || v || ']', (length(v) - length(replace(v, 'private.zz_r25_escribe', ''))) / length('private.zz_r25_escribe') = 2);
+  drop view private.zz_r25_vista; drop function private.zz_r25_lee(uuid); drop function private.zz_r25_escribe(uuid);
+  drop function private.fault_person_check(public.alerts, uuid, uuid, text) cascade;
+  v := pg_temp.guarda_sin_destino();
+  r := pg_temp.t(r, 'S25 C61 detecta un nombre de la lista que ya no existe  [' || coalesce(v, '') || ']', v = 'ya no lo lee: private.fault_person_check');
 
   raise exception E'\nINFORME:%', r;
 end $$;

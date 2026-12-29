@@ -36,6 +36,9 @@ begin
   perform est.va(0);
   set local session_replication_role = replica;
   update public.sites set active = false where active;
+  -- El truncate en cascada alcanza alerts (alerts.fault_shift_id apunta al turno) y no se deja con el número de caso pendiente.
+  set constraints all immediate;
+  set constraints all deferred;
   truncate public.post_handovers, public.post_holder_ends, public.shift_events, public.shifts, public.post_stays cascade;
   set local session_replication_role = origin;
   delete from est.quien;

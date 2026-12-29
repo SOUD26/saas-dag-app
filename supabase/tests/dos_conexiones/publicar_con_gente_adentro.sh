@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PUBLICAR CON GENTE ADENTRO (docs/contrato-y-revision.md §10; casos C44 a C46 de docs/disenos/que-hecho-es-una-alerta.md y C36 de
 # docs/disenos/numero-de-caso.md; C104 a C106, C112 y C306 de docs/disenos/una-alerta-no-se-calla-gratis.md; C17 de
-# docs/disenos/el-latido-se-guarda-primero.md: el latido que entra mientras se publica no se pierde ni queda a medias).
+# docs/disenos/el-latido-se-guarda-primero.md: el latido que entra mientras se publica no se pierde ni queda a medias; C23 de
+# docs/disenos/de-quien-es-la-falta.md: una recepción, un cierre y el reloj a la vez dejan una sola falta por persona).
 # Una función que ya empezó sigue con su texto viejo hasta el final, aunque una migración la cambie mientras espera. Aquí cada
 # migración que toca alertas o pánico se aplica como lo hace el CI, entera o nada, mientras un guarda pide auxilio y otros mandan
 # avisos. Lo que quede tiene que ser lo mismo que si lo hubieran hecho en calma:
@@ -113,6 +114,27 @@ for m in $TOCAN; do
     t "C36 $n, con $tabla ocupada varios segundos: ningún pánico ni alerta espera más de 3 (el que más, $espera ms), y la migración entra después $falla" \
       "$([ -z "$falla" ] && [ "$espera" -lt 3000 ] && [ "$rc" = 0 ] && echo 1)"; done
 done
+
+# C23: Portón está solo, Guarda Tres debía recibirlo y no llegó. A la vez Guarda Dos lo recibe, la administración cierra el caso como falta y corre
+# el reloj, varias veces porque el orden en que entran cambia. Sin trabarse, y con una sola falta: la ausencia de Guarda Tres.
+nueva ${N}_falta; COPIAS="$COPIAS ${N}_falta"; B="${DB%/*}/${N}_falta"; for x in $SIGUEN; do aplica "$x"; done
+haz "datos: insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n(''turno3''), prueba.u(''empresa''), prueba.u(''porton-sitio''), prueba.u(''porton''), prueba.u(''g3''), now(), now() + interval ''5 hours'')"
+haz "pasa: 20"; haz "reloj: select private.start_tick()"; haz "reloj: select private.relief_tick()"; haz "reloj: select private.alert_ladder_tick()"
+haz "g2: $(b -c "select prueba.inicia('g2', 'porton-sitio', 'i2')" | sed "s/'/''/g")"
+RECIBE="g2: $(b -c "select prueba.recibe('porton', 'r2')" | sed "s/'/''/g")"
+CIERRA="adm: select public.case_close((select fault_case from prueba.c23), ''fault'', ''absent'', ''nota'', prueba.u(''g3''))"
+b -c "create table prueba.c23 as select a.id as fault_case from public.alerts a where a.fault_guard_id = prueba.u('g3') and a.case_state <> 'closed'; grant select on prueba.c23 to authenticated" > /dev/null
+[ "$(b -c "select count(*) from prueba.c23")" = 1 ] || mala "C23 no quedó montado: $(errores) $(b -c "select string_agg(title || ' ' || case_state || ' ' || coalesce(suggested_fault, '-'), ' / ') from public.alerts")"
+mal=""; for i in 1 2 3 4 5 6 7 8; do
+  copia_de $N ${N}_falta; B="${DB%/*}/$N"
+  case $((i % 4)) in 0) o="0 0 0";; 1) o="0 .03 .06";; 2) o=".06 0 .03";; 3) o=".03 .06 0";; esac; read -r d1 d2 d3 <<< "$o"
+  { sleep $d1; haz "$RECIBE"; } & { sleep $d2; haz "$CIERRA"; } & { sleep $d3; haz "reloj: select private.alert_ladder_tick()"; } & wait
+  haz "reloj: select private.relief_tick()"; haz "reloj: select private.alert_ladder_tick()"
+  v="$(b -c "select (select string_agg(n.nombre || ' ' || e.fault_type, ', ') from public.alert_case_events e left join prueba.nombres n on n.id = e.guard_id where e.outcome = 'fault') || ' · casos con falta: '
+    || (select count(*) from public.alerts where fault_guard_id is not null and post_id = prueba.u('porton')) || ' · recibió: ' || (select count(*) from public.post_stays where post_id = prueba.u('porton') and guard_id = prueba.u('g2') and ended_at is null)")"
+  [ "$v" = "g3 absent · casos con falta: 1 · recibió: 1" ] && [ -z "$(errores)" ] || mal="$mal [$i: $v $(errores)]"; done
+t "C23 una recepción, un cierre y el reloj a la vez, ocho veces: una sola falta, la ausencia de quien no llegó, y nadie se traba$mal" "$([ -z "$mal" ] && echo 1)"
+B="${DB%/*}/$N"
 
 # La que empezó antes de publicar: espera su propio candado, que otra tarea suelta 4 segundos después, y todavía no llega a las alertas.
 nueva $N

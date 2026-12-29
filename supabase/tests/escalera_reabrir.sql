@@ -110,7 +110,7 @@ begin
     insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('porton-sitio'), prueba.u('empresa')) on conflict do nothing;
     v := coalesce(pg_temp.haz(prueba.turno_porton('porton-tarde', 'g3')), ''); a := pg_temp.nace('no_inicio_turno', 'orange', 'porton-sitio', 'g3', 'porton', 'late_start');
     v := v || pg_temp.cierra('adm', a); perform prueba.pasa(1); v := v || pg_temp.haz('g3: ' || prueba.inicia('g3', 'porton-sitio', 'inicio-tarde')) || pg_temp.reabre(a);
-    r := pg_temp.t(r, 'C127 dice "inició turno"', v !~ 'ERROR' and pg_temp.historia(a, 'Guarda Tres inició turno. Falta decidir si fue falta.'), v);
+    r := pg_temp.t(r, 'C127 dice "inició turno"', v !~ 'ERROR' and pg_temp.historia(a, 'Guarda Tres inició turno. Aquí no queda falta por decidir: la administración cierra el caso.'), v);
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
   begin

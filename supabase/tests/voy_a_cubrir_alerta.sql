@@ -35,6 +35,8 @@ begin
   values (sh3, co, s3, g3, now() - interval '1 hour', now() + interval '7 hours');
   insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
   values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Se entregó y nadie lo recibió', now() - interval '20 minutes', 'puesto_sin_guarda');
+  -- El aviso de que él no inició su turno, junto al caso como lo deja la base cuando el puesto ya tiene alerta.
+  insert into public.alert_merged (source, source_id, case_alert, title) values ('late_start', md5(sh || '|late')::uuid, a1, 'El guarda no ha iniciado su turno');
   insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, kind)
   values (a3, co, s3, g3, 'late_start', gen_random_uuid(), 'red', 'El guarda no ha iniciado su turno', 'Debía entrar hace una hora', now() - interval '20 minutes', 'no_inicio_turno');
 

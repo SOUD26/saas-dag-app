@@ -253,8 +253,14 @@ begin
     when 'qr' then perform public.site_entry_qr_new(c.s);
     when 'encuesta' then perform public.save_site_survey(c.s, '{}'::jsonb);
     when 'modo' then perform public.set_site_entry_mode(c.s, 'vehicles');
-    when 'cierra_caso' then perform public.case_close(cruces.caso_abierto(c), case when c.pareja ~ '^numera' then 'fault' else 'justified' end,
-        case when c.pareja ~ '^numera' then 'absent' end, 'prueba de cruces');
+    when 'cierra_caso' then  -- como la app: primero lee de quién es la falta y al cerrar dice lo que vio
+      if c.pareja ~ '^numera' then
+        perform public.case_close(k, 'fault', 'absent', 'prueba de cruces', (f ->> 'guard_id')::uuid, coalesce(f ->> 'fault', 'none'))
+           from cruces.caso_abierto(c) k, public.case_fault_person(k) f;
+      else
+        perform public.case_close(cruces.caso_abierto(c), 'justified', null, 'prueba de cruces');
+      end if;
+    when 'cierra_ausencia' then perform public.close_shift_absence(c.sh, 'justified', 'prueba de cruces');
     when 'responde' then perform public.alert_respond(cruces.caso_abierto(c), 'ack', null);
     when 'escribe_caso' then perform public.alert_reply(cruces.caso_abierto(c), 'prueba de cruces');
     when 'sube_caso' then perform public.case_escalate(cruces.caso_abierto(c), 'prueba de cruces');

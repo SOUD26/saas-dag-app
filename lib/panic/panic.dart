@@ -960,9 +960,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     // El cierre abre un cuadro de diálogo: la alarma se reduce un momento para que se vea y se pueda escribir.
     _minimize(e);
     final ok = await closeCaseFlow(context, id,
-        hasGuard: e['sender_role'] == 'guard',
         title: 'Falsa alarma confirmada',
-        initialOutcome: 'justified',
+        picked: 'justified',
         reasonLabel: 'Nota (obligatoria): con quién habló y por qué es falsa alarma');
     if (!mounted) return;
     if (!ok) _restore(e['id'] as String); // no se cerró: la alarma vuelve completa

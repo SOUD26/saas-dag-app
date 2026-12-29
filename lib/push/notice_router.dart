@@ -52,6 +52,10 @@ class NoticeRouter with WidgetsBindingObserver {
   static bool isCase(Map<String, String> m) =>
       ((m['kind'] ?? '') == 'alert_response' || m['kind'] == 'alert') && (m['alert_id'] ?? '').isNotEmpty;
 
+  /// Aviso de una falta suya: registrada, anulada o con una consecuencia por firmar. Se abre esa falta en "Mis faltas", no el
+  /// caso: el caso puede ser de una conversación de otra persona. Un APK de antes no conoce este tipo y abre la app en Inicio.
+  static bool isFault(Map<String, String> m) => m['kind'] == 'falta' && (m['alert_id'] ?? '').isNotEmpty;
+
   /// "¿Qué pasó?" tras un corte del teléfono (kind = que_paso): basta con abrir Inicio, la pregunta sale sola.
   static bool isReturnQuestion(Map<String, String> m) => m['kind'] == 'que_paso';
 

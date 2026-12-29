@@ -19,6 +19,7 @@ create function espia.toma(p_paso int, p_claves text[], p_espera boolean default
 declare k text; t bigint := txid_current(); v_s uuid; v_ver text; v_det text; h record;
 begin
   if not espia.on() then return; end if;
+  p_claves := array_remove(p_claves, null);  -- pedir el candado de ningún sitio no toma nada
   if cardinality(coalesce(p_claves, '{}')) = 0 then
     insert into espia.vio values (t, current_setting('espia.puerta'), p_paso::text, espia.camino(), 'nada', null); return; end if;
   for k in select x from unnest(p_claves) x left join public.site_posts sp on p_paso = 3 and sp.id::text = x order by sp.site_id, x loop

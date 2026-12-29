@@ -45,7 +45,7 @@ VUELTA = "private.clock_lap"
 Estado = collections.namedtuple("Estado", "puede debe")  # lo que PUEDE tener tomado / lo que SEGURO tiene tomado
 
 ADVISORY = re.compile(r"(pg_catalog\.)?pg_\w*advisory\w*")
-LEX = re.compile(r"""\s+|--[^\n]*|/\*.*?\*/|(?P<s>[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|\$(\w*)\$.*?\$\2\$)|(?P<i>(?:[A-Za-z_][\w$]*|"[^"]+")(?:\s*\.\s*(?:[A-Za-z_][\w$]*|"[^"]+"|\*))*)
+LEX = re.compile(r"""\s+|--[^\n]*|\#variable_conflict[ ]+\w+|/\*.*?\*/|(?P<s>[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|\$(\w*)\$.*?\$\2\$)|(?P<i>(?:[A-Za-z_][\w$]*|"[^"]+")(?:\s*\.\s*(?:[A-Za-z_][\w$]*|"[^"]+"|\*))*)
                      |(?P<n>\d+(?:\.\d+)?)|(?P<o>:=|=>|<>|!=|<=|>=|\|\||::|->>|->|<<|>>|[^\s\w])""", re.S | re.X)
 
 
@@ -371,7 +371,21 @@ def filas_tomadas(t, i):
 
 # ───────── Recorrido ─────────
 class Guion:
-    def __init__(self, b): self.b, self.memo, self.pila, self.n = b, {}, [], 0; self.fallas = {}; self.vistas = collections.defaultdict(set)
+    def __init__(self, b):
+        self.b, self.memo, self.pila, self.n = b, {}, [], 0; self.fallas = {}; self.vistas = collections.defaultdict(set)
+        self.lee = self.solo_leen()
+
+    TOMA = {"insert", "update", "delete", "merge", "truncate", "share", "execute", "call"}
+
+    def solo_leen(self):
+        """Las que ni ellas ni nada de lo que llaman escriben, toman filas o piden un candado: pasar por ellas no cambia lo que se tiene
+        tomado, así que no hace falta recorrerlas otra vez por cada cosa que se les pregunta."""
+        def toma(x): return x in self.TOMA or x in DUENAS or ADVISORY.fullmatch(x)
+        no = {n for n, xs in self.b.f.items() if n in DUENAS or any(toma(y) for x in xs for y in x["lx"])}
+        while True:
+            mas = {n for n, xs in self.b.f.items() if n not in no and any(y in no for x in xs for y in x["lx"] + [z for d in x["def"].values() for z in d])}
+            if not mas: return set(self.b.f) - no
+            no |= mas
 
     # Valores: ("=", texto) un dato fijo · otro: un nombre que solo es igual a sí mismo
     def val(self, t, e):
@@ -456,7 +470,7 @@ class Guion:
 
     def func(self, nombre, args, st, camino):
         """Recorre una función con los datos que se le conocen; devuelve lo que queda tomado."""
-        if nombre in self.pila: return st
+        if nombre in self.pila or nombre in self.lee: return st
         puede, debe = st.puede, None
         for x in self.b.f[nombre]:
             v = {}
@@ -489,6 +503,7 @@ class Guion:
         for s in c:
             if st is None: return None
             if s is None: continue
+            e["lugar"] = id(s)  # la sentencia vive lo que la lectura: su dirección no cambia
             if s[0] == "bloque":
                 ini = st; v0 = dict(e["v"]); st = self.cuerpo(s[1], st, e, cam); fin = [st] if st else []
                 for h in s[2]:
@@ -543,6 +558,11 @@ class Guion:
         if s[0] == "si": return any(self.toca(x, k) for _, c in s[1] for x in c) or any(self.toca(x, k) for x in s[2])
         return any(self.toca(x, k) for x in s[1]) or any(self.toca(x, k) for h in s[2] for x in h)
 
+    def lugar(self, t, e):
+        """Dónde está escrito: la sentencia y su texto. Tiene que salir igual cada vez que se pasa por ahí: `t` puede ser un trozo recién
+        cortado, y con su dirección de memoria la misma fila parecía otra en cada pasada (el recorrido crecía hasta acabar con la memoria)."""
+        return f"{e.get('lugar', 0)}.{hashlib.md5(' '.join(t).encode()).hexdigest()[:8]}"
+
     def fila(self, t, alias, tabla, e):
         """Con qué se elige la fila: el dato igualado a su id, si lo hay."""
         for i in range(len(t) - 2):
@@ -551,7 +571,7 @@ class Guion:
                 if j + 1 < len(t) and t[j + 1] == "(": return ("?", e["f"], " ".join(t[j:cierre(t, j + 1) + 1]))
                 return self.val([t[j]], e)
             if t[i + 1] == "=" and t[i + 2] in (f"{alias}.id",) and re.match(r"[a-z_]", t[i]): return self.val([t[i]], e)
-        return ("?", e["f"], tabla + str(id(t) % 9973))
+        return ("?", e["f"], tabla + self.lugar(t, e))
 
     def simple(self, t, st, e, cam, condicion=False):
         """Una sentencia: primero sus llamadas, después lo que escribe."""
@@ -620,7 +640,7 @@ class Guion:
                         st = self.pide(FILAS[s], cl, espera, st, cam + [f"{f}|for {' '.join(fin[1:4])} {s}"]); tomadas.append((s, cl))
         for op, tb, i, k in escribe: st = self.escritura(op, tb, t, i, k, st, e, cam)
         # nombres nuevos
-        if len(t) > 2 and t[1] == ":=": e["v"][t[0]] = self.val(t[2:], e) if self.val(t[2:], e)[0] != "?" else ("v", f, t[0] + "#" + str(id(t) % 99991))
+        if len(t) > 2 and t[1] == ":=": e["v"][t[0]] = self.val(t[2:], e) if self.val(t[2:], e)[0] != "?" else ("v", f, t[0] + "#" + self.lugar(t, e))
         if "into" in t and "insert" not in t[:1] or "returning" in t:
             j = max((k for k, x in enumerate(t) if x == "into" and t[k - 1] != "insert"), default=None)
             if j is not None:
@@ -641,9 +661,9 @@ class Guion:
                         h = e["v"].get("tg_fila")  # la misma fila que disparó: lo que se sabe de ella sigue valiendo
                         if h and h[1] == tb and h[2] == cl: e["v"].update({dest[0] + "." + c: w for c, w in h[3]})
                         if cl[0] != "?": e["v"][dest[0] + ".id"] = cl
-                        else: e["v"][dest[0] + ".id"] = tomadas[0][1] if tomadas else ("v", f, f"{dest[0]}.id#{id(t) % 99991}")
+                        else: e["v"][dest[0] + ".id"] = tomadas[0][1] if tomadas else ("v", f, f"{dest[0]}.id#{self.lugar(t, e)}")
                     else:
-                        for d in dest: e["v"][d] = ("v", f, d + "#" + str(id(t) % 99991))
+                        for d in dest: e["v"][d] = ("v", f, d + "#" + self.lugar(t, e))
         if t[0] == "for" and tomadas: e["v"][t[1] + ".id"] = tomadas[0][1]
         return st
 

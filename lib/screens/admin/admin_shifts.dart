@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../alerts/fault_person.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/app_sheet.dart';
@@ -506,6 +508,7 @@ Future<void> showShiftSheet(
             row('Llegada', x.arrivedAt == null ? 'Sin registro' : fmtTime(x.arrivedAt!)),
             if (x.arrivedAt != null && (x.lateMinutes ?? 0) > 0)
               row('Diferencia', '${x.lateMinutes} min después de la hora'),
+            if (x.assignedAt != null) row('Turno asignado', 'A las ${fmtTime(x.assignedAt!)}. Antes era de ${x.assignedFrom ?? 'otro guarda'}.'),
             if (x.doubleShift) row('Turno doble', 'Venía del turno anterior en el mismo puesto'),
             row('Alertas', '${x.flags}'),
             if (x.notes != null && x.notes!.isNotEmpty) row('Notas', x.notes!),
@@ -548,14 +551,14 @@ Future<void> showShiftSheet(
               FilledButton.icon(
                 style: smallBtn(),
                 onPressed: () async {
-                  final done = await _closeAbsence(sheetCtx, x);
+                  final done = await _closeAbsence(sheetCtx, x, x.absenceOf ?? (x.assignedAt == null ? d.guardName(x.guardId) : 'quien lo tenía antes'));
                   if (done == true) {
                     await reload();
                     if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                   }
                 },
                 icon: const Icon(Icons.fact_check_outlined),
-                label: const Text('Cerrar falta (justificada o no)'),
+                label: const Text('Cerrar ausencia (justificada o falta)'),
               ),
               const SizedBox(height: 10),
             ],
@@ -598,69 +601,79 @@ Future<void> showShiftSheet(
   );
 }
 
-/// Cierra la falta de un turno ausente: justificada o falta del guarda, con nota. Cierra el aviso
-/// "no ha iniciado su turno" y queda en el historial del guarda.
-Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
-  var outcome = 'justified';
-  final note = TextEditingController();
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: const Text('Cerrar falta del turno'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          RadioListTile<String>(
-            contentPadding: EdgeInsets.zero,
-            value: 'justified',
-            groupValue: outcome,
-            onChanged: (v) => setS(() => outcome = v!),
-            title: const Text('Justificada'),
-            subtitle: const Text('Había una razón (enfermedad, permiso, cambio de turno…).'),
-          ),
-          RadioListTile<String>(
-            contentPadding: EdgeInsets.zero,
-            value: 'fault',
-            groupValue: outcome,
-            onChanged: (v) => setS(() => outcome = v!),
-            title: const Text('Falta del guarda'),
-            subtitle: const Text('Queda en su historial de faltas.'),
-          ),
-          TextField(
-            controller: note,
-            maxLines: 3,
-            maxLength: 300,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Nota (obligatoria)'),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () {
-              if (note.text.trim().length < 3) {
-                toast(ctx, 'Escriba la nota: por qué se cierra así.');
-                return;
-              }
-              Navigator.pop(ctx, true);
-            },
-            child: const Text('Cerrar falta'),
-          ),
-        ],
-      ),
-    ),
-  );
-  final text = note.text.trim();
-  note.dispose();
-  if (ok != true) return null;
+/// Decide la ausencia de un turno: justificada o falta, con nota. El servidor busca su caso (o lo abre) y contesta qué quedó.
+/// Devuelve true si el turno cambió y hay que volver a cargar.
+Future<bool?> _closeAbsence(BuildContext context, AShift x, String name) async {
+  final r = await showDialog<({String outcome, String note})>(context: context, builder: (_) => _AbsenceDialog(name));
+  if (r == null) return null;
   try {
-    await supabase.rpc('close_shift_absence',
-        params: {'p_shift': x.id, 'p_outcome': outcome, 'p_note': text});
-    if (context.mounted) toast(context, 'Falta cerrada. Quedó en el historial.');
+    final said = await supabase.rpc('close_shift_absence', params: {'p_shift': x.id, 'p_outcome': r.outcome, 'p_note': r.note});
+    if (context.mounted) toast(context, (said is Map ? said['message'] as String? : null) ?? 'Ausencia cerrada. Quedó en su caso.');
     return true;
-  } catch (_) {
-    if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revise su conexión.');
+  } catch (e) {
+    // 22023 lo escribe el servidor para la persona: por qué no había nada que cerrar. Lo demás es la conexión o un fallo.
+    final why = e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo cerrar la ausencia. Revise su conexión e intente de nuevo.';
+    if (context.mounted) toast(context, why);
     return null;
   }
+}
+
+class _AbsenceDialog extends StatefulWidget {
+  const _AbsenceDialog(this.name);
+
+  /// De quién es la ausencia.
+  final String name;
+
+  @override
+  State<_AbsenceDialog> createState() => _AbsenceDialogState();
+}
+
+class _AbsenceDialogState extends State<_AbsenceDialog> {
+  final _note = TextEditingController();
+  String? _outcome, _error;
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final note = _note.text.trim();
+    if (_outcome == null) return setState(() => _error = 'Elija un resultado.');
+    if (note.length < 3) return setState(() => _error = 'Escriba la nota: por qué se cierra así.');
+    Navigator.pop(context, (outcome: _outcome!, note: note));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text('Ausencia de ${widget.name}'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            FaultChoice(
+              outcome: _outcome,
+              name: widget.name,
+              justifiedHint: 'Había una razón (enfermedad, permiso, cambio de turno…).',
+              onChanged: (v) => setState(() {
+                _outcome = v;
+                _error = null;
+              }),
+            ),
+            TextField(
+              controller: _note,
+              maxLines: 3,
+              maxLength: 300,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Nota (obligatoria)'),
+            ),
+            if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+          FilledButton(onPressed: _save, child: const Text('Cerrar ausencia')),
+        ],
+      );
 }
 
 // ───────────────────────── Crear / editar turno ─────────────────────────

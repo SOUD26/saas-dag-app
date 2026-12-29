@@ -6,6 +6,7 @@ import '../../entry_qr/entry_qr.dart';
 import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../util/orden.dart';
+import '../../widgets/load_state.dart' show LoadState;
 import 'guard_store.dart';
 import 'plates.dart' show loadMyCountry;
 import 'shift_rules.dart' show loadDutyEnded, loadShiftRules;
@@ -248,9 +249,20 @@ class GuardSession extends ChangeNotifier {
     try {
       final rows = await supabase.rpc('guard_faults');
       faults = [for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map)];
+      faultsState.ok();
     } catch (_) {
-      // Sin señal: se quedan las que ya estaban.
+      // Sin señal: se quedan las que ya estaban, y "Mis faltas" lo dice.
+      faultsState.fail();
     }
+  }
+
+  /// ¿Es buena la lista de faltas, y de cuándo?
+  final LoadState faultsState = LoadState();
+
+  /// Solo las faltas: al tocar un aviso de falta y en "Reintentar".
+  Future<void> refreshFaults() async {
+    await _loadFaults();
+    notifyListeners();
   }
 
   /// Marca la conversación como leída (al abrirla).
