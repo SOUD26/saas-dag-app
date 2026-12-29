@@ -2,7 +2,8 @@ name: recorridos
 
 # Los recorridos de fallas ya corregidas de turnos, alertas y pánico, en cada pull request y solo los del tema tocado.
 # Qué recorridos: ci/recorridos.txt. Qué tema toca un cambio: ci/recorridos-temas.sh. Cada recorrido con base local nueva:
-# nunca toca staging ni la real. Los trabajos corren SIEMPRE (si el tema no se tocó terminan en segundos), para que se
+# nunca toca staging ni la real. Todavía no es obligatorio en la regla de la rama (ci/chequeos-obligatorios.txt): para
+# exigirlo, ci/barrera/obligatorios.py tendría que aceptar sus pasos saltados por tema.
 # puedan exigir en la regla de la rama.
 on:
   pull_request:
@@ -21,11 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { grupo: turnos, tema: turnos }
-          - { grupo: cubrir, tema: turnos }
-          - { grupo: alertas, tema: alertas }
-          - { grupo: panico, tema: panico }
+        grupo: [turnos, cubrir, alertas, panico]
     name: recorridos ${{ matrix.grupo }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -46,7 +43,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             temas="$(git diff --name-only --no-renames HEAD^1 HEAD | bash ci/recorridos-temas.sh)"
           fi
-          case " $temas " in *" ${{ matrix.tema }} "*) echo "toca=true" ;; *) echo "toca=false" ;; esac | tee -a "$GITHUB_OUTPUT"
+          tema="$(awk -v g="${{ matrix.grupo }}" '!/^#/ && $1 == g { print $2; exit }' ci/recorridos.txt)"
+          [ -n "$tema" ] || { echo "::error::El grupo no está en ci/recorridos.txt"; exit 1; }
+          case " $temas " in *" $tema "*) echo "toca=true" ;; *) echo "toca=false" ;; esac | tee -a "$GITHUB_OUTPUT"
       - uses: supabase/setup-cli@v1
         if: steps.tema.outputs.toca == 'true'
         with:
