@@ -223,7 +223,8 @@ prueba_c2() { cambia 'Nadie llega | `supabase/tests/puesto.sql`' "Nadie llega | 
 F=supabase/functions/send-push
 prueba_c2 $F/mensaje_test.ts; con_archivo $F/mensaje_test.ts; caso "caso probado junto a su función de servidor: pasa" 0 "existe, está aprobado" "$APRUEBA"
 prueba_c2 $F/mensaje_test.ts; caso "la prueba de la función no se escribió: frena" 1 "caso C2: no nombra" "$APRUEBA"
-for f in $F/index.ts $F/mensaje.ts supabase/functions/suelta_test.ts; do
+for f in $F/index.ts $F/mensaje.ts supabase/functions/suelta_test.ts \
+  supabase/functions/./suelta_test.ts supabase/functions/.oculta/a_test.ts; do
   prueba_c2 $f; con_archivo $f; caso "caso que nombra $f como prueba: frena" 1 "caso C2: no nombra" "$APRUEBA"
 done
 monta "$(cat "$RAIZ/docs/disenos/PLANTILLA.md")"; caso "la plantilla sin llenar: frena" 1 "o está vacía" "$APRUEBA"

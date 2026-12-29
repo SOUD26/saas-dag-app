@@ -10,7 +10,7 @@ fuera y no qué entra, para que una carpeta nueva quede cubierta sola (el códig
 
 QUÉ EXIGE: tres secciones (títulos `##` o `###`):
   1. "Reglas del contrato que toca y su prueba": cada renglón de lista o de tabla nombra un ARCHIVO DE PRUEBA que
-     existe en el repositorio (su ruta; ver `PRUEBAS`), o la sección empieza por "No toca ninguna: motivo" y no trae
+     existe en el repositorio (su ruta; ver `ruta_de_prueba`), o la sección empieza por "No toca ninguna: motivo" y no trae
      ninguna regla en lista o tabla.
   2. "Supuestos y decidido por Claude": solo una lista, sin texto suelto ni subtítulos. CADA punto, también cada
      subpunto, lleva UNA de dos marcas:
@@ -54,7 +54,7 @@ FUERA = ("docs/", "supabase/tests/", "test/", "e2e/", "auditoria/", "maestro/", 
 # CI, o un `…_test.ts` junto a su función de servidor. El resto de `supabase/functions/` sigue siendo código.
 PRUEBAS = tuple(c for c in FUERA if c != "docs/")
 PRUEBA_DE_CI = re.compile(r"^(?:ci|\.github)/(?:[\w.\-]+/)*[\w.\-]*prueba\.sh$")
-PRUEBA_DE_FUNCION = re.compile(r"^supabase/functions/[\w.\-]+/[\w.\-]+_test\.ts$")
+PRUEBA_DE_FUNCION = re.compile(r"^supabase/functions/[\w\-]+/[\w\-][\w.\-]*_test\.ts$")
 # Dónde puede vivir una regla de negocio: obliga además a causa, función dueña y qué se borró.
 REGLAS = ("supabase/", "android/", "lib/")
 ASPECTO = ("lib/theme.dart",)

@@ -228,12 +228,14 @@ caso "«no toca ninguna» en medio de un renglón no perdona la sección: frena"
 caso "«No toca ninguna: motivo» seguido de una regla en lista sin prueba: frena" 1 "Reglas del contrato" <<<"$(con_r 'No toca ninguna: solo cambia un texto de ayuda.
 - R17: se probó a mano')"
 # La prueba de una función de servidor vive junto a ella: solo `supabase/functions/<función>/…_test.ts`.
-mkdir -p "$T/repo/supabase/functions/send-push/_test"
+mkdir -p "$T/repo/supabase/functions/send-push/_test" "$T/repo/supabase/functions/.oculta"
+: > "$T/repo/supabase/functions/.oculta/a_test.ts"; : > "$T/repo/supabase/functions/send-push/.a_test.ts"
 for f in index.ts mensaje.ts mensaje_test.ts test.ts mensaje_test.js mensaje_test.ts.md _test.ts _test/a.ts; do : > "$T/repo/supabase/functions/send-push/$f"; done
 : > "$T/repo/supabase/functions/suelta_test.ts"; : > "$T/repo/supabase/functions/send-push/_test/mensaje_test.ts"
 caso "la prueba junto a su función de servidor: pasa" 0 <<<"$(con_r '- R16: `supabase/functions/send-push/mensaje_test.ts`')"
 for f in send-push/index.ts send-push/mensaje.ts send-push/test.ts send-push/mensaje_test.js send-push/mensaje_test.ts.md \
-  send-push/_test.ts send-push/_test/a.ts send-push/_test/mensaje_test.ts suelta_test.ts send-push/falta_test.ts; do
+  send-push/_test.ts send-push/_test/a.ts send-push/_test/mensaje_test.ts suelta_test.ts send-push/falta_test.ts \
+  ./suelta_test.ts .oculta/a_test.ts send-push/.a_test.ts; do
   caso "supabase/functions/$f no es prueba: frena" 1 "renglón 1" <<<"$(con_r "- R16: supabase/functions/$f")"
 done
 # Quinta revisión, F13: la prueba nombrada tiene que ser un ARCHIVO de prueba.
