@@ -37,6 +37,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -52,6 +53,7 @@ class TrackLaneServiceTest {
 
     private class Call(val name: String, val body: JSONObject, val up: Long)
     private val calls = CopyOnWriteArrayList<Call>()
+    private val beats = AtomicInteger()
     private lateinit var server: ServerSocket
 
     /** Qué contesta la base al recorrido. null = recibe y no contesta nunca. */
@@ -132,6 +134,9 @@ class TrackLaneServiceTest {
         var n = 0
         while (n < length) { val k = input.read(sent, n, length - n); if (k < 0) return; n += k }
         val o = JSONObject(String(sent))
+        // El latido 11 (el que sale cuando la media hora ya se midió) tarda en llegar, como en un equipo ocupado: sigue en camino al
+        // apagar el servicio y no puede colarse en la media hora siguiente.
+        if (name == "guard_beat_ticket" && beats.incrementAndGet() % 11 == 0) Thread.sleep(700)
         calls.add(Call(name, o, SystemClock.elapsedRealtime()))
         val body = when (name) {
             "guard_beat_ticket" -> """{"stored":true,"on_post":true}"""
