@@ -28,6 +28,8 @@ fallas=0
 gt() { date -u -d "2026-12-$1 $2:00 UTC + 6 hours" +%s; }   # día y hora de Guatemala
 dice() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FALLA: $1 -> [$2], se esperaba [$3]"; fallas=1; fi; }
 limpio() { : > "$T/corridas"; : > "$T/lanzadas"; }
+D="auditoria-local auditoria-emulador"   # los diarios con base propia: se lanzan aunque ya no quepa ninguna de staging
+diarios() { local f; for f in $D; do hubo $f "$1" "$2"; done; }
 hubo() { echo "$(( $(wc -l < "$T/corridas") + 100 )) $1 $(gt "$2" "$3") ${4:-app-login} ${5:-success} no" >> "$T/corridas"; }   # flujo día hora [rama] [resultado]
 # Un despertar entero, como en noche.yml: queda anotado como corrida, lanza y, si quedó revisada, corre el paso que avisa.
 despierta() {
@@ -48,17 +50,17 @@ for h in 22:59 03:51 04:59 05:00 08:27 14:00; do dice "simulacro no cabe a las $
 dice "y lo dice claro" "$(grep -c 'NO SE PROBÓ NADA' "$T/sale")" 1
 dice "un flujo que no está en la lista no pasa" "$(cabe otro 23:30)" no
 
-limpio; dice "de noche lanza las tres, en orden" "$(despierta 25 23:23)" "0 simulacro maestro-guarda matriz-roles"
+limpio; dice "de noche lanza las tres, en orden" "$(despierta 25 23:23)" "0 simulacro maestro-guarda matriz-roles $D"
 dice "el siguiente despertar no repite, tampoco pasada la medianoche" "$(despierta 26 00:23)" "0 "
-dice "la noche siguiente vuelve a lanzar" "$(despierta 26 23:23)" "0 simulacro maestro-guarda matriz-roles"
-limpio; dice "si despierta tarde lanza solo lo que cabe en fila" "$(despierta 26 03:20)" "0 simulacro"
-limpio; dice "a las 02:10 caben las dos primeras" "$(despierta 26 02:10)" "0 simulacro maestro-guarda"
-limpio; dice "a las 04:20 solo la corta" "$(despierta 26 04:20)" "0 matriz-roles"
+dice "la noche siguiente vuelve a lanzar" "$(despierta 26 23:23)" "0 simulacro maestro-guarda matriz-roles $D"
+limpio; dice "si despierta tarde lanza solo lo que cabe en fila" "$(despierta 26 03:20)" "0 simulacro $D"
+limpio; dice "a las 02:10 caben las dos primeras" "$(despierta 26 02:10)" "0 simulacro maestro-guarda $D"
+limpio; dice "a las 04:20 solo la corta" "$(despierta 26 04:20)" "0 matriz-roles $D"
 
 limpio; dice "de día no lanza y avisa que anoche no corrió nada" "$(despierta 27 07:50)" "1 "
-dice "nombra las tres" "$(grep -c 'NO corrió anoche' "$T/sale")" 3
+dice "nombra las tres de staging y los dos diarios" "$(grep -c 'NO corrió anoche' "$T/sale")" 5
 dice "el aviso sale una sola vez" "$(despierta 27 08:50)" "0 "
-limpio; for f in simulacro maestro-guarda matriz-roles; do hubo $f 26 23:23; done
+limpio; diarios 26 23:23; for f in simulacro maestro-guarda matriz-roles; do hubo $f 26 23:23; done
 dice "si corrieron todas, de día verde" "$(despierta 27 05:10)" "0 "
 limpio; for f in simulacro matriz-roles; do hubo $f 27 01:23; done
 dice "si faltó una, rojo" "$(despierta 27 05:10)" "1 "
@@ -72,16 +74,16 @@ limpio; dice "GitHub caído de día no pasa por bueno" "$(CAIDO=. despierta 27 0
 dice "y lo dice" "$(grep -c 'GitHub no respondió' "$T/sale")" 1
 dice "si sigue caído al preguntar por el despertar anterior, tampoco" "$(CAIDO=/jobs despierta 27 06:23)" "1 "
 dice "cuando vuelve, el siguiente sí revisa" "$(despierta 27 07:23)" "1 "
-dice "y nombra las tres" "$(grep -c 'NO corrió anoche' "$T/sale")" 3
+dice "y nombra las cinco" "$(grep -c 'NO corrió anoche' "$T/sale")" 5
 for f in simulacro maestro-guarda matriz-roles; do
   limpio; dice "si solo falla la pregunta por $f, no lo da por corrido" "$(CAIDO="workflows/$f" despierta 27 05:23)" "1 "
   dice "ni por revisado" "$(despierta 27 06:23; grep -c 'NO corrió anoche' "$T/sale")" "1 
-3"
+5"
 done
 
 # Lo de otra rama no es lo de la noche.
 limpio; for f in maestro-guarda matriz-roles; do hubo $f 27 00:10 feat/ana; done
-dice "una prueba de otra rama no impide lanzar la de la noche" "$(despierta 27 00:23)" "0 simulacro maestro-guarda matriz-roles"
+dice "una prueba de otra rama no impide lanzar la de la noche" "$(despierta 27 00:23)" "0 simulacro maestro-guarda matriz-roles $D"
 limpio; for f in simulacro maestro-guarda matriz-roles; do hubo $f 27 00:10 feat/ana; done
 dice "ni cuenta como corrida al revisar" "$(despierta 27 05:23)" "1 "
 

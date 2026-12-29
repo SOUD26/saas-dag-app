@@ -9,9 +9,6 @@ on:
     branches: ['claude/**']
     paths: ['auditoria/emulador/**', 'auditoria/telefono.js', '.github/workflows/auditoria-emulador.yml']
   workflow_dispatch:
-  # Todos, una vez al día (GitHub puede atrasarlo horas; con base propia da igual la hora).
-  schedule:
-    - cron: '47 7 * * *'
 
 permissions:
   contents: read

@@ -1,8 +1,8 @@
 # Recorridos de auditoria/locales que corren en CADA pull request (flujo recorridos). Única lista y único lugar.
 # grupo | tema | recorrido. Un grupo es un trabajo del CI; los de un grupo van uno tras otro, cada uno con base nueva.
 # Tope (Isaac, 2026-12-29): la entrega no espera más de 5 minutos extra; ningún grupo pasa de unos 40 minutos.
-# Los demás recorridos (pesados, del teléfono simulado o con una falla sin arreglar) corren una vez al día
-# (auditoria-local y auditoria-emulador).
+# Los demás recorridos (pesados, del teléfono simulado o con una falla sin arreglar) corren una vez cada noche
+# (auditoria-local y auditoria-emulador, lanzados por ci/noche.sh).
 turnos  turnos  pendientes-2-cierre-y-cobertura
 turnos  turnos  un-puesto-un-guarda
 turnos  turnos  pr202-206-carga-y-qr
