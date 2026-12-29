@@ -3,6 +3,7 @@
 # las migraciones. Levantada de otra forma, sus relojes le llaman a la real (unas 25 mil veces al día, 25 dic 2026).
 # Mira flujos y guiones; un renglón que es solo comentario no cuenta. Falla si ve `supabase start`, `supabase db start`, un
 # `supabase db reset` que no sea `--linked` (ese es el staging) o la imagen de Postgres de Supabase (trae pg_net, que llama).
+# Pasa esa imagen en un `docker run --network none`: sin red no le llama a nadie (ci/copia-base/probar.sh, que recupera la copia tal cual).
 # No ve un comando armado por partes: eso lo frena supabase/local/prelude.sql, si usa el prelude, y si no, el revisor.
 # Uso: bash ci/barrera/base-local.sh [carpeta]
 set -euo pipefail
@@ -13,7 +14,7 @@ mal=0
 while IFS= read -r -d '' f; do
   # Un comando partido con \ se junta. Fuera los renglones de comentario y el comentario del final (espacio y #).
   malos="$(sed -e ':a' -e '/\\$/N; s/\\\n/ /; ta' "$f" | sed -E 's/^[[:space:]]*(#|\/\/).*//; s/[[:space:]]#[^"'"'"']*$//' \
-    | grep -E 'supabase["'"'"']?[ ,["'"'"']+(-[^ ]+ +([^- ][^ ]* +)?)*(start|db["'"'"', ]+(start|reset))|supabase/postgres' | grep -vE 'db reset [^;&|]*--linked' || true)"
+    | grep -E 'supabase["'"'"']?[ ,["'"'"']+(-[^ ]+ +([^- ][^ ]* +)?)*(start|db["'"'"', ]+(start|reset))|supabase/postgres' | grep -vE 'db reset [^;&|]*--linked|docker run [^;&|]*--network none [^;&|]*supabase/postgres' || true)"
   [ -z "$malos" ] && continue
   echo "::error file=$f::Levanta una base de prueba sin pasar por $DUENA: le llamaría a la base real. Use 'bash $DUENA'."
   mal=1

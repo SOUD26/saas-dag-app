@@ -5,8 +5,8 @@
 # DEJAR=nombre conserva el contenedor (para ensayar volver.sh).
 set -euo pipefail
 dir="$(cd "$1" && pwd)"; aqui="$(cd "$(dirname "$0")" && pwd)"; tmp="$(mktemp -d)"
-imagen="${IMAGEN:-public.ecr.aws/supabase/postgres:17.6.1.063}"; c="${DEJAR:-copia-prueba-$$}"
-docker run -d --name "$c" --network none -e POSTGRES_PASSWORD=prueba -v "$dir:/copia:ro" -v "$aqui:/guion:ro" "$imagen" >/dev/null
+c="${DEJAR:-copia-prueba-$$}"
+docker run -d --name "$c" --network none -e POSTGRES_PASSWORD=prueba -v "$dir:/copia:ro" -v "$aqui:/guion:ro" public.ecr.aws/supabase/postgres:17.6.1.063 >/dev/null
 trap 'rm -rf "$tmp"; [ -n "${DEJAR:-}" ] || docker rm -f "$c" >/dev/null' EXIT
 sql() { docker exec -i -e PGPASSWORD=prueba "$c" psql -h 127.0.0.1 -U supabase_admin -d postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
 listo=0
