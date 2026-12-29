@@ -26,6 +26,7 @@ o la app (`REGLAS`; de la app solo queda fuera el tema de colores, `ASPECTO`):
      de la app o del servidor (su ruta). O la sección es solo "Ninguna: motivo", que no vale si una migración del PR crea,
      cambia o borra una función, política, restricción o disparador.
   6. "Qué se borró": qué copias de la regla se quitaron, o "Nada: motivo".
+Además, ese PR agrega o cambia un archivo de prueba que exista, salvo que "Función dueña" diga "Ninguna: motivo".
 
 LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
 NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde

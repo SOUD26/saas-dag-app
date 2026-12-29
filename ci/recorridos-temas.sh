@@ -8,10 +8,9 @@ todos() { turnos=1; alertas=1; panico=1; }
 while IFS= read -r f; do
   case "$f" in
     '') ;;
-    ci/recorridos*|ci/supabase-local.sh|ci/sembrar-*local.sh|.github/workflows/recorridos.yml) todos ;;
-    e2e/api.js|e2e/ui.js|e2e/candado-auditoria.js|e2e/package.json|e2e/package-lock.json) todos ;;
-    # Lo que ningún recorrido de este flujo usa: documentos, otras pruebas, Condominios y el resto del CI.
-    docs/*|*.md|test/*|supabase/tests/*|lib/condominio/*|android/app/src/test/*|maestro/*|e2e/*|auditoria/emulador/*|ci/*|.github/*) ;;
+    # Lo único que ningún recorrido puede cargar: documentos, pruebas de otros corredores y Condominios. e2e/, ci/ y
+    # auditoria/ no se apartan: los recorridos cargan archivos de ahí y una lista escrita a mano se queda corta.
+    docs/*|*.md|test/*|supabase/tests/*|lib/condominio/*|android/app/src/test/*|maestro/*) ;;
     lib/panic/*|android/*) panico=1 ;;
     auditoria/locales/*.js)
       t="$(awk -v g="$(basename "$f" .js)" '!/^#/ && $3 == g { print $2; exit }' "$(dirname "$0")/recorridos.txt")"

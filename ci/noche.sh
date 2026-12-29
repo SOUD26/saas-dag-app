@@ -71,7 +71,7 @@ diarias() {
     if [ -n "$hay" ]; then echo "$f: ya se lanzó hoy."; continue; fi
     antes=$(ultima_diaria "$f") || sin_respuesta
     lanzar_flujo "$f" $(( AHORA - 60 )) -f "inputs[diaria]=true"
-    [ "$antes" != failure ] || rojas="$rojas $f"
+    [ -z "$antes" ] || [ "$antes" = success ] || rojas="$rojas $f"
   done
   echo "rojas=${rojas# }" >> "$GITHUB_OUTPUT"
 }
@@ -83,7 +83,6 @@ cabe)
   echo "::error::NO SE PROBÓ NADA. Son las $(hora "$AHORA") de Guatemala y $2 puede ocupar el staging $m min: solo corre entre las $ABRE:00 y las 0$CIERRA:00. Para correrlo ya, a mano: marcar \"a_cualquier_hora\"."
   exit 1 ;;
 lanzar)
-  diarias
   if [ "$VA" -lt "$LARGO" ]; then
     va=$VA
     for p in $PRUEBAS; do
@@ -95,9 +94,11 @@ lanzar)
       lanzar_flujo "$f" "$ABRIO"
       va=$(( va + m + 5 ))   # 5 min para cambiar de turno
     done
+    diarias
     exit 0
   fi
-  echo "Son las $(hora "$AHORA") de Guatemala: de día no se lanza nada."
+  diarias
+  echo "Son las $(hora "$AHORA") de Guatemala: de día no se lanzan pruebas del staging."
   [ "$ABRIO" -ge "$NACIO" ] || { echo "Anoche este horario todavía no existía."; exit 0; }
   hoy=$(corridas noche "$CERRO" "$AHORA") || sin_respuesta
   for id in $hoy; do

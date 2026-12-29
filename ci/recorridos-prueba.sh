@@ -23,9 +23,9 @@ temas() { printf '%s\n' "$@" | bash ci/recorridos-temas.sh; }
 T3="turnos alertas panico"
 for f in lib/alerts/a.dart lib/errors/a.dart lib/push/a.dart lib/screens/x.dart lib/main.dart supabase/migrations/1.sql supabase/functions/send-push/index.ts \
   web/index.html assets/x.png e2e/candado-auditoria.js e2e/package.json auditoria/lib.js pubspec.yaml ci/supabase-local.sh ci/recorridos.txt \
-  .github/workflows/recorridos.yml archivo-nuevo.txt; do dice "$f toca los tres" "$(temas "$f")" "$T3"; done
-for f in docs/a.md CLAUDE.md test/a_test.dart supabase/tests/a.sql lib/condominio/a.dart e2e/simulacro.js ci/noche.sh .github/workflows/build.yml \
-  android/app/src/test/A.kt auditoria/emulador/x.js; do dice "$f no toca ninguno" "$(temas "$f")" ""; done
+  .github/workflows/recorridos.yml .github/workflows/build.yml e2e/en-vuelo.js e2e/simulacro.js ci/sin-direccion-ajena.sql \
+  ci/noche.sh auditoria/emulador/x.js archivo-nuevo.txt; do dice "$f toca los tres" "$(temas "$f")" "$T3"; done
+for f in docs/a.md CLAUDE.md test/a_test.dart supabase/tests/a.sql lib/condominio/a.dart android/app/src/test/A.kt; do dice "$f no toca ninguno" "$(temas "$f")" ""; done
 dice "lib/panic es pánico" "$(temas lib/panic/panic.dart)" "panico"
 dice "el código Android es pánico" "$(temas android/app/src/main/A.kt)" "panico"
 dice "un guion toca su tema" "$(temas auditoria/locales/reloj-del-latido.js)" "alertas"
