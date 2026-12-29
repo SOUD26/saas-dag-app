@@ -432,6 +432,14 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // A quien tenía el pánico a la vista se le dice que se cerró, y se queda hasta que toque ENTENDIDO.
+  async function enterados(...personas) {
+    for (const per of personas) {
+      await per.page.waitForTimeout(2500);
+      if (/PÁNICO CERRADO A LAS|Ahora lo atiende/.test(await ui.text(per))) await ui.tap(per, /^ENTENDIDO/, { wait: 1500 });
+    }
+  }
+
   // La pantalla de pánico no encierra a nadie (2026-12-12): tiene salida y se va sola al confirmar la falsa alarma.
   await paso('10b. Pánico con "fue un error": la alarma tiene salida y el supervisor confirma la falsa alarma', [sup, mon], async () => {
     const p2 = api.uuid();
@@ -473,10 +481,14 @@ async function escribir(p, textoNota) {
       return x.length && x[0].closed_at ? x[0] : null;
     }, { timeout: 30000, cada: 2000 });
     if (!r) throw new Error('El pánico no se cerró al confirmar la falsa alarma');
-    // La pantalla se va sola en supervisor y monitoreo.
+    // La alarma se va sola. A monitoreo, que la tenía en grande, le dice que se cerró; al supervisor, que la cerró, no.
     for (const per of [sup, mon]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO ACTIVO|VER CASO Y MÁS OPCIONES|LLAMÉ Y ES FALSA|ATENDIENDO/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await ui.see(mon, /PÁNICO CERRADO A LAS/, { timeout: 30000 });
+    if (/PÁNICO CERRADO/.test(await ui.text(sup))) throw new Error('Al supervisor se le avisó del cierre que acababa de hacer');
+    await ui.screenshot(mon, '10b-cerrado-monitoreo');
+    await enterados(sup, mon, adm);
   });
 
   // SOS en ruta (contrato en docs/alertas-y-panico.md, S1 a S8): el pánico del supervisor y del administrador va por la
@@ -536,6 +548,7 @@ async function escribir(p, textoNota) {
     for (const per of [sup, mon, adm]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await enterados(sup, mon, adm);
   });
 
   // El administrador tiene el mismo SOS (Isaac, 2026-12-23). La empresa de prueba tiene UN administrador: es el dueño
@@ -571,6 +584,7 @@ async function escribir(p, textoNota) {
     for (const per of [sup, mon, adm]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await enterados(sup, mon, adm);
   });
 
   // Guarda que no está trabajando y no tiene ningún sitio (24 dic): antes su pánico se RECHAZABA. Ahora se acepta, va
@@ -616,6 +630,7 @@ async function escribir(p, textoNota) {
       for (const per of [sup, mon, adm]) {
         await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |PIDIÓ AYUDA|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
       }
+      await enterados(sup, mon, adm);
     } finally {
       await api.rpc('admin', 'set_guard_sites', { p_guard: g.id, p_items: antes.map((a) => ({ site_id: a.site_id, post_id: a.post_id })) });
     }

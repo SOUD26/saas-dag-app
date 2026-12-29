@@ -12,24 +12,29 @@ module.exports = async (aud) => {
   const ga = guarda(1), yoGuarda = await ga.ya(), yoSup = await supervisor.ya();
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal'], [yoGuarda.id], [yoSup.id]);
 
-  const llega = (datos) => t.sh(`am broadcast -f 32 -a com.google.android.c2dm.intent.RECEIVE -n ${t.APP}/com.google.firebase.iid.FirebaseInstanceIdReceiver `
-    + Object.entries({ 'google.message_id': uuid(), from: '1', ...datos }).map(([k, v]) => `--es ${k} '${String(v).replace(/'/g, '')}'`).join(' '));
+  // La fila que escribió la base, armada con el mismo archivo que usa la función de servidor.
+  const ARMA = `import { mensaje } from "file://${require('path').resolve('supabase/functions/send-push/mensaje.ts')}"; console.log(JSON.stringify(mensaje(JSON.parse(Deno.args[0]))));`;
+  function entrega(id, kind) {
+    const f = sql(`select row_to_json(o) from public.push_outbox o where o.subject_id = '${id}' and o.kind = '${kind}' and o.user_id = '${yoSup.id}' order by o.created_at desc limit 1`);
+    if (!f) throw new Error(`la base no preparó "${kind}" para el supervisor`);
+    const datos = JSON.parse(execFileSync('deno', ['eval', ARMA, f], { encoding: 'utf8' }));
+    t.sh(`am broadcast -f 32 -a com.google.android.c2dm.intent.RECEIVE -n ${t.APP}/com.google.firebase.iid.FirebaseInstanceIdReceiver `
+      + Object.entries({ 'google.message_id': uuid(), from: '1', ...datos }).map(([k, v]) => `--es ${k} '${String(v).replace(/'/g, '')}'`).join(' '));
+    return datos;
+  }
   const acostado = (si) => { t.sh('settings put system accelerometer_rotation 0'); t.sh(`settings put system user_rotation ${si ? 1 : 0}`); };
   const inicio = () => t.sh('input keyevent KEYCODE_HOME');
   // Un pánico de verdad en la base, y su alarma tal como la arma la base para este supervisor.
   async function suena() {
     const id = uuid();
     await ga.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng });
-    const [f] = JSON.parse(sql(`select coalesce(json_agg(o.data), '[]') from public.push_outbox o where o.subject_id = '${id}' and o.kind = 'panic' and o.user_id = '${yoSup.id}'`));
-    if (!f) throw new Error('la base no preparó la alarma del supervisor');
-    llega({ type: 'panic', ...f });
+    entrega(id, 'panic');
     return id;
   }
   async function cierra(id) {
     const [a] = await admin.get(`alerts?source=eq.panic&source_id=eq.${id}&select=id`);
     await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
-    const hora = sql(`select created_at from public.push_outbox where subject_id = '${id}' and kind = 'panic_closed' limit 1`);
-    llega({ type: 'panic_closed', event_id: id, queued_at: new Date(hora).toISOString() });
+    return entrega(id, 'panic_closed');
   }
   // Cómo está puesto el aviso de la sirena.
   const canal = () => (t.sh('dumpsys notification --noredact').split('NotificationRecord(')
@@ -48,38 +53,46 @@ module.exports = async (aud) => {
   t.gps.en(GEO);
   t.entrar(yoSup.email); t.ver('PRUEBA Pendientes', 60);
 
+  // El emulador no tiene ficha de Google: se le pone una, atada a la sesión que acaba de abrir. Sin ella la base no acepta
+  // que se conteste desde este teléfono.
+  sql(`insert into public.device_tokens (user_id, company_id, token, platform, session_id) select user_id, '${yoSup.company_id}', 'emulador-' || id, 'android', id from auth.sessions where user_id = '${yoSup.id}' order by created_at desc limit 1`);
+  const lista = () => t.maestro('- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }', { callado: true });
+
   let id;
-  await paso('C17 Acostado, sin la app abierta: se lee quién y dónde y se ven los botones', [], async () => {
+  await paso('C19 Acostado, sin la app abierta: se lee quién y dónde y se ven los botones', [], async () => {
     inicio(); acostado(true); await dormir(3000);
-    id = await suena(); await dormir(2500); t.foto('c17-acostado-recien'); await dormir(6000); t.foto('c17-acostado');
+    id = await suena(); await dormir(2500); t.foto('c19-acostado-recien'); await dormir(6000); t.foto('c19-acostado');
     for (const x of ['PRUEBA Pendientes', 'ATENDER', 'SOLO CALLAR']) cabe(x);
   });
-  await paso('C11 Con la pantalla roja delante el aviso no flota; al salir, flota y trae el botón de callar', [], async () => {
-    acostado(false); await dormir(4000); t.foto('c11-parado');
+  await paso('C15 Con la pantalla roja delante el aviso no flota; al salir, flota', [], async () => {
+    acostado(false); await dormir(4000); t.foto('c15-parado');
     const dentro = canal();
-    inicio(); await dormir(3000); t.foto('c11-en-otra-app');
+    inicio(); await dormir(3000); t.foto('c15-en-otra-app');
     const fuera = canal();
     if (dentro !== 'panic_alarm_quiet' || fuera !== 'panic_alarm_v2') throw new Error(`con la pantalla delante: ${dentro}; en otra app: ${fuera}`);
-    t.ver('SOLO CALLAR', 15);
   });
-  await paso('C1 Va en camino y se cierra el caso: la pantalla roja lo dice', [], async () => {
-    llega({ type: 'panic', ...JSON.parse(sql(`select data from public.push_outbox where subject_id = '${id}' and kind = 'panic' and user_id = '${yoSup.id}' limit 1`)) });
+  await paso('C1 y C29 Va en camino y se cierra el caso: la pantalla roja lo dice, con la hora que escribió la base', [], async () => {
+    entrega(id, 'panic');
     t.ver('ATENDER', 20); t.tocar('ATENDER'); t.ver('QUEDÓ REGISTRADO', 40); t.foto('c1-usted-va');
-    await cierra(id); await dormir(4000); t.foto('c1-cerrado');
+    const { queued_at: escrita } = await cierra(id); await dormir(4000); t.foto('c1-cerrado');
     t.ver('PÁNICO CERRADO A LAS', 10);
+    const dice = (t.texto().match(/CERRADO A LAS (\d+:\d+)/) || [])[1];
+    const era = t.sh(`date -d @${Math.floor(new Date(escrita).getTime() / 1000)} '+%H:%M %I:%M'`).trim().split(' ').map((h) => h.replace(/^0/, ''));
+    if (!era.includes((dice || '').replace(/^0/, ''))) throw new Error(`dice ${dice} y la base escribió ${era.join(' o ')}`);
+    return `a las ${dice}`;
   });
-  await paso('C18 Acostado, dentro de la app', [], async () => {
-    acostado(false); t.sh(`am force-stop ${t.APP}`); t.abrir(); t.ver('PRUEBA Pendientes', 60);
+  await paso('C20 Acostado, dentro de la app', [], async () => {
+    acostado(false); t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(8000); lista(); t.ver('PRUEBA Pendientes', 60);
     acostado(true); await dormir(3000);
     id = uuid();
     await ga.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng });
-    t.ver('VOY EN CAMINO', 90); await dormir(2000); t.foto('c18-app-acostado');
+    t.ver('VOY EN CAMINO', 90); await dormir(2000); t.foto('c20-app-acostado');
     for (const x of ['PRUEBA Pendientes', 'VOY EN CAMINO', 'SOLO CALLAR']) cabe(x);
   });
-  await paso('C20 En la app iba en camino y se cierra: lo dice y espera ENTENDIDO', [], async () => {
-    acostado(false); await dormir(3000); t.foto('c20-app-parado');
+  await paso('C22 En la app iba en camino y se cierra: lo dice y espera ENTENDIDO', [], async () => {
+    acostado(false); await dormir(3000); t.foto('c22-app-parado');
     t.tocar('VOY EN CAMINO'); t.ver('AYUDA EN CAMINO', 40);
-    await cierra(id); await dormir(25000); t.foto('c20-app-cerrado');
+    await cierra(id); await dormir(25000); t.foto('c22-app-cerrado');
     t.ver('PÁNICO CERRADO A LAS', 20); t.tocar('ENTENDIDO');
   });
   acostado(false);

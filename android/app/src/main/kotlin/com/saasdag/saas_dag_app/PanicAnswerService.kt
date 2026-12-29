@@ -71,7 +71,7 @@ object PanicAnswerRun {
 
     /** ¿Este teléfono enseña algo de ese pánico, o suena por él? */
     private fun seen(c: Context, event: String): Boolean {
-        if (screens.any { it.event == event } || PanicAlarmService.ringsFor(event)) return true
+        if (screens.any { it.event == event } || PanicAlarm.ringsFor(event)) return true
         val ids = PanicAlarm.idFor(event).let { it..it + 3 }
         return c.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().any { it.id in ids }
     }

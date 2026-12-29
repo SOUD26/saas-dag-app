@@ -95,6 +95,9 @@ object PanicAlarm {
         }
     }
 
+    /** ¿La sirena que suena aquí es por ese pánico? */
+    fun ringsFor(event: String): Boolean = PanicAlarmService.ringsFor(event)
+
     /**
      * ¿Está sonando la sirena en este teléfono? Lo dice la sirena, no la barra: la persona puede deslizar "PÁNICO" y la
      * sirena sigue, y al callarla puede quedar un resumen de Android con su canal. Solo la de respaldo se mira en la barra,
