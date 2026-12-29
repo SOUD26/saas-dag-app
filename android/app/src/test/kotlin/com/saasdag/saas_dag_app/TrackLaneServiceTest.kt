@@ -152,7 +152,15 @@ class TrackLaneServiceTest {
     private fun start() {
         service = Robolectric.buildService(DutyService::class.java, Intent()).create().startCommand(0, 1).get()
     }
-    private fun stop() { service?.onDestroy(); service = null }
+    /** Apaga el servicio y espera a su hilo: un latido a medias tiene ocupado el envío (es uno para todo el proceso) y el servicio
+     *  siguiente se quedaría sin mandar el suyo, con el reloj de la prueba detenido. */
+    private fun stop() {
+        // Se toma antes de apagar, porque al apagar el servicio lo suelta.
+        val hilo = service?.let { ReflectionHelpers.getField<HandlerThread?>(it, "thread") }
+        service?.onDestroy()
+        service = null
+        hilo?.join(30_000)
+    }
 
     private fun reloj() = ReflectionHelpers.getField<HandlerThread>(service, "thread")
 
