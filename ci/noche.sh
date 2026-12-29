@@ -12,7 +12,7 @@ ABRE=23; CIERRA=5   # hora de Guatemala (UTC-6 todo el año)
 # flujo y minutos que puede ocupar el staging, desde su turno hasta apagar los relojes. En orden de importancia.
 # Son la suma de los topes de sus pasos: si se sube uno, se sube aquí.
 PRUEBAS="simulacro:70 maestro-guarda:85 matriz-roles:35"
-# Recorridos de fallas ya corregidas: una vez cada noche. Traen su propia base, así que no hacen fila ni tienen minutos.
+# Recorridos de fallas ya corregidas: una vez al día, a cualquier hora. Traen su propia base, así que no hacen fila ni tienen minutos.
 DIARIAS="auditoria-local auditoria-emulador"
 NACIO=$(date -u -d 2026-12-26T05:00:00Z +%s)   # primera noche con este horario: las anteriores no se revisan
 REVISION="Revisión de la mañana"               # nombre del paso de noche.yml que da la noche por revisada
@@ -45,19 +45,36 @@ reviso() { # id de un despertar de hoy: "si" si llegó a revisar la noche (uno q
   gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1/jobs" \
     --jq "if any(.jobs[].steps[]; .name == \"$REVISION\" and (.conclusion == \"success\" or .conclusion == \"failure\")) then \"si\" else \"no\" end"
 }
-lanzar_flujo() {
-  local vista=""
-  gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/$1.yml/dispatches" -f ref="$GITHUB_REF_NAME"
+lanzar_flujo() { # flujo, desde cuándo buscar la corrida, y lo que se le pasa al flujo
+  local vista="" f="$1" desde="$2"; shift 2
+  gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/$f.yml/dispatches" -f ref="$GITHUB_REF_NAME" "$@"
   # GitHub tarda unos segundos en listarla. Se espera a verla: así consta que nació y el siguiente despertar no la repite.
   for _ in $(seq 1 12); do
-    vista=$(corridas "$1" "$ABRIO" $(( $(ahora) + 60 ))) || vista=""
+    vista=$(corridas "$f" "$desde" $(( $(ahora) + 60 ))) || vista=""
     [ -z "$vista" ] || break
     sleep 10
   done
-  [ -n "$vista" ] || { echo "::error::$1 se pidió pero GitHub no muestra la corrida."; exit 1; }
-  echo "::notice::$1: lanzada a las $(hora "$AHORA") de Guatemala."
+  [ -n "$vista" ] || { echo "::error::$f se pidió pero GitHub no muestra la corrida."; exit 1; }
+  echo "::notice::$f: lanzada a las $(hora "$AHORA") de Guatemala."
 }
 sin_respuesta() { echo "::error::GitHub no respondió: no se sabe si las pruebas corrieron. El próximo despertar lo intenta otra vez."; exit 1; }
+ultima_diaria() { # cómo terminó la última corrida diaria de este flujo en esta rama ("" = no hay)
+  gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/$1.yml/runs" -f per_page=50 -f branch="$GITHUB_REF_NAME" -f status=completed \
+    --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and (.display_title // "" | endswith("(diaria)")))][0].conclusion // ""'
+}
+# Los recorridos diarios, a cualquier hora (base propia: no estorban al staging). Al lanzar la de hoy se mira la anterior: si
+# salió en rojo se avisa, una vez al día.
+diarias() {
+  local f hay antes rojas=""
+  for f in $DIARIAS; do
+    hay=$(corridas "$f" $(( AHORA - 20 * 3600 )) "$AHORA") || sin_respuesta
+    if [ -n "$hay" ]; then echo "$f: ya se lanzó hoy."; continue; fi
+    antes=$(ultima_diaria "$f") || sin_respuesta
+    lanzar_flujo "$f" $(( AHORA - 60 )) -f "inputs[diaria]=true"
+    [ "$antes" != failure ] || rojas="$rojas $f"
+  done
+  echo "rojas=${rojas# }" >> "$GITHUB_OUTPUT"
+}
 
 case "${1:-}" in
 cabe)
@@ -66,6 +83,7 @@ cabe)
   echo "::error::NO SE PROBÓ NADA. Son las $(hora "$AHORA") de Guatemala y $2 puede ocupar el staging $m min: solo corre entre las $ABRE:00 y las 0$CIERRA:00. Para correrlo ya, a mano: marcar \"a_cualquier_hora\"."
   exit 1 ;;
 lanzar)
+  diarias
   if [ "$VA" -lt "$LARGO" ]; then
     va=$VA
     for p in $PRUEBAS; do
@@ -74,13 +92,8 @@ lanzar)
       if [ -n "$hay" ]; then echo "$f: ya se lanzó esta noche."; continue; fi
       # Se hacen fila entre ellas (ci/fila-e2e.sh): cada una cuenta los minutos de las que van delante.
       if [ $(( va + m )) -gt "$LARGO" ]; then echo "::warning::$f: ya no alcanza a terminar antes de las 0$CIERRA:00; no se lanza."; continue; fi
-      lanzar_flujo "$f"
+      lanzar_flujo "$f" "$ABRIO"
       va=$(( va + m + 5 ))   # 5 min para cambiar de turno
-    done
-    for f in $DIARIAS; do
-      hay=$(corridas "$f" "$ABRIO" "$AHORA") || sin_respuesta
-      if [ -n "$hay" ]; then echo "$f: ya se lanzó esta noche."; continue; fi
-      lanzar_flujo "$f"
     done
     exit 0
   fi
@@ -92,7 +105,7 @@ lanzar)
     [ "$r" != si ] || { echo "Lo de anoche ya se revisó en otro despertar."; exit 0; }
   done
   faltan=""
-  for p in $PRUEBAS $DIARIAS; do
+  for p in $PRUEBAS; do
     f="${p%%:*}"
     hay=$(corridas "$f" "$ABRIO" "$CERRO") || sin_respuesta
     [ -n "$hay" ] || faltan="$faltan $f"

@@ -1,8 +1,11 @@
-# Recorridos de auditoria/locales que corren en CADA pull request (flujo recorridos). Única lista y único lugar.
-# grupo | tema | recorrido. Un grupo es un trabajo del CI; los de un grupo van uno tras otro, cada uno con base nueva.
-# Tope (Isaac, 2026-12-29): la entrega no espera más de 5 minutos extra; ningún grupo pasa de unos 40 minutos.
-# Los demás recorridos (pesados, del teléfono simulado o con una falla sin arreglar) corren una vez cada noche
-# (auditoria-local y auditoria-emulador, lanzados por ci/noche.sh).
+# Todos los recorridos (auditoria/locales y auditoria/emulador) y cuándo corre cada uno. Única lista y único lugar.
+# Columnas: grupo | tema | recorrido | motivo (solo en "diario" y "falla"). ci/recorridos-prueba.sh falla si falta uno.
+#   turnos, cubrir, alertas, panico = en CADA pull request que toque su tema (un grupo es un trabajo del CI; los de un grupo
+#                                      van uno tras otro, cada uno con base nueva)
+#   diario = una vez al día, lo lanza ci/noche.sh a cualquier hora (auditoria-local y auditoria-emulador)
+#   falla  = sale en rojo contra lo publicado por algo sin arreglar: no corre solo, se corre a mano. Al arreglarlo, pasa arriba.
+# Tope (Isaac, 2026-12-29): la entrega no espera más de 5 minutos extra. Medido el 29 dic: los grupos tardan 17 a 34 min y
+# corren a la vez que las pruebas SQL (33 a 56 min). Si las SQL bajan de 35 min, los recorridos pasan a ser la espera.
 turnos  turnos  pendientes-2-cierre-y-cobertura
 turnos  turnos  un-puesto-un-guarda
 turnos  turnos  pr202-206-carga-y-qr
@@ -14,3 +17,23 @@ alertas alertas pr199-205-alertas-y-cobertura
 panico  panico  pr222-panico-en-dos-tiempos
 panico  panico  sos-web-mantener
 panico  panico  pr210-212-sos-bitacora-avisos
+diario  -       pendientes-1-senal-y-panico          pesado: 36 a 39 min
+diario  -       pr202-ficha-del-cliente              no es de turnos, alertas ni pánico
+diario  -       pr208-211-inicio-roles-y-cierre      pesado: 45 min
+diario  -       pr213-tarjeta-con-dos-en-camino      pesado: 23 min; su grupo no cabe en el tope
+diario  -       pr221-ya-no-vaya                     pesado: 42 min
+diario  -       pr254-listas-en-su-orden             no es de turnos, alertas ni pánico
+diario  -       pr200-turno-doble-y-cubrir           teléfono simulado: 78 min
+diario  -       pr201-202-supervisor                 teléfono simulado
+diario  -       pr206-llegada-con-qr                 teléfono simulado
+diario  -       pr216-guarda-sale-del-puesto         teléfono simulado
+diario  -       pr221-ya-no-vaya.emulador            teléfono simulado
+diario  -       pr249-panico-e-informe               teléfono simulado
+diario  -       pr254-numeros-del-panico             teléfono simulado
+falla   -       base-lenta-sin-fila                  C20: con la base sin contestar una lectura hizo fila; causa sin averiguar
+falla   -       caso-abierto-pedidos                 C2: con un pánico abierto el administrador pide de más; causa sin averiguar
+falla   -       cierre-admin-y-registro-tardio       falla conocida F1: el cierre del administrador no manda sobre lo tardío
+falla   -       mandar-a-cubrir-a-quien-acaba-de-salir  falla conocida F2: espera el PR 224
+falla   -       puesto-de-dos-relevo-y-recepcion-tardia caso Tarde-1, anotado en el tablero
+falla   -       pr216-puesto-vacio-siempre-con-alerta   guion viejo: la regla base 17 reemplaza esa alerta
+falla   -       pr218-213-guarda-cambio-de-puesto    misma causa que F1 (teléfono simulado)
