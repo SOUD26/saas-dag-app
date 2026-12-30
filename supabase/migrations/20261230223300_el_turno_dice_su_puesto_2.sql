@@ -1,5 +1,15 @@
 -- El turno dice su puesto y dura lo que dure (reglas base 1, 3 y 6). Paso 2 de 2: decide con lo nuevo y borra lo viejo.
 -- Diseño: docs/disenos/el-turno-dice-su-puesto.md.
+-- barrera: quita líneas de private.post_needs_guard: si un puesto pide guarda lo dice su horario, no los turnos que tenga cargados (regla base 6).
+-- barrera: quita líneas de private.post_hours_now: su cálculo del horario pasa a private.post_hours; queda en un renglón, sin nadie que la use.
+-- barrera: quita líneas de private.shift_post: el puesto lo dice el turno; ya no se deduce con la ficha del guarda.
+-- barrera: quita líneas de private.alert_who_goes: qué es una cobertura lo dice shifts.is_cover, no la nota.
+-- barrera: quita líneas de private.cover_arrived_apply: qué es una cobertura lo dice shifts.is_cover, no la nota.
+-- barrera: quita líneas de private.cover_not_yours: qué es una cobertura lo dice shifts.is_cover, no la nota.
+-- barrera: quita líneas de private.cover_release: qué es una cobertura lo dice shifts.is_cover, no la nota.
+-- barrera: quita líneas de public.site_cover_options: qué es una cobertura lo dice shifts.is_cover, no la nota.
+-- barrera: quita líneas de private.shift_end_close: un turno en curso se busca por si sigue, no por cuándo empezó.
+-- barrera: quita líneas de private.start_tick: un turno en curso se busca por si sigue, no por cuándo empezó.
 -- ───────────────────────── 1. Que termine lo que venía de antes ─────────────────────────
 -- Una función que ya empezó sigue con su texto viejo, que manda a cubrir sin marcarlo. Se espera a que terminen, sin ocupar ninguna tabla.
 do $$
