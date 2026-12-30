@@ -128,6 +128,11 @@ begin
     v := pg_temp.resuelve('sup', a, 'fault', 'other', 'Lo apretó jugando'); x := pg_temp.al(a);
     r := pg_temp.t(r, 'C16 un pánico cerrado con falta por el supervisor: termina y la falta queda por decidir', pg_temp.quedo(a) = 'por decidir · terminó Supervisor Uno · other', v || pg_temp.quedo(a));
     r := pg_temp.t(r, 'C16 ... y termina en todos los teléfonos, como hoy', (select closed_at = now() from public.panic_events where id = x.source_id) and v !~ 'ERROR');
+    j := pg_temp.tarjeta('adm', a, 'fault')::jsonb;
+    r := pg_temp.t(r, 'C16 ... la administración ve quién lo reportó y que le toca decidir', (j ->> 'decides')::boolean and (j ->> 'pending')::boolean and j -> 'reports' -> 0 ->> 'name' = 'Supervisor Uno' and j -> 'reports' -> 0 ->> 'note' = 'Lo apretó jugando', j::text);
+    v := pg_temp.resuelve('adm', a, 'fault', 'other', 'Confirmado'); j := pg_temp.tarjeta('sup', a, 'fault')::jsonb;
+    r := pg_temp.t(r, 'C8 ya decidida, la tarjeta le dice al supervisor que no decide y a la administración que sí', (pg_temp.al(a)).case_outcome = 'fault' and not (j ->> 'decides')::boolean and not (j ->> 'pending')::boolean
+                   and (pg_temp.tarjeta('adm', a, 'fault')::jsonb ->> 'decides')::boolean, v || j::text);
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
   begin

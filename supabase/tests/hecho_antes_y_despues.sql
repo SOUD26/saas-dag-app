@@ -429,6 +429,7 @@ begin
 end $f$;
 
 insert into prueba.imposibles values
+  ('Se cierra el turno de uno de dos: falta por decidir · cerrada por el sistema', 'una falta por decidir solo la termina la administración (regla base 36)'),
   ('Se cierra la ausencia de un turno · abierta', 'close_shift_absence la crea ya cerrada: no hay momento en que esté abierta'),
   ('Se cierra la ausencia de un turno · cerrada por el sistema', 'close_shift_absence la crea ya cerrada por la persona que la llama');
 
@@ -859,11 +860,11 @@ insert into prueba.altas (n, alta, funcion, titulo, prep, pasa, repite, otra, es
   array['datos: update public.site_posts set guards_on_duty = 1, guards_required = 1 where id = prueba.u(''porton'')',
     prueba.turno_porton('turno2', 'g2', 5),
     'pasa: 5'],
-  array['sup: select public.close_shift_absence(prueba.u(''turno2''), ''justified'', ''nota'')'],
+  array['adm: select public.close_shift_absence(prueba.u(''turno2''), ''justified'', ''nota'')'],
   null,
   array['datos: update public.shifts set cancelled = true where id = prueba.u(''turno2'')',
     prueba.turno_porton('turno3', 'g2', 5),
-    'sup: select public.close_shift_absence(prueba.u(''turno3''), ''justified'', ''nota'')'], 0, null, 'close_shift_absence'),
+    'adm: select public.close_shift_absence(prueba.u(''turno3''), ''justified'', ''nota'')'], 0, null, 'close_shift_absence'),
 (48, 'El teléfono del guarda se reinició', 'guard_phone_claim', '%',
   array['g1: select public.guard_phone_claim(prueba.u(''tel-g1''), false)'],
   array['g1: select public.guard_phone_claim(prueba.u(''tel-g1''), true)'],
@@ -1463,7 +1464,7 @@ insert into prueba.sueltos (caso, pasos) values
     prueba.turno_porton('turno2', 'g2', 5),
     'pasa: 16',
     'reloj: select private.start_tick()',
-    'sup: select public.close_shift_absence(prueba.u(''turno2''), ''justified'', ''nota'')',
+    'adm: select public.close_shift_absence(prueba.u(''turno2''), ''justified'', ''nota'')',
     'reloj: select private.start_tick()',
     'reloj: select private.shift_rules_tick()',
     'reloj: select private.relief_tick()']),

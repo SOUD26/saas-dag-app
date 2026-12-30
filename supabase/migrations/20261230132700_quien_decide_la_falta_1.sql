@@ -62,6 +62,21 @@ create function private.fault_decides(a public.alerts, p_outcome text) returns b
 $function$;
 revoke all on function private.fault_decides(public.alerts, text) from public, anon, authenticated, service_role;
 
+create function private.alert_card_fault(a public.alerts) returns jsonb language sql stable security definer set search_path to '' as $function$
+  -- Lo que la tarjeta dice de la falta: si quien mira la decide, si está por decidir y lo que reportó cada persona desde que se abrió.
+  select case when a.guard_id is null then '{}'::jsonb else jsonb_build_object('fault', jsonb_build_object(
+    'decides', private.fault_decides(a, 'fault'), 'clears', private.fault_decides(a, 'justified'), 'pending', private.fault_undecided(a), 'looks', a.suggested_fault,
+    'reports', case when private.fault_undecided(a) then (
+      select coalesce(jsonb_agg(jsonb_build_object('name', e.actor_name, 'at', private.hora(a.company_id, e.created_at), 'fault', e.fault_type, 'note', e.note)
+                                order by e.created_at, e.id), '[]'::jsonb)
+        from public.alert_case_events e
+       where e.alert_id = a.id and e.kind = 'reported'
+         and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')) end)) end
+$function$;
+-- public.alert_card la llama con los permisos de quien mira la pantalla.
+revoke all on function private.alert_card_fault(public.alerts) from public, anon, service_role;
+grant execute on function private.alert_card_fault(public.alerts) to authenticated;
+
 create function private.fault_left(a public.alerts, p_note text, p_by uuid) returns public.alerts language plpgsql stable security definer set search_path to '' as $function$
 begin
   -- Cómo queda una alerta por decidir. [p_by] es la persona que lo vio; nadie = el sistema. No escribe nada: contesta la alerta como debe quedar.
@@ -249,39 +264,40 @@ begin
   return v_out;
 end $function$;
 
-CREATE OR REPLACE FUNCTION private.alert_card_who(a alerts)
+CREATE OR REPLACE FUNCTION public.alert_card(a alerts)
  RETURNS jsonb
- LANGUAGE sql
- STABLE SECURITY DEFINER
+ LANGUAGE plpgsql
+ STABLE
  SET search_path TO ''
 AS $function$
-  select jsonb_build_object('unattended', private.alert_unattended(a), 'off_hours', private.alert_off_hours(a), 'step', a.step, 'next', private.alert_next(a.id),
-      'admin_only', case when private.case_admin_only(a) then private.case_admin_only_text(a) end,
-      'close_warning', private.alert_close_warning(a),
-      'call_max', (select r.call_max_min from public.alert_rules r
-                    where r.kind = private.alert_kind(a) and a.guard_id is not null and a.severity in ('red', 'orange') and a.resolved_at is null and a.case_state <> 'closed'))
-    || case when a.case_state = 'escalated' and a.escalated_auto then jsonb_build_object('passed', case
-        when a.attend_state = 'cumplido' then case when a.source in ('relief', 'late_start') then 'Puesto cubierto' else 'Lo urgente ya terminó' end || ': falta decidir si fue falta.'
-        else coalesce((select nullif(e.note, '') from public.alert_case_events e where e.alert_id = a.id and e.kind = 'auto_escalated' order by e.created_at desc limit 1),
-        case when a.step_from is not null then 'Viene de otra alerta del mismo problema, que ya tenía la administración.'
-             else 'Pasó sola a administración.' end) end) else '{}'::jsonb end
-    -- La falta: si quien mira la decide, si está por decidir y lo que reportó cada persona desde que se abrió. La pantalla no lo deduce.
-    || case when a.guard_id is null then '{}'::jsonb else jsonb_build_object('fault', jsonb_build_object(
-      'decides', private.fault_decides(a, 'fault'), 'clears', private.fault_decides(a, 'justified'), 'pending', private.fault_undecided(a), 'looks', a.suggested_fault,
-      'reports', case when private.fault_undecided(a) then (
-        select coalesce(jsonb_agg(jsonb_build_object('name', e.actor_name, 'at', private.hora(a.company_id, e.created_at), 'fault', e.fault_type, 'note', e.note)
-                                  order by e.created_at, e.id), '[]'::jsonb)
-          from public.alert_case_events e
-         where e.alert_id = a.id and e.kind = 'reported'
-           and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')) end)) end
-    || case when a.attend_by is null or a.attend_state is null or a.attend_state = 'cumplido' or not private.relief_case_open(a) then '{}'::jsonb else jsonb_build_object(
-      'who', jsonb_build_object('id', a.attend_by, 'name', a.attend_name, 'how', a.attend_how, 'until', a.attend_eta, 'note', a.attend_note,
-                                'moved', a.attend_moved, 'valid', a.attend_state <> 'tarde' and not private.alert_overdue(a),
-                                'asked', t.asked_eta, 'asked_note', t.asked_note, 'mine', a.attend_by = (select auth.uid())),
-      'wait', private.commit_can_wait(a.site_id, a.step, a.attend_by),
-      'decides', private.commit_decides_text(a.id, (select auth.uid()))) end
-    from (select 1) x left join public.shift_cover_eta t on t.event_id = a.cover_event and a.attend_how = 'cubre' and t.broken_at is not null
-$function$;
+declare
+  v_motor boolean := private.new_alert_engine(a.company_id);
+  v_closed boolean := a.case_state = 'closed';
+  v_group text;
+  v_post text;
+  v_rings boolean;
+begin
+  if not v_closed then
+    v_group := private.alert_group(a);
+    if v_group is not null and a.post_id is not null and a.source in ('relief', 'late_start') then
+      select private.alert_post_name(x.id) into v_post from public.alerts x where x.id = a.id;
+    end if;
+    -- Solo importa cuando ya subió: al supervisor y a monitoreo les sigue sonando, así que la siguen viendo roja. Un pánico
+    -- sin atender nunca se les pone gris (su alarma la lleva panic_events).
+    if v_motor and a.case_state = 'escalated' then
+      v_rings := case when a.source = 'panic' then v_group = 'actuar_ya'
+                      else private.alert_unattended(a) end;
+    end if;
+  end if;
+  return jsonb_build_object(
+    'group', case when v_motor then v_group end,
+    'color', case when v_motor then private.alert_group_color(v_group, v_closed)
+                  else case private.alert_color(a) when 'red' then 'rojo' when 'orange' then 'naranja' when 'yellow' then 'amarillo' when 'gray' then 'gris' else 'verde' end end,
+    'post', v_post,
+    'rings', coalesce(v_rings, false))
+    || private.alert_kind_card(a) || private.alert_card_fault(a)
+    || case when v_closed or a.source = 'panic' then '{}'::jsonb else private.alert_card_who(a) end;
+end $function$;
 
 CREATE OR REPLACE FUNCTION public.guard_alert_threads()
  RETURNS jsonb
