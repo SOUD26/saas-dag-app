@@ -247,6 +247,7 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
 
   Widget _card(Map<String, dynamic> f) {
     final status = f['status'] as String? ?? 'review', pending = f['pending'] == true;
+    final title = '${f['title'] ?? 'Alerta'}';
     final (String, Color) st = switch (status) {
       'active' => ('Falta registrada', gRed),
       'annulled' => ('Anulada', gSoft),
@@ -258,10 +259,10 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
       border: st.$2,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(st.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: st.$2)),
-        Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${pending ? f['title'] ?? 'Alerta' : faultTypes[f['fault_type']] ?? 'Falta'}',
+        Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${pending ? title : faultTypes[f['fault_type']] ?? 'Falta'}',
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
         if (!pending || f['site'] != null)
-          Text(pending ? '${f['site']}' : '${f['title'] ?? 'Alerta'}${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
+          Text(pending ? '${f['site']}' : '$title${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
         if (pending)
           for (final (line, note) in _reported(f)) ...[
             const SizedBox(height: 6),
