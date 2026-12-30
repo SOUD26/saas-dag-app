@@ -37,7 +37,7 @@ import java.time.Duration
 
 /** Un teléfono que, como Android 17 con una app sin pantalla ni servicio, no hace caso al volumen y no dice nada. */
 @Implements(AudioManager::class)
-class SordoAudioManager : ShadowAudioManager() {
+open class SordoAudioManager : ShadowAudioManager() {
     @Implementation
     override fun setStreamVolume(streamType: Int, index: Int, flags: Int) {
         if (sordo && streamType == AudioManager.STREAM_ALARM) return
