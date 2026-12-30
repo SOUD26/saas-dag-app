@@ -1,6 +1,7 @@
 -- Prueba (contrato de turnos v2.0): ajustes del inicio de turno. R5: la roja "sin ubicación" usa el tiempo del sitio. R18: llave del
 -- teléfono vencida cuando ya mandaron a otro. R9: recibir, entregar y cambiar de puesto con la misma regla de hora de la llegada.
 -- Se deshace sola (INFORME). Todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -136,7 +137,7 @@ begin
 end $f$;
 -- Quién cubre ahora ese puesto.
 create function pg_temp.cubren(p_shift uuid) returns uuid[] language sql as $f$
-  select coalesce(array_agg(c.user_id), '{}') from private.post_cover(private.shift_post(p_shift)) c $f$;
+  select coalesce(array_agg(c.guard_id), '{}') from private.post_people(private.shift_post(p_shift)) c where c.event_id is not null $f$;
 
 do $$
 declare

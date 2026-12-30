@@ -43,7 +43,7 @@ for k in latido_sup llave_sup llave_guarda; do m "manda:$k"
   else o $k visitante "select public.guard_beat_ticket('$k', gen_random_uuid(), now(), 14.6, -90.5, 5)"; fi; done
 # 5. Quien ya tiene el puesto inicia turno: suelta a la supervisora que cubría y al guarda que venía. Por las dos funciones de inicio.
 for v in record register; do for q in se_va manda; do m "$q:r5$v"
-  x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C"
+  x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C; select hechos.recarga(c.co) $C"
   if [ $v = record ]; then o inicia_$q c.titular "select public.record_verification(gen_random_uuid(), c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now())"
   else o inicia_vieja_$q c.titular "select public.register_verification(c.s, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null)"; fi; done; done
 # 7. Le quitan el sitio a la supervisora que va en camino: su ida termina y la alerta vuelve a sonar. Por las dos fichas.

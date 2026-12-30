@@ -72,7 +72,7 @@ begin
     exists (select 1 from public.push_outbox where user_id = a and kind = 'session_revoked' and title like '%desactivada%'));
   r := pg_temp.t(r, 'D4 ya NO está en turno (Sitios deja de contarlo)',
     not exists (select 1 from private.post_holders(s) h where h.guard_id = a)
-    and not exists (select 1 from private.guard_duty_posts(a)));
+    and not exists (select 1 from private.guard_post_held(a)));
   r := pg_temp.t(r, 'D5 queda escrito por qué: baja por el administrador, con hora',
     exists (select 1 from public.post_holder_ends where guard_id = a and reason = 'deactivated' and by_guard_id = adm
             and note ~ '^Cuenta desactivada por Admin Baja a las [0-9]{1,2}:[0-9]{2}( [AP]M)?$'));

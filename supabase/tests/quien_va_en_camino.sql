@@ -5,6 +5,7 @@
 -- Quien no podía llegar no tenía cómo decirlo: había que esperar a que venciera su hora. Monitoreo no podía mandar a nadie.
 -- Por rol: administración, supervisor del sitio, supervisor de OTRO sitio, monitoreo, monitoreo de otra empresa y guarda.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -108,7 +109,7 @@ create function pg_temp.avisos(quien uuid, p_llave text) returns int language sq
 -- Pasan p_min minutos para lo que alguien cubre en este sitio.
 create function pg_temp.pasan(p_site uuid, p_min int) returns void language plpgsql as $f$
 begin
-  update public.shift_events set happened_at = happened_at - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
+  update public.shift_events set created_at = created_at - make_interval(mins => p_min), happened_at = happened_at - make_interval(mins => p_min), cover_from = cover_from - make_interval(mins => p_min)
    where site_id = p_site and event in ('covered', 'cover_arrived', 'cover_ended');
   update public.shift_cover_eta t set eta = t.eta - make_interval(mins => p_min)
    where t.event_id in (select e.id from public.shift_events e where e.site_id = p_site);
