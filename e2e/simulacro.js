@@ -377,7 +377,7 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*ATENDIENDO/, { timeout: 45000 });
     // Al administrador todavía no le suena (le toca a los 2 min), pero ya lo ve en la franja roja fija de arriba.
-    await ui.see(adm, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · PRUEBA Sitio B/, { timeout: 45000 });
+    await ui.see(adm, /PÁNICO · Sin atender[\s\S]*E2E Guarda · PRUEBA Sitio B/, { timeout: 45000 });
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
@@ -391,12 +391,17 @@ async function escribir(p, textoNota) {
   });
 
   await paso('9. Alguien dice "voy en camino" pero NO llega: el pánico vuelve a sonar solo', [sup, mon], async () => {
-    // La hora estimada se pone en "ahora" para no esperar 10 minutos (la pantalla usa 10 y hace lo mismo).
-    await api.rpc('supervisor', 'attend_panic', { p_id: panico, p_eta: new Date().toISOString() });
+    await api.rpc('supervisor', 'attend_panic', { p_id: panico });
+    // El plazo es de 10 minutos y nadie lo corre desde fuera. En la base propia del chequeo se adelanta; en staging se espera entero.
+    const db = process.env.E2E_DB_URL || '';
+    const propia = /@(127\.0\.0\.1|localhost):/.test(db);
+    if (propia) {
+      require('child_process').execFileSync('psql', [db, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', `update public.panic_events set help_eta = now() where id = '${panico}'`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    }
     await esperarAPI('el pánico se reabre', async () => {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=reopen_count,attended_at`);
       return r.length && r[0].reopen_count >= 1 && !r[0].attended_at ? r[0] : null;
-    }, { timeout: 150000, cada: 4000 });
+    }, { timeout: propia ? 150000 : 780000, cada: propia ? 4000 : 10000 });
     await ui.see(sup, /PÁNICO[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*ATENDIENDO/, { timeout: 45000 });
   });
@@ -405,7 +410,7 @@ async function escribir(p, textoNota) {
     await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
     await ui.see(sup, /AYUDA EN CAMINO/);
     // Monitoreo lee quién va (franja roja fija de arriba).
-    await ui.see(mon, /PÁNICO · ATENDIDO \(PRUEBA Supervisor[^)]*va en camino\)/, { timeout: 45000 });
+    await ui.see(mon, /PÁNICO · PRUEBA Supervisor[^\n]*va en camino/, { timeout: 45000 });
     await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
     await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);
@@ -499,7 +504,7 @@ async function escribir(p, textoNota) {
     await ui.see(adm, /Ubicación de PRUEBA · [\s\S]*precisión 10 m/, { timeout: 20000 });
     // Él lo ve en la franja fija de arriba (sabe que salió), nunca como alarma para atender. Su pantalla vuelve a leer
     // cada 20 s: se esperan dos vueltas antes de mirar.
-    await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*PRUEBA Supervisor · En ruta/, { timeout: 45000 });
+    await ui.see(sup, /PÁNICO · Sin atender[\s\S]*PRUEBA Supervisor · En ruta/, { timeout: 45000 });
     await sup.page.waitForTimeout(45000);
     const pantalla = await ui.text(sup);
     if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
@@ -607,7 +612,7 @@ async function escribir(p, textoNota) {
       await ui.see(mon, /PIDIÓ AYUDA[\s\S]*E2E Guarda[\s\S]*No está de turno[\s\S]*ATENDIENDO/, { timeout: 45000 });
       await ui.screenshot(mon, '10e-pidio-ayuda-monitoreo');
       // El supervisor lo ve en la franja fija de arriba, pero no le suena ni le sale la alarma: primero es de monitoreo.
-      await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · No está de turno/, { timeout: 45000 });
+      await ui.see(sup, /PÁNICO · Sin atender[\s\S]*E2E Guarda · No está de turno/, { timeout: 45000 });
       await sup.page.waitForTimeout(45000);
       const pantalla = await ui.text(sup);
       if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {

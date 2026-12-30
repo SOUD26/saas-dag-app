@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../alerts/web_alarm_state.dart';
 import '../supabase.dart';
 import '../util/ritmo.dart';
 import 'panic_lane.dart';
+import 'panic_page.dart';
+import 'panic_screens.dart';
 import '../util/clock.dart';
 
 /// Números de emergencia nacionales del país de la empresa (columna `countries.emergency_numbers`, llega con `my_country`).
@@ -126,65 +129,93 @@ Future<void> showEmergencyCalls(
   ));
 }
 
-/// Quién atiende el pánico del guarda, tal como lo sabe el servidor (se consulta cada pocos segundos).
+/// En qué va un pánico, tal como lo sabe el servidor (se consulta cada pocos segundos). Decide el estado; qué color, qué
+/// título y qué palabras le tocan lo dice la tabla (`panic_screens.dart`).
 class PanicHelpStatus {
-  const PanicHelpStatus({this.attendedName, this.attendedRole, this.eta, this.arrivedName, this.closed = false, this.received = false});
+  const PanicHelpStatus({this.attendedName, this.attendedRole, this.attendedAt, this.arrivedName, this.closed = false, this.closedAt, this.again = false, this.received = false});
   final String? attendedName;
 
   /// Rol de quien atiende (`panic_events.attended_role`, lo pone la base). null = no se sabe.
   final String? attendedRole;
-  final DateTime? eta;
+
+  /// Desde cuándo va, o lo atiende. La base guarda además un plazo para volver a sonar (`help_eta`): no es una hora de
+  /// llegada que alguien haya dicho, y aquí no se lee.
+  final DateTime? attendedAt;
   final String? arrivedName;
   final bool closed;
+  final DateTime? closedAt;
+
+  /// Quien iba no marcó la llegada y nadie más lo ha tomado: está sonando otra vez.
+  final bool again;
   final bool received; // el servidor ya tiene el pánico
 
-  static PanicHelpStatus fromRow(Map<String, dynamic>? r) => r == null
-      ? const PanicHelpStatus()
-      : PanicHelpStatus(
-          received: true,
-          attendedName: r['attended_at'] == null ? null : (r['attended_name'] as String? ?? 'Alguien'),
-          attendedRole: r['attended_role'] as String?,
-          eta: DateTime.tryParse('${r['help_eta']}')?.toLocal(),
-          arrivedName: r['help_arrived_at'] == null ? null : (r['help_arrived_name'] as String? ?? 'Alguien'),
-          closed: r['closed_at'] != null,
-        );
-
-  /// Quien atiende va al sitio: supervisor y administración tocan "VOY EN CAMINO"; monitoreo toca "ATENDIENDO" y
-  /// atiende a distancia. Si no consta el rol, no se afirma que alguien va.
-  bool get onTheWay => attendedRole == 'supervisor' || attendedRole == 'company_admin';
-
-  /// El mismo estado, dicho para quien responde (franja de pánico abierto de administración, supervisor y monitoreo).
-  String get forStaff {
-    if (arrivedName != null) return 'AYUDA EN EL SITIO ($arrivedName)';
-    if (attendedName != null) {
-      return onTheWay
-          ? 'ATENDIDO ($attendedName va en camino)'
-          : 'ATENDIDO ${attendedRole == 'monitoreo' ? 'A DISTANCIA ' : ''}($attendedName)';
-    }
-    return 'SIN ATENDER';
+  static PanicHelpStatus fromRow(Map<String, dynamic>? r) {
+    if (r == null) return const PanicHelpStatus();
+    DateTime? at(String k) => DateTime.tryParse('${r[k]}')?.toLocal();
+    final attended = r['attended_at'] != null, arrived = r['help_arrived_at'] != null;
+    return PanicHelpStatus(
+      received: true,
+      attendedName: attended ? r['attended_name'] as String? ?? 'Alguien' : null,
+      attendedRole: r['attended_role'] as String?,
+      attendedAt: at('attended_at'),
+      arrivedName: arrived ? r['help_arrived_name'] as String? ?? 'Alguien' : null,
+      closed: r['closed_at'] != null,
+      closedAt: at('closed_at'),
+      again: !attended && (r['reopen_count'] as num? ?? 0) > 0,
+    );
   }
 
-  /// (título, detalle) que ve el guarda. Nunca dice que alguien lo recibió si el servidor no lo sabe.
-  /// Con [progress] (carril propio del teléfono) el envío se cuenta con lo que de verdad pasó.
-  (String, String) text({required bool queued, PanicProgress? progress}) {
-    // Cerrado manda sobre todo lo demás: al cerrarse el caso siguen anotados quién atendió y quién llegó, pero ya nadie
-    // va hacia el guarda.
+  /// Cerrado manda sobre todo lo demás: al cerrarse siguen anotados quién atendió y quién llegó. Quien atiende va al sitio si
+  /// es supervisor o administración; monitoreo atiende a distancia. Si no consta el rol, no se afirma que alguien va.
+  PanicCase get how => closed
+      ? PanicCase.closed
+      : arrivedName != null
+          ? PanicCase.arrived
+          : attendedName != null
+              ? switch (attendedRole) {
+                  'supervisor' || 'company_admin' => PanicCase.going,
+                  'monitoreo' => PanicCase.remote,
+                  _ => PanicCase.someone,
+                }
+              : again
+                  ? PanicCase.again
+                  : PanicCase.open;
+
+  /// Quien llegó, o quien lo atiende.
+  String get who => arrivedName ?? attendedName ?? '';
+
+  /// Lo que ve quien pidió auxilio. Nunca dice que alguien lo recibió si el servidor no lo sabe. [progress]: el carril propio del
+  /// teléfono, que puede saber algo antes que esta lectura. [lostAt]: la hora de la última noticia, si ya pasó demasiado tiempo.
+  PanicScreen screen({required bool queued, PanicProgress? progress, DateTime? lostAt}) {
+    PanicScreen of(PanicCase c, {String? name, DateTime? at, String suffix = ''}) =>
+        PanicScreens.of('${c.state}$suffix', PanicEye.asked, name: name ?? who, at: at == null ? '' : timeOf(at));
+
     if (closed || progress?.closed == true) {
-      return ('PÁNICO CERRADO', 'El caso ya fue cerrado. Si todavía necesita ayuda, llame o presione el SOS otra vez.');
+      return of(PanicCase.closed, at: closedAt, suffix: arrivedName != null ? '_llego' : '');
     }
-    if (arrivedName != null) return ('LA AYUDA LLEGÓ', '$arrivedName ya llegó.');
-    if (attendedName != null && !onTheWay) {
-      return ('YA LO ATIENDEN', '$attendedName está atendiendo su pánico. Póngase a salvo y llame si puede.');
+    final lane = progress?.attendedName ?? '';
+    final now = how == PanicCase.open && lane.isNotEmpty ? PanicCase.someone : how;
+    switch (now) {
+      case PanicCase.arrived || PanicCase.closed:
+        return of(now);
+      case PanicCase.going || PanicCase.remote || PanicCase.someone:
+        final name = attendedName ?? lane;
+        return lostAt == null ? of(now, name: name, at: attendedAt) : of(now, name: name, at: lostAt, suffix: '_sin_noticias');
+      case PanicCase.again || PanicCase.open:
+        final (title, text) = now == PanicCase.again
+            ? (of(now).title, of(now).text)
+            : progress != null
+                ? (progress.title, progress.detail)
+                : queued && !received
+                    ? ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.')
+                    : (
+                        'PÁNICO ENVIADO',
+                        'Su alarma ya salió. Aquí verá quién la atiende en cuanto alguien responda. Póngase a salvo y llame si puede.'
+                      );
+        // Si no consta que el servidor lo tenga, no se le dice que alguien pueda estar atendiéndolo.
+        final silent = lostAt != null && (received || progress?.received == true);
+        return of(now).saying(title, silent ? '$text ${PanicScreens.noNewsYet(timeOf(lostAt))}' : text);
     }
-    if (attendedName != null) {
-      return ('AYUDA EN CAMINO', '$attendedName va hacia usted${eta == null ? '' : ' · llega a las ${timeOf(eta!)}'}. Mantenga la calma.');
-    }
-    if (progress != null) return (progress.title, progress.detail);
-    if (queued && !received) {
-      return ('PÁNICO EN COLA', 'Todavía no llega: se sigue intentando solo. Llame ahora: las llamadas sí funcionan.');
-    }
-    return ('PÁNICO ENVIADO',
-        'Su alarma ya salió. Aquí verá quién la atiende en cuanto alguien responda. Póngase a salvo y llame si puede.');
   }
 }
 
@@ -196,7 +227,7 @@ String _phonesText(List<EmergencyNumber> l) {
 
 class EmergencyCallsPage extends StatefulWidget {
   const EmergencyCallsPage(
-      {super.key, required this.queued, required this.local, this.progress, this.supervisorName, this.supervisorPhone, this.panicId, this.testStatus});
+      {super.key, required this.queued, required this.local, this.progress, this.supervisorName, this.supervisorPhone, this.panicId, this.testAsk});
   final bool queued;
 
   /// Estado real del envío (carril propio del teléfono). Sin él vale [queued], como antes.
@@ -206,30 +237,31 @@ class EmergencyCallsPage extends StatefulWidget {
   final String? supervisorPhone;
   final String? panicId;
   @visibleForTesting
-  final PanicHelpStatus? testStatus;
+  final Future<Map<String, dynamic>?> Function()? testAsk;
 
   @override
   State<EmergencyCallsPage> createState() => _EmergencyCallsPageState();
 }
 
 class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
-  static const _red = Color(0xFFB3261E);
-  late PanicHelpStatus _st = widget.testStatus ?? const PanicHelpStatus();
+  PanicHelpStatus _st = const PanicHelpStatus();
 
-  /// Quién va. Sin señal se queda lo último que se supo.
+  /// Quién va. Sin señal se queda lo último que se supo, y a los [WebAlarmState.lostAfter] la pantalla lo dice.
   late final Ritmo<Map<String, dynamic>?> _help = Ritmo.urgent(
-    () => supabase
-        .from('panic_events')
-        .select() // toda la fila: la pantalla sigue sirviendo si la base aún no tiene una columna nueva
-        .eq('id', widget.panicId!)
-        .maybeSingle(),
+    widget.testAsk ??
+        () => supabase
+            .from('panic_events')
+            .select() // toda la fila: la pantalla sigue sirviendo si la base aún no tiene una columna nueva
+            .eq('id', widget.panicId!)
+            .maybeSingle(),
     every: Every.help,
     got: (r) {
       setState(() => _st = PanicHelpStatus.fromRow(r));
       return true;
     },
+    onBeat: () => setState(() {}), // el silencio también cambia lo que se ve
   );
-  bool get _asks => widget.panicId != null && widget.testStatus == null;
+  bool get _asks => widget.panicId != null;
 
   bool get queued => widget.queued;
   List<EmergencyNumber> get local => widget.local;
@@ -239,12 +271,20 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   @override
   void initState() {
     super.initState();
+    _laneKnew = _known(widget.progress?.value);
     widget.progress?.addListener(_progressChanged);
     if (_asks) unawaited(_help.start());
   }
 
+  /// Lo que el carril propio supo del servidor.
+  static (bool, String, bool) _known(PanicProgress? p) => (p?.received ?? false, p?.attendedName ?? '', p?.closed ?? false);
+  late (bool, String, bool) _laneKnew;
+
   void _progressChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final knows = _known(widget.progress?.value);
+    if (_asks && knows != _laneKnew) _help.heard(); // también es una noticia
+    setState(() => _laneKnew = knows);
   }
 
   @override
@@ -254,12 +294,12 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
     super.dispose();
   }
 
-  Widget _btn(IconData icon, String label, String phone, {bool main = false}) => Padding(
+  Widget _btn(PanicTone tone, IconData icon, String label, String phone, {bool main = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: main ? Colors.white : const Color(0xFF7A1710),
-            foregroundColor: main ? _red : Colors.white,
+            backgroundColor: main ? Colors.white : tone.onSoft,
+            foregroundColor: main ? tone.onWhite : Colors.white,
             minimumSize: const Size.fromHeight(70),
             alignment: Alignment.centerLeft,
             padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -273,14 +313,25 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   @override
   Widget build(BuildContext context) {
     final sp = supervisorPhone;
-    final (head, detail) = _st.text(queued: queued, progress: widget.progress?.value);
-    final closed = _st.closed || widget.progress?.value.closed == true;
-    final helped = !closed && (_st.attendedName != null || _st.arrivedName != null);
+    final lost = _asks && WebAlarmState.lost(_help.silence);
+    final row = _st.screen(queued: queued, progress: widget.progress?.value, lostAt: lost ? _help.heardAt : null);
+    final tone = row.tone;
+    final ink = tone.letter;
+    final closed = row.app == PanicLeave.understood;
+    // Cerrado, es el botón blanco y va primero.
+    final leave = FilledButton(
+      style: closed
+          ? FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: tone.onWhite, minimumSize: const Size.fromHeight(70))
+          : FilledButton.styleFrom(
+              backgroundColor: Colors.transparent, foregroundColor: ink, side: BorderSide(color: ink), minimumSize: const Size.fromHeight(56)),
+      onPressed: () => Navigator.of(context).pop(),
+      child: Text(row.app.label, style: TextStyle(fontSize: closed ? 22 : 19, fontWeight: closed ? FontWeight.w700 : FontWeight.w400)),
+    );
     return Scaffold(
-      backgroundColor: _red,
+      backgroundColor: tone.fill,
       appBar: AppBar(
-        backgroundColor: _red,
-        foregroundColor: Colors.white,
+        backgroundColor: tone.fill,
+        foregroundColor: ink,
         elevation: 0,
         title: const Text('Emergencia', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
@@ -292,42 +343,31 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
               padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
               children: [
                 Text(
-                  head,
+                  row.title,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: ink, fontSize: 32, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 6),
-                Container(
-                  padding: helped ? const EdgeInsets.all(12) : EdgeInsets.zero,
-                  decoration: helped
-                      ? BoxDecoration(color: const Color(0xFF1B5E20), borderRadius: BorderRadius.circular(14))
-                      : null,
-                  child: Text(
-                    detail,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white, fontSize: helped ? 21 : 19, height: 1.3, fontWeight: helped ? FontWeight.w800 : FontWeight.w400),
-                  ),
+                Text(
+                  row.text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: ink, fontSize: 20, height: 1.3, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 18),
-                _btn(Icons.local_police_rounded, 'Policía', EmergencyRules.police.phone, main: true),
+                if (closed) ...[leave, const SizedBox(height: 18)],
+                _btn(tone, Icons.local_police_rounded, 'Policía', EmergencyRules.police.phone, main: !closed),
                 if (sp != null && sp.isNotEmpty)
-                  _btn(Icons.support_agent_rounded, supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName!.split(' ').first}', sp,
-                      main: true),
-                for (final n in local) _btn(n.icon, n.label, n.phone),
-                for (final n in nationalEmergency.where((n) => n != EmergencyRules.police)) _btn(n.icon, n.label, n.phone),
-                const SizedBox(height: 8),
-                Text('${_phonesText(nationalEmergency)} son gratis, aún sin saldo.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, fontSize: 16)),
-                const SizedBox(height: 14),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      backgroundColor: Colors.transparent, // el tema pinta blanco: sin esto el texto no se ve
-                      side: const BorderSide(color: Colors.white),
-                      minimumSize: const Size.fromHeight(56)),
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cerrar', style: TextStyle(fontSize: 19)),
-                ),
+                  _btn(tone, Icons.support_agent_rounded, supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName!.split(' ').first}', sp,
+                      main: !closed),
+                if (!closed) ...[
+                  for (final n in local) _btn(tone, n.icon, n.label, n.phone),
+                  for (final n in nationalEmergency.where((n) => n != EmergencyRules.police)) _btn(tone, n.icon, n.label, n.phone),
+                  const SizedBox(height: 8),
+                  Text('${_phonesText(nationalEmergency)} son gratis, aún sin saldo.',
+                      textAlign: TextAlign.center, style: TextStyle(color: ink, fontSize: 16)),
+                  const SizedBox(height: 14),
+                  leave,
+                ],
               ],
             ),
           ),

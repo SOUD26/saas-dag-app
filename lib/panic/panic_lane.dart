@@ -262,7 +262,7 @@ class PanicProgress {
     final sms = _sms;
     if (received) {
       return 'El sistema lo recibió a las ${timeOf(receivedAt!)}.${sms.isEmpty ? '' : ' $sms'} '
-          '${attendedName.isEmpty ? 'Aquí verá quién lo atiende.' : 'Lo atiende $attendedName.'} Póngase a salvo y llame si puede.';
+          'Aquí verá quién lo atiende. Póngase a salvo y llame si puede.';
     }
     if (smsOk > 0) return '$sms Por internet todavía no llega: se sigue intentando solo. Llame si puede.';
     if (needsUser) {

@@ -90,6 +90,12 @@ class Ritmo<T> {
   /// Hace cuánto no contesta.
   Duration get silence => _ago(_heardAt);
 
+  /// Cuándo contestó por última vez.
+  DateTime get heardAt => _heardAt;
+
+  /// La misma noticia llegó por otro camino.
+  void heard() => _heardAt = time();
+
   /// Sin signo: si al teléfono le corrigen la hora hacia atrás, nada se queda esperando a que el reloj la alcance.
   static Duration _ago(DateTime at) => time().difference(at).abs();
 

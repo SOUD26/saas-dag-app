@@ -195,12 +195,12 @@ begin
     select string_agg(title || ' ' || body, ' / ') into v from public.push_outbox where user_id = a and kind = 'alert_response';
     r := pg_temp.t(r, 'M8 ' || case when quien = mon then 'monitoreo: el aviso no dice que alguien va' else 'quien va: el aviso dice que va' end
       || '  [' || coalesce(v, 'nada') || ']',
-      v is not null and (v ~* 'va hacia usted|en camino|llega a las') = (quien <> mon));
-    -- La tarjeta de todos los roles sale de la alerta: monitoreo nunca queda "en camino" ni con hora de llegada (#332).
+      v is not null and (v ~* 'va hacia usted|en camino') = (quien <> mon));
+    -- La tarjeta de todos los roles sale de la alerta: monitoreo nunca queda "en camino", y nadie queda con hora de llegada: en un pánico no la promete nadie (#332).
     select a2.attend_state || case when a2.attend_eta is null then ' sin hora' else ' con hora' end || ', ' || private.alert_status(a2)
       into v from public.alerts a2 where a2.source = 'panic' and a2.source_id = p5;
     r := pg_temp.t(r, 'M9 la alerta dice quién va y quién atiende a distancia, y nunca vuelve a "nueva"  [' || coalesce(v, 'nada') || ']',
-      v = case when quien = mon then 'a_distancia sin hora, tomada' else 'en_camino con hora, tomada' end);
+      v = case when quien = mon then 'a_distancia sin hora, tomada' else 'en_camino sin hora, tomada' end);
     if quien = mon then
       -- El reloj sigue: si nadie llega, vuelve a sonar, y el caso no dice que monitoreo iba a llegar.
       update public.panic_events set help_eta = now() - interval '1 minute' where id = p5;
@@ -208,7 +208,7 @@ begin
       select m.body into v from public.alert_messages m join public.alerts a2 on a2.id = m.alert_id
        where a2.source_id = p5 and m.kind = 'escalated' order by m.created_at desc limit 1;
       r := pg_temp.t(r, 'M10 sin llegada el pánico vuelve a sonar y no dice que monitoreo llegaba  [' || coalesce(v, 'nada') || ']',
-        v like '%a distancia%' and v not like '%dijo que llegaba%'
+        v like '%a distancia%' and v not like '%iba en camino%'
         and (select attended_at is null and reopen_count = 1 from public.panic_events where id = p5));
     end if;
   end loop;

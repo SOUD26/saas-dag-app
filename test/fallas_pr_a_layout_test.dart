@@ -6,12 +6,13 @@ import 'support/layout_check.dart';
 
 // PR A (fallas de las pruebas 2026-12-15): pantallas que cambiaron, a 360 y 1280 px.
 void main() {
-  final eta = DateTime(2026, 12, 16, 21, 40);
-  for (final (name, st) in [
-    ('enviado', const PanicHelpStatus(received: true)),
-    ('ayuda en camino', PanicHelpStatus(received: true, attendedName: 'Sahir Supervisor Con Nombre Largo', attendedRole: 'supervisor', eta: eta)),
-    ('la ayuda llegó', const PanicHelpStatus(received: true, attendedName: 'Sahir', attendedRole: 'supervisor', arrivedName: 'Sahir')),
-    ('cerrado', const PanicHelpStatus(received: true, closed: true)),
+  const at = '2026-12-16T21:40:00Z';
+  const goes = {'attended_at': at, 'attended_role': 'supervisor'};
+  for (final (name, row) in <(String, Map<String, dynamic>)>[
+    ('enviado', {}),
+    ('ayuda en camino', {...goes, 'attended_name': 'Sahir Supervisor Con Nombre Largo'}),
+    ('la ayuda llegó', {...goes, 'attended_name': 'Sahir', 'help_arrived_at': at, 'help_arrived_name': 'Sahir'}),
+    ('cerrado', {'closed_at': at}),
   ]) {
     testWidgets('pantalla de emergencia del guarda: $name', (tester) async {
       await checkLayout(
@@ -24,7 +25,7 @@ void main() {
             supervisorName: 'Sahir',
             supervisorPhone: '55551234',
             panicId: 'x',
-            testStatus: st,
+            testAsk: () async => row,
           ),
         ),
         label: 'Emergencia ($name)',
@@ -38,7 +39,7 @@ void main() {
         queued: false,
         local: const [],
         panicId: 'x',
-        testStatus: PanicHelpStatus(received: true, attendedName: 'Sahir', attendedRole: 'supervisor', eta: eta),
+        testAsk: () async => {...goes, 'attended_name': 'Sahir'},
       ),
     ));
     await tester.pump();

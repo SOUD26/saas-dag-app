@@ -11,7 +11,6 @@ import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
 import 'package:saas_dag_app/panic/fresh_contacts.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
-import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
 import 'package:saas_dag_app/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -149,15 +148,15 @@ void main() {
 
     test('con el caso cerrado nunca dice que la ayuda viene, llegó o lo atienden', () {
       for (final st in [row(), row(arrived: true), row(role: 'monitoreo')]) {
-        expect(st.text(queued: false).$1, 'PÁNICO CERRADO');
+        expect(st.screen(queued: false).title, startsWith('PÁNICO CERRADO A LAS'));
       }
-      expect(row(closed: false).text(queued: false).$1, 'AYUDA EN CAMINO');
-      expect(row(closed: false, arrived: true).text(queued: false).$1, 'LA AYUDA LLEGÓ');
+      expect(row(closed: false).screen(queued: false).title, 'AYUDA EN CAMINO');
+      expect(row(closed: false, arrived: true).screen(queued: false).title, 'LA AYUDA LLEGÓ');
     });
 
     test('si el que supo del cierre fue el carril del teléfono (sin sesión), también', () {
       final p = PanicProgress.fromNative({'sent_at': 1, 'attended_name': 'Sahir', 'closed': true}, fallbackPressed: t0);
-      expect(const PanicHelpStatus().text(queued: false, progress: p).$1, 'PÁNICO CERRADO');
+      expect(const PanicHelpStatus().screen(queued: false, progress: p).title, 'ESTE PÁNICO YA SE CERRÓ');
     });
   });
 
@@ -318,12 +317,5 @@ void main() {
     });
     test('GPS apagado', () => expect(why(LocationPermission.always, on: false, fix: false), contains('GPS está apagado')));
     test('sin lectura', () => expect(why(LocationPermission.always, fix: false), contains('lugar abierto')));
-  });
-
-  test('la fila del pánico dice quién va y quién atiende a distancia', () {
-    final base = {'source': 'panic', 'attend_name': 'Mon', 'attend_eta': null};
-    expect(attendSummary({...base, 'attend_state': 'a_distancia'}), 'Lo atiende a distancia: Mon');
-    expect(attendSummary({...base, 'attend_state': 'en_camino'}), 'En camino: Mon');
-    expect(attendSummary({...base, 'attend_state': 'tarde'}), isNot(contains('Mon')));
   });
 }

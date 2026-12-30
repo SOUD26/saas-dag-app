@@ -120,7 +120,7 @@ object PanicNotice {
         return builder
             .addExtras(marks)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(if (data["peer"] == "1") "PÁNICO DE UN COMPAÑERO" else "PÁNICO")
+            .setContentTitle(PanicScreens.of("suena", PanicAnswer.who(data["peer"] == "1", data["answer_role"])).title)
             .setContentText("${PanicAlarm.bodyFor(data)} · toque para atender o callar")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

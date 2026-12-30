@@ -1,4 +1,5 @@
 import '../util/clock.dart';
+import 'panic_screens.dart';
 
 /// Lo que dice la pantalla de un pánico según vaya por un sitio (el del guarda) o por la persona (`site_id` vacío: el
 /// SOS en ruta del supervisor y del administrador, y el del guarda que no está de turno y no tiene sitio). Una sola
@@ -19,7 +20,7 @@ class PanicRouteView {
 
   /// Título grande de la alarma para quien la recibe.
   String get heading => !route
-      ? 'PÁNICO'
+      ? PanicScreens.of('suena', PanicEye.goes).title
       : offDuty
           ? 'PIDIÓ AYUDA'
           : (e['sender_role'] == 'company_admin' ? 'SOS DEL ADMINISTRADOR' : 'SOS DEL SUPERVISOR');
