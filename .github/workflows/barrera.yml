@@ -128,3 +128,6 @@ jobs:
       - name: Funciones de servidor compilan (deno check)
         if: ${{ !cancelled() }}
         run: deno check --no-lock supabase/functions/*/index.ts
+      - name: Pruebas de las funciones de servidor (deno test)
+        if: ${{ !cancelled() }}
+        run: deno test --no-lock --permit-no-files supabase/functions/
