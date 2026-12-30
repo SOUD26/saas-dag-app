@@ -184,7 +184,7 @@ bool _autoByNobody(AAlert a) => a.escalatedAuto && a.ret?.needsPerson != true;
     case AlertGroup.backAlone:
       return (label: 'Volvió sola', color: color, hint: 'La señal ya volvió. No sigue subiendo mientras el guarda contesta.');
     case AlertGroup.toDecide:
-      return (label: 'Por decidir', color: color, hint: kDecideHint);
+      return (label: 'Por decidir', color: color, hint: card.fault.hint);
     case AlertGroup.inProgress:
       return (label: take?.label ?? 'En curso', color: color, hint: take?.line ?? 'Alguien ya la atiende.');
     case AlertGroup.actNow:
@@ -503,7 +503,7 @@ class _AlertsViewState extends State<AlertsView> {
     final groups = <(String, String, Color, List<AAlert>)>[
       ('Urgente · actuar ya', 'Rojas y las que te pasaron', AppColors.danger, inGroup(AlertGroup.actNow)),
       ('Para hoy', 'Naranjas: revisar hoy', kOrange, inGroup(AlertGroup.today)),
-      (kDecideTitle, kDecideHint, kOrange, inGroup(AlertGroup.toDecide)),
+      (kDecideTitle, inGroup(AlertGroup.toDecide).firstOrNull?.card.fault.hint ?? '', kOrange, inGroup(AlertGroup.toDecide)),
       (kInProgressTitle, kInProgressHint, AppColors.muted, inGroup(AlertGroup.inProgress)),
       (kBackAloneTitle, 'No suman hasta que venza su plazo', AppColors.muted, inGroup(AlertGroup.backAlone)),
       ('Cuando puedas', 'Amarillas: sin prisa', AppColors.muted, inGroup(AlertGroup.whenPossible)),

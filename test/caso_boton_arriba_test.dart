@@ -80,7 +80,7 @@ void main() {
   double top(WidgetTester t, String text) => t.getTopLeft(find.textContaining(text)).dy;
 
   testWidgets('C16 y C17: el botón va antes que "A quién se avisó", que sale cerrada y dice en rojo a cuántos no les llegó', (t) async {
-    await open(t, panel(), _row({'guard_id': 'g1', 'review_pending': true, 'suggested_fault': 'off_site'}), rings: [
+    await open(t, panel(), _row({'guard_id': 'g1', 'alert_card': {..._card(), 'fault': {'decides': true, 'clears': true, 'looks': 'off_site'}}}), rings: [
       {'at': _iso(_since), 'ring': 0, 'name': 'Josselyn', 'role': 'company_admin', 'state': 'nowhere', 'phone': false, 'web': false},
     ]);
     expect(top(t, 'Confirmar falta o justificar'), lessThan(top(t, 'A quién se avisó')));

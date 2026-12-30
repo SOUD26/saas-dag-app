@@ -315,6 +315,7 @@ void main() {
       contestar(empresa: Respuesta.empresa('e1', 'Empresa Uno', horas: formato), sitios: [
         Respuesta.sitio('s', 'Sitio de horas',
             deTurno: [Respuesta.guarda('a', 'Ana', 'Garita', tres, turno: (tres, tres), relevo: ('Beto', tres))],
+            estados: [Respuesta.estado('Garita', 'occupied', 'ok', gente: [{'guard_id': 'a', 'name': 'Ana', 'since': tres.toUtc().toIso8601String(), 'cover': true}])],
             llegada: Respuesta.llegada('covered', 'Titular', tres, cubre: 'Ana', cubreDesde: tres),
             proximo: ('Beto', tres)),
       ]);
@@ -330,7 +331,7 @@ void main() {
         'Garita, $bien a $bien',
         'Próximo cambio de turno: $bien',
         'Ana entrega a Beto',
-        'Cubre Ana desde $bien',
+        'Garita: Ana cubre, desde las $bien.',
         'Llega $bien',
         'Ana leyó Portón',
       ]) {

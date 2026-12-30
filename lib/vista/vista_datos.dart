@@ -8,12 +8,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/session_guard.dart';
 import '../models/profile.dart';
+import '../screens/sites/post_state.dart';
 import '../screens/supervisor/site_board.dart';
 import '../supabase.dart';
 import '../util/orden.dart';
 import '../util/run_once.dart';
 import '../util/timed_http.dart' show kRestOptions;
-import '../widgets/load_state.dart' show PartResult, loadPart;
+import '../widgets/load_state.dart' show PartResult, kNoData, loadPart;
 import 'solo_mirar.dart';
 import 'vista_borrador.dart';
 import 'vista_fotos.dart' show FotoNoEsta;
@@ -173,12 +174,36 @@ class SitioVista {
   String? get avisos => alertas == 0 ? null : '$alertas alerta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
   String get abiertas => alertas == 0 ? 'Ninguna' : '$alertas abierta${alertas == 1 ? '' : 's'}$_cuantasDeMuestra';
 
-  /// Quién está de turno en un puesto; nulo si nadie.
-  String? enPuesto(String id) => switch ([for (final g in guardas) if (g.puestoId == id) g.nombre]) { [] => null, final n => n.join(' y ') };
+  /// Cómo está cada puesto. Lo contesta la base, igual que al supervisor y a la administración. Nulo si no vino.
+  late final List<PostState>? estados = postsOf(_f);
 
-  /// En cuántos puestos hay alguien. Uno que está fuera del suyo no cuenta.
-  int get cubiertos => {for (final g in guardas) if (muestraDe(g)?.aviso == null) g.puestoId ?? g.puesto}.length;
-  String get cuantos => puestos == 0 && guardas.isEmpty ? 'Sin puestos' : '$cubiertos de ${math.max(puestos, cubiertos)}';
+  /// Cómo está hoy un puesto, para nombrarlo: "Garita, hoy con Juan".
+  String comoEsta(String id, String nombre) => switch (estados?.where((p) => p.id == id).firstOrNull) {
+        PostState(status: PostStatus.occupied, :final people) => '$nombre, hoy con ${people.map((q) => q.name).join(' y ')}',
+        PostState(status: PostStatus.off) => '$nombre, no pide guarda a esta hora',
+        PostState(alone: true) => '$nombre, hoy sin guarda',
+        _ => nombre,
+      };
+
+  /// Los puestos de los que la lista de guardas no lo dice todo: sin guarda, fuera de horario, los que alguien cubre, y aquellos cuyo
+  /// guarda está fuera o callado, o espera a su relevo.
+  Iterable<PostState> get porDecir => (estados ?? const [])
+      .where((p) => p.status != PostStatus.occupied || p.goes != null || p.people.any((q) => q.covers || q.away != null));
+
+  /// Qué decir de sus puestos cuando no hay a nadie que tocar en el mapa.
+  String get sinNadie => switch (estados) {
+        null => kPostsUnread,
+        [] => 'Sin puestos',
+        final l => aloneShort(l) ?? (l.any((p) => p.status == PostStatus.occupied) ? '$cuantos puestos con guarda' : 'Ningún puesto pide guarda a esta hora'),
+      };
+
+  /// En cuántos puestos hay guarda. En la empresa Demo, el que su aviso inventado pone fuera del suyo no cuenta.
+  int get cubiertos {
+    final fuera = {for (final g in guardas) if (muestraDe(g)?.aviso != null) g.puestoId};
+    return [for (final p in estados ?? const <PostState>[]) if (p.status == PostStatus.occupied && !fuera.contains(p.id)) p].length;
+  }
+
+  String get cuantos => puestos == 0 ? 'Sin puestos' : estados == null ? kNoData : '$cubiertos de $puestos';
 
   /// Sus alertas de la base, sin las de muestra.
   int get alertasReales => (_real['pending_alerts'] as num?)?.toInt() ?? 0;
@@ -209,12 +234,8 @@ class SitioVista {
   Map? get _llegada => _f['punctuality'] as Map?;
 
   /// La línea de llegada que ya usa la app (`PunctualityLine`). Sin la de "en camino": esa trae un solo nombre, y quién va
-  /// lo dice [FichaVista.enCamino].
+  /// lo dice [FichaVista.enCamino]. Quién cubre ya lo dice el estado del puesto ([porDecir]).
   Map? get llegada => const {'covered_way', 'covered'}.contains(_llegada?['status']) ? null : _llegada;
-
-  /// Alguien cubre y ya está (nulo si no, o si todavía va en camino).
-  String? get cubre => _llegada?['status'] == 'covered' ? (_llegada?['covered_by'] as String?) ?? 'otra persona' : null;
-  DateTime? get cubreDesde => _hora(_llegada?['cover_arrived_at'] ?? _llegada?['covered_from']);
 
   static int comparar(SitioVista a, SitioVista b) => SiteLevels.compare(a._f, b._f);
 }
@@ -1216,10 +1237,12 @@ abstract final class Respuesta {
     String? faltaEmergencia,
     (String, DateTime)? proximo,
     bool suyo = true,
+    List<Fila>? estados,
   }) =>
       {
         'id': id,
         'name': nombre,
+        'post_states': estados ?? Respuesta.estados(puestos, deTurno),
         'mine': suyo,
         'address': direccion,
         'posts': puestos,
@@ -1232,6 +1255,29 @@ abstract final class Respuesta {
         'missing_emergency': faltaEmergencia,
         'next_shift': proximo == null ? null : {'name': proximo.$1, 'starts_at': _iso(proximo.$2)},
       };
+
+  /// Una fila de `post_states`. [estado]: occupied, off, coming o empty (`private.post_state`).
+  static Fila estado(String puesto, String estado, String color,
+          {String? id, DateTime? desde, DateTime? rojoA, bool sinTurno = false, List<Fila> gente = const [], (String?, DateTime, bool)? viene}) =>
+      {
+        'post_id': id ?? 'puesto-$puesto', 'post': puesto, 'state': estado, 'level': color,
+        'since': desde == null ? null : _iso(desde), 'red_at': rojoA == null ? null : _iso(rojoA), 'no_shift': sinTurno,
+        'people': gente.isEmpty ? null : gente,
+        'coming': viene == null ? null : {'name': viene.$1, 'until': _iso(viene.$2), 'late': viene.$3},
+      };
+
+  /// Con guarda, los puestos de quienes están; los demás, solos y todavía en naranja.
+  static List<Fila> estados(int puestos, List<Fila> gente) {
+    final con = {for (final g in gente) g['post'] as String: g['post_id'] as String?};
+    return [
+      for (final MapEntry(key: p, value: id) in con.entries)
+        estado(p, 'occupied', 'ok', id: id, gente: [
+          for (final g in gente)
+            if (g['post'] == p) {'guard_id': g['guard_id'], 'name': g['name'], 'since': g['since'], 'cover': g['cover'] ?? false, 'away': g['away']},
+        ]),
+      for (var i = con.length + 1; i <= puestos; i++) estado('Puesto $i', 'empty', 'orange'),
+    ];
+  }
 
   static Fila guarda(String id, String nombre, String puesto, DateTime desde,
           {(DateTime, DateTime)? turno, (DateTime, int)? estadia, (String, DateTime)? relevo, (String?, DateTime)? cubre}) =>

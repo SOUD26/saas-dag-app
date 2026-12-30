@@ -21,6 +21,14 @@ const site = {
   'on_duty': [
     {'post': 'Garita', 'guard_id': 'g1', 'name': 'Guarda Uno', 'phone': null, 'since': '2026-12-22T12:00:00Z'},
   ],
+  'post_states': [
+    {
+      'post_id': 'p1', 'post': 'Garita', 'state': 'occupied', 'level': 'ok', 'since': null, 'red_at': null, 'no_shift': false, 'coming': null,
+      'people': [
+        {'guard_id': 'g1', 'name': 'Guarda Uno', 'since': '2026-12-22T12:00:00Z', 'cover': false, 'away': null},
+      ],
+    },
+  ],
 };
 
 /// Un servidor sano y sin nada pendiente: aquí sí se dice "todo en orden".
@@ -28,6 +36,9 @@ Map<String, Object?> healthy() => {
       'alerts': [],
       'rpc/alert_engine_on': true,
       'rpc/supervisor_overview': [site],
+      'rpc/post_states': [
+        for (final p in site['post_states']! as List) {...p as Map, 'site_id': 's1', 'site': 'Sitio Uno'},
+      ],
       'rpc/monitor_relief_state': {'state': 'ninguno', 'until': null},
       'rpc/sites_attention': [],
       'rpc/site_alerts_off': [],

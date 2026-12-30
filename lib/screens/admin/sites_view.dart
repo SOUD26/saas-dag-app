@@ -17,6 +17,7 @@ import '../sites/sites_board.dart';
 import '../sites/visit_history.dart';
 import '../sites/visitor_companies.dart';
 import '../sites/visitor_photos.dart';
+import '../sites/post_state.dart';
 import '../supervisor/site_board.dart' show SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
 import 'admin_data.dart';
 import 'admin_parts.dart' show asksAgain;
@@ -211,7 +212,7 @@ class _SitesViewState extends State<SitesView> {
       supervisor: _supervisors(s.id),
       supervisorKnown: d.fresh(AdminPart.supervisors),
       confirmed: good,
-      onDuty: ov == null ? null : (ov['on_duty'] as List? ?? const []).length,
+      manned: ov == null ? null : postsOf(ov)?.where((p) => p.status == PostStatus.occupied).length,
       posts: ov == null ? null : ((ov['posts'] as num?) ?? 0).toInt(),
       alerts: alerts,
       photos: AppModules.on('fotos') ? (_photos?[s.id] ?? 0) : null,
@@ -366,6 +367,7 @@ class _SitesViewState extends State<SitesView> {
             good: missing!.known && LoadScope.of(context),
             child: switch (gap) {
               SiteGap.guards => const AllGood('Todos los sitios activos tienen guardas asignados.'),
+              SiteGap.alone => const AllGood('Ningún puesto está sin guarda ahora.'),
               SiteGap.supervisor => const AllGood('Todos los sitios activos tienen supervisor.'),
               SiteGap.check => const AllGood('En todos los sitios activos ya verificó un guarda en turnos de hoy.'),
             },

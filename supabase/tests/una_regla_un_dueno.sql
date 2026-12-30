@@ -39,7 +39,7 @@
 --      (quien guarda, la lista, el tablero, los contactos de la alerta, shift_apply y relief_decide) le preguntan. Tampoco decide
 --      nadie por el estado del turno, por su cuenta, que lo cubre (shift_state ... then perform private.shift_cover_do). No ve lo que calcule la app.
 --   R11 "Puesto sin guarda" (R19: un puesto vacío siempre tiene su roja, una sola): la abre y la repite private.post_empty_check, que
---      le pregunta a private.post_empty si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
+--      le pregunta a private.post_empty (recorte de private.post_need) si está vacío y desde cuándo. private.duty_end la abre al instante cuando la administración
 --      cierra un turno. Nadie más crea una alerta con ese hecho.
 --   R12 "¿Quién toma la fila de un puesto o de un sitio, y cómo?" (docs/disenos/candado-del-puesto.md, K1 y K7; casos C119 y C120):
 --      dueñas private.posts_lock y private.site_rows_lock, siempre "for no key update" y en orden fijo. Nadie más las toma, de ningún
@@ -78,8 +78,9 @@
 --      minutos los dice private.alert_alarm_plan; sube solo private.alert_climb (al nacer, el paso heredado lo pone private.alert_problem);
 --      suena solo private.alert_ring; el único reloj es private.alert_ladder_tick. Las columnas cover_* de la alerta son un espejo para las
 --      apps viejas: se escriben con el compromiso y nadie decide con ellas. "Ya no vaya" lo escribe solo private.cover_off_text.
---   R23 "¿Este puesto vacío ya no pide guarda a esta hora?" y "¿desde cuándo dice la alerta lo que dice?" (docs/disenos/avisos-de-las-pruebas-6-y-7.md,
---      C28): lo primero lo junta solo private.post_off_hours; con ella callan alert_hold y alert_commit y lo cuenta la tarjeta. Lo segundo es
+--   R23 "¿Cómo está este puesto: pide guarda, está vacío, desde cuándo?" (docs/disenos/estado-del-puesto.md, C18) y "¿desde cuándo dice la alerta
+--      lo que dice?" (docs/disenos/avisos-de-las-pruebas-6-y-7.md, C28): lo primero lo junta solo private.post_need. private.post_empty (la alerta),
+--      private.post_off_hours (callar fuera de horario) y private.post_state (las pantallas) solo la recortan o la traducen. Lo segundo es
 --      alerts.fact_at, que escribe solo private.alert_fact, al empeorar.
 --   R21 "¿Quién está en este puesto, desde cuándo y hasta cuándo?", guardado (docs/disenos/estancias-en-el-puesto.md, C19): si una
 --      estancia ya terminó lo decide solo private.post_stay_over; la escriben solo private.post_stay_open y private.post_stay_close.
@@ -96,6 +97,13 @@
 --      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
 --   R25 "¿En qué reloj va cada tarea automática, y cómo queda anotada la que falla?" (docs/disenos/relojes-que-comparten-conexion.md, C11 y C18):
 --      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
+--   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
+--      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
+--      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
+--      private.fault_left; desde cuándo una persona la dio por terminada, private.ended_by_person_at.
+--   R27 "¿A qué hora pasó algo que mandó un teléfono, y llegó tarde?" (docs/disenos/la-hora-del-toque.md, C15): dueña private.note_hour. La
+--      constancia de lo que no se pudo comprobar la escribe solo private.note_take. Nadie más compara una hora que llega de fuera con la
+--      del servidor; las excepciones de la lista contestan otra cosa y el diseño dice cuál.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -207,6 +215,7 @@ create function pg_temp.huella_mal(src text) returns text language sql as $f$
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
+    ('private.alert_case_auto_event', 1, 'solo lo muestra'),
     ('private.alert_cause_resume', 4, 'solo lo muestra'),
     ('private.alert_climb', 2, 'solo lo muestra'),
     ('private.alert_commit', 6, 'solo lo muestra'),
@@ -315,7 +324,7 @@ insert into pg_temp.escalera values
   (7, 'escribe "Ya no vaya"', 'Ya no vaya', array['private.cover_off_text']),
   -- Todo lo que manda un aviso al teléfono. Una función nueva que mande uno tiene que entrar aquí a propósito: si es una alerta, no entra
   -- (la hace sonar private.alert_ring).
-  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
+  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
       'private.cover_off_notify', 'private.entry_alert_open', 'private.entry_apply_pass', 'private.handover_displace', 'private.monitor_gap_tick', 'private.on_account_deactivated',
       'private.overstay_tick', 'private.panic_arrive_do', 'private.panic_message_notify', 'private.panic_ring', 'private.patrol_alarm_missed', 'private.patrol_notify',
       'private.photo_notify_one', 'private.photo_remind_due', 'private.photo_request_guard_msg', 'private.photo_request_outcome', 'private.presence_check',
@@ -345,6 +354,44 @@ create function pg_temp.cambian_hecho() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and p.prokind in ('f', 'p')
      and pg_temp.cambia_hecho(p.prosrc, exists (select 1 from pg_trigger g where g.tgfoid = p.oid and g.tgrelid = 'public.alerts'::regclass)) $f$;
+-- R26: quién decide una falta por su cuenta, y qué. Las que siguen escribiendo un hecho (alguien llegó al puesto, la foto no se tomó) van con su nombre.
+create temp table falta (n int primary key, que text not null, patron text not null, duenas text[] not null);
+insert into pg_temp.falta values
+  (1, 'pone un resultado con nombre', '(\mset|,)\s*(closed_by|case_outcome|fault_type)\s*=(?!\s*(null\M|''justified''))|\mnew\.(closed_by|case_outcome|fault_type)\s*:=(?!\s*(null\M|''justified''|old\.))',
+      array['public.case_close', 'public.case_change', 'private.alert_case_sync']),
+  (2, 'pone una consecuencia', '\m(insert\s+into|update|delete\s+from)\s+(only\s+)?(public\.)?case_consequences\M',
+      -- case_consequence_answer guarda lo que contesta el guarda; consequence_void_on_change anula la que había al reabrir o corregir el caso.
+      array['public.case_consequence_set', 'public.case_consequence_answer', 'private.consequence_void_on_change']),
+  (3, 'dice si es la administración', '\msuggested_fault\s+is\s+(not\s+)?null[^;]*is_admin_of|is_admin_of[^;]*\msuggested_fault\s+is\s+(not\s+)?null', array['private.fault_decides']),
+  (4, 'dice si está por decidir', '\mreview_pending\M[^;]*''cumplido''|''cumplido''[^;]*\mreview_pending\M|\mreview_pending\M(?!\s*:?=)[^;]*\mresolved_at\s+is\s+not\s+null|\mresolved_at\s+is\s+not\s+null[^;]*\mreview_pending\M(?!\s*:?=)',
+      -- cover_arrived_apply y cover_release escriben el hecho: alguien llegó a cubrir y el que faltó no estaba.
+      array['private.fault_undecided', 'private.cover_arrived_apply', 'private.cover_release']),
+  (5, 'la deja por decidir', '\mreview_pending\s*:?=\s*(true|case)',
+      array['private.fault_left', 'private.cover_arrived_apply', 'private.cover_release', 'private.photo_request_outcome']),
+  (6, 'dice quién la terminó', '\mresolved_by\s+is\s+(not\s+)?null', array['private.ended_by_person_at', 'private.alert_case_sync']),
+  -- C60: las dos puertas del guarda le preguntan a private.fault_hears; ninguna mira por su cuenta si ya hay una falta.
+  (7, 'dice si el guarda puede dar su versión', '\mfrom\s+public\.alert_case_events\s+(\w+\s+)?where[^;]*\moutcome\s*=\s*''fault''\s*\)\s*then', array['private.fault_hears']),
+  (8, 'le avisa al guarda que le reportaron algo', 'fault_pending:', array['private.alert_case_auto_event']);
+create function pg_temp.deciden_falta() returns text language sql as $f$
+  select string_agg(f.que || ': ' || q.quien, '; ' order by f.n) from pg_temp.falta f, lateral (
+    select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) as quien from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ f.patron and n.nspname || '.' || p.proname <> all (f.duenas)) q where q.quien is not null $f$;
+-- Qué dueña de esas listas ya no lo hace, y qué puerta dejó de preguntar.
+create function pg_temp.falta_sobra() returns text language sql as $f$
+  select string_agg(d || ' ya no ' || f.que, ', ' order by f.n, d) from pg_temp.falta f, unnest(f.duenas) d where not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname || '.' || p.proname = d and pg_temp.limpio(p.prosrc) ~ f.patron) $f$;
+create function pg_temp.falta_puertas() returns text language sql as $f$
+  select string_agg(x, ', ' order by x) from unnest(array['case_close', 'case_change', 'case_consequence_set', 'fault_reply', 'guard_faults']) x
+   where x like 'case%' and not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = x and pg_temp.limpio(p.prosrc) ~ 'if not private\.fault_decides\(a, (p_outcome|''fault'')\) then')
+     or x in ('fault_reply', 'guard_faults') and not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = x and pg_temp.limpio(p.prosrc) ~ 'private\.fault_hears\(') $f$;
+-- El candado: todo cierre con nombre le pregunta a la dueña, y todo "la vi" de una persona con una falta de por medio la deja por decidir. Nada más
+-- mueve esa respuesta, y corre en cada cambio de una alerta.
+create function pg_temp.candado_falta(codigo text) returns boolean language sql as $f$
+  select c ~ 'if new\.case_state = ''closed'' and new\.closed_by is not null then v_leave := not private\.fault_decides\(old, new\.case_outcome\);'
+     and c ~ 'elsif new\.reviewed_at is not null and old\.reviewed_at is null then v_leave := case when new\.reviewed_by is null then v_undecided else v_fault end;'
+     and c ~ 'v_undecided := private\.fault_undecided\(old\); v_fault := v_undecided or coalesce\(old\.suggested_fault, new\.suggested_fault\) is not null;'
+     and (select count(*) from regexp_matches(c, 'v_leave (boolean )?:=', 'g')) = 4 and c ~ 'if v_leave then'
+    from (select regexp_replace(pg_temp.limpio(codigo), '\s+', ' ', 'g') as c) q $f$;
 -- C42: las reglas de la copia sin datos personales. La prueba corre desde la raíz del repositorio.
 \set reglas `cat ci/anonimizar-reglas.tsv`
 select set_config('prueba.reglas', :'reglas', false) \g /dev/null
@@ -469,6 +516,47 @@ create function pg_temp.latidos() returns text language sql as $f$
 -- R25: las tareas que están dos veces, las que nadie corre y las que apuntan a algo que no existe; quién arma la anotación de una falla y quién
 -- lee la tabla; y qué puede tocar de eso alguien de la app. Una tarea es una función private.…_tick sin datos. panic_escalate_tick (las llamadas
 -- de pánico, en pausa) y storage_orphans_tick están escritas y sin reloj a propósito.
+-- R27: funciones y procedimientos que comparan una hora que llega de fuera con la del servidor. De fuera es: un parámetro de hora, una hora sacada
+-- de lo que mandó el teléfono (json), la que trae una fila nueva, y toda variable que nazca de ellas. No la ve si pasa por otra función: a
+-- esa se la mira igual, porque la recibe como parámetro.
+create function pg_temp.comparan_hora() returns text[] language plpgsql as $f$
+declare f record; s text; de_fuera text[]; del_servidor text; pieza text; m text[]; v text[] := '{}'; antes int; nombres text; json text;
+begin
+  for f in select n.nspname || '.' || p.proname as fn, p.prosrc, p.proargnames, pg_get_function_arguments(p.oid) as firma,
+                  coalesce(p.proallargtypes, p.proargtypes::oid[]) as tipos, coalesce(p.proargmodes, array_fill('i'::"char", array[p.pronargs])) as modos
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname in ('public', 'private') and p.prokind in ('f', 'p') 
+              and p.prosrc || pg_get_function_arguments(p.oid) ~* '\m(now|clock_timestamp|statement_timestamp|transaction_timestamp)\(\)|\mcurrent_timestamp\M' loop
+    s := lower(regexp_replace(pg_temp.limpio(f.prosrc), '''(?:[^'']|'''')*''', '''x''', 'g'));
+    select coalesce(array_agg(lower(a.nombre)), '{}') into de_fuera
+      from unnest(f.proargnames, f.tipos, f.modos) a(nombre, tipo, modo) where a.tipo = 'timestamptz'::regtype and a.modo in ('i', 'b');
+    select coalesce(string_agg(lower(a.nombre), '|'), 'zz_ninguna') into json
+      from unnest(f.proargnames, f.tipos, f.modos) a(nombre, tipo, modo) where a.tipo in ('jsonb'::regtype, 'json'::regtype) and a.modo in ('i', 'b');
+    -- Las columnas de hora de lo que llega como json.
+    for m in select regexp_matches(s, '(?:\minto\s+(\w+)\s+from\s+)?\mjsonb_to_record(?:set)?\([^;]*?\)\s*(?:as\s+)?(\w+)\s*\(([^;]*?)\)', 'g') loop
+      select de_fuera || coalesce(array_agg(coalesce(m[1], m[2]) || '\.' || c[1]), '{}') into de_fuera from regexp_matches(m[3], '(\w+)\s+timestamptz', 'g') c;
+    end loop;
+    del_servidor := '(?:\m(?:now|clock_timestamp|statement_timestamp|transaction_timestamp)\(\)|\mcurrent_timestamp\M';
+    for m in select regexp_matches(s, '\m(\w+)(?:\s+(?:constant\s+)?timestamptz)?\s*:=\s*(?:now|clock_timestamp)\(\)\s*;', 'g') loop del_servidor := del_servidor || '|\m' || m[1] || '\M'; end loop;
+    for m in select regexp_matches(f.firma, '(\w+) timestamp with time zone DEFAULT (?:now|clock_timestamp)\(\)', 'g') loop
+      del_servidor := del_servidor || '|\m' || m[1] || '\M'; de_fuera := array_remove(de_fuera, lower(m[1]));
+    end loop;
+    del_servidor := del_servidor || ')';
+    -- Las variables que nacen de una de ellas, y las que nacen de esas. La que contesta una función no cuenta: esa función decide. Un parámetro que vale "ahora" si no se da, es la hora del servidor.
+    loop
+      antes := cardinality(de_fuera);
+      nombres := '\m(' || array_to_string(de_fuera || 'zz_ninguna'::text, '|') || ')\M|\m(' || json || ')\s*(->\s*''x''\s*)*->>\s*''x''\s*\)::timestamptz|\mnew\.(happened_at|at)\M';
+      for m in select regexp_matches(s, '\m(\w+)(?:\s+(?:constant\s+)?timestamptz)?\s*:=\s*([^;]*);', 'g') loop
+        if m[2] ~ nombres and m[2] !~ '\m(private|public)\.' and m[1] <> all (de_fuera) and s ~ ('\m' || m[1] || '\s+(constant\s+)?timestamptz') then de_fuera := de_fuera || m[1]; end if;
+      end loop;
+      exit when cardinality(de_fuera) = antes;
+    end loop;
+    foreach pieza in array regexp_split_to_array(s, ';|\m(?:and|or|when|then|else|where|loop)\M') loop
+      if pieza ~ nombres and pieza ~ del_servidor and pieza ~ '[<>]|\m(least|greatest|between|age)\M|\s-\s' then v := v || f.fn::text; exit; end if;
+    end loop;
+  end loop;
+  return (select array_agg(distinct x order by x) from unnest(v) x);
+end $f$;
 create function pg_temp.relojes() returns text language sql as $f$
   with r as (select 'private.' || step as f, clock as reloj from private.clock_steps
              union all select m[1], j.jobname from cron.job j, regexp_matches(j.command, '(private\.\w+)\s*\(') m),
@@ -540,6 +628,16 @@ create function pg_temp.copian_ventana(permitidas text[]) returns text language 
    where n.nspname in ('public', 'private') and pg_temp.copia_ventana(p.prosrc)
      and (n.nspname || '.' || p.proname) <> all (permitidas) $f$;
 
+-- Quién junta el horario o los turnos del puesto con quién está en él: eso es decidir cómo está el puesto.
+-- No cuentan dos que preguntan otra cosa: si se puede mandar a cubrir (private.cover_allowed), y si a un puesto de dos le falta uno, que la
+-- regla base 1 ya no deja crear (private.post_short_tick).
+create function pg_temp.juntan_puesto() returns text language sql stable as $f$
+  select string_agg(q.nombre, ', ' order by q.nombre) from (
+    select n.nspname || '.' || p.proname as nombre, pg_temp.limpio(p.prosrc) as s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private')) q
+   where q.s ~ '\m(post_needs_guard|post_hours_now)\s*\(' and q.s ~ '\m(post_people|post_guards|post_holders|post_empty|post_need|post_state)\s*\('
+     and q.nombre <> all (array['private.cover_allowed', 'private.post_short_tick']) $f$;
+
 do $$
 declare
   r text := ''; v text; w text;
@@ -548,7 +646,7 @@ declare
   leen_actas constant text[] := array[
     'private.alert_who_goes', 'private.case_admin_closed', 'private.cover_off_text', 'private.cover_release', 'private.cover_was_first',
     'private.duty_end', 'private.duty_fault_case', 'private.guard_duty_lost', 'private.handover_displace', 'private.handover_ends',
-    'private.patrol_round_for', 'private.patrol_tick', 'private.post_empty', 'private.post_no_shift', 'private.post_release_tick',
+    'private.patrol_round_for', 'private.patrol_tick', 'private.post_need', 'private.post_no_shift', 'private.post_release_tick',
     'private.post_stay_open', 'private.post_stay_over', 'private.post_stay_write', 'private.shift_end_close', 'private.submit_handover_do',
     'private.track_round', 'private.track_turn', 'public.duty_close_by_admin', 'public.guard_context', 'public.guard_duty_ended',
     'public.my_cover_off', 'public.record_handover', 'public.rotate_post'];
@@ -566,7 +664,7 @@ declare
   preguntan_turno constant text[] := array[
     'private.alert_commit', 'private.cover_arrive_do', 'private.cover_arrive_lock', 'private.cover_decides', 'private.cover_failed_open',
     'private.cover_link', 'private.cover_moved', 'private.cover_next', 'private.cover_not_yours', 'private.cover_place',
-    'private.cover_was_first', 'private.post_empty', 'private.post_stay_open', 'private.post_stay_place', 'private.shift_at_post',
+    'private.cover_was_first', 'private.post_need', 'private.post_stay_open', 'private.post_stay_place', 'private.shift_at_post',
     'private.shift_cover_do', 'private.shift_cover_refusal', 'private.shift_double', 'private.shift_for', 'private.start_tick',
     'public.close_shift_absence', 'public.cover_cant_arrive', 'public.site_cover_shifts'];
   -- R21: la otra mitad. Funciones que miran hechos del turno o coberturas y toman el sitio del turno (sh.) o del hecho (e., m., o.): solo para quien va en
@@ -655,7 +753,7 @@ declare
     'private.supervisor_idle_tick', 'private.supervisor_sees_alert', 'private.timing_site_company', 'public.add_log_entry',
     'public.alert_arrive', 'public.alert_case_open', 'public.alert_catalog', 'public.alert_contact_guard',
     'public.alert_engine_on', 'public.alert_guard_name', 'public.alert_respond', 'public.attend_panic',
-    'public.case_consequence_set', 'public.case_escalate', 'public.case_files', 'public.client_novelties',
+    'public.case_escalate', 'public.case_files', 'public.client_novelties',
     'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member', 'public.gate_devices_list',
     'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates', 'public.guard_app_info',
     'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended', 'public.guard_log_detail',
@@ -673,7 +771,7 @@ declare
     'public.site_inside', 'public.site_passes_now', 'public.submit_incident_report', 'public.supervisor_file',
     'public.supervisor_overview', 'public.supervisors_status', 'public.trigger_panic', 'public.web_listen'];
   preguntan_papel constant text[] := array[
-    'public.supervisor_overview > private.site_role', 'public.my_alert_counts > private.site_role',
+    'public.supervisor_overview > private.site_role', 'public.post_states > private.site_role', 'public.my_alert_counts > private.site_role',
     'private.novelty_can_see > private.site_role', 'private.cover_sender > private.site_role',
     'private.can_see_rounds > private.site_role', 'private.acting_role > private.site_role',
     'private.shift_cover_do > private.acting_role', 'private.cover_link > private.acting_role',
@@ -1048,10 +1146,17 @@ begin
          where j.command ~ ('\m' || n.nspname || '\.' || p.proname || '\s*\(') and pg_temp.limpio(p.prosrc) ~ '\malert_climb\s*\(');
   r := pg_temp.t(r, 'R20 un solo reloj sube y repite: ' || coalesce(v, 'ninguno'), v = 'alert-ladder');
 
-  -- R23: el puesto que a esa hora no pide guarda, y desde cuándo.
-  select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mpost_needs_guard\s*\(' and pg_temp.limpio(p.prosrc) ~ '\mpost_empty\s*\(';
-  r := pg_temp.t(r, 'R23 C28 "está vacío y ya no pide guarda" lo junta una sola función: ' || coalesce(v, 'ninguna'), v = 'private.post_off_hours');
+  -- R23: cómo está un puesto (si pide guarda y si está vacío), y desde cuándo dice la alerta lo que dice.
+  v := pg_temp.juntan_puesto();
+  r := pg_temp.t(r, 'R23 C18 si un puesto pide guarda y si está vacío lo junta una sola función: ' || coalesce(v, 'ninguna'), v = 'private.post_need');
+  create function private.zz_vacio(p uuid) returns boolean language sql as $f$ select private.post_needs_guard(p) and not exists (select 1 from private.post_people(p) g where g.counts) $f$;
+  create function private.zz_fuera(p uuid) returns boolean language sql as $f$ select exists (select 1 from private.post_empty(p)) and not private.post_hours_now(p, now()) $f$;
+  create function private.zz_solo(p uuid) returns boolean language plpgsql as $f$ begin return private.post_needs_guard(p) and not exists (select 1 from private.post_guards(p)); end $f$;
+  create function private.zz_estado(p uuid) returns boolean language sql as $f$ select private.post_needs_guard(p) and exists (select 1 from private.post_state(p) s where s.state <> 'occupied') $f$;
+  v := pg_temp.juntan_puesto();
+  r := pg_temp.t(r, 'S23 C18 detecta a quien lo junta por su cuenta, con quién está, con el vacío, con un recorte o con el estado  [' || coalesce(v, 'nada') || ']',
+    v = 'private.post_need, private.zz_estado, private.zz_fuera, private.zz_solo, private.zz_vacio');
+  drop function private.zz_vacio(uuid); drop function private.zz_fuera(uuid); drop function private.zz_solo(uuid); drop function private.zz_estado(uuid);
   select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mfact_at\s*(=|:=)\s*(now|case|coalesce|clock|p_|v_)';
   r := pg_temp.t(r, 'R23 C28 la hora del hecho la escribe una sola función: ' || coalesce(v, 'ninguna'), v = 'private.alert_fact');
@@ -1298,6 +1403,28 @@ begin
   revoke select on private.clock_steps from authenticated; revoke execute on procedure private.clock_lap(text) from anon; revoke execute on function private.cron_note(text, text, text) from authenticated;
   delete from private.clock_steps where step in ('panic_admin_tick', 'zz_nadie_tick', 'zz_anota'); drop function private.zz_nueva_tick(); drop function private.zz_anota();
 
+  -- R27 (C15 de docs/disenos/la-hora-del-toque.md): a qué hora pasó algo lo decide solo private.note_hour. Excepciones, por motivo:
+  -- una hora que elige una persona hacia adelante; un "desde cuándo buscar"; avisar que el reloj está mal; y quién está de turno sin horario.
+  v := array_to_string(pg_temp.comparan_hora(), ', ');
+  w := 'private.alert_commit, private.flag_clock_arrivals, private.guard_duty, private.guard_turn_site, private.note_hour, private.shift_cover_do, '
+    || 'public.alert_respond, public.case_files, public.entry_resident_reply, public.guard_clock_check, public.site_cover_open';
+  r := pg_temp.t(r, 'R27 C15 la hora del toque la decide una sola función' || case when v is distinct from w then ' (' || coalesce(v, 'nada') || ')' else '' end, v = w);
+  select string_agg(n.nspname || '.' || p.proname, ', ') into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and p.proname in ('device_time', 'device_time_stale', 'entry_at', 'is_offline');
+  r := pg_temp.t(r, 'R27 C15 las cuatro de antes ya no existen' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('(?i)(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?private\."?note_receipts', array['private.note_take']);
+  r := pg_temp.t(r, 'R27 C15 la constancia la escribe solo private.note_take' || coalesce(' (' || v || ')', ''),
+    v is null and exists (select 1 from pg_proc where proname = 'note_take' and prosrc ~ 'insert into private.note_receipts'));
+  create function private.zz_tarde(p_at timestamptz) returns boolean language sql as $f$ select p_at < now() - interval '7 minutes' $f$;
+  create procedure private.zz_recorta(p jsonb) language plpgsql as $f$ declare v timestamptz := (p ->> 'at')::timestamptz; w timestamptz := v; begin perform greatest(w, now() - interval '3 hours'); end $f$;
+  create function private.zz_lecturas(p jsonb) returns int language plpgsql as $f$ declare x record; begin
+    select * into x from jsonb_to_record(p) as y(id uuid, visto timestamptz); if x.visto > now() then return 1; end if; return 0; end $f$;
+  create function private.zz_reloj_propio(p_at timestamptz, p_now timestamptz default now()) returns timestamptz language sql as $f$ select least(p_at, p_now) $f$;
+  v := array_to_string(pg_temp.comparan_hora(), ', ');
+  r := pg_temp.t(r, 'S27 C15 detecta a quien compara la hora por su cuenta: directo, por una variable en un procedimiento, desde una lista, o con el reloj de parámetro  [' || v || ']',
+    v = replace(w, 'private.shift_cover_do, ', 'private.shift_cover_do, private.zz_lecturas, private.zz_recorta, private.zz_reloj_propio, private.zz_tarde, '));
+  drop function private.zz_tarde(timestamptz); drop procedure private.zz_recorta(jsonb); drop function private.zz_lecturas(jsonb); drop function private.zz_reloj_propio(timestamptz, timestamptz);
+
   -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
   -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.
   v := pg_temp.llave_del_panico();
@@ -1313,6 +1440,31 @@ begin
     v = 'secreto: private.panic_answer_key, private.zz_r23_firma; llave: private.panic_ring, private.zz_r23_pide, public.panic_answer; '
       || 'teléfono: private.can_hear, public.panic_answer; lo miran aparte: private.zz_r23_vivo, public.push_outbox_tokens');
   drop function private.zz_r23_firma(uuid); drop function private.zz_r23_pide(uuid); drop function private.zz_r23_vivo(uuid);
+
+  -- R26 (C23 y C39 de docs/disenos/quien-decide-la-falta.md, regla base 36): la falta la decide una sola función, y el candado siempre le pregunta.
+  v := concat_ws('; ', pg_temp.deciden_falta(), pg_temp.falta_sobra(), 'no pregunta: ' || pg_temp.falta_puertas());
+  select p.prosrc into w from pg_proc p where p.oid = 'private.alert_case_sync'::regproc;
+  r := pg_temp.t(r, 'R26 C23 C39 nadie más pone un resultado con nombre ni una consecuencia, ni dice si está por decidir o quién la terminó' || case when v <> '' then ' (' || v || ')' else '' end, v = '');
+  r := pg_temp.t(r, 'R26 C23 el candado corre en todo cambio de una alerta y le pregunta a la dueña', pg_temp.candado_falta(w)
+    and exists (select 1 from pg_trigger t where t.tgfoid = 'private.alert_case_sync'::regproc and t.tgrelid = 'public.alerts'::regclass and t.tgenabled = 'O' and t.tgqual is null and t.tgtype = 23));
+  create function private.zz_pone_falta(p uuid) returns void language sql as $f$ update public.alerts set case_state = 'closed', case_outcome = 'fault', closed_by = p where id = p $f$;
+  create function private.zz_castiga(p uuid) returns void language sql as $f$ delete from public.case_consequences where alert_id = p $f$;
+  create function private.zz_deja_poner(a public.alerts) returns boolean language sql as $f$ select private.is_admin_of(a.company_id) or a.suggested_fault is null $f$;
+  create function private.zz_pendiente(a public.alerts) returns boolean language sql as $f$ select a.review_pending and a.resolved_at is not null $f$;
+  create function private.zz_deja(p uuid) returns void language sql as $f$ update public.alerts set review_pending = true where id = p $f$;
+  create function private.zz_persona(a public.alerts) returns boolean language sql as $f$ select a.resolved_by is not null $f$;
+  create function private.zz_oye(p uuid) returns void language plpgsql as $f$ begin if not exists (select 1 from public.alert_case_events e where e.alert_id = p and e.outcome = 'fault') then raise exception 'no'; end if; end $f$;
+  create function private.zz_le_avisa(p uuid) returns text language sql as $f$ select 'fault_pending:' || p $f$;
+  v := pg_temp.deciden_falta();
+  r := pg_temp.t(r, 'S26 C23 C39 detecta a quien cierra con falta, toca una consecuencia o contesta por su cuenta  [' || coalesce(v, 'nada') || ']',
+    v = 'pone un resultado con nombre: private.zz_pone_falta; pone una consecuencia: private.zz_castiga; dice si es la administración: private.zz_deja_poner; '
+      || 'dice si está por decidir: private.zz_pendiente; la deja por decidir: private.zz_deja; dice quién la terminó: private.zz_persona; '
+      || 'dice si el guarda puede dar su versión: private.zz_oye; le avisa al guarda que le reportaron algo: private.zz_le_avisa');
+  drop function private.zz_pone_falta(uuid); drop function private.zz_castiga(uuid); drop function private.zz_deja_poner(public.alerts); drop function private.zz_pendiente(public.alerts);
+  drop function private.zz_deja(uuid); drop function private.zz_persona(public.alerts); drop function private.zz_oye(uuid); drop function private.zz_le_avisa(uuid);
+  r := pg_temp.t(r, 'S26 C23 detecta si el candado deja de preguntar en un cierre o en un "la vi", o si contesta otra cosa después', w is not null
+    and not pg_temp.candado_falta(replace(w, 'not private.fault_decides(old, new.case_outcome)', 'false')) and not pg_temp.candado_falta(replace(w, 'v_undecided else v_fault end', 'v_undecided else v_undecided end'))
+    and not pg_temp.candado_falta(replace(w, '    if v_leave then', '    if new.source = ''photo'' then v_leave := false; end if;' || E'\n    if v_leave then')));
 
   raise exception E'\nINFORME:%', r;
 end $$;

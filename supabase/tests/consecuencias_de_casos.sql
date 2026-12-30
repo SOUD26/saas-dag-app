@@ -4,7 +4,7 @@ do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); sup_other uuid := gen_random_uuid();
-  g uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid();
+  g uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid(); mon uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
   a1 uuid := gen_random_uuid(); a2 uuid := gen_random_uuid(); a3 uuid := gen_random_uuid();
   r text := ''; n int; st text; j jsonb; uid uuid;
@@ -14,13 +14,14 @@ begin
   -- Esta prueba mide el motor VIEJO de alertas (numeración y conteos de antes); desde 2026-12-19 las empresas nacen
   -- con el motor nuevo, así que se apaga a propósito para estas empresas de prueba.
   update public.company_alert_engine set new_engine = false where company_id in (co, co2);
-  foreach uid in array array[adm, sup, sup_other, g, g2, adm2] loop
+  foreach uid in array array[adm, sup, sup_other, g, g2, adm2, mon] loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (uid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', uid || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
   end loop;
   insert into public.profiles (id, company_id, role, full_name, email, username) values
     (adm, co, 'company_admin', 'Admin A', adm || '@prueba.invalid', null),
     (sup, co, 'supervisor', 'Super A', sup || '@prueba.invalid', null),
+    (mon, co, 'monitoreo', 'Monitoreo A', mon || '@prueba.invalid', null),
     (sup_other, co, 'supervisor', 'Super sin sitio', sup_other || '@prueba.invalid', null),
     (g, co, 'guard', 'Guarda Uno', null, 'guarda1'),
     (g2, co, 'guard', 'Guarda Dos', null, 'guarda2'),
@@ -40,29 +41,56 @@ begin
   set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
   r := r || ' | N2 otra empresa empieza en 1: ' || case when (select case_no from public.alerts where company_id = co2) = 1 then 'ok' else 'FALLA' end;
 
-  -- Cierre como supervisor
+  -- El supervisor reporta y la administración decide (reglas base 34 y 36)
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.case_close(a1, 'fault', 'late', 'Llegó 40 minutos tarde');
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.case_close(a1, 'fault', 'late', 'Llegó 40 minutos tarde');
   perform public.case_close(a2, 'fault', 'other', 'Rompió el cargador');
   perform public.case_close(a3, 'fault', 'other', 'Otro guarda');
-  -- C1 consecuencia sin resultado de falta (otra alerta abierta): se rechaza
+  -- C8 supervisor y monitoreo no ponen consecuencias; se les dice por qué y qué hacer
+  foreach uid in array array[sup, mon] loop
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      perform public.case_consequence_set(a1, 'verbal', 'Se habló con el guarda');
+      e := 'pasó';
+    exception when others then e := sqlerrm; end;
+    r := r || ' | C8 ' || case uid when sup then 'supervisor' else 'monitoreo' end || ' no pone consecuencia: ' ||
+      case when e = 'La consecuencia la decide la administración. Escriba lo que vio en el caso y ella la decide.' then 'ok' else 'FALLA ' || e end;
+  end loop;
+  reset role;
+  r := r || ' | C8 no quedó ninguna guardada: ' || case when not exists (select 1 from public.case_consequences where alert_id = a1) then 'ok' else 'FALLA' end;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  set local role authenticated;
   begin
     perform public.case_consequence_set(a1, 'none', 'x');
     r := r || ' | C0 nota corta: FALLA(pasó)';
   exception when others then r := r || ' | C0 nota corta rechazada: ok'; end;
   perform public.case_consequence_set(a1, 'verbal', 'Se habló con el guarda', null, null, 40);
-  r := r || ' | C1 supervisor registra verbal: ' || case when (select state from public.case_consequences where alert_id = a1) = 'notified' then 'ok' else 'FALLA' end;
+  r := r || ' | C1 la administración registra verbal: ' || case when (select state from public.case_consequences where alert_id = a1) = 'notified' then 'ok' else 'FALLA' end;
   begin
     perform public.case_consequence_set(a2, 'damage', 'Daño al cargador');
     r := r || ' | C2 daño sin monto: FALLA(pasó)';
   exception when others then r := r || ' | C2 daño sin descripción/monto rechazado: ok'; end;
   perform public.case_consequence_set(a2, 'damage', 'Daño al cargador', 'Cargador del teléfono', 85.50, null);
   r := r || ' | C3 daño con monto: ' || case when (select damage_amount from public.case_consequences where alert_id = a2) = 85.50 then 'ok' else 'FALLA' end;
-  begin
-    perform public.case_consequence_set(a1, 'written', 'Cambio a escrita');
-    r := r || ' | C4 supervisor cambia decidida: FALLA(pasó)';
-  exception when others then r := r || ' | C4 supervisor no cambia una ya decidida: ok'; end;
+  foreach uid in array array[sup, mon] loop
+    reset role;
+    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      perform public.case_consequence_set(a1, 'written', 'Cambio a escrita');
+      e := 'pasó';
+    exception when others then e := sqlerrm; end;
+    reset role;
+    r := r || ' | C8 ' || case uid when sup then 'supervisor' else 'monitoreo' end || ' no cambia la decidida: ' ||
+      case when e like 'La consecuencia la decide la administración.%' and (select kind from public.case_consequences where alert_id = a1) = 'verbal' then 'ok' else 'FALLA ' || e end;
+  end loop;
 
   -- Supervisor sin ese sitio
   reset role;

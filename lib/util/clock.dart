@@ -31,11 +31,13 @@ String timeOf(DateTime d) => Clock.hm(d.hour, d.minute);
 String fmtDayTime(DateTime d) => '${_dm(d)} ${timeOf(d)}';
 
 /// Solo la hora si es de hoy ("3:05 PM"); si no, con día y mes ("13/12 3:05 PM"). Para mensajes y avisos que pueden
-/// ser de otro día: una hora sola de un mensaje viejo se lee como si fuera de hoy.
+/// ser de otro día: una hora sola de un mensaje viejo se lee como si fuera de hoy. De hace más de medio año, también el año
+/// (igual que `private.hora` en la base).
 String fmtWhen(DateTime d, {DateTime? now}) {
   final n = now ?? DateTime.now();
   final today = d.year == n.year && d.month == n.month && d.day == n.day;
-  return today ? timeOf(d) : fmtDayTime(d);
+  if (today) return timeOf(d);
+  return n.difference(d).inDays.abs() < 180 ? fmtDayTime(d) : fmtFullDateTime(d);
 }
 
 /// "hoy 3:05 PM", "ayer 3:05 PM" o "13/12 3:05 PM".
@@ -52,6 +54,19 @@ String fmtSince(DateTime d, {DateTime? now}) {
   final n = now ?? DateTime.now();
   final today = d.year == n.year && d.month == n.month && d.day == n.day;
   return today ? 'desde las ${timeOf(d)}' : 'desde el ${_dm(d)} a las ${timeOf(d)}';
+}
+
+const _days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const _months = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/// El día de una hora que no es de hoy, para decirlo en una frase: "miércoles 23", o "miércoles 23 de noviembre" si no es de este
+/// mes. Nulo si es de hoy.
+String? fmtDayName(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  if (d.year == n.year && d.month == n.month && d.day == n.day) return null;
+  return '${_days[d.weekday - 1]} ${d.day}${d.month == n.month && d.year == n.year ? '' : ' de ${_months[d.month - 1]}'}';
 }
 
 /// "13/12/2026 3:05 PM".

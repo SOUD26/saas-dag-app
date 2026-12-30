@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/supervisor/site_board.dart';
 import 'package:saas_dag_app/theme.dart';
+import 'package:saas_dag_app/vista/vista_datos.dart' show Respuesta;
 
 import 'support/layout_check.dart';
 
@@ -19,6 +20,10 @@ final _sites = <Map<String, dynamic>>[
       {'guard_id': 'g1', 'name': 'Ciolyh Pichardo Hernández de la Cruz', 'post': 'Garita', 'since': '2026-12-12T19:05:00', 'phone': '+50255555555'},
       {'guard_id': 'g2', 'name': 'Luis Pérez', 'post': 'Ronda', 'since': '2026-12-12T19:00:00'},
     ],
+    'post_states': Respuesta.estados(2, [
+      {'guard_id': 'g1', 'name': 'Ciolyh Pichardo Hernández de la Cruz', 'post': 'Garita', 'since': '2026-12-12T19:05:00'},
+      {'guard_id': 'g2', 'name': 'Luis Pérez', 'post': 'Ronda', 'since': '2026-12-12T19:00:00'},
+    ]),
     'photo_24h': {'done': 1, 'missed': 0},
     'inside': 2,
     'missing_emergency': 'Bomberos',
@@ -30,8 +35,9 @@ final _sites = <Map<String, dynamic>>[
     'pending_alerts': 0,
     'on_duty': const [],
     'active': false,
+    'post_states': const [],
   },
-  {'id': 'c', 'name': 'Casa', 'posts': 0, 'on_duty': const []},
+  {'id': 'c', 'name': 'Casa', 'posts': 0, 'on_duty': const [], 'post_states': const []},
 ];
 
 Widget _grid() => Theme(

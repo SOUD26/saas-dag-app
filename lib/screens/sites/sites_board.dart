@@ -21,7 +21,7 @@ class SiteCardInfo {
     this.supervisor = '',
     this.supervisorKnown = true,
     this.confirmed = true,
-    this.onDuty,
+    this.manned,
     this.posts,
     this.alerts = 0,
     this.photos,
@@ -42,7 +42,7 @@ class SiteCardInfo {
   final String supervisor; // '' = sin supervisor
   final bool supervisorKnown; // falso = no está al día quién supervisa
   final bool confirmed; // falso = algo no cargó: un cero no se escribe como cero
-  final int? onDuty; // guardas que recibieron puesto (null = no se pudo leer)
+  final int? manned; // puestos con guarda, según la base (null = no se pudo leer)
   final int? posts;
   final int alerts; // alertas por atender (las mismas de la pestaña Alertas)
   final int? photos; // fotos pedidas que el guarda aún no manda (null = módulo apagado)
@@ -53,12 +53,12 @@ class SiteCardInfo {
 
   bool get hasCoords => lat != null && lng != null;
 
-  /// Arriba siempre ("Requieren atención"): rojo, naranja (p. ej. sin guarda de turno) o con alertas por atender.
+  /// Arriba siempre ("Requieren atención"): rojo, naranja (p. ej. un puesto sin guarda) o con alertas por atender.
   bool get urgent => level == SiteLevel.red || level == SiteLevel.orange || alerts > 0;
 
   String get stateWord => SiteLevels.word(level);
 
-  String get guardsText => onDuty == null ? '—' : (posts == null || posts == 0 ? '$onDuty' : '$onDuty de $posts');
+  String get mannedText => manned == null ? '—' : (posts == null || posts == 0 ? '$manned' : '$manned de $posts');
 }
 
 /// Cómo se ordena lo que no tiene alertas.
@@ -133,7 +133,7 @@ class SiteCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (dot, tint, _) = SiteLevels.colors(s.level);
     final reorder = onUp != null || onDown != null;
-    // Un poco de aire a la derecha: en teléfono "guardas en turno" quedaba pegado a "alertas".
+    // Un poco de aire a la derecha: en teléfono "puestos con guarda" quedaba pegado a "alertas".
     Widget stat(String value, String label, {Color? color}) => Expanded(
           child: Padding(
             padding: const EdgeInsets.only(right: 10),
@@ -176,7 +176,7 @@ class SiteCard extends StatelessWidget {
             ],
             const SizedBox(height: 12),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              stat(s.guardsText, 'guardas en turno'),
+              stat(s.mannedText, 'puestos con guarda'),
               stat(countText(s.alerts, good: s.confirmed), s.alerts == 1 ? 'alerta' : 'alertas', color: s.alerts > 0 ? AppColors.danger : null),
               if (s.photos != null) stat(countText(s.photos!, good: s.confirmed), s.photos == 1 ? 'foto pendiente' : 'fotos pendientes'),
             ]),
@@ -606,7 +606,7 @@ class SiteMapSummary extends StatelessWidget {
           Text(s.reason, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
         ],
         const SizedBox(height: 4),
-        line('Guardas en turno', s.guardsText),
+        line('Puestos con guarda', s.mannedText),
         line('Alertas abiertas', countText(s.alerts, good: s.confirmed)),
         line('Supervisor', s.supervisor.isNotEmpty ? s.supervisor : (s.supervisorKnown ? 'sin asignar' : kNoData)),
         const SizedBox(height: 14),

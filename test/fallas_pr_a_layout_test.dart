@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/screens/supervisor/site_board.dart';
+import 'package:saas_dag_app/vista/vista_datos.dart' show Respuesta;
 import 'support/layout_check.dart';
 
 // PR A (fallas de las pruebas 2026-12-15): pantallas que cambiaron, a 360 y 1280 px.
@@ -56,6 +57,7 @@ void main() {
       'on_duty': [
         {'guard_id': 'g', 'name': 'Ana'}
       ],
+      'post_states': Respuesta.estados(1, [{'guard_id': 'g', 'name': 'Ana', 'post': 'Garita'}]),
       'photo_24h': {'done': 1, 'missed': 0},
       'open_cases': 2,
       'held_cases': 1,
