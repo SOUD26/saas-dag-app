@@ -47,7 +47,9 @@ create function pg_temp.difs() returns text language sql stable as $$
       when to_jsonb(a) is distinct from to_jsonb(b) then ' vacío: antes ' || coalesce(to_jsonb(a)::text, 'nada') || ' ahora ' || coalesce(to_jsonb(b)::text, 'nada')
       when est.antes_fuera_de_horario(sp.id) is distinct from private.post_off_hours(sp.id) then ' fuera de horario'
       when a.reason is not null and s.state not in ('empty', 'coming') then ' vacío para la alerta y ' || s.state || ' en la pantalla'
-      when a.alert_at <= reloj.now() and s.state = 'empty' and s.level <> 'red' then ' le toca la roja y sale ' || s.level end as d
+      when a.alert_at <= reloj.now() and s.state = 'empty' and s.level <> 'red' then ' le toca la roja y sale ' || s.level
+      when s.red_at <= reloj.now() then ' dice que suena a una hora que ya pasó'
+      when s.red_at <> a.alert_at then ' dice que suena en el minuto ' || pg_temp.m(s.red_at) || ' y suena en el ' || pg_temp.m(a.alert_at) end as d
       from public.site_posts sp
       left join lateral est.antes_vacio(sp.id) a on true left join lateral private.post_empty(sp.id) b on true left join lateral private.post_state(sp.id) s on true
      where sp.company_id = est.i('empresa')) q where d is not null $$;
@@ -57,7 +59,7 @@ create function pg_temp.suena_con_guarda() returns text language sql stable as $
    where a.company_id = est.i('empresa') and a.kind = 'puesto_sin_guarda' and s.state = 'occupied' and a.title = 'Puesto sin guarda' and a.detail <> 'prueba' and private.alert_hold(a) is null $$;
 
 do $$
-declare v text; w text; x record; n int; a uuid;
+declare v text; w text; x record; n int; a uuid; sale int; rojos int;
 begin
   -- C3 (regla base 17): los 5 minutos y la hora desde la que pide guarda.
   perform est.mundo(); perform est.recibe('Ana', 'Portón'); perform est.va(10); perform est.entrega('Ana', 'Portón'); perform est.va(13);
@@ -117,13 +119,31 @@ begin
   v := est.ya('Sahir', 'select string_agg((x ->> ''name'') || '' '' || (x ->> ''counts''), '', '') from jsonb_array_elements(public.supervisor_overview()) s, jsonb_array_elements(s -> ''on_duty'') x where s ->> ''name'' = ''Casa''');
   perform pg_temp.di('C10 (contrato P5) y Leo sigue en la lista, marcado como que ya no está', v = 'Leo false', v);
 
+  -- C10 (regla base 17): sale antes del fin de su turno (12:00 a 2:00) y sigue fuera. Minuto a minuto hasta 10 después del fin: una vez en
+  -- rojo no baja, y la hora que se dice nunca es una que ya pasó ni otra que la de la alerta.
+  v := null; rojos := 0;
+  foreach sale in array array[100, 108, 112, 116, 118, 119] loop
+    perform est.mundo(); perform est.recibe('Leo', 'Garita'); w := '';
+    for n in sale + 1..130 loop
+      perform est.va(n); perform pg_temp.late('Leo', 'Casa', null, sale);
+      select s.state, s.level, s.red_at, b.alert_at into x from private.post_state(est.i('Garita')) s left join lateral private.post_empty(est.i('Garita')) b on true;
+      if w = 'red' and x.level <> 'red' or x.red_at <= reloj.now() or x.red_at <> x.alert_at then
+        v := concat_ws('; ', v, format('sale %s min %s: %s %s, suena %s, la alerta %s', sale, n, x.state, x.level, pg_temp.m(x.red_at), pg_temp.m(x.alert_at))); end if;
+      w := x.level;
+    end loop;
+    if w = 'red' then rojos := rojos + 1; end if;
+  end loop;
+  perform pg_temp.di('C10 (regla base 17) sale sin entregar antes de su hora: en rojo no baja al terminar el turno, y no dice una hora que ya pasó', v is null and rojos = 6, left(rojos || ' ' || v, 900));
+  -- La dueña no adivina lo que le preguntan.
+  begin perform private.post_need(est.i('Garita'), 'pantalla'); v := 'contestó'; exception when invalid_parameter_value then v := 'rechaza'; end;
+  perform pg_temp.di('C13 la dueña rechaza una pregunta que no conoce', v = 'rechaza', v);
+
   -- C11: sin estado.
   perform est.mundo(); update public.site_posts set active = false where id = est.i('Portón'); update public.sites set active = false where id = est.i('Norte');
   perform pg_temp.di('C11 puesto apagado y puesto de un sitio apagado: sin estado', pg_temp.ve('Portón') = 'sin estado' and pg_temp.ve('Bodega') = 'sin estado', pg_temp.ve('Portón') || '/' || pg_temp.ve('Bodega'));
   v := est.ya('Josselyn', 'select string_agg(x ->> ''post'', '', '') from jsonb_array_elements(public.post_states()) x');
   perform pg_temp.di('C11 y el panel no los trae', v = 'Garita', v);
 
-  -- C12: quién lo ve.
   -- C12: quién lo ve.
   perform est.mundo(); delete from public.supervisor_sites where supervisor_id = est.i('Sahir') and site_id = est.i('Norte');
   v := est.pide('Sahir', 'select string_agg(x ->> ''post'', '', '') from jsonb_array_elements(public.post_states()) x');

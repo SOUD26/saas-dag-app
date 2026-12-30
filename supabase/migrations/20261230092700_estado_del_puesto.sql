@@ -14,11 +14,15 @@ declare
   v_who text;
   v_long boolean;
   v_open timestamptz;
+  v_red timestamptz;
 begin
+  -- Qué se pregunta. 'hours': solo si pide guarda [needs]; lo demás no se mira. 'alert': lo que usa la alerta. 'screen': además desde cuándo
+  -- pide guarda y no lo tiene [empty_since], a qué hora toca el rojo [red_at] y si ya tocó [red]; a los otros dos les salen vacíos.
+  if p_ask is null or p_ask not in ('hours', 'alert', 'screen') then raise exception 'post_need: pregunta desconocida: %', p_ask using errcode = '22023'; end if;
   select sp.id, sp.site_id, sp.name, coalesce(sp.shift_hours, 12) as shift_hours, st.company_id into p
     from public.site_posts sp join public.sites st on st.id = sp.site_id and st.active
    where sp.id = p_post and sp.active;
-  if not found then needs := private.post_needs_guard(p_post); manned := false; red := false; tells := false; return next; return; end if;
+  if not found then needs := private.post_needs_guard(p_post); manned := false; tells := false; return next; return; end if;
   needs := private.post_needs_guard(p_post);
   -- Quien solo pregunta por el horario [p_ask = 'hours'] ya tiene su respuesta: lo que sigue puede sumar motivos para pedir guarda, no quitarlos.
   if needs and p_ask = 'hours' then return next; return; end if;
@@ -29,7 +33,7 @@ begin
     into x from private.post_people(p_post) g where g.counts or g.event_id is null or g.gone_since is not null
    order by g.counts desc, 4 desc limit 1;
   manned := coalesce(x.counts, false);
-  if manned then red := false; tells := false; return next; return; end if;
+  if manned then tells := false; return next; return; end if;
 
   select q.* into x from (
     select x.why, x.who, x.at, x.ref, x.shift, x.outside, x.ends, x.sched where x.why is not null
@@ -56,9 +60,12 @@ begin
            and (v_long or x.why = 'cover' and exists (select 1 from public.shifts sh where sh.id = x.shift and now() < sh.ends_at
                                                          and (not sh.cancelled or coalesce(sh.notes, '') like 'Cobertura:%')));
   needs := needs or tells;
-  if not needs then red := false; return next; return; end if;
+  if not needs then return next; return; end if;
   reason := x.why;  -- vacío: nunca entró nadie y no tiene turno cargado
-  -- Desde cuándo pide guarda sin parar: solo si lo preguntan [p_ask = 'screen'], porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
+  -- A qué hora le toca el rojo: a los 5 min de quedar solo. Al que se fue sin entregar o ya no responde por el puesto no se le suman:
+  -- private.post_people ya esperó para decirlo. De aquí salen la hora de la alerta y la de la pantalla.
+  v_red := x.at + case when x.why in ('gone', 'ended') then interval '0' else interval '5 minutes' end;
+  -- Desde cuándo pide guarda sin parar: solo para la pantalla, porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
   -- turnos no lo corta, y lo anterior al último que estuvo no cambia nada. Se mira una semana de horario y de turnos (el horario se repite
   -- cada semana), más el turno en curso, dure lo que dure.
   if p_ask = 'screen' then
@@ -76,31 +83,29 @@ begin
        and not private.post_needs_guard(p_post, c.at - interval '5 minutes') and private.post_needs_guard(p_post, c.at)
      order by c.at desc limit 1;
     empty_since := greatest(x.at, v_open);
-    red_at := empty_since + interval '5 minutes';
+    red_at := greatest(v_red, v_open + interval '5 minutes');
+    red := coalesce(red_at <= now(), v_long);  -- sin hora: lleva solo más de lo que se mira
   end if;
-  if not tells then red := v_long; return next; return; end if;
+  if not tells then return next; return; end if;
 
-  guard_id := x.who; since := x.at;
+  guard_id := x.who; since := x.at; alert_at := v_red;
   select pr.full_name into v_who from public.profiles pr where pr.id = x.who;
   if x.why = 'cover' then
-    alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|left|' || extract(epoch from x.at)::text)::uuid;
     detail := p.name || ': ' || coalesce(v_who, 'quien cubría') || ' lo cubría y ya no está desde las ' || private.hora(p.company_id, x.at)
               || '. No ha llegado el relevo.';
   elsif x.why = 'delivered' then
-    alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|empty')::uuid;
     detail := p.name || ': se entregó a las ' || private.hora(p.company_id, x.at) || ' y nadie lo ha recibido.';
   elsif x.why = 'never' then
-    alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|never')::uuid;
     detail := p.name || ': el turno empezó a las ' || private.hora(p.company_id, x.at) || ' y nadie ha recibido el puesto.';
   elsif x.why = 'moved' then
-    alert_at := x.at + interval '5 minutes';
     key := md5(x.ref::text || '|moved')::uuid;
     detail := p.name || ': ' || coalesce(v_who, 'el guarda') || ' recibió otro puesto a las ' || private.hora(p.company_id, x.at)
               || ' y no entregó este. Nadie tiene el puesto.';
   elsif x.why = 'gone' and x.ends <= now() then
+    -- Solo la alerta le da al relevo 5 min desde la hora de salida; el puesto que ya estaba en rojo no baja a naranja por eso.
     alert_at := greatest(x.ends, x.at) + interval '5 minutes';
     key := md5(x.ref::text || '|left')::uuid;
     detail := p.name || ': ' || coalesce(v_who, 'el guarda')
@@ -113,16 +118,13 @@ begin
     detail := p.name || ': ' || coalesce(v_who, 'el guarda') || ' ' || private.gone_text(p.company_id, x.outside, x.at)
               || ' y no entregó el puesto. Nadie tiene el puesto.';
   elsif x.why = 'ended' then
-    alert_at := x.at;
     key := md5(x.ref::text || '|left')::uuid;
     detail := p.name || ': ' || coalesce((select rtrim(n.note, '.') from public.post_holder_ends n where n.reception_id = x.ref),
                                          coalesce(v_who, 'el guarda') || ' ya no tiene el puesto') || '. Nadie tiene el puesto.';
   else
-    alert_at := x.at;
     key := md5(x.ref::text || '|empty')::uuid;
     detail := p.name || ': nadie lo ha recibido desde las ' || private.hora(p.company_id, x.at) || '.';
   end if;
-  red := alert_at <= now();
   return next;
 end $function$
 

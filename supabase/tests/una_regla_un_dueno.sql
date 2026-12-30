@@ -548,7 +548,7 @@ create function pg_temp.juntan_puesto() returns text language sql stable as $f$
   select string_agg(q.nombre, ', ' order by q.nombre) from (
     select n.nspname || '.' || p.proname as nombre, pg_temp.limpio(p.prosrc) as s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where n.nspname in ('public', 'private')) q
-   where q.s ~ '\m(post_needs_guard|post_hours_now)\s*\(' and q.s ~ '\m(post_people|post_guards|post_holders|post_empty|post_need)\s*\('
+   where q.s ~ '\m(post_needs_guard|post_hours_now)\s*\(' and q.s ~ '\m(post_people|post_guards|post_holders|post_empty|post_need|post_state)\s*\('
      and q.nombre <> all (array['private.cover_allowed', 'private.post_short_tick']) $f$;
 
 do $$
@@ -1065,10 +1065,11 @@ begin
   create function private.zz_vacio(p uuid) returns boolean language sql as $f$ select private.post_needs_guard(p) and not exists (select 1 from private.post_people(p) g where g.counts) $f$;
   create function private.zz_fuera(p uuid) returns boolean language sql as $f$ select exists (select 1 from private.post_empty(p)) and not private.post_hours_now(p, now()) $f$;
   create function private.zz_solo(p uuid) returns boolean language plpgsql as $f$ begin return private.post_needs_guard(p) and not exists (select 1 from private.post_guards(p)); end $f$;
+  create function private.zz_estado(p uuid) returns boolean language sql as $f$ select private.post_needs_guard(p) and exists (select 1 from private.post_state(p) s where s.state <> 'occupied') $f$;
   v := pg_temp.juntan_puesto();
-  r := pg_temp.t(r, 'S23 C18 detecta a quien lo junta por su cuenta, con quién está, con el vacío o con un recorte  [' || coalesce(v, 'nada') || ']',
-    v = 'private.post_need, private.zz_fuera, private.zz_solo, private.zz_vacio');
-  drop function private.zz_vacio(uuid); drop function private.zz_fuera(uuid); drop function private.zz_solo(uuid);
+  r := pg_temp.t(r, 'S23 C18 detecta a quien lo junta por su cuenta, con quién está, con el vacío, con un recorte o con el estado  [' || coalesce(v, 'nada') || ']',
+    v = 'private.post_need, private.zz_estado, private.zz_fuera, private.zz_solo, private.zz_vacio');
+  drop function private.zz_vacio(uuid); drop function private.zz_fuera(uuid); drop function private.zz_solo(uuid); drop function private.zz_estado(uuid);
   select string_agg(n.nspname || '.' || p.proname, ', ' order by p.proname) into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '\mfact_at\s*(=|:=)\s*(now|case|coalesce|clock|p_|v_)';
   r := pg_temp.t(r, 'R23 C28 la hora del hecho la escribe una sola función: ' || coalesce(v, 'ninguna'), v = 'private.alert_fact');
