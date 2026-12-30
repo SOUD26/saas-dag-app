@@ -16,7 +16,7 @@ dice "lo que no corre en cada PR dice por qué" "$(awk '!/^#/ && ($1 == "diario"
 dice "los grupos de la lista son los del flujo" "$(awk '!/^#/ && NF && $1 != "diario" && $1 != "falla" { print $1 }' ci/recorridos.txt | uniq | paste -sd' ')" \
   "$(sed -nE 's/^ *grupo: \[(.*)\]/\1/p' .github/workflows/recorridos.yml | tr -d ,)"
 dice "la diaria no lleva los marcados falla" "$( { bash ci/recorridos-diarios.sh locales; bash ci/recorridos-diarios.sh emulador; } | grep -cxE 'base-lenta-sin-fila|pr218-213-guarda-cambio-de-puesto')" 0
-dice "la diaria lleva los demás (31 menos 7)" "$( { bash ci/recorridos-diarios.sh locales; bash ci/recorridos-diarios.sh emulador; } | wc -l)" \
+dice "la diaria lleva todos menos los marcados falla" "$( { bash ci/recorridos-diarios.sh locales; bash ci/recorridos-diarios.sh emulador; } | wc -l)" \
   "$(awk '!/^#/ && NF && $1 != "falla"' ci/recorridos.txt | wc -l)"
 
 temas() { printf '%s\n' "$@" | bash ci/recorridos-temas.sh; }

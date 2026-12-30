@@ -29,6 +29,7 @@ diario  -       pr216-guarda-sale-del-puesto         teléfono simulado
 diario  -       pr221-ya-no-vaya.emulador            teléfono simulado
 diario  -       pr249-panico-e-informe               teléfono simulado
 diario  -       pr254-numeros-del-panico             teléfono simulado
+diario  -       pantalla-roja-del-panico             teléfono simulado
 falla   -       base-lenta-sin-fila                  C20: con la base sin contestar una lectura hizo fila; causa sin averiguar
 falla   -       caso-abierto-pedidos                 C2: con un pánico abierto el administrador pide de más; causa sin averiguar
 falla   -       cierre-admin-y-registro-tardio       falla conocida F1: el cierre del administrador no manda sobre lo tardío
