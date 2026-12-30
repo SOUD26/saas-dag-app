@@ -15,8 +15,7 @@ import 'support/load_fail.dart';
 const ayuda = '¿Necesita dos guardas al mismo tiempo? Agregue dos puestos, por ejemplo Garita 1 y Garita 2.';
 const cola = 'Puede guardarlo así, pero el aviso de que falta el relevo podría salir a una hora equivocada.';
 const unoALaVez = 'Está uno a la vez. Cuente también al descansero.';
-const conCero = 'Con 0, este puesto no pide guarda por su horario: si queda vacío y no hay un turno cargado, '
-    'no suena «Puesto sin guarda». Si necesita un guarda, ponga 1 o más.';
+const conCero = 'Con 0, este puesto no pide guarda y no se le pueden cargar turnos. Si necesita un guarda, ponga 1 o más.';
 
 /// Todo aviso de las horas empieza así.
 final aviso = find.textContaining('El puesto cubre ');
