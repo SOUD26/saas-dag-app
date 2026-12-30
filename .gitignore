@@ -10,7 +10,6 @@ coverage/
 .idea/
 .vscode/
 .DS_Store
-pubspec.lock
 /android/.gradle
 /android/local.properties
 /android/key.properties

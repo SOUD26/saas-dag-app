@@ -4,7 +4,8 @@
 > Texto movido tal cual desde `CLAUDE.md` (sin resumir). Índice: `CLAUDE.md`.
 
 ## Cómo trabajar (detalle de entorno)
-- Flutter 3.50.1 se puede instalar en el entorno de trabajo (descarga desde storage.googleapis.com) para correr `flutter analyze` y `flutter test` ahí; compilar el APK y la web sigue siendo cosa del CI. Desde el entorno no se ve la app funcionando ni se llega a Supabase.
+- **Versiones de Flutter y de las librerías (2026-12-30):** la de Flutter se escribe solo en `.github/actions/flutter/action.yml`, la acción que usan todos los flujos; las librerías, en `pubspec.lock`, que va en el repositorio. Antes ese archivo no se guardaba y cada compilación bajaba lo más nuevo que cupiera en `pubspec.yaml`: dos APK del mismo código podían llevar librerías distintas. El CI usa `flutter pub get --enforce-lockfile`: si `pubspec.lock` no coincide con `pubspec.yaml`, se detiene. Para agregar o subir una librería, en un PR propio: con la misma versión de Flutter que la acción, `flutter pub add <paquete>` o `flutter pub upgrade <paquete>`, y se suben los dos archivos juntos. Lo vigila `test/versiones_fijas_test.dart`.
+- Flutter (la versión de esa acción) se puede instalar en el entorno de trabajo (descarga desde storage.googleapis.com) para correr `flutter analyze` y `flutter test` ahí; compilar el APK y la web sigue siendo cosa del CI. Desde el entorno no se ve la app funcionando ni se llega a Supabase.
 - Si Flutter no se puede instalar, compilar vía GitHub Actions y leer el resultado con `gh run list --branch <rama>` y `gh run view <id> --log | grep "error •"`.
 - Mapa de pantallas (qué hace cada una y qué datos usa): `docs/mapa-de-pantallas.md`. Si se cambia una pantalla, se actualiza su fila en el mismo PR.
 
