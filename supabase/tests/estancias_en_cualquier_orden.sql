@@ -78,7 +78,7 @@ begin
       if not v_abierto or v_llego or v_va <> est.i('Eva') then return false; end if;
       perform est.anota('cover_arrived', v_envio, reloj.now());
     when 'cancelan el turno' then update public.shifts set cancelled = true where id = est.i(v_turno) and not cancelled; return found;
-    when 'pasan 16 horas' then perform private.post_stay_expire(reloj.now());
+    when 'pasan 16 horas' then perform private.post_absent_tick();  -- nadie sale del puesto por un reloj (reglas base 27 y 28)
     when 'entra' then
       -- El "Llegué", como public.shift_cover_arrive: si ya lo habían cambiado, cuenta solo si llegó antes.
       if v_va <> est.i('El') then

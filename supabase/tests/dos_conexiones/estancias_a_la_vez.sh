@@ -62,7 +62,7 @@ cruza "C22b lo mismo, y había tocado Llegué antes, sin señal" "$ENVIO" "selec
 cruza "C22b Juan llega a cubrir Garita y recibe Bodega, en otro sitio" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
 cruza "C22b lo mismo, y había tocado Llegué antes, sin señal" "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
 EVA="select est.recibe('Eva', 'Portón'); select est.va(20); select est.manda('Eva');"
-RELOJ="select private.post_release_tick()"
+RELOJ="select private.post_absent_tick()"
 cruza "C23 Eva llega a cubrir mientras Leo recibe ese puesto" "$EVA" "select est.llega('Eva')" "select est.recibe('Leo', 'Garita')" "Eva tiene Portón | Leo tiene Garita" -
 cruza "C23 Eva llega a cubrir mientras Ana recibe el que ella deja" "$EVA" "select est.llega('Eva')" "select est.recibe('Ana', 'Portón')" "Ana tiene Portón | Eva cubre Garita" -
 cruza "C23 Eva llega a cubrir mientras corre el reloj" "$EVA" "select est.llega('Eva')" "$RELOJ" "Eva cubre Garita | Eva tiene Portón" -

@@ -115,10 +115,12 @@ begin
   perform pg_temp.di('C13 (regla base 17, contrato R17) a los 6 min ya no', (select not g.counts and g.gone_since = est.hora(40) from private.post_guards(est.i('Garita')) g));
   perform est.va(50); perform pg_temp.reporta('Sahir', 'Casa');
   perform pg_temp.di('C13 (regla base 17, contrato R17) vuelve a entrar: cuenta otra vez', (select g.counts from private.post_guards(est.i('Garita')) g));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(14 * 60 - 1);
-  perform pg_temp.di('C14 sin turno, a las 13 h 59 min la recepción de Ana no ha vencido', (select not g.stale from private.post_guards(est.i('Garita')) g));
-  perform est.va(14 * 60 + 1);
-  perform pg_temp.di('C14 a las 14 h 1 min, sí', (select g.stale from private.post_guards(est.i('Garita')) g));
+  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(40 * 60); perform pg_temp.late('Ana', 'Casa', 40 * 60);
+  perform pg_temp.dicen('C14 (regla base 27) sin turno, a las 40 horas Ana sigue ahí y reporta: es su puesto para todas', 'Garita', pg_temp.todas('Ana'));
+  perform est.va(40 * 60 + 29);
+  perform pg_temp.di('C14 (regla base 27) ya cumplió y calla hace 29 min: no cuenta, y todavía no figura ausente', (select not g.counts and not g.stale from private.post_guards(est.i('Garita')) g));
+  perform est.va(40 * 60 + 31);
+  perform pg_temp.di('C14 (regla base 27) a los 31 min, ausente', (select not g.counts and g.stale from private.post_guards(est.i('Garita')) g));
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(60); perform est.recibe('Ana', 'Garita'); perform est.va(120); perform est.recibe('Ana', 'Garita');
   perform pg_temp.di('C15 Ana lo volvió a recibir dos veces: lo tiene desde la primera, y la última acta es la de las 2:00',
     (select date_trunc('minute', g.held_since) = est.hora(0) and date_trunc('minute', g.since) = est.hora(120) from private.post_people(est.i('Garita')) g),
@@ -139,7 +141,7 @@ begin
   perform est.mundo(false); perform est.va(60);
   perform pg_temp.di('C17 (regla base 6) un puesto nuevo sin turno no inventa a nadie', not exists (select 1 from private.post_empty(est.i('Garita')) e where e.guard_id is not null));
 
-  -- Mucho tiempo sin volver a recibir: lo dicen las 14 horas y su turno, no la fecha del acta.
+  -- Mucho tiempo sin volver a recibir: lo dicen su turno y si aparece, no la fecha del acta.
   perform est.mundo(false); perform est.recibe('Ana', 'Garita'); perform est.va(16 * 1440);
   perform pg_temp.di('C20 Ana recibió hace 16 días, sin turno y sin reportar: no cuenta', not exists (select 1 from private.post_guards(est.i('Garita')) g where g.counts));
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
@@ -156,9 +158,9 @@ begin
   perform est.recibe('Ana', 'Garita'); perform est.va(70); perform pg_temp.late('Ana', 'Casa', 64);
   perform pg_temp.dicen('C30 (regla base 27) terminó su turno, no entregó y su teléfono calló hace 6 min: lo mismo', 'Garita', 'alarma nadie; tarjeta Ana; SOS Ana; foto Ana; ronda Ana');
   perform pg_temp.di('C30 (regla base 27) y su teléfono', pg_temp.telefono('Ana') = 'Garita', pg_temp.telefono('Ana'));
-  perform est.mundo(false); perform est.recibe('Ana', 'Garita'); perform est.va(13 * 60); perform est.recibe('Ana', 'Garita'); perform est.va(15 * 60);
-  perform pg_temp.di('C31 sin turno, volvió a recibir a las 13 h: las 14 horas cuentan desde ahí, no desde la primera vez',
-    (select not g.stale and g.counts from private.post_guards(est.i('Garita')) g));
+  perform est.mundo(false); perform est.recibe('Ana', 'Garita'); perform est.va(13 * 60); perform est.recibe('Ana', 'Garita'); perform est.va(15 * 60); perform pg_temp.late('Ana', 'Casa', 15 * 60);
+  perform pg_temp.di('C31 (regla base 27) sin turno, volvió a recibir a las 13 h y reporta: cuenta, y su hora de salida es la de la primera vez',
+    (select not g.stale and g.counts and date_trunc('minute', g.ends_at) = est.hora(12 * 60) from private.post_guards(est.i('Garita')) g));
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); a := pg_temp.telefono('Ana'); perform est.va(10); perform est.recibe('Ana', 'Bodega');
   b := pg_temp.telefono('Ana'); perform est.cierra('Ana', 'Norte');
   perform pg_temp.di('C32 (regla base 1) el teléfono de Ana: Garita, después Bodega y, con el turno cerrado, ningún puesto',

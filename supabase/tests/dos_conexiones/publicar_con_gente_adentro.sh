@@ -175,4 +175,33 @@ if [ -n "$FALTA" ]; then
   t "C24 (regla base 36) el supervisor cierra con falta mientras se publica: cada cierre queda entero, como antes o como después ($sale)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^(antes|después)(,\ (antes|después)){3},\ después$ ]] && echo 1)"
 fi
+# C26 de docs/disenos/ningun-reloj-saca-del-puesto.md (regla base 27): Ana recibió Garita hace 10 horas, le tocaba salir hace 60 minutos, se fue sin entregar y
+# calla hace 40. El reloj de cada minuto iba a la mitad cuando se publica: sigue con su texto viejo, que llama a las funciones que sacaban del puesto. Tiene
+# que terminar sin error y sin sacarla, con la primera migración sola y con las dos (la segunda lo espera).
+SACA="$(ls supabase/migrations/*_ningun_reloj_saca_del_puesto_[12].sql 2>/dev/null)"
+if [ -n "$SACA" ]; then
+  a_la_mitad() {  # las migraciones que entran mientras el reloj está a la mitad. Deja en SALE qué contestó el reloj y cómo quedó ella.
+    local x reloj; nueva $N; for x in $SIGUEN; do [[ "$x" = *_ningun_reloj_saca_del_puesto_1.sql ]] && break; aplica "$x"; done
+    b -c "update public.site_posts set shift_hours = 9 where id = prueba.u('garita')" -c "delete from public.shifts where guard_id = prueba.u('g1')" \
+      -c "update public.post_handovers set created_at = now() - interval '10 hours', happened_at = now() - interval '10 hours' where actor_id = prueba.u('g1') and kind = 'reception'" \
+      -c "update public.post_stays set since = now() - interval '10 hours' where guard_id = prueba.u('g1') and ended_at is null" \
+      -c "update public.guard_presence set last_beat_at = now() - interval '40 minutes', happened_at = now() - interval '40 minutes', inside_site = false, outside_since = now() - interval '45 minutes' where guard_id = prueba.u('g1')" \
+      -c "create function prueba.freno() returns integer language plpgsql as \$\$ begin perform pg_advisory_xact_lock(26); return 0; end \$\$" \
+      -c "do \$\$ begin execute replace(pg_get_functiondef('private.shift_rules_tick()'::regprocedure), 'private.post_short_tick()', 'prueba.freno()'); end \$\$" > "$TMP/c26"
+    ( b -c "begin" -c "select pg_advisory_xact_lock(26)" -c "select pg_sleep(4) as freno" -c "commit" > /dev/null ) &
+    for x in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and granted and objid = 26")" = 1 ] && break; sleep 0.02; done
+    b -c "select private.shift_rules_tick()" > "$TMP/c26reloj" &
+    for x in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and not granted and objid = 26")" = 1 ] && break; sleep 0.02; done
+    for x in "$@"; do b -1 -f "$x" > "$TMP/publica" || echo "ERROR $(grep -m1 ERROR "$TMP/publica")" >> "$TMP/c26"; done; wait
+    SALE="$(grep -hm1 ERROR "$TMP/c26" "$TMP/c26reloj" | head -1)$(b -c "select case when count(*) = 1 and bool_and(k.stale and not k.counts) then 'ausente y sigue siendo su turno' else 'la sacaron' end from private.post_people(prueba.u('garita')) k where k.guard_id = prueba.u('g1')") $(b -c "select count(*) from public.post_holder_ends where guard_id = prueba.u('g1')")"
+  }
+  for q in "$(echo $SACA | cut -d' ' -f1)" "$(echo $SACA)"; do
+    a_la_mitad $q; t "C26 (regla base 27) un reloj a la mitad cuando entran $(echo $q | wc -w) de las 2 migraciones: termina bien y no saca a la ausente ($SALE)" "$([ "$SALE" = "ausente y sigue siendo su turno 0" ] && echo 1)"
+  done
+  # Contraprueba: con el cuerpo de antes en las dos que se borran, ese mismo reloj la saca; con el borrado en la primera, falla.
+  awk '/^CREATE OR REPLACE FUNCTION private.post_(release_tick|stay_expire)\(/ { salta = 1 } !salta { print } salta && /^AS \$function\$.*\$function\$;$/ { salta = 0 }' $(echo $SACA | cut -d' ' -f1) > "$TMP/viejo.sql"
+  a_la_mitad "$TMP/viejo.sql"; t "C26 contraprueba: si la primera les dejara su cuerpo de antes, la sacaría ($SALE)" "$([[ "$SALE" = "la sacaron 1" ]] && echo 1)"
+  { cat "$TMP/viejo.sql"; grep '^drop function' $(echo $SACA | cut -d' ' -f2); } > "$TMP/junto.sql"
+  a_la_mitad "$TMP/junto.sql"; t "C26 contraprueba: si se borraran en la primera, el reloj fallaría ($SALE)" "$([[ "$SALE" = *"does not exist"* ]] && echo 1)"
+fi
 echo "INFORME:$r"
