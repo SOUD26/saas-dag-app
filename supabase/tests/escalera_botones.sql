@@ -38,7 +38,7 @@ begin
     ('naranja', 'pasada y cerrar', 'sup mon', 'ERROR 42501 Este caso solo lo cierra el administrador', 'escalated', 3, true, '60 adm mon sup sup2'),
     ('naranja', 'pasada y cerrar', 'adm', 'case_close', 'closed', 3, true, 'nadie'),
     ('naranja', 'falta', 'adm', 'case_close', 'closed', 1, true, 'nadie'),
-    ('naranja', 'falta', 'sup mon', 'case_close', 'open', 1, true, 'nadie'),  -- la reportan: calla y falta que la administración decida (regla base 36)
+    ('naranja', 'falta', 'sup mon', 'case_close', 'open', 1, true, 'nadie'),  -- la reportan: calla y falta que la administración decida (regla base 36; C22 de docs/disenos/quien-decide-la-falta.md)
     ('naranja', 'cerrar y falta', 'adm', 'case_change', 'closed', 1, true, 'nadie'),
     ('naranja', 'cerrar y falta', 'sup mon', 'ERROR 42501', 'closed', 1, false, 'nadie'),
     ('naranja', 'cerrar y reabrir', 'sup mon', 'ERROR 42501', 'closed', 1, false, 'nadie'),
