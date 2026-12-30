@@ -8,6 +8,7 @@
 # Casos de docs/disenos/candado-del-puesto.md: C117 (la matriz), C118 (una puerta nueva que falte), C132 y C137 (el latido que marca una
 # llegada, con su resultado) y C141; C22 de docs/disenos/numero-de-caso.md (las que chocaban por el número de caso); y C16 de
 # docs/disenos/el-latido-se-guarda-primero.md (el latido contra recibir, entregar, "Llegué" y el reloj que termina los pendientes).
+# C34 de docs/disenos/la-puerta-del-cuaderno.md: la acción "cuaderno" es la puerta que recibe lo guardado en el teléfono, contra todas las demás.
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
 #   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto;
