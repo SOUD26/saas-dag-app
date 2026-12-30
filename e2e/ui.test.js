@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 
+process.env.E2E_PASSWORD = 'solo-para-esta-prueba';
 process.env.E2E_OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-'));
 const ui = require('./ui');
 
@@ -41,4 +42,24 @@ test('un botón tapado por otra cosa sigue siendo una falla, y no se tocó', asy
 test('un botón que no existe sigue siendo una falla', async () => {
   const p = await pagina(0);
   await assert.rejects(ui.tap(p, /^No existe$/, { timeout: 1000 }), /No encontré el botón/);
+});
+
+// Una entrada como la de Flutter: una casilla solo cuenta lo que se escribe desde `ms` después de tocarla, cuando Flutter ya la oye.
+async function entrada(ms) {
+  const page = await (await navegador.newContext()).newPage();
+  await page.setContent(`<form id="f"></form><input type="text" aria-label="Correo electrónico"><input type="text" aria-label="Contraseña">
+    <button>Ingresar</button><script>window.llego = {}; window.enviado = null;
+    for (const c of document.querySelectorAll('input')) {
+      let oye = false;
+      c.addEventListener('focus', () => setTimeout(() => { c.value = ''; oye = true; c.setAttribute('form', 'f'); }, ${ms}));
+      c.addEventListener('input', () => { if (oye) window.llego[c.getAttribute('aria-label')] = c.value; });
+      c.addEventListener('blur', () => { oye = false; c.removeAttribute('form'); });
+    }
+    document.querySelector('button').addEventListener('click', () => { window.enviado = { ...window.llego }; });</script>`);
+  return page;
+}
+test('la entrada escribe el correo y la contraseña completos aunque la app tarde en oír cada casilla', async () => {
+  const page = await entrada(1500);
+  await ui.llenarEntrada(page, 'uno@example.com');
+  assert.deepStrictEqual(await page.evaluate(() => window.enviado), { 'Correo electrónico': 'uno@example.com', Contraseña: 'solo-para-esta-prueba' });
 });
