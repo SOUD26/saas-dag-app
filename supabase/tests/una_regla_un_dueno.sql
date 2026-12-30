@@ -102,6 +102,9 @@
 --   R30 "¿De qué puesto es un turno, cuándo pide guarda el puesto y qué es una cobertura?" (docs/disenos/el-turno-dice-su-puesto.md, C19; reglas base 1,
 --      3 y 6): el puesto de un turno lo pone private.shift_fits y lo lee private.shift_post; el horario de un puesto lo da private.post_hours; una
 --      cobertura es public.shifts.is_cover, que marca solo public.site_cover_open; la llave del aviso de "no inició", private.late_key.
+--   R31 "¿Quién cambia de puesto a un guarda y cuándo se puede?" (docs/disenos/el-puesto-lo-cambia-quien-manda.md, C21; reglas base 1 y 3): dueña
+--      public.post_move. Quién puede lo contesta private.can_assign_post; si se puede, private.shift_move_block; lo hace private.shifts_to_post, la
+--      única que cambia el puesto de un turno guardado o escribe public.shifts.part_of.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
@@ -336,7 +339,7 @@ insert into pg_temp.escalera values
   (7, 'escribe "Ya no vaya"', 'Ya no vaya', array['private.cover_off_text']),
   -- Todo lo que manda un aviso al teléfono. Una función nueva que mande uno tiene que entrar aquí a propósito: si es una alerta, no entra
   -- (la hace sonar private.alert_ring).
-  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
+  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['public.post_move', 'private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
       'private.cover_off_notify', 'private.entry_alert_open', 'private.entry_apply_pass', 'private.handover_displace', 'private.monitor_gap_tick', 'private.on_account_deactivated',
       'private.overstay_tick', 'private.panic_arrive_do', 'private.panic_message_notify', 'private.panic_ring', 'private.patrol_alarm_missed', 'private.patrol_notify',
       'private.photo_notify_one', 'private.photo_remind_due', 'private.photo_request_guard_msg', 'private.photo_request_outcome', 'private.presence_check',
@@ -649,6 +652,13 @@ create function pg_temp.sueltan_telefono() returns text language sql as $f$
 create function pg_temp.reporte_con_horas(codigo text) returns boolean language sql as $f$
   select x !~ '\mpublic\.post_stays\M' or x ~ '\minterval\M|\mnow\s*\(|\mends_at\M' or x ~ '\mand\s+(s\.)?(reception_id|cover_event)\s+is\s'
     from (select split_part(lower(pg_temp.limpio(codigo)), 'public.shift', 1) as x) f $f$;
+-- R31: funciones que cambian el puesto de un turno ya guardado o escriben de qué turno es una parte.
+create function pg_temp.mueven_turno() returns text language sql as $f$
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname)
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private')
+     and (p.prosrc ~* 'update\s+(only\s+)?(public\.)?shifts\M((?!\m(where|from)\M)[^;])*\m(post_id|part_of)\s*='
+          or p.prosrc ~* 'insert\s+into\s+(public\.)?shifts\s*(as\s+\w+\s*)?\([^)]*\mpart_of\M') $f$;
 -- R30: funciones que vuelven a deducir algo que el turno o el puesto ya dicen. Una por pregunta; nada = todo bien.
 create function pg_temp.turno_deducido(p_que text) returns text language sql as $f$
   select string_agg(q, ', ' order by q) from (
@@ -761,7 +771,9 @@ declare
     'private.cover_link', 'private.cover_moved', 'private.cover_next', 'private.cover_not_yours', 'private.cover_place',
     'private.cover_was_first', 'private.post_need', 'private.post_stay_open', 'private.post_stay_place', 'private.shift_at_post',
     'private.shift_cover_do', 'private.shift_cover_refusal', 'private.shift_double', 'private.shift_for', 'private.start_tick',
-    'public.close_shift_absence', 'public.cover_cant_arrive', 'public.site_cover_shifts'];
+    'public.close_shift_absence', 'public.cover_cant_arrive', 'public.site_cover_shifts',
+    -- El cambio de puesto (R31) mueve turnos: tiene que mirar de qué puesto son.
+    'private.cover_now', 'private.shift_move_block', 'public.post_move'];
   -- R21: la otra mitad. Funciones que miran hechos del turno o coberturas y toman el sitio del turno (sh.) o del hecho (e., m., o.): solo para quien va en
   -- camino, para el momento de llegar o para contar el turno. El sitio de quien ya llegó lo dice private.cover_place.
   pat_sitio constant text := '^(?=.*(''covered''|''cover_arrived''|\mshift_events\M|\mcover_open\M|\mcover_on_way\M|\mmy_covers\M)).*\m(sh|e|m|o)\.site_id\M';
@@ -1482,7 +1494,7 @@ begin
   select string_agg(k || ': ' || pg_temp.turno_deducido(k), '; ' order by k) into v from unnest(array['puesto', 'empezó', 'nota', 'horario', 'llave']) k;
   r := pg_temp.t(r, 'R30 C19 nadie más deduce el puesto de un turno, su cobertura, el horario del puesto ni la llave de su aviso' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.turno_deducido('marca');
-  r := pg_temp.t(r, 'R30 C19 una cobertura la marca solo public.site_cover_open (' || coalesce(v, 'nadie') || ')', v = 'public.site_cover_open');
+  r := pg_temp.t(r, 'R30 C19 una cobertura la marca solo public.site_cover_open, y la quita solo el cambio de puesto (' || coalesce(v, 'nadie') || ')', v = 'private.shifts_to_post, public.site_cover_open');
   create function private.zz_puesto(p uuid) returns uuid language sql as $f$ select coalesce(sh.post_id, private.guard_site_post(sh.guard_id, sh.site_id)) from public.shifts sh where sh.id = p $f$;
   create function private.zz_curso(p uuid) returns uuid language sql as $f$ select sh.id from public.shifts sh where sh.site_id = p and sh.starts_at > now() - interval '24 hours' and sh.starts_at <= now() $f$;
   create function private.zz_nota(p uuid) returns boolean language sql as $f$ select sh.notes like 'Cobertura:%' from public.shifts sh where sh.id = p $f$;
@@ -1491,7 +1503,7 @@ begin
   create function private.zz_tapa(p uuid) returns void language sql as $f$ update public.shifts set is_cover = true where id = p $f$;
   select string_agg(pg_temp.turno_deducido(k), ', ' order by k collate "C") into v from unnest(array['puesto', 'empezó', 'nota', 'horario', 'llave', 'marca']) k;
   r := pg_temp.t(r, 'S30 C19 detecta a quien vuelve a deducir cada una de las seis  [' || v || ']',
-    v = 'private.zz_curso, private.zz_hora, private.zz_llave, private.zz_tapa, public.site_cover_open, private.zz_nota, private.zz_puesto');
+    v = 'private.zz_curso, private.zz_hora, private.zz_llave, private.shifts_to_post, private.zz_tapa, public.site_cover_open, private.zz_nota, private.zz_puesto');
   drop function private.zz_puesto(uuid); drop function private.zz_curso(uuid); drop function private.zz_nota(uuid); drop function private.zz_hora(uuid); drop function private.zz_llave(uuid); drop function private.zz_tapa(uuid);
   -- R31 (C12 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md): desde cuándo estuvo alguien lo dice la hora del toque.
   v := pg_temp.leen_cuando_se_supo();
@@ -1605,6 +1617,22 @@ begin
   r := pg_temp.t(r, 'S26 C23 detecta si el candado deja de preguntar en un cierre o en un "la vi", o si contesta otra cosa después', w is not null
     and not pg_temp.candado_falta(replace(w, 'not private.fault_decides(old, new.case_outcome)', 'false')) and not pg_temp.candado_falta(replace(w, 'v_undecided else v_fault end', 'v_undecided else v_undecided end'))
     and not pg_temp.candado_falta(replace(w, '    if v_leave then', '    if new.source = ''photo'' then v_leave := false; end if;' || E'\n    if v_leave then')));
+
+  -- R31 (C21 de docs/disenos/el-puesto-lo-cambia-quien-manda.md, reglas base 1 y 3): el puesto lo cambia quien manda, por una sola puerta.
+  v := pg_temp.mueven_turno();
+  r := pg_temp.t(r, 'R31 C21 solo private.shifts_to_post cambia el puesto de un turno guardado o lo parte (' || coalesce(v, 'nadie') || ')', v = 'private.shifts_to_post');
+  v := pg_temp.usan('private\.(shifts_to_post|shift_move_block)\s*\(', array['public.post_move']);
+  r := pg_temp.t(r, 'R31 C21 si a un guarda se le puede cambiar el puesto lo decide y lo hace solo public.post_move' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('puestos\.asignar', array['private.can_assign_post']);
+  r := pg_temp.t(r, 'R31 C21 quién puede cambiarlo lo contesta solo private.can_assign_post' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_r31_pasa(p uuid, q uuid) returns void language sql as $f$ update public.shifts s set ends_at = now(), post_id = q where s.id = p $f$;
+  create function private.zz_r31_parte(p uuid) returns void language sql as $f$ update public.shifts set part_of = p where id = p $f$;
+  create function private.zz_r31_no(p uuid, q uuid) returns void language sql as $f$ update public.shifts set cancelled = true where post_id = q $f$;
+  create function private.zz_r31_atajo(p uuid, q uuid) returns void language sql as $f$ select private.shifts_to_post(array[p], array[q], now()) $f$;
+  v := concat_ws('; ', pg_temp.mueven_turno(), pg_temp.usan('private\.(shifts_to_post|shift_move_block)\s*\(', array['public.post_move']));
+  r := pg_temp.t(r, 'S31 C21 detecta a quien cambia el puesto de un turno, lo parte o se salta la puerta, y no a quien solo lo busca  [' || coalesce(v, 'nada') || ']',
+    v = 'private.shifts_to_post, private.zz_r31_parte, private.zz_r31_pasa; private.zz_r31_atajo');
+  drop function private.zz_r31_pasa(uuid, uuid); drop function private.zz_r31_parte(uuid); drop function private.zz_r31_no(uuid, uuid); drop function private.zz_r31_atajo(uuid, uuid);
 
   -- R28 (C21 de docs/disenos/version-del-guarda-en-la-conversacion.md, regla base 36): la versión del guarda la lee quien diga la dueña.
   v := pg_temp.version_abierta();

@@ -1184,7 +1184,8 @@ begin
     raise exception 'Usted no puede cambiar puestos en este sitio. Pídaselo al supervisor del sitio o a la administración.' using errcode = '42501';
   end if;
   perform private.cover_lock(st.id);
-  select * into sh from public.shifts where id = p_shift;
+  -- Si otra persona lo cambió mientras tanto, lo que se mueve es la última parte de su turno, no la que mostraba esta pantalla.
+  select s.* into sh from public.shifts s where s.id = (select k.id from unnest(private.shift_parts(p_shift)) with ordinality k(id, n) order by k.n desc limit 1);
   select full_name into v_name from public.profiles where id = sh.guard_id;
   if sh.cancelled or sh.ends_at <= now() then raise exception 'El turno de % ya terminó. Cárguele uno nuevo.', v_name using errcode = '22023'; end if;
   select sp.name into v_to from public.site_posts sp where sp.id = p_post and sp.site_id = st.id and sp.active;
@@ -1195,8 +1196,9 @@ begin
   v_no := private.shift_move_block(sh.id);
   if v_no is not null then raise exception '%', v_no using errcode = '22023'; end if;
 
-  -- ¿De quién es el puesto nuevo desde ese momento? Lo que ya terminó no cuenta.
-  v_t0 := greatest(sh.starts_at, now());
+  -- ¿De quién es el puesto nuevo desde ese momento? Lo que ya terminó no cuenta. Si esperó a que otra persona terminara un cambio en este
+  -- sitio, el suyo empieza donde quedó ese: su propia hora es la de cuando tocó, y es anterior.
+  v_t0 := greatest(sh.starts_at, now(), (select max(k.starts_at) from public.shifts k where k.site_id = st.id and k.part_of <> k.id and k.starts_at <= clock_timestamp()));
   select * into x from public.shifts s where s.post_id = p_post and not s.cancelled and s.id <> sh.id and s.starts_at <= v_t0 and s.ends_at > v_t0 order by s.is_cover limit 1;
   if x.id is null then
     v_how := 'moved';

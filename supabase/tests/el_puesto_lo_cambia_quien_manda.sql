@@ -194,6 +194,16 @@ begin
   perform pg_temp.es('C10 recibió antes de su hora y lo cambian: le sale la tarjeta', pg_temp.tarjeta('Leo') || ', ' || pg_temp.turnos(), 'Garita a Portón, Leo Portón 0-600');
 end $$;
 
+-- C10: un intercambio que empieza más tarde no corre la hora de otro cambio de ahora.
+do $$
+declare t uuid;
+begin
+  perform pg_temp.dia(); t := pg_temp.turno('Ana', 'Garita', 700, 1000); perform pg_temp.turno('Juan', 'Portón', 650, 1000); perform pg_temp.pasa(20);
+  perform pg_temp.es('C10 dos turnos que no han empezado se intercambian desde la hora del que se mueve', pg_temp.mueve('Josselyn', t, 'Portón', true), 'Josselyn intercambió a Ana (Garita) y Juan (Portón)');
+  perform est.va(30); perform pg_temp.mueve('Sahir', est.i('turno'), 'Portón');
+  perform pg_temp.es('C10 y el cambio de ahora empieza ahora', pg_temp.turnos(), 'Leo Garita 0-30, Leo Portón 30-600, Juan Portón 650-700, Ana Portón 700-1000, Juan Garita 700-1000');
+end $$;
+
 -- C11 y C16 (regla base 1): dos turnos no se enciman.
 do $$
 declare v text; w text;
@@ -343,6 +353,20 @@ begin
   perform pg_temp.es('C29 y no le sale tarjeta para volver', pg_temp.tarjeta('Leo'), 'sin tarjeta');
 end $$;
 
+-- C19 (regla base 33): el teléfono de Leo pasa 40 minutos sin señal.
+do $$
+declare v text; k text := 'select public.rotate_post(gen_random_uuid(), %L, ''[]'', %L, ''[]'', p_happened_at => %L, p_clock => ''{"age_s": 2100}'') ->> ''delivered''';
+begin
+  perform pg_temp.dia(); perform pg_temp.pasa(20); perform pg_temp.mueve('Sahir', est.i('turno'), 'Portón'); perform est.va(60);
+  perform pg_temp.es('C19 sin señal, Leo sigue en el suyo', est.abiertas(), 'Leo tiene Garita');
+  perform pg_temp.es('C19 cuando vuelve la señal ve el cambio', pg_temp.tarjeta('Leo'), 'Garita a Portón');
+  v := est.pide('Leo', format(k, est.i('Garita'), est.i('Portón'), est.hora(25)));
+  perform pg_temp.es('C19 (regla base 33) se pasó a las 12:25 sin señal: entra y queda en Portón', v || ', ' || est.abiertas() || ', ' || pg_temp.tarjeta('Leo'), 'true, Leo tiene Portón, sin tarjeta');
+  perform pg_temp.dia(); perform pg_temp.pasa(40); update public.site_posts set active = false where id = est.i('Portón'); perform est.va(60);
+  v := est.pide('Leo', format(k, est.i('Garita'), est.i('Portón'), est.hora(25)));
+  perform pg_temp.di('C19 (R7) si no se acepta, le queda el que diga el sistema', v like 'ERROR%' and est.abiertas() = 'Leo tiene Garita', v || ', ' || est.abiertas());
+end $$;
+
 -- C13 (reglas base 7 y 9): una ronda a medias cuando los intercambian.
 create function pg_temp.codigo(p_puesto text, n int) returns text language sql immutable as $$ select translate(upper(left(md5(p_puesto), 20)), '01', 'GH') || (n + 1) $$;
 create function pg_temp.ronda(p_quien text) returns text language sql as $$
@@ -358,14 +382,14 @@ begin
     on conflict (site_id) do update set enabled = true, enabled_at = est.hora(0), every_minutes = 60, window_minutes = 30, by_zone = true;
   insert into public.company_modules (company_id, module, enabled) values (est.i('empresa'), 'rondas', true) on conflict (company_id, module) do update set enabled = true;
   perform est.recibe('Juan', 'Portón');
-  while not exists (select 1 from public.patrol_rounds r where r.site_id = est.i('Casa') and r.due_at <= reloj.now() and r.status = 'pending') and m < 90 loop m := m + 1; perform pg_temp.pasa(m); perform private.patrol_tick(); end loop;
+  while (select count(*) from public.patrol_rounds r where r.site_id = est.i('Casa') and r.due_at <= reloj.now() and r.status = 'pending') < 2 and m < 90 loop m := m + 1; perform pg_temp.pasa(m); perform private.patrol_tick(); end loop;
   perform pg_temp.lee('Leo', 'Garita', 1); perform pg_temp.mueve('Sahir', est.i('turno'), 'Portón', true);
   perform pg_temp.es('C13 (regla base 7) con la sola orden, Leo sigue con la suya', pg_temp.ronda('Leo') || ', ' || pg_temp.ronda('Juan'), 'Garita 1 de 3, Portón 0 de 3');
   perform est.va(m + 2); perform est.rota('Leo', 'Garita', 'Portón'); perform est.va(m + 3); perform est.recibe('Juan', 'Garita');
   perform pg_temp.es('C13 (regla base 9) al recibir, cada uno sigue la del puesto nuevo desde donde quedó', pg_temp.ronda('Leo') || ', ' || pg_temp.ronda('Juan'), 'Portón 0 de 3, Garita 1 de 3');
   perform pg_temp.lee('Juan', 'Garita', 2); perform pg_temp.lee('Leo', 'Portón', 1);
   for k in m + 4..m + 40 loop perform pg_temp.pasa(k); perform private.patrol_tick(); end loop;
-  select string_agg(a.title || case when a.detail like '%escanearon: Juan 1, Leo 1%' then ' los dos' when a.detail like '%2 de 3 puntos%' then ' mal' else '' end, ', ' order by a.title) into v from public.alerts a where a.site_id = est.i('Casa') and a.title like 'Ronda%';
+  select string_agg(a.title || case when a.detail ~ 'escanearon: (Juan 1, Leo 1|Leo 1, Juan 1)' then ' los dos' when a.title like '%Garita' then ' [' || a.detail || ']' else '' end, ', ' order by a.title) into v from public.alerts a where a.site_id = est.i('Casa') and a.title like 'Ronda%';
   perform pg_temp.es('C13 (regla base 9) se vencen y avisan, y la de Garita dice qué hizo cada uno', v, 'Ronda incompleta · Garita los dos, Ronda incompleta · Portón');
 end $$;
 \pset format unaligned

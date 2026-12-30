@@ -47,7 +47,7 @@ begin
   if lugar = 'porton' then update public.site_posts set guards_required = greatest(guards_required, 1) where id = prueba.u('porton'); end if;
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (p_id, prueba.u('empresa'), pg_temp.sitio(lugar), case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours')
-  on conflict do nothing;
+  on conflict (id) do nothing;
   set local session_replication_role = origin;
 end $f$;
 
