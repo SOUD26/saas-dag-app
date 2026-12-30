@@ -77,5 +77,7 @@ SQL
 }
 sin "si no busca la última parte del turno" "unnest(private.shift_parts(p_shift)) with" "unnest(array[p_shift]) with"
 sin "si usa la hora en que tocó y no la del cambio anterior" "and k.part_of <> k.id" "and false"
-sin "si no toma el candado del sitio" "perform private.cover_lock(st.id);" ""
+sin "si lee de quién es cada puesto sin esperar a nadie" "perform private.cover_lock(st.id);
+  -- El turno para escribir turnos se pide aquí, antes de leer de quién es cada puesto: así lo que se lee ya no cambia.
+  perform private.shift_write_lock(st.company_id);" ""
 echo "INFORME:$r"; grep -q 'FALLA' <<< "$r" && exit 1; exit 0

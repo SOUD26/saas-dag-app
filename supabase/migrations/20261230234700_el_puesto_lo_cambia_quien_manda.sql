@@ -1184,6 +1184,8 @@ begin
     raise exception 'Usted no puede cambiar puestos en este sitio. Pídaselo al supervisor del sitio o a la administración.' using errcode = '42501';
   end if;
   perform private.cover_lock(st.id);
+  -- El turno para escribir turnos se pide aquí, antes de leer de quién es cada puesto: así lo que se lee ya no cambia.
+  perform private.shift_write_lock(st.company_id);
   -- Si otra persona lo cambió mientras tanto, lo que se mueve es la última parte de su turno, no la que mostraba esta pantalla.
   select s.* into sh from public.shifts s where s.id = (select k.id from unnest(private.shift_parts(p_shift)) with ordinality k(id, n) order by k.n desc limit 1);
   select full_name into v_name from public.profiles where id = sh.guard_id;
