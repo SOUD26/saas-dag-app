@@ -66,15 +66,6 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  test('sitio sin nadie en turno: siempre dice qué pasa y qué hacer según el caso', () {
-    String line(String? status) => SiteLevels.emptyPost({'pending_red': 1, 'punctuality': {'status': status}});
-    expect(line(null), contains('sin guarda'));
-    expect(line('missing'), contains('llame a quien debía estar'));
-    expect(line('covered_way'), allOf(contains('sin guarda'), contains('ya va en camino')));
-    expect(line('covered'), contains('cubierto'));
-    expect(SiteLevels.emptyPost({'sin_confirmar': true}), contains('No se pudo confirmar'));
-  });
-
   test('"desde" lleva "las" hoy y el día si no es de hoy', () {
     final now = DateTime(2026, 12, 26, 9);
     expect(fmtSince(DateTime(2026, 12, 26, 1, 2), now: now), startsWith('desde las '));

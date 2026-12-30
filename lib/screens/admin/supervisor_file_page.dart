@@ -115,7 +115,7 @@ class _SupervisorFilePageState extends State<SupervisorFilePage> {
             if (idle)
               const Pill('Sin actividad', AppColors.danger)
             else if (_state.good)
-              Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
+              Pill(onDuty > 0 ? 'Activo' : 'Sin turnos cargados ahora', kOk),
           ]),
           const SizedBox(height: 4),
           Text('Última actividad: ${_ago(lastMin)}',

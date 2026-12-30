@@ -17,6 +17,7 @@ import 'beep.dart';
 import 'monitor_relief.dart';
 import '../sites/site_open.dart';
 import '../admin/supervisors_status_card.dart';
+import '../sites/post_state.dart';
 import '../supervisor/site_board.dart';
 import 'wake.dart';
 import '../../util/run_once.dart';
@@ -641,7 +642,10 @@ class _MonitorHomeState extends State<MonitorHome> {
                   const UnreadAlertsBanner(),
                   // Quien cubre monitoreo (administrador o supervisor) ya ve la suya en su propia pantalla.
                   if (!widget.asAdmin && !widget.covering) const PushStatusBanner(),
-                  SiteAlertsCard(title: 'Alertas de todos los sitios'),
+                  SiteAlertsCard(
+                      title: 'Alertas de todos los sitios',
+                      posts: _sitesState.good ? postsOfAll(_sites) : null,
+                      postsWaiting: _sitesState.waiting),
                   const SupervisorsStatusCard(),
                   const SizedBox(height: 16),
                   if (_sitesState.failed) ...[
@@ -660,7 +664,7 @@ class _MonitorHomeState extends State<MonitorHome> {
                       const SizedBox(height: 4),
                     ],
                     const Text(
-                        'Primero los que tienen algo: alertas, guarda que no ha llegado o sin guarda de turno.',
+                        'Primero los que tienen algo: alertas, guarda que no ha llegado o un puesto sin guarda.',
                         style: TextStyle(color: AppColors.muted, fontSize: 13)),
                     const SizedBox(height: 8),
                     if (_sites!.isEmpty)

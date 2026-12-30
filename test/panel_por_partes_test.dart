@@ -671,7 +671,7 @@ void main() {
       await tapText(t, 'Se fue sin entregar');
       await tapText(t, 'Cerrar turno');
       await back(t);
-      expect(find.text('0 de 1'), findsOneWidget, reason: 'guardas en turno');
+      expect(find.text('0 de 1'), findsOneWidget, reason: 'puestos con guarda');
       await goTo(t, 'Turnos');
       expect(find.text('cumplido'), findsOneWidget);
       await FakeSupabase.closeScreen(t);

@@ -27,7 +27,9 @@ import '../../modules.dart';
 import 'monitor_settings_card.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
 import '../sites/photo_reports.dart' show PhotoOverviewCard;
+import '../sites/post_state.dart';
 import '../sites/site_detail.dart';
+import '../supervisor/site_board.dart' show SiteLevels;
 import 'admin_access.dart';
 import 'alert_views.dart';
 import 'admin_sheets.dart';
@@ -348,6 +350,7 @@ class _Dashboard extends StatelessWidget {
     // Sitios aprobados y activos que no tienen guardas o supervisor asignados: nadie los cubre.
     final noGuards = d.sitesMissing(SiteGap.guards).sites.length;
     final noSup = d.sitesMissing(SiteGap.supervisor);
+    final alone = d.alonePosts;
 
     final reds = pending.where((a) => a.counts && a.shownSeverity == 'red').length;
     final kpis = [
@@ -358,6 +361,15 @@ class _Dashboard extends StatelessWidget {
         color: d.alertBadge == 0 ? kOk : sevColor(worst),
         onTap: () => go(1, filter: reds > 0 ? 'red' : 'pending'),
       ),
+      if (alone.isNotEmpty || !d.postsKnown)
+        Kpi(
+          label: 'Puestos sin guarda',
+          value: '${alone.length}',
+          known: alone.isNotEmpty,
+          icon: Icons.gpp_maybe_rounded,
+          color: alone.isEmpty ? kOrange : SiteLevels.colors(alone.first.level).$1,
+          onTap: () => go(2, gap: SiteGap.alone),
+        ),
       if (toApprove.isNotEmpty)
         Kpi(
           label: 'Sitios por aprobar',
@@ -504,7 +516,28 @@ class _FlagsCard extends StatelessWidget {
   const _FlagsCard({required this.d, required this.reload, required this.go});
   final AdminData d;
   final Reload reload;
-  final void Function(int tab, {String? filter}) go;
+  final void Function(int tab, {String? filter, SiteGap? gap}) go;
+
+  /// Sin alertas por revisar: "Todo revisado" solo si además ningún puesto está solo.
+  Widget _noAlerts(BuildContext context) {
+    final alone = d.alonePosts;
+    if (alone.isEmpty) {
+      return Panel(
+        child: d.postsKnown
+            ? const AllGood('Nada pendiente. Todo revisado.')
+            : const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: PostsUnread()),
+      );
+    }
+    final only = alone.length == 1 ? alone.single.siteId : null;
+    return Panel(
+      onTap: () => only == null ? go(2, gap: SiteGap.alone) : openSiteDetail(context, siteId: only, asAdmin: true, d: d),
+      child: Row(children: [
+        Icon(Icons.gpp_maybe_rounded, color: SiteLevels.colors(alone.first.level).$1),
+        const SizedBox(width: 10),
+        Expanded(child: Text(panelAlone(alone), style: const TextStyle(fontWeight: FontWeight.w700, height: 1.3))),
+      ]),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -522,9 +555,7 @@ class _FlagsCard extends StatelessWidget {
               : null,
         ),
         if (pending.isEmpty)
-          const Panel(
-            child: AllGood('Nada pendiente. Todo revisado.'),
-          )
+          _noAlerts(context)
         else
           for (final a in pending.take(5)) AlertTile(d: d, a: a, reload: reload),
       ],
