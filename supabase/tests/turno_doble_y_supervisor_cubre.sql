@@ -470,6 +470,7 @@ begin
   ca := public.site_cover_open(p_site => x.s, p_covered_by => null, p_until => now() + interval '4 hours', p_note => 'Lo cubro', p_post => x.garita);
   reset role;
   j := pg_temp.llega(sup, ca);
+  update public.shifts set ends_at = ends_at - interval '20 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '20 minutes' where site_id = x.s and guard_id = x.b;
   perform private.start_tick(); perform private.relief_tick();
   r := pg_temp.t(r, 'S6a con el supervisor cubriendo no hay roja por el turno de B; su falta queda en naranja', pg_temp.rojas(x.garita) = 0
@@ -494,7 +495,7 @@ begin
   perform private.relief_tick();
   r := pg_temp.t(r, 'S7b el teléfono que reporta solo calló 45 min: sí', pg_temp.vacias(x.garita) = 1);
   -- pasada la hora que cubría, sigue contando mientras reporte
-  x := pg_temp.sitio(co, sup, 60, false);
+  x := pg_temp.sitio(co, sup, 80, false);
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
@@ -644,7 +645,7 @@ begin
   -- S16 (M3): puesto de dos guardas: si quien se va es el supervisor, falta uno, pero no se culpa a nadie
   x := pg_temp.sitio(co, sup, 60, false);
   update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.garita;
-  update public.shifts set ends_at = now() + interval '5 hours' where site_id = x.s and guard_id = x.a;
+  -- A ya terminó su turno y sigue ahí: nadie lo saca (regla base 2).
   perform pg_temp.late(x.a, x.s, 0);
   uid := (select id from public.shifts where site_id = x.s and guard_id = x.b);
   perform pg_temp.cubre(sup, uid);
@@ -661,7 +662,9 @@ begin
 
   -- S17 (M5): el turno no dice puesto y el sitio tiene varios: no cuenta en ninguno, y la franja lo dice
   x := pg_temp.sitio(co, sup, 5, true);
+  set local session_replication_role = replica; -- un turno viejo: hoy la base ya no deja cargarlo así
   update public.shifts set post_id = null where site_id = x.s and guard_id = x.b;
+  set local session_replication_role = origin;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);

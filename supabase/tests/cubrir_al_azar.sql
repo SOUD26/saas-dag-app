@@ -314,10 +314,12 @@ begin
             v_log := v_log || format(' %s:recibe(%s)', v_paso, coalesce(left(v, 5), 'ok'));
           end if;
         elsif v_act = 12 then
-          -- el puesto deja de pedir guarda a esta hora (su horario es más tarde); vale cuando no corre ningún turno
-          update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
-                                       cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
-          v_log := v_log || format(' %s:cierra', v_paso);
+          -- el puesto deja de pedir guarda a esta hora (su horario es más tarde); con turnos por venir la base no lo deja
+          if not exists (select 1 from public.shifts sh where sh.post_id = x.garita and not sh.cancelled and sh.ends_at > now() and coalesce(sh.notes, '') not like 'Cobertura:%') then
+            update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
+                                         cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
+            v_log := v_log || format(' %s:cierra', v_paso);
+          end if;
         elsif v_act = 9 then
           -- pasa el tiempo: poco, o lo bastante para que venza la hora de llegada
           perform pg_temp.pasan(x.s, (array[1, 20, 70])[1 + floor(random() * 3)::int]);
