@@ -47,10 +47,11 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (u_sup, s, co), (u_sup2, s2, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g1, s, co), (g2, s, co), (g3, s, co);
   insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita'), (po2, co, s, 'Parqueo');
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values
-    (co, s, g1, now() - interval '1 hour', now() + interval '6 hours'),
-    (co, s, g2, now() - interval '1 hour', now() + interval '6 hours'),
-    (co, s, g3, now() - interval '1 hour', now() + interval '6 hours');
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Rampa');
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+    (co, s, po, g1, now() - interval '1 hour', now() + interval '6 hours'),
+    (co, s, po2, g2, now() - interval '1 hour', now() + interval '6 hours'),
+    (co, s, (select id from public.site_posts where site_id = s and name = 'Rampa'), g3, now() - interval '1 hour', now() + interval '6 hours');
   -- g1 recibió primero, g2 después (g2 = "último que recibió"); g3 tiene turno pero no ha llegado.
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values
     (co, s, po, 'reception', g1, now() - interval '50 minutes'),

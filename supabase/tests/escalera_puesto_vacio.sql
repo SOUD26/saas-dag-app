@@ -191,8 +191,8 @@ begin
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
   begin
-    perform prueba.haz('datos: update public.site_posts set cover_from = ((now() + interval ''5 hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''6 hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')');
     perform pg_temp.entrega(); perform prueba.haz('datos: update public.shifts set cancelled = true');
+    perform prueba.haz('datos: update public.site_posts set cover_from = ((now() + interval ''5 hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''6 hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')');
     w := pg_temp.minutos(12);
     r := pg_temp.t(r, 'C41 ... un puesto que a esa hora no pide guarda no abre alerta', w = 'nadie' and pg_temp.abiertas() = 0, w || pg_temp.abiertas());
     raise exception using errcode = 'P0F02';

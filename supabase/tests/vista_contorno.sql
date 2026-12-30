@@ -271,6 +271,7 @@ begin
     insert into public.patrol_points (company_id, site_id, name, code, lat, lng) select co, q, 'Punto', upper(left(replace(q::text, '-', ''), 18)), 14.6, -90.5 from unnest(array[a, b]) q;
     v := pg_temp.mk('guard', co, 'Gemelo A'); g := pg_temp.mk('guard', co, 'Gemelo A');
     insert into public.guard_sites (guard_id, site_id, company_id) values (v, a, co), (g, b, co);
+    insert into public.site_posts (company_id, site_id, name) select co, q, 'Garita' from unnest(array[a, b]) q where not exists (select 1 from public.site_posts where site_id = q);
     insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, a, v, now() - interval '5 minutes', now() + interval '6 hours'), (co, b, g, now() - interval '5 minutes', now() + interval '6 hours');
     perform pg_temp.guarda(adm, a, pg_temp.forma(-120, 60, 120, 60, 120, 300, -120, 300), true, pg_temp.ve(adm, a) ->> 'marca');
     if not (pg_temp.ve(adm, a) ->> 'activo')::boolean then r2 := r2 || ' [no se dibujó]'; end if;

@@ -74,7 +74,10 @@ begin
   s := x.s; garita := x.garita; porton := x.porton; a := x.a; b := x.b; c := x.c;
   select id into t1 from public.shifts where site_id = s and guard_id = a;
   select id into t2 from public.shifts where site_id = s and guard_id = b;
-  update public.shifts set guard_id = a, post_id = case when p_sin then null when p_otro then porton else garita end where id = t2;
+  update public.shifts set guard_id = a, post_id = case when p_otro then porton else garita end where id = t2;
+  if p_sin then -- un turno viejo, de antes de que la base exigiera el puesto
+    set local session_replication_role = replica; update public.shifts set post_id = null where id = t2; set local session_replication_role = origin;
+  end if;
 end $f$;
 create function pg_temp.late(g uuid, s uuid, p_min int) returns void language sql as $f$
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)

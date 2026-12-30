@@ -16,6 +16,7 @@ begin
     (sup, co, 'supervisor', 'Super Reloj', sup || '@prueba.invalid', null);
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
   -- llegada hecha con la app, con la hora del teléfono 20 min atrás (reloj atrasado a propósito)

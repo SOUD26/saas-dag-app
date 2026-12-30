@@ -26,6 +26,7 @@ begin
     (s, co, 'Casa', 14.6, -90.5, 100), (s2, co, 'Sitio sin turnos', 14.7, -90.6, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup, s2, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s2, co);
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
   insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)

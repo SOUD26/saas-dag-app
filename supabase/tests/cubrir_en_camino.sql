@@ -29,10 +29,10 @@ begin
     (s, co, 'Casa', 14.6, -90.5, 100), (s2, co, 'Sitio sin turnos', 14.7, -90.6, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup, s2, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
+  insert into public.site_posts (id, company_id, site_id, name) values (a1, co, s, 'Garita');
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
   -- El relevo no llegó y el de antes se quedó (sin alerta ligada a la cobertura: C8 prueba el aviso propio de quien no llega).
-  insert into public.site_posts (id, company_id, site_id, name) values (a1, co, s, 'Garita');
   insert into public.shift_coverages (company_id, site_id, post_id, shift_id, covering_id, kind, started_at)
   values (co, s, a1, sh, g3, 'stayed', now() - interval '1 hour');
   r := 'E0 turno sin llegada: ' || case when private.shift_state(sh) ->> 'state' = 'sin_llegada' or private.shift_state(sh) ->> 'state' = 'tarde' or private.shift_state(sh) ->> 'state' = 'ausente' then 'ok' else 'FALLA ' || (private.shift_state(sh) ->> 'state') end;
@@ -120,6 +120,7 @@ begin
   r := r || ' | C16 el guarda marca llegada: ' || case when (j ->> 'ok')::boolean and private.shift_state(sh2) ->> 'state' = 'cubierto' then 'ok' else 'FALLA ' || j::text end;
 
   -- C17 los cubiertos de antes (sin exigir llegada) siguen "cubierto"
+  insert into public.site_posts (company_id, site_id, name) values (co, s2, 'Entrada');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
   values (co, s2, g3, now() - interval '1 hour', now() + interval '3 hours') returning id into sh2;
   alter table public.shift_events disable trigger trg_shift_event_needs_arrival;

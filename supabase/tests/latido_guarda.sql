@@ -25,6 +25,7 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);
   -- g tiene turno ahora; g2 no tiene ninguno
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
   values (co, s, g, now() - interval '1 hour', now() + interval '6 hours');
 
