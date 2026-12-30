@@ -100,6 +100,10 @@
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
 --      private.fault_left; desde cuándo una persona la dio por terminada, private.ended_by_person_at.
+--   R27 "¿Quién lee la versión del guarda sobre una falta?" (docs/disenos/version-del-guarda-en-la-conversacion.md, C21; regla base 36): dueña
+--      private.is_fault_reply_recipient, que solo le pregunta a private.fault_decides. Le preguntan las dos tablas que la guardan
+--      (alert_messages y case_consequence_events), la tarjeta y los mensajes sin leer. En case_consequences no se copia. Al guarda sus
+--      funciones le muestran solo lo que escribió él.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -388,6 +392,37 @@ create function pg_temp.candado_falta(codigo text) returns boolean language sql 
      and c ~ 'v_undecided := private\.fault_undecided\(old\); v_fault := v_undecided or coalesce\(old\.suggested_fault, new\.suggested_fault\) is not null;'
      and (select count(*) from regexp_matches(c, 'v_leave (boolean )?:=', 'g')) = 4 and c ~ 'if v_leave then'
     from (select regexp_replace(pg_temp.limpio(codigo), '\s+', ' ', 'g') as c) q $f$;
+-- R27: lo que está mal en quién lee la versión del guarda. Nada = todo bien.
+create function pg_temp.version_abierta() returns text language sql as $f$
+  select string_agg(x, '; ' order by x) from (
+    select 'la tabla ' || t.tabla || ' no le pregunta a la dueña' as x
+      from (values ('alert_messages', 'fault_reply', 'author_id'), ('case_consequence_events', 'disagreed', 'actor_id')) t (tabla, clase, autor)
+     where (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = t.tabla and p.permissive = 'PERMISSIVE' and p.cmd in ('SELECT', 'ALL')) <> 1
+        or not exists (select 1 from pg_class c where c.oid = ('public.' || t.tabla)::regclass and c.relrowsecurity)
+        or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = t.tabla and p.cmd = 'SELECT' and regexp_replace(p.qual, '\s+', '', 'g') like
+             'CASEWHEN(kind=''' || t.clase || '''::text)THEN((' || t.autor || '=(SELECTauth.uid()ASuid))ORprivate.is_fault_reply_recipient(alert_id))ELSE%')
+    union all select 'la dueña contesta por su cuenta' from pg_proc p where p.oid = 'private.is_fault_reply_recipient(uuid)'::regprocedure
+       and regexp_replace(pg_temp.limpio(p.prosrc), '\s+', '', 'g') <> 'selectexists(select1frompublic.alertsawherea.id=p_alert_idandprivate.fault_decides(a,''fault''))'
+    union all select n.nspname || '.' || p.proname || case
+             when p.proname in ('alert_unread', 'alert_card_fault') then ' ya no le pregunta a la dueña'
+             when p.proname in ('guard_faults', 'guard_alert_threads') then ' muestra la que escribió otro'
+             else ' lee mensajes con permisos propios' end
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace, lateral (select regexp_replace(pg_temp.limpio(p.prosrc), '\s+', ' ', 'g') as c) q
+     where n.nspname in ('public', 'private') and case
+             when p.proname in ('alert_unread', 'alert_card_fault') then q.c !~ 'private\.is_fault_reply_recipient\('
+             when p.proname = 'guard_faults' then q.c !~ 'm\.kind = ''fault_reply'' and m\.author_id = \(select auth\.uid\(\)\)' or q.c ~ 'c\.guard_comment'
+             when p.proname = 'guard_alert_threads' then (select count(*) from regexp_matches(q.c, 'from public\.alert_messages m', 'g'))
+               <> 1 + (select count(*) from regexp_matches(q.c, '\(m\.kind <> ''fault_reply'' or m\.author_id = \(select auth\.uid\(\)\)\)', 'g'))
+             -- Las demás que leen el texto de los mensajes o de los desacuerdos sin pasar por el permiso de quien mira. Ninguna se lo muestra a nadie: la que
+             -- busca el desacuerdo de quien pregunta, y las cuatro que buscan su propio texto para no escribirlo dos veces.
+             else p.prosecdef and q.c ~ '(from|join) public\.(alert_messages|case_consequence_events)\M' and q.c ~ '\m(m|e|x|z)\.(body|note)\M|to_jsonb?\((m|e|x|z)\)'
+               and (q.c ~ '(from|join) public\.alert_messages\M' and q.c ~ '\mbody\M|to_jsonb' or q.c ~ '(from|join) public\.case_consequence_events\M')
+               and n.nspname || '.' || p.proname <> all (array['private.consequence_disagreement', 'private.alert_case_sync', 'private.alert_nobody', 'private.late_start_close', 'public.alert_respond']) end
+    union all select n.nspname || '.' || p.proname || ' copia la versión en la consecuencia' from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~* '\mguard_comment\s*=(?!\s*null\M)|insert\s+into\s+(public\.)?case_consequences\s*\([^)]*\mguard_comment\M'
+    union all select 'la consecuencia admite otra vez la versión' where not exists (select 1 from pg_constraint k where k.conrelid = 'public.case_consequences'::regclass
+       and k.contype = 'c' and k.convalidated and pg_get_constraintdef(k.oid) = 'CHECK ((guard_comment IS NULL))')
+  ) q $f$;
 -- C42: las reglas de la copia sin datos personales. La prueba corre desde la raíz del repositorio.
 \set reglas `cat ci/anonimizar-reglas.tsv`
 select set_config('prueba.reglas', :'reglas', false) \g /dev/null
@@ -688,7 +723,7 @@ declare
     'private.condo_my_managed_sites', 'private.cover_arrive_do', 'private.cover_arrived_apply',
     'private.cover_end_without_site', 'private.cover_leave', 'private.cover_not_yours', 'private.cover_off_who',
     'private.cover_people', 'private.cover_release', 'private.cover_release_from_handover', 'private.cover_what_now',
-    'private.fault_reply_recipients', 'private.guard_beat_store', 'private.manages_residents', 'private.monitor_gap_tick',
+    'private.guard_beat_store', 'private.manages_residents', 'private.monitor_gap_tick',
     'private.my_sites', 'private.my_supervised_guards', 'private.my_supervised_sites', 'private.novelty_can_manage',
     'private.panic_audience', 'private.panic_by_ticket', 'private.panic_helper_role', 'private.panic_peers', 'private.panic_ring',
     'private.panic_sms_chain', 'private.photo_asker', 'private.photo_client_requests_today', 'private.photo_guard_site',
@@ -1381,6 +1416,20 @@ begin
   r := pg_temp.t(r, 'S26 C23 detecta si el candado deja de preguntar en un cierre o en un "la vi", o si contesta otra cosa después', w is not null
     and not pg_temp.candado_falta(replace(w, 'not private.fault_decides(old, new.case_outcome)', 'false')) and not pg_temp.candado_falta(replace(w, 'v_undecided else v_fault end', 'v_undecided else v_undecided end'))
     and not pg_temp.candado_falta(replace(w, '    if v_leave then', '    if new.source = ''photo'' then v_leave := false; end if;' || E'\n    if v_leave then')));
+
+  -- R27 (C21 de docs/disenos/version-del-guarda-en-la-conversacion.md, regla base 36): la versión del guarda la lee quien diga la dueña.
+  v := pg_temp.version_abierta();
+  r := pg_temp.t(r, 'R27 C21 la versión del guarda la lee solo quien decide la falta, por cualquier puerta' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_r27_cuenta(p uuid) returns text language sql security definer as $f$ select string_agg(m.body, ' ') from public.alert_messages m where m.alert_id = p $f$;
+  create function private.zz_r27_copia(p uuid) returns void language sql as $f$ update public.case_consequences set guard_comment = 'x' where alert_id = p $f$;
+  create policy zz_todos on public.case_consequence_events for select to authenticated using (true);
+  alter table public.case_consequences drop constraint case_consequences_guard_comment_empty;
+  execute replace(pg_get_functiondef('private.alert_card_fault(public.alerts)'::regprocedure), 'private.is_fault_reply_recipient(a.id)', 'true');
+  execute replace(pg_get_functiondef('public.guard_faults()'::regprocedure), 'and m.author_id = (select auth.uid())', '');
+  v := pg_temp.version_abierta();
+  r := pg_temp.t(r, 'S27 C21 detecta una tabla que no pregunta, una función que la cuenta o la copia, y la columna abierta  [' || coalesce(v, 'nada') || ']',
+    v = 'la consecuencia admite otra vez la versión; la tabla case_consequence_events no le pregunta a la dueña; private.alert_card_fault ya no le pregunta a la dueña; '
+      || 'private.zz_r27_copia copia la versión en la consecuencia; private.zz_r27_cuenta lee mensajes con permisos propios; public.guard_faults muestra la que escribió otro');
 
   raise exception E'\nINFORME:%', r;
 end $$;
