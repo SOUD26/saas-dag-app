@@ -120,11 +120,26 @@ Sí, desde que está por decidir (`private.fault_undecided`) y, como hoy, si ya 
 - **Dónde lo ve:** en "Mis faltas", como "Por decidir", con la alerta, el sitio, la hora y cada reporte con su nota. En un solo lugar: el mensaje del reporte pasa a ser de clase `reported` y `public.guard_alert_threads` no lo entrega nunca, ni antes ni después de decidir.
 - **Vale para toda falta por decidir con guarda conocido,** también la que dejó el sistema: ahí el reporte dice "Sistema" y lo que pasó.
 - **Quién lo reportó:** ve el rol ("Supervisión", "Monitoreo"), no el nombre. El nombre sigue en el caso para la administración.
-- **Se le avisa una vez,** cuando la alerta pasa a estar por decidir. Lo hace `private.alert_case_auto_event`, el disparador que ya corre después de cada cambio, así que sirve para cualquier camino. Es el aviso normal de siempre (`alert_response`), sin sirena. Un segundo reporte no avisa de nuevo. Si la alerta se reabre y vuelve a quedar por decidir, sí.
+- **Se le avisa una vez,** cuando la alerta pasa a estar por decidir. Lo hace `private.alert_case_auto_event`, el disparador que ya corre después de cada cambio, así que sirve para cualquier camino. Es el aviso normal de siempre (`alert_response`), sin sirena. La llave del aviso es la alerta y cuántas veces se ha reabierto (`reopen_count`): ni un segundo reporte, ni una que el sistema saca y vuelve a dejar por decidir (C36), avisan otra vez. Si la administración la reabre y vuelve a quedar por decidir, sí.
 - **La administración la lee en el caso,** junto a los reportes. No le llega aviso: decidir no suena ni urge. Le aparece como mensaje sin leer, como hoy.
+- **Solo la lee quien ya la podía leer:** `private.is_fault_reply_recipient`, que no cambia. Mientras falta decidir es la administración. La tarjeta de supervisor y monitoreo no trae ni la versión ni si la dio.
 - **Puede decidir sin ella.** El caso y el cuadro de decidir dicen si el guarda ya la dio o no.
-- **Tres veces antes de decidir y tres después.** Hoy son tres en total: quien las use antes se quedaría sin poder responder a la consecuencia. `private.fault_replies_left` cuenta desde la última decisión.
+- **Tres veces antes de decidir y tres después.** Hoy son tres en total: quien las use antes se quedaría sin poder responder a la consecuencia. `private.fault_replies_left` cuenta desde el último registro del caso que trae resultado (`outcome`): cerrarlo o cambiar el resultado. Reabrir no es decidir y no devuelve ninguna.
 - **Si la administración decide mientras él escribe,** su versión se guarda igual en el caso.
+
+Qué entrega `public.guard_faults` en una por decidir, y qué lee el guarda con el APK de hoy:
+
+| Dato | Qué lleva | APK de hoy |
+|---|---|---|
+| `status` | `review` | "En revisión de administración" |
+| `fault_type` | La posible falta (`suggested_fault`) | "Foto no tomada" |
+| `recorded_role` | El rol del primer reporte; `system` si lo dejó el sistema | "Registrada por Supervisor" |
+| `recorded_by` | Vacío: no se dice el nombre | No sale nada después del rol |
+| `recorded_at` | La hora del primer reporte, o la hora en que terminó si fue el sistema | "29/12 22:40" |
+| `note` | La nota del primer reporte, o la del sistema | La nota |
+| `reports`, `replies_left` | Todos los reportes sin nombre, y cuántas versiones le quedan | No los lee |
+
+Lo único que el APK de hoy dice de más es "Registrada", debajo de "En revisión de administración"; el nuevo dice "Reportó". Una ya decidida se entrega igual que hoy, y una reabierta después de decidirse vuelve a las filas de arriba.
 
 **El color, el orden y los tiempos no cambian.** Reportar calla igual que hoy calla cerrar, y si el problema sigue, vuelve a los mismos minutos. Lo único que cambia de hora es la falla de arriba: la roja de hoy ya no se atrasa por decidir la de ayer.
 
@@ -183,6 +198,8 @@ Sí, desde que está por decidir (`private.fault_undecided`) y, como hoy, si ya 
 
 El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aquí `suggested_fault` puede traer lo que reportó una persona: `private.case_faults` no debe leerla como un dato del sistema. Quién la puso está en el registro (`reported`). Al ponerse al día conserva la pregunta a `private.fault_decides` y le agrega la suya. `una_regla_un_dueno.sql` falla si alguna deja de preguntar.
 
+`alerts.guard_id` puede nombrar a quien no faltó hasta que salga el 286, en las que deja el sistema. El aviso le llega a esa persona, y por eso dice que todavía no es una falta y le pide su versión. El 286 corrige el nombre y con él a quién se le avisa; aquí no se decide.
+
 ## Mensajes
 | Quién | Cuándo | Qué lee |
 |---|---|---|
@@ -224,7 +241,7 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 
 ## Cómo se publica, con gente adentro (contrato y revisión, §10)
 Dos migraciones seguidas en el mismo PR.
-1. **Agrega:** las dueñas, `private.fault_report`, la clase `reported`, el texto nuevo de las funciones que leen y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
+1. **Agrega:** las dueñas, `private.fault_report`, la clase `reported`, el texto nuevo de las funciones que leen la versión del guarda con su aviso, y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
 2. **Exige y borra**, después de esperar a que termine lo que ya había empezado: pone el candado en `private.alert_case_sync` y borra esas dos.
 
 El candado no va en la primera. Un cierre que ya empezó sigue con su texto viejo y no pregunta: con el candado puesto, la alerta quedaba por decidir y ese texto anotaba igual "Caso cerrado · Falta del guarda" y le avisaba al guarda. Lo mostró C24. Entre una y otra, el cierre ya pregunta quién decide y las demás pantallas terminan una alerta como hoy; si la segunda no entra, así se queda.
@@ -295,6 +312,9 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C56 | La misma versión enviada dos veces por la cola queda una vez | `supabase/tests/quien_decide_la_falta.sql` |
 | C57 | Alerta sin guarda o guarda dado de baja: no sale aviso | `supabase/tests/quien_decide_la_falta.sql` |
 | C58 | Reabierta y vuelta a reportar: avisa otra vez y muestra solo lo reportado desde que se reabrió | `supabase/tests/quien_decide_la_falta.sql` |
+| C61 | Supervisor y monitoreo abren la tarjeta de una por decidir con versión: no la ven, ni que la dio; la administración sí | `supabase/tests/quien_decide_la_falta.sql` |
+| C62 | Una que dejó el sistema sale de "por decidir" porque el puesto se quedó solo, y vuelve a entrar al cubrirse: un solo aviso | `supabase/tests/quien_decide_la_falta.sql` |
+| C63 | Lo que recibe el APK de hoy en una por decidir: cada dato de la tabla, sin nombre | `supabase/tests/quien_decide_la_falta.sql` |
 | C59 | "Mis faltas" con algo por decidir, con versión y sin ella, y el botón de Inicio | `test/quien_decide_la_falta_test.dart` |
 | C60 | Solo `private.fault_hears` contesta si el guarda puede dar su versión | `supabase/tests/una_regla_un_dueno.sql` |
 
