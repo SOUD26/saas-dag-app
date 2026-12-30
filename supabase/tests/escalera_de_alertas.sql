@@ -145,8 +145,8 @@ begin
       perform prueba.haz(quien || ': ' || prueba.late('late-' || quien || (select count(*) from prueba.nombres), donde, 'tel-' || quien));
       if pg_temp.dijo() ~ 'ERROR' then raise exception 'latido: %', pg_temp.dijo(); end if;
     end if;
-    -- La llave de una alerta de presencia lleva la hora en segundos, y aquí now() no avanza: sin esto la nueva choca con la ya cerrada.
-    update public.alerts set source_id = gen_random_uuid() where source = 'presence' and case_state = 'closed';
+    -- La llave de una alerta de presencia lleva la hora en segundos, y aquí now() no avanza: sin esto la nueva choca con la ya cerrada o reportada.
+    update public.alerts set source_id = gen_random_uuid() where source = 'presence' and (case_state = 'closed' or resolved_at is not null);
     perform private.presence_tick(); perform private.relief_tick(); perform private.alert_ladder_tick();
     set constraints all immediate; set constraints all deferred;
     v := pg_temp.suena();

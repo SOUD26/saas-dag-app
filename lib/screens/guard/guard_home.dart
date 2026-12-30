@@ -447,7 +447,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (NoticeRouter.instance.take(NoticeRouter.isReturnQuestion) != null && mounted) setState(() => _tab = 0);
   }
 
-  /// Se tocó un aviso de caso (cierre, respuesta): se abre esa conversación. Nunca encima de un ingreso o salida
+  /// Se tocó un aviso de caso (cierre, respuesta): se abre esa conversación, o "Mis faltas" si le reportaron algo que falta decidir. Nunca encima de un ingreso o salida
   /// en curso: si hay otra pantalla encima, el aviso espera y se atiende al volver al inicio.
   bool _caseOpening = false;
   Future<void> _openCaseNotice() async {
@@ -460,6 +460,13 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       NoticeRouter.instance.take(NoticeRouter.isCase);
       await s.refresh();
       if (!mounted) return;
+      // Le reportaron algo y falta decidir: a dar su versión.
+      if (s.faults.any((f) => f['alert_id'] == m['alert_id'] && f['pending'] == true)) {
+        setState(() => _tab = 0);
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: s, alertId: m['alert_id'])));
+        _changed();
+        return;
+      }
       Map<String, dynamic>? t;
       for (final x in s.alertThreads) {
         if (x['alert_id'] == m['alert_id']) t = x;
@@ -1494,8 +1501,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             child: TextButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GuardFaultsPage(session: s))),
               icon: Icon(Icons.gavel_rounded, color: s.activeFaults > 0 ? gRed : gSoft),
-              label: Text('Mis faltas (${s.activeFaults})${s.toSign > 0 ? ' · ${s.toSign} por firmar' : ''}',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 || s.toSign > 0 ? gRed : gSoft)),
+              label: Text('Mis faltas (${s.activeFaults})${s.pendingFaults > 0 ? ' · ${s.pendingFaults} por decidir' : ''}${s.toSign > 0 ? ' · ${s.toSign} por firmar' : ''}',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: s.activeFaults > 0 || s.toSign > 0 ? gRed : s.pendingFaults > 0 ? gOrange : gSoft)),
             ),
           ),
         if (s.closedThreads.isNotEmpty)

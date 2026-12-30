@@ -191,7 +191,7 @@ PhotoLink? _photoShown(PhotoLink? photo, CasePart part) =>
 Future<(Map<String, dynamic>?, List<Map<String, dynamic>>)> _loadTalk(String alertId) async {
   final aF = runOnce(supabase
       .from('alerts')
-      .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, review_pending, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
+      .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
       .eq('id', alertId)
       .maybeSingle());
   final rowsF = runOnce(supabase
@@ -250,6 +250,8 @@ Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final alone = AlertCard.parse(alert?['alert_card']).unattended;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
+      : AlertCard.parse(alert?['alert_card']).fault.pending
+      ? ('Por revisar', kOrange)
       : back?.hold == true
       ? ('Volvió sola', AppColors.muted)
       : take != null
@@ -258,8 +260,6 @@ Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
       ? (how.pill, how.tone == PanicTone.red ? AppColors.danger : kYellow)
       : state == 'escalated'
           ? ('Escalada', kOrange)
-          : alert?['review_pending'] == true
-              ? ('Por revisar', kOrange)
               // "Entendido" o un mensaje no la calla para los demás: mientras le suene a alguien, está sin atender.
               : attended && alone != true
               ? ('En atención', kOrange)

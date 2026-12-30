@@ -655,7 +655,7 @@ Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
   try {
     await supabase.rpc('close_shift_absence',
         params: {'p_shift': x.id, 'p_outcome': outcome, 'p_note': text});
-    if (context.mounted) toast(context, 'Falta cerrada. Quedó en el historial.');
+    if (context.mounted) toast(context, outcome == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Justificada: no queda como falta del guarda.');
     return true;
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revise su conexión.');

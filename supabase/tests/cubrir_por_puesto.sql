@@ -92,7 +92,7 @@ begin
   perform pg_temp.como(sup);
   perform public.shift_cover_arrive(uid, 14.6, -90.5);
   reset role;
-  r := pg_temp.t(r, 'K1c llega al Portón: ese queda cubierto y la Garita sigue roja', pg_temp.motor(cb) = 'en_sitio' and pg_temp.motor(ca) = 'nueva');
+  r := pg_temp.t(r, 'K1c llega al Portón: ese queda cubierto y la Garita sigue roja', pg_temp.motor(cb) = 'por_decidir' and pg_temp.motor(ca) = 'nueva');
   -- C recibe la Garita: la cobertura del Portón no termina
   perform pg_temp.como(x.c);
   perform public.record_handover(gen_random_uuid(), x.garita, 'reception', '[]'::jsonb, p_lat => 14.6, p_lng => -90.5);
