@@ -123,4 +123,25 @@ t0=$(ms); cayo=""; for x in $SIGUEN; do b -1 -f "$x" > "$TMP/publica" || cayo="$
 wait; panico; haz "${RECHAZO/REINTENTA/false}"; haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'')"; haz "$CORTE"; va; no_puede; manda; quedo > "$TMP/quedo"; mal="$(igual)"
 t "C46 una acción que empezó antes de publicar termina bien y deja lo mismo que en calma (publicar tardó $tardo ms)$cayo $(errores) $mal" \
   "$([ -z "$cayo$(errores)$mal" ] && echo 1)"
+
+# C25 de docs/disenos/quien-esta-en-el-puesto.md (reglas base 1 y 5): se cambia quién contesta "¿quién está en el puesto?" con guardas entregando y
+# recibiendo mientras la migración ya hizo lo suyo y no lo ha guardado, en la primera, entre las dos y en la segunda.
+QUIEN="$(ls supabase/migrations/*_quien_esta_en_el_puesto_[12].sql 2>/dev/null)"
+if [ -n "$QUIEN" ]; then
+  recibe() { haz "$1: select r_id from public.record_handover(gen_random_uuid(), prueba.u(''$2''), ''$3'', ''[]''::jsonb, p_lat => 14.6, p_lng => -90.5)"; }
+  nueva $N; for x in $SIGUEN; do [[ "$x" = *_quien_esta_en_el_puesto_1.sql ]] && break; aplica "$x"; done
+  b -c "delete from public.guard_sites where guard_id = prueba.u('g3') and site_id <> prueba.u('porton-sitio')" > /dev/null
+  recibe g3 porton reception; cayo=""
+  for x in $QUIEN; do
+    ( b -1 -f "$x" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    recibe g1 garita delivery & recibe g3 caseta reception & wait; [ "$(cat "$TMP/publica.rc")" = 0 ] || cayo="$cayo $(grep -m1 ERROR "$TMP/publica")"
+    recibe g1 garita reception; recibe g3 porton reception
+  done
+  sale="$(b -c "select string_agg(sp.name || ': ' || (select count(*) from private.post_people(sp.id) k where k.reception_id is not null and k.guard_id = prueba.u(q.g)) || ' de ' || (select count(*) from private.post_people(sp.id) k where k.reception_id is not null), ', ' order by sp.name)
+    from (values ('g1', 'garita'), ('g3', 'porton')) q (g, p) join public.site_posts sp on sp.id = prueba.u(q.p)")"
+  sin="$(b -c "select count(*) from public.post_handovers h where h.kind = 'reception' and h.post_id is not null and not exists (select 1 from public.post_stays s where s.reception_id = h.id)")"
+  t "C25 (reglas base 1 y 5) con guardas entregando y recibiendo mientras se publica: ninguna acción falla, ningún acta se queda sin anotar y cada puesto tiene al suyo ($sale; sin anotar: $sin)$cayo $(errores)" \
+    "$([ -z "$cayo$(errores)" ] && [ "$sin" = 0 ] && [[ "$sale" =~ ^[^:]+:\ 1\ de\ 1,\ [^:]+:\ 1\ de\ 1$ ]] && echo 1)"
+fi
 echo "INFORME:$r"

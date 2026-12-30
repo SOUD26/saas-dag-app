@@ -2,6 +2,7 @@
 -- un guarda "fantasma" (recibió hace 6 días y nunca entregó) y el guarda real con el teléfono mudo pasadas sus horas.
 -- Antes: el fantasma contaba como "otro guarda" y la roja no salía; los avisos de los dos se mezclaban en uno.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
@@ -98,7 +99,7 @@ begin
     and not exists (select 1 from public.post_holder_ends e where e.reception_id = rb));
   r := pg_temp.t(r, 'C2 ya nadie lo ve con el puesto: ni la regla nueva ni las de antes',
     not exists (select 1 from private.post_guards(p1) pg where pg.guard_id = ga)
-    and not exists (select 1 from private.post_occupants(p1) oc where oc.guard_id = ga)
+    and not exists (select 1 from private.post_guards(p1) oc where oc.reception_id is not null and oc.guard_id = ga)
     and not exists (select 1 from private.post_holders(s) h where h.guard_id = ga));
   r := pg_temp.t(r, 'C3 queda escrito en la bitácora del sitio y en el expediente de su aviso, que sigue abierto',
     exists (select 1 from public.site_log l where l.site_id = s and l.body like '%liberó el puesto%Guarda Fantasma%')

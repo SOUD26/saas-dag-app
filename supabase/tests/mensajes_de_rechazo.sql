@@ -5,6 +5,7 @@
 --   C142. "Visto" cuando a quien estaba le alargaron el turno: dice que esa persona está en el puesto.
 -- Con otra persona a la vez: dos_conexiones/candado_del_puesto.sh y dos_conexiones/abrir_caso_a_la_vez.sh.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

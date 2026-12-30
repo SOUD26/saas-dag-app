@@ -6,6 +6,7 @@
 \set QUIET 1
 \pset tuples_only on
 begin;
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create temp table informe (n serial, linea text);
 create temp table k (co uuid, adm uuid, sup uuid, mon uuid, cli uuid, cliente uuid, beto uuid, juan uuid, otro uuid,
                      s uuid, ga uuid, pa uuid, a uuid, b uuid, c uuid, d uuid, rr uuid, zoned boolean, foto boolean);
@@ -44,6 +45,7 @@ begin
   insert into public.site_posts (id, company_id, site_id, name, sort_order) select ga, co, s, 'Garita', 1 from k union all select pa, co, s, 'Patio', 2 from k;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) select sup, s, co from k;
   insert into public.guard_sites (guard_id, site_id, company_id, post_id) select beto, s, co, ga from k union all select juan, s, co, pa from k;
+  update public.post_handovers set created_at = created_at - interval '1 day' where actor_id in (select unnest(array[beto, juan]) from k);  -- los sitios de los casos anteriores ya son de ayer
   perform pg_temp.recibe(pa, 'reception', juan, '6 hours'), pg_temp.recibe(ga, 'reception', beto, '5 hours') from k;
   update k set a = pg_temp.punto('Portón', case when p_zoned then ga end, 1);
   update k set b = pg_temp.punto('Piscina', case when p_zoned then ga end, 2);

@@ -13,6 +13,7 @@
 --   (docs/disenos/candado-del-puesto.md): se acepta, la cobertura termina y se le avisa, igual que antes del candado nuevo.
 --   N. El tercer camino: viene de otro sitio con el inicio estricto apagado. Hoy no recibe permiso (lo completa el PR 224).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
