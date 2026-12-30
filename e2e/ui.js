@@ -154,7 +154,9 @@ async function tap(p, name, opts = {}) {
       return i;
     }, { src: re.source, flags: re.flags });
     if (idx >= 0) {
-      await p.page.locator('flt-semantics[aria-label], flt-semantics[role=button]').nth(idx).click({ timeout: 5000 });
+      // El toque tiene lo que queda del límite de tap, el mismo que en tapText, y nunca menos de 5 s. Con 5 s fijos, un toque que ya había
+      // entrado salía como falla: Playwright espera a que la página conteste, y sin tarjeta gráfica se congela al dibujar lo que se abrió.
+      await p.page.locator('flt-semantics[aria-label], flt-semantics[role=button]').nth(idx).click({ timeout: Math.max(5000, end - Date.now()) });
       await p.page.waitForTimeout(opts.wait ?? 1200);
       return;
     }
