@@ -1,4 +1,4 @@
--- Prueba: evidencia honesta. Hora del teléfono con tope de 2 h, ronda que no se cierra con hora vieja,
+-- Prueba: evidencia honesta. Hora del teléfono que no se puede comprobar, ronda que no se cierra con hora vieja,
 -- GPS falso (roja) e impreciso (amarilla), evidencia de ingresos/pánico, y "fue un error" del pánico.
 -- Se deshace al final.
 do $$
@@ -30,10 +30,10 @@ begin
   insert into public.patrol_rounds (id, company_id, site_id, due_at, expires_at, status)
   values (rd, co, s, now() - interval '30 minutes', now() + interval '30 minutes', 'pending');
 
-  -- E1 tope de 2 horas
-  t := private.device_time(now() - interval '3 hours');
-  r := r || ' | E1 hora de hace 3 h se recorta a 2 h: ' || case when t between now() - interval '2 hours 1 minute' and now() - interval '1 hour 59 minutes' then 'ok' else 'FALLA ' || t end;
-  r := r || ' | E2 hora de hace 1 h se respeta: ' || case when abs(extract(epoch from (private.device_time(now() - interval '1 hour') - (now() - interval '1 hour')))) < 2 then 'ok' else 'FALLA' end;
+  -- E1 la hora del teléfono no se inventa (docs/disenos/la-hora-del-toque.md)
+  select h.at into t from private.note_hour(now() - interval '3 hours') h where not h.sure;
+  r := r || ' | E1 hora de hace 3 h se conserva, sin comprobar: ' || case when t = now() - interval '3 hours' then 'ok' else 'FALLA ' || coalesce(t::text, 'segura') end;
+  r := r || ' | E2 hora de hace 1 h se respeta: ' || case when (select h.sure and h.at = now() - interval '1 hour' from private.note_hour(now() - interval '1 hour') h) then 'ok' else 'FALLA' end;
 
   -- E3 escaneo con hora de hace 3 h: no cierra la ronda, queda por revisar
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
@@ -110,13 +110,13 @@ begin
   select * into x from public.guard_beats where id = b1;
   r := r || ' | E13 latido guarda GPS falso y precisión: ' || case when x.is_mocked and x.accuracy_m = 6 and x.inside_site is null then 'ok' else 'FALLA' end;
 
-  -- E14 un latido de hace 5 h se recorta a 2 h
+  -- E14 un latido que dice ser de hace 5 h cuenta como de ahora: quien acaba de hablar está vivo
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.guard_beat(gen_random_uuid(), now() - interval '5 hours', 14.6, -90.5, 6, 50, false, '{}');
   reset role;
-  select count(*) into n from public.guard_beats where happened_at < now() - interval '2 hours 1 minute';
-  r := r || ' | E14 latido retro-datado se recorta a 2 h: ' || case when n = 0 then 'ok' else 'FALLA' end;
+  select count(*) into n from public.guard_beats where happened_at < now();
+  r := r || ' | E14 latido retro-datado vale la hora de entrada: ' || case when n = 0 then 'ok' else 'FALLA' end;
 
   -- E15 pánico: "fue un error" se anota y NO cierra ni baja la alerta
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);

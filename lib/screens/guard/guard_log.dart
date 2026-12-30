@@ -64,7 +64,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
           .from('site_log')
           .select('id, category, body, happened_at, author_name, author_label')
           .eq('site_id', id)
-          .primeroLoMasNuevo('happened_at')
+          .primeroLoMasNuevo('created_at') // lo que llega tarde se ve arriba, con la hora en que pasó
           .limit(15);
       if (mounted) setState(() => _recent = rows);
     } catch (_) {

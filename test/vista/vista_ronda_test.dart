@@ -152,7 +152,7 @@ void main() {
       'Lo leyó lejos de su lugar. En este sitio cuenta.',
       'Lo leyó lejos de su lugar: no cuenta.',
       'Su teléfono dio una ubicación falsa: no cuenta. Hay una alerta.',
-      'Llegó una lectura con hora de hace más de 2 horas: no cuenta, y no se sabe de qué ronda es. Hay una alerta.',
+      'Llegó tarde una lectura y no se pudo comprobar su hora: no cuenta, y no se sabe de qué ronda es. Hay una alerta.',
       'Lo leyó Pedro, que no tenía este puesto: no cuenta.',
     ]);
     await cerrarVista(t, e);

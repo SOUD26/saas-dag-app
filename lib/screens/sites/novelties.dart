@@ -6,6 +6,7 @@ import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
+import '../../util/hora_sin_comprobar.dart';
 import '../admin/admin_ui.dart' show Panel, Pill, toast;
 import 'site_data.dart' show siteDbError;
 
@@ -89,9 +90,10 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
     }
     try {
       final r = await supabase.rpc('site_novelties', params: {'p_site': widget.siteId, 'p_limit': 30});
+      final rows = await withHourDoubts([for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)], late: const []);
       if (!mounted) return;
       setState(() {
-        _rows = [for (final x in (r as List<dynamic>)) Map<String, dynamic>.from(x as Map)];
+        _rows = rows;
         _state.ok();
       });
       // Al abrirla, el contador de esta persona vuelve a cero. Las "Nueva" de esta vista se quedan marcadas.
@@ -194,6 +196,7 @@ class _NoveltiesCardState extends State<NoveltiesCard> {
         ]),
         const SizedBox(height: 4),
         Text('${n['body'] ?? ''}', style: const TextStyle(fontSize: 15, height: 1.3)),
+        HourDoubt(n),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (widget.canManage)
