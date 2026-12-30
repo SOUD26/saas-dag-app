@@ -1,19 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_fault.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
-
-const _faultNames = {
-  'late': 'Llegada tarde',
-  'unauthorized_break': 'Descanso no autorizado',
-  'photo_missing': 'Foto no tomada',
-  'round_missed': 'Ronda no hecha',
-  'off_site': 'Fuera del sitio',
-  'absent': 'Ausencia (no llegó al puesto)',
-  'other': 'Otro',
-};
 
 String _role(String? r) {
   switch (r) {
@@ -31,10 +22,13 @@ String _role(String? r) {
 }
 
 /// Historial de faltas del guarda: solo lectura. Puede dar su versión de cada una (derecho a
-/// respuesta); lo que escribe queda fijo y le llega a su supervisor y a la administración.
+/// respuesta), también antes de que la administración decida; lo que escribe queda fijo en el caso.
 class GuardFaultsPage extends StatefulWidget {
-  const GuardFaultsPage({super.key, required this.session});
+  const GuardFaultsPage({super.key, required this.session, this.alertId});
   final GuardSession session;
+
+  /// La alerta del aviso que tocó: sale de primera.
+  final String? alertId;
 
   @override
   State<GuardFaultsPage> createState() => _GuardFaultsPageState();
@@ -198,14 +192,25 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     );
   }
 
-  /// Máximo de versiones del guarda por falta (lo hace cumplir el servidor: fault_reply y case_consequence_answer).
+  /// Lo que le reportaron y falta decidir, sin decir quién (regla base 36): "Supervisión reportó a las 10:40 PM: foto no tomada".
+  static List<(String, String)> _reported(Map<String, dynamic> f) {
+    String line(String? role, String verb, String? at, String? fault) {
+      final d = DateTime.tryParse(at ?? '')?.toLocal(), now = DateTime.now();
+      final day = d == null || d.year == now.year && d.month == now.month && d.day == now.day ? '' : 'el ${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} ';
+      final who = role == 'system' ? 'El sistema' : role == 'supervisor' ? 'Supervisión' : _role(role);
+      return '$who $verb ${d == null ? '' : '${day}a las ${hhmm(d)}'}: ${fault == null ? 'cree que no fue falta' : faultLabel(fault).toLowerCase()}';
+    }
+
+    final all = [for (final r in (f['reports'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
+    if (all.isEmpty) return [(line(f['recorded_role'] as String?, 'anotó', f['recorded_at'] as String?, f['fault_type'] as String?), f['note'] as String? ?? '')];
+    return [for (final r in all) (line(r['role'] as String?, 'reportó', r['at'] as String?, r['fault'] as String?), r['note'] as String? ?? '')];
+  }
+
+  /// Máximo de versiones del guarda antes de decidir, y otra vez después (lo hace cumplir private.fault_replies_left).
   static const maxVersions = 3;
 
   /// Cuántas versiones le quedan: cada "Mi versión" y cada "No estoy de acuerdo" cuentan.
-  static int _versionsLeft(Map<String, dynamic> f) {
-    final n = (f['replies'] as List? ?? const []).length;
-    return n >= maxVersions ? 0 : maxVersions - n;
-  }
+  static int _versionsLeft(Map<String, dynamic> f) => (f['replies_left'] as num?)?.toInt() ?? 0;
 
   String _when(String? iso) {
     final d = DateTime.tryParse(iso ?? '')?.toLocal();
@@ -218,13 +223,17 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     return ListenableBuilder(
       listenable: widget.session,
       builder: (context, _) {
-        final list = widget.session.faults;
+        final all = widget.session.faults;
+        final list = [
+          ...all.where((f) => f['alert_id'] == widget.alertId),
+          ...all.where((f) => f['alert_id'] != widget.alertId),
+        ];
         return GuardPage(
           title: 'Mis faltas',
           showPanic: false,
           children: [
             const Text(
-              'Aquí se ven las faltas que le registraron. Usted no las puede borrar, pero sí dar su versión de cada una.',
+              'Aquí ve lo que le reportaron y las faltas que le registraron. No las puede borrar, pero sí dar su versión de cada una.',
               style: TextStyle(fontSize: 17, color: gSoft),
             ),
             const SizedBox(height: 8),
@@ -237,10 +246,11 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
   }
 
   Widget _card(Map<String, dynamic> f) {
-    final status = f['status'] as String? ?? 'review';
+    final status = f['status'] as String? ?? 'review', pending = f['pending'] == true;
     final (String, Color) st = switch (status) {
       'active' => ('Falta registrada', gRed),
       'annulled' => ('Anulada', gSoft),
+      _ when pending => ('Por decidir', gOrange),
       _ => ('En revisión de administración', gOrange),
     };
     final replies = [for (final r in (f['replies'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
@@ -248,12 +258,24 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
       border: st.$2,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(st.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: st.$2)),
-        Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${_faultNames[f['fault_type']] ?? 'Falta'}',
+        Text('${f['case_no'] != null ? 'Caso #${f['case_no']} · ' : ''}${pending ? f['title'] ?? 'Alerta' : faultTypes[f['fault_type']] ?? 'Falta'}',
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-        Text('${f['title'] ?? 'Alerta'}${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
-        Text('Registrada por ${_role(f['recorded_role'] as String?)}${f['recorded_by'] != null ? ' ${f['recorded_by']}' : ''} · ${_when(f['recorded_at'] as String?)}',
+        if (!pending || f['site'] != null)
+          Text(pending ? '${f['site']}' : '${f['title'] ?? 'Alerta'}${f['site'] != null ? ' · ${f['site']}' : ''}', style: const TextStyle(fontSize: 17, color: gSoft)),
+        if (pending)
+          for (final (line, note) in _reported(f)) ...[
+            const SizedBox(height: 6),
+            Text(line, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            if (note.isNotEmpty) Text('"$note"', style: const TextStyle(fontSize: 18)),
+          ],
+        if (pending)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('Todavía no es una falta. Cuente qué pasó: la administración lo lee antes de decidir.', style: TextStyle(fontSize: 17)),
+          ),
+        if (!pending) Text('Registrada por ${_role(f['recorded_role'] as String?)}${f['recorded_by'] != null ? ' ${f['recorded_by']}' : ''} · ${_when(f['recorded_at'] as String?)}',
             style: const TextStyle(fontSize: 16, color: gSoft)),
-        if ((f['note'] as String?)?.isNotEmpty == true)
+        if (!pending && (f['note'] as String?)?.isNotEmpty == true)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text('"${f['note']}"', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
@@ -287,7 +309,11 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              _versionsLeft(f) > 0
+              pending
+                  ? replies.isEmpty
+                      ? 'Puede darla hasta $maxVersions veces antes de que decidan.'
+                      : 'La administración ya tiene su versión. Aquí verá lo que decida.'
+                  : _versionsLeft(f) > 0
                   ? 'Su versión le llega a administración y a quien registró la falta. Puede darla hasta $maxVersions veces.'
                   : 'Ya dio su versión $maxVersions veces (es el máximo). Administración ya la tiene.',
               style: const TextStyle(fontSize: 16, color: gSoft),

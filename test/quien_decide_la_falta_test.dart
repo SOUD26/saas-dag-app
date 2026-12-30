@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/alerts/alert_card.dart';
 import 'package:saas_dag_app/screens/admin/admin_data.dart';
@@ -8,8 +9,17 @@ import 'package:saas_dag_app/screens/sites/alert_history.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 
+import 'package:saas_dag_app/models/profile.dart';
+import 'package:saas_dag_app/push/notice_router.dart';
+import 'package:saas_dag_app/screens/guard/guard_faults_page.dart';
+import 'package:saas_dag_app/screens/guard/guard_home.dart';
+import 'package:saas_dag_app/screens/guard/guard_session.dart';
+import 'package:saas_dag_app/screens/guard/guard_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
+import 'support/load_fail.dart' as lf;
 
 /// C25 de docs/disenos/quien-decide-la-falta.md (regla base 36): la falta la decide solo la administración. Quién decide, si está por
 /// decidir y qué reportó cada persona lo dice la base (`alert_card.fault`); aquí, qué ve y qué manda cada rol con eso.
@@ -133,6 +143,170 @@ void main() {
     await close(t);
   });
 
+  for (final (said, lines) in [
+    (const <Map<String, dynamic>>[], ['Beto no ha dado su versión. Puede decidir igual o esperar.']),
+    (const [{'at': '10:52 PM', 'body': 'Se me apagó el teléfono'}], ['Beto dice (10:52 PM): "Se me apagó el teléfono"']),
+  ]) {
+    testWidgets('C59 la administración, ${said.isEmpty ? 'sin' : 'con'} la versión del guarda: la lee en el caso y otra vez al decidir', (t) async {
+      await open(t, _row('admin', {..._fault('admin', looks: 'photo_missing', reports: [_monitoreo]), 'guard': 'Beto', 'said': said}));
+      for (final l in lines) {
+        expect(find.text(l), findsOneWidget);
+      }
+      await t.tap(find.text('Confirmar falta o justificar'));
+      await t.pumpAndSettle();
+      for (final l in lines) {
+        expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(l)), findsOneWidget);
+      }
+      expect((await send(t, 'Justificada', 'Guardar'))['p_outcome'], 'justified');
+      await close(t);
+    });
+  }
+
+  testWidgets('C61 el supervisor no lee la versión ni si la dio: la base no se la entrega', (t) async {
+    await open(t, _row('supervisor', _fault('supervisor', looks: 'photo_missing', reports: [_monitoreo])));
+    expect(find.textContaining('su versión'), findsNothing);
+    await close(t);
+  });
+
+  for (final decides in [true, false]) {
+    testWidgets('"Cambiar resultado" ${decides ? 'abre' : 'no abre'} según lo que diga la base de esa alerta', (t) async {
+      late BuildContext c;
+      FakeSupabase.sent.clear();
+      FakeSupabase.answers..clear()..addAll({'alerts': [_row('admin', {..._fault('admin'), 'decides': decides})], 'rpc/case_change': null});
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (x) { c = x; return const SizedBox(); }))));
+      final done = changeCaseFlow(c, 'a1', hasGuard: true, outcome: 'justified');
+      await settle(t);
+      expect(find.text('Cambiar el resultado'), decides ? findsOneWidget : findsNothing);
+      expect(find.textContaining('El resultado solo lo cambia la administración'), decides ? findsNothing : findsOneWidget);
+      if (decides) await t.tap(find.text('Cancelar'));
+      await settle(t);
+      expect(await done, isFalse);
+      await close(t);
+    });
+  }
+
+  group('C59 "Mis faltas" del guarda', () {
+    Map<String, dynamic> mine(String id, {bool pending = true, List<Map<String, dynamic>> reports = const [], List<Map<String, dynamic>> replies = const [], int left = 3, String role = 'supervisor'}) => {
+          'alert_id': id, 'case_no': 7, 'title': 'Ronda incompleta $id', 'site': 'Casa', 'status': pending ? 'review' : 'active', 'pending': pending, 'fault_type': 'round_missed',
+          'recorded_role': role, 'recorded_by': pending ? null : 'Josselyn', 'recorded_at': _at, 'note': 'No pasó por la bodega', 'reports': pending ? reports : null, 'replies': replies, 'replies_left': left,
+        };
+    final report = {'role': 'supervisor', 'at': _at, 'fault': 'round_missed', 'note': 'No pasó por la bodega'};
+
+    Future<GuardSession> show(WidgetTester t, List<Map<String, dynamic>> faults, {String? alertId, double width = 360}) async {
+      late GuardSession s;
+      await t.runAsync(() async {
+        final store = await GuardStore.open('u${DateTime.now().microsecondsSinceEpoch}');
+        s = GuardSession(store, const Profile(id: FakeSupabase.uid, fullName: 'Beto', role: AppRole.guard, active: true))..faults = faults;
+      });
+      t.view.physicalSize = Size(width, 2400);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(home: GuardFaultsPage(session: s, alertId: alertId)));
+      await settle(t);
+      expect(t.takeException(), isNull);
+      expect(narrowTexts(t), isEmpty);
+      return s;
+    }
+
+    for (final width in [360.0, 1280.0]) {
+      testWidgets('por decidir, sin versión, a ${width.toInt()} px: qué le reportaron, sin nombre, y el botón', (t) async {
+        final s = await show(t, [mine('a1', reports: [report, {'role': 'monitor', 'at': _at, 'fault': null, 'note': ''}])], width: width);
+        expect(find.text('Por decidir'), findsOneWidget);
+        expect(find.textContaining(RegExp(r'^Supervisión reportó .*a las .*: ronda no hecha$')), findsOneWidget);
+        expect(find.textContaining(RegExp(r'^Monitoreo reportó .*: cree que no fue falta$')), findsOneWidget);
+        expect(find.text('"No pasó por la bodega"'), findsOneWidget);
+        expect(find.text('Todavía no es una falta. Cuente qué pasó: la administración lo lee antes de decidir.'), findsOneWidget);
+        expect(find.text('Dar mi versión'), findsOneWidget);
+        expect(find.textContaining('Registrada por'), findsNothing);
+        expect((s.pendingFaults, s.activeFaults), (1, 0));
+        await close(t);
+      });
+    }
+
+    testWidgets('por decidir, ya dio su versión: se lo dice; sin quedarle más, no hay botón', (t) async {
+      await show(t, [mine('a1', reports: [report], replies: [{'at': _at, 'body': 'Se me apagó'}], left: 2)]);
+      expect(find.text('La administración ya tiene su versión. Aquí verá lo que decida.'), findsOneWidget);
+      expect(find.text('Agregar a mi versión (quedan 2)'), findsOneWidget);
+      await close(t);
+      await show(t, [mine('a1', reports: [report], replies: [for (var i = 0; i < 3; i++) {'at': _at, 'body': 'Versión $i'}], left: 0)]);
+      expect(find.textContaining('mi versión ('), findsNothing);
+      await close(t);
+    });
+
+    testWidgets('la que dejó el sistema dice "El sistema"; la decidida sigue igual que hoy y puede responder otra vez', (t) async {
+      await show(t, [mine('a1', role: 'system'), mine('a2', pending: false, replies: [for (var i = 0; i < 3; i++) {'at': _at, 'body': 'Versión $i'}])]);
+      expect(find.textContaining(RegExp(r'^El sistema anotó .*: ronda no hecha$')), findsOneWidget);
+      expect(find.text('Falta registrada'), findsOneWidget);
+      expect(find.textContaining('Registrada por Supervisor Josselyn'), findsOneWidget);
+      expect(find.text('Agregar a mi versión (quedan 3)'), findsOneWidget);
+      await close(t);
+    });
+
+    testWidgets('al tocar el aviso, esa alerta sale de primera', (t) async {
+      await show(t, [mine('a1'), mine('a2')], alertId: 'a2');
+      double y(String id) => t.getTopLeft(find.textContaining('Ronda incompleta $id')).dy;
+      expect(y('a2') < y('a1'), isTrue);
+      await close(t);
+    });
+  });
+
+  group('C59 el Inicio del guarda', () {
+    // Un teléfono con permisos y GPS encendido, sin ubicación: aquí solo importa "Mis faltas".
+    setUpAll(() {
+      final m = TestWidgetsFlutterBinding.instance.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/geolocator'), (c) async => switch (c.method) {
+            'checkPermission' || 'requestPermission' => 2,
+            'isLocationServiceEnabled' => true,
+            'getLastKnownPosition' => null,
+            _ => throw PlatformException(code: 'LOCATION_UPDATE_FAILURE'),
+          });
+      m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/geolocator_service_updates'), (_) async => null);
+      m.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/permissions/methods'),
+          (c) async => c.method == 'requestPermissions' ? {for (final p in c.arguments as List) p: 1} : 1);
+    });
+
+    Map<String, dynamic> fault({required bool pending}) => {
+          'alert_id': 'a1', 'title': 'Ronda incompleta', 'site': 'Casa', 'status': 'review', 'pending': pending, 'fault_type': 'round_missed', 'recorded_role': 'system',
+          'recorded_at': _at, 'note': 'Faltaron puntos', 'reports': const [], 'replies': const [], 'replies_left': 3,
+        };
+
+    Future<void> home(WidgetTester t, List<Map<String, dynamic>> faults) async {
+      SharedPreferences.setMockInitialValues({});
+      FakeSupabase.answers
+        ..clear()
+        ..addAll({
+          'rpc/guard_faults': faults, 'rpc/guard_alert_threads': [], 'rpc/post_checklist': [],
+          'rpc/guard_context': {'server_time': DateTime.now().toUtc().toIso8601String(), 'company': {'id': 'c1', 'name': 'Empresa'},
+            'sites': [{'site_id': 's1', 'name': 'Casa', 'lat': 14.6, 'lng': -90.5, 'radius_m': 50, 'my_post_id': 'p1', 'posts': [{'id': 'p1', 'name': 'Garita'}]}]},
+        });
+      await lf.show(t, GuardHome(profile: lf.person(AppRole.guard)), size: const Size(400, 3000));
+      if (find.text('Entendido').evaluate().isNotEmpty) {
+        await t.tap(find.text('Entendido').last);
+        await lf.settle(t);
+      }
+    }
+
+    testWidgets('dice cuántas hay por decidir, y al tocar el aviso se abre "Mis faltas" con el botón', (t) async {
+      await home(t, [fault(pending: true)]);
+      expect(find.text('Mis faltas (0) · 1 por decidir'), findsOneWidget);
+      NoticeRouter.instance.open({'kind': 'alert_response', 'alert_id': 'a1', 'site_id': 's1'});
+      await lf.settle(t);
+      expect(find.byType(GuardFaultsPage), findsOneWidget);
+      expect(find.text('Dar mi versión'), findsOneWidget);
+      expect(NoticeRouter.instance.pending.value, isNull);
+      await FakeSupabase.closeScreen(t);
+    });
+
+    testWidgets('sin nada por decidir, el aviso de un caso sigue como hoy', (t) async {
+      await home(t, [fault(pending: false)]);
+      expect(find.text('Mis faltas (0)'), findsOneWidget);
+      NoticeRouter.instance.open({'kind': 'alert_response', 'alert_id': 'a1', 'site_id': 's1'});
+      await lf.settle(t);
+      expect(find.byType(GuardFaultsPage), findsNothing);
+      await FakeSupabase.closeScreen(t);
+    });
+  });
+
   testWidgets('sin guarda conocido y por decidir: el supervisor no puede ponerla como falta ni cerrarla, solo reportar', (t) async {
     await open(t, _row('supervisor', _fault('supervisor', looks: 'off_site', reports: const []), {'guard_id': null}));
     expect(find.text('Falta que la administración decida.'), findsOneWidget);
@@ -199,11 +373,14 @@ void main() {
   testWidgets('Expedientes: una reportada que ya había subido sale "Por revisar", no "nadie atendió"', (t) async {
     FakeSupabase.answers['rpc/case_files'] = [
       {'id': 'c1', 'case_no': 1, 'title': 'Solicitud de foto no atendida', 'created_at': _at, 'case_state': 'escalated', 'escalated_auto': true,
-        'review_pending': true, 'suggested_fault': 'photo_missing'},
+        'review_pending': true, 'undecided': true, 'suggested_fault': 'photo_missing'},
+      // Sigue sonando: la base dice que aún no está por decidir, aunque haya una posible falta anotada.
+      {'id': 'c2', 'case_no': 2, 'title': 'Ronda incompleta', 'created_at': _at, 'case_state': 'open', 'review_pending': true, 'undecided': false, 'suggested_fault': 'round_missed'},
     ];
     await t.pumpWidget(const MaterialApp(home: AlertHistoryPage()));
     await settle(t);
     expect(find.text('Por revisar · Foto no tomada'), findsOneWidget);
+    expect(find.textContaining('Ronda no hecha'), findsNothing);
     expect(find.textContaining('nadie atendió'), findsNothing);
     await close(t);
   });

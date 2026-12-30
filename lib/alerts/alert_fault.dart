@@ -29,8 +29,17 @@ class FaultReport {
   String get line => '$name reportó a las $at: ${what(fault)}';
 }
 
+/// Lo que dijo el guarda antes de que se decidiera.
+class GuardVersion {
+  const GuardVersion({required this.at, required this.body});
+
+  /// La hora ya escrita como la usa la empresa.
+  final String at;
+  final String body;
+}
+
 class AlertFault {
-  const AlertFault({this.decides = false, this.clears = false, this.pending = false, this.looks, this.reports = const []});
+  const AlertFault({this.decides = false, this.clears = false, this.pending = false, this.looks, this.reports = const [], this.guard, this.said});
 
   static AlertFault? parse(Object? json) => json is! Map
       ? null
@@ -43,6 +52,8 @@ class AlertFault {
             for (final r in (json['reports'] as List?) ?? const [])
               FaultReport(name: '${r['name'] ?? 'Alguien'}', at: '${r['at']}', fault: r['fault'] as String?, note: (r['note'] as String?) ?? ''),
           ],
+          guard: json['guard'] as String?,
+          said: json['said'] is! List ? null : [for (final v in json['said'] as List) GuardVersion(at: '${v['at']}', body: '${v['body']}')],
         );
 
   /// Quien mira puede registrar la falta o corregirla.
@@ -58,6 +69,18 @@ class AlertFault {
   final String? looks;
   final List<FaultReport> reports;
 
+  /// El guarda de la alerta y sus versiones. Vacío ([said] nulo) = la base no se las entrega a quien mira, o ya se decidió.
+  final String? guard;
+  final List<GuardVersion>? said;
+
+  /// Lo que dice el guarda, o que todavía no ha dicho nada.
+  List<String> get heard {
+    final v = said, name = guard ?? 'El guarda';
+    if (v == null) return const [];
+    if (v.isEmpty) return ['$name no ha dado su versión. Puede decidir igual o esperar.'];
+    return [for (final x in v) '$name dice (${x.at}): "${x.body}"'];
+  }
+
   /// Ese resultado lo decide quien mira; si no, lo reporta.
   bool settles(String outcome) => outcome == 'fault' ? decides : clears;
 
@@ -68,7 +91,7 @@ class AlertFault {
   List<String> get status => !pending
       ? const []
       : decides
-          ? [for (final r in reports) r.note.isEmpty ? r.line : '${r.line}. "${r.note}"', 'Falta que usted decida.']
+          ? [for (final r in reports) r.note.isEmpty ? r.line : '${r.line}. "${r.note}"', ...heard, 'Falta que usted decida.']
           : [
               if (reports.isNotEmpty) 'Reportada por ${reports.first.name} a las ${reports.first.at}. Falta que la administración decida.'
               else 'Falta que la administración decida.',

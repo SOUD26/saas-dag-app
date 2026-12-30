@@ -152,6 +152,8 @@ class _CloseDialogState extends State<_CloseDialog> {
               child: Text('Posible falta: ${faultLabel(suggested).toLowerCase()}. ${rule.decides ? 'Confírmela como falta o justifíquela.' : 'Escriba lo que vio: la administración decide.'}',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
+          for (final line in rule.heard)
+            Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(line, style: const TextStyle(fontWeight: FontWeight.w600))),
           RadioListTile<String>(
             contentPadding: EdgeInsets.zero,
             value: 'justified',
@@ -282,11 +284,25 @@ Future<bool> reopenCaseFlow(BuildContext context, String alertId) async {
 }
 
 Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? outcome, String? fault}) async {
+  // Quién lo decide lo contesta la base en la tarjeta de esa alerta, venga el botón de la pantalla que venga.
+  final AlertFault rule;
+  try {
+    final a = await runOnce(supabase.from('alerts').select('alert_card').eq('id', alertId).maybeSingle());
+    rule = AlertCard.parse(a?['alert_card']).fault;
+  } catch (e) {
+    if (context.mounted) toast(context, 'No se pudo abrir: ${_err(e)}');
+    return false;
+  }
+  if (!context.mounted) return false;
+  if (!rule.decides) {
+    toast(context, 'El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar.');
+    return false;
+  }
   final r = await showDialog<_CloseResult>(
       context: context,
       builder: (_) => _CloseDialog(
           hasGuard: hasGuard,
-          rule: const AlertFault(decides: true, clears: true), // este botón solo lo tiene la administración
+          rule: rule,
           title: 'Cambiar el resultado',
           reasonLabel: 'Por qué lo cambia (obligatorio, queda registrado)',
           initialOutcome: outcome,

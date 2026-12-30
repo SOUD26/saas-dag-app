@@ -211,6 +211,7 @@ create function pg_temp.huella_mal(src text) returns text language sql as $f$
 -- R13: quién nombra un título, cuántas veces y por qué. Una función nueva, o una mención más en una de estas, sale en rojo.
 create temp table titulos (funcion text primary key, veces int not null, razon text not null);
 insert into pg_temp.titulos values
+    ('private.alert_case_auto_event', 1, 'solo lo muestra'),
     ('private.alert_cause_resume', 4, 'solo lo muestra'),
     ('private.alert_climb', 2, 'solo lo muestra'),
     ('private.alert_commit', 6, 'solo lo muestra'),
@@ -319,7 +320,7 @@ insert into pg_temp.escalera values
   (7, 'escribe "Ya no vaya"', 'Ya no vaya', array['private.cover_off_text']),
   -- Todo lo que manda un aviso al teléfono. Una función nueva que mande uno tiene que entrar aquí a propósito: si es una alerta, no entra
   -- (la hace sonar private.alert_ring).
-  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
+  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
       'private.cover_off_notify', 'private.entry_alert_open', 'private.entry_apply_pass', 'private.handover_displace', 'private.monitor_gap_tick', 'private.on_account_deactivated',
       'private.overstay_tick', 'private.panic_arrive_do', 'private.panic_message_notify', 'private.panic_ring', 'private.patrol_alarm_missed', 'private.patrol_notify',
       'private.photo_notify_one', 'private.photo_remind_due', 'private.photo_request_guard_msg', 'private.photo_request_outcome', 'private.presence_check',
@@ -363,7 +364,10 @@ insert into pg_temp.falta values
       array['private.fault_undecided', 'private.cover_arrived_apply', 'private.cover_release']),
   (5, 'la deja por decidir', '\mreview_pending\s*:?=\s*(true|case)',
       array['private.fault_left', 'private.cover_arrived_apply', 'private.cover_release', 'private.photo_request_outcome']),
-  (6, 'dice quién la terminó', '\mresolved_by\s+is\s+(not\s+)?null', array['private.ended_by_person_at', 'private.alert_case_sync']);
+  (6, 'dice quién la terminó', '\mresolved_by\s+is\s+(not\s+)?null', array['private.ended_by_person_at', 'private.alert_case_sync']),
+  -- C60: las dos puertas del guarda le preguntan a private.fault_hears; ninguna mira por su cuenta si ya hay una falta.
+  (7, 'dice si el guarda puede dar su versión', '\mfrom\s+public\.alert_case_events\s+(\w+\s+)?where[^;]*\moutcome\s*=\s*''fault''\s*\)\s*then', array['private.fault_hears']),
+  (8, 'le avisa al guarda que le reportaron algo', 'fault_pending:', array['private.alert_case_auto_event']);
 create function pg_temp.deciden_falta() returns text language sql as $f$
   select string_agg(f.que || ': ' || q.quien, '; ' order by f.n) from pg_temp.falta f, lateral (
     select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) as quien from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -373,8 +377,9 @@ create function pg_temp.falta_sobra() returns text language sql as $f$
   select string_agg(d || ' ya no ' || f.que, ', ' order by f.n, d) from pg_temp.falta f, unnest(f.duenas) d where not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where n.nspname || '.' || p.proname = d and pg_temp.limpio(p.prosrc) ~ f.patron) $f$;
 create function pg_temp.falta_puertas() returns text language sql as $f$
-  select string_agg(x, ', ' order by x) from unnest(array['case_close', 'case_change', 'case_consequence_set']) x
-   where not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = x and pg_temp.limpio(p.prosrc) ~ 'if not private\.fault_decides\(a, (p_outcome|''fault'')\) then') $f$;
+  select string_agg(x, ', ' order by x) from unnest(array['case_close', 'case_change', 'case_consequence_set', 'fault_reply', 'guard_faults']) x
+   where x like 'case%' and not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = x and pg_temp.limpio(p.prosrc) ~ 'if not private\.fault_decides\(a, (p_outcome|''fault'')\) then')
+     or x in ('fault_reply', 'guard_faults') and not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = x and pg_temp.limpio(p.prosrc) ~ 'private\.fault_hears\(') $f$;
 -- El candado: todo cierre con nombre le pregunta a la dueña, y todo "la vi" de una persona con una falta de por medio la deja por decidir. Nada más
 -- mueve esa respuesta, y corre en cada cambio de una alerta.
 create function pg_temp.candado_falta(codigo text) returns boolean language sql as $f$
@@ -1364,12 +1369,15 @@ begin
   create function private.zz_pendiente(a public.alerts) returns boolean language sql as $f$ select a.review_pending and a.resolved_at is not null $f$;
   create function private.zz_deja(p uuid) returns void language sql as $f$ update public.alerts set review_pending = true where id = p $f$;
   create function private.zz_persona(a public.alerts) returns boolean language sql as $f$ select a.resolved_by is not null $f$;
+  create function private.zz_oye(p uuid) returns void language plpgsql as $f$ begin if not exists (select 1 from public.alert_case_events e where e.alert_id = p and e.outcome = 'fault') then raise exception 'no'; end if; end $f$;
+  create function private.zz_le_avisa(p uuid) returns text language sql as $f$ select 'fault_pending:' || p $f$;
   v := pg_temp.deciden_falta();
   r := pg_temp.t(r, 'S26 C23 C39 detecta a quien cierra con falta, toca una consecuencia o contesta por su cuenta  [' || coalesce(v, 'nada') || ']',
     v = 'pone un resultado con nombre: private.zz_pone_falta; pone una consecuencia: private.zz_castiga; dice si es la administración: private.zz_deja_poner; '
-      || 'dice si está por decidir: private.zz_pendiente; la deja por decidir: private.zz_deja; dice quién la terminó: private.zz_persona');
+      || 'dice si está por decidir: private.zz_pendiente; la deja por decidir: private.zz_deja; dice quién la terminó: private.zz_persona; '
+      || 'dice si el guarda puede dar su versión: private.zz_oye; le avisa al guarda que le reportaron algo: private.zz_le_avisa');
   drop function private.zz_pone_falta(uuid); drop function private.zz_castiga(uuid); drop function private.zz_deja_poner(public.alerts); drop function private.zz_pendiente(public.alerts);
-  drop function private.zz_deja(uuid); drop function private.zz_persona(public.alerts);
+  drop function private.zz_deja(uuid); drop function private.zz_persona(public.alerts); drop function private.zz_oye(uuid); drop function private.zz_le_avisa(uuid);
   r := pg_temp.t(r, 'S26 C23 detecta si el candado deja de preguntar en un cierre o en un "la vi", o si contesta otra cosa después', w is not null
     and not pg_temp.candado_falta(replace(w, 'not private.fault_decides(old, new.case_outcome)', 'false')) and not pg_temp.candado_falta(replace(w, 'v_undecided else v_fault end', 'v_undecided else v_undecided end'))
     and not pg_temp.candado_falta(replace(w, '    if v_leave then', '    if new.source = ''photo'' then v_leave := false; end if;' || E'\n    if v_leave then')));

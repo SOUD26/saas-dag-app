@@ -32,6 +32,16 @@ create function pg_temp.reportes(a uuid) returns text language sql stable as $f$
 create function pg_temp.dato(a uuid, p text) returns int language sql stable as $f$ select count(*)::int from public.alert_messages m where m.alert_id = a and m.body ~* p $f$;
 create function pg_temp.faltas(quien text default 'g1') returns int language sql as $f$
   select coalesce(jsonb_array_length((pg_temp.haz(quien || ': select public.guard_faults() as v')::jsonb -> 0 -> 'v')), 0) $f$;
+-- "Mis faltas" de un guarda: la de esa alerta, como la recibe el teléfono. Y dar su versión, con el id que pone la cola.
+create function pg_temp.mia(a uuid, quien text default 'g1') returns jsonb language sql as $f$
+  select f from jsonb_array_elements(pg_temp.haz(quien || ': select public.guard_faults() as v')::jsonb -> 0 -> 'v') f where f ->> 'alert_id' = a::text $f$;
+create function pg_temp.dice(a uuid, p text, quien text default 'g1', m uuid default gen_random_uuid()) returns text language sql as $f$
+  select pg_temp.haz(format('%s: select public.fault_reply(%L, %L, %L)', quien, a, p, m)) $f$;
+create function pg_temp.de_la_falta(a uuid, quien text) returns jsonb language sql as $f$
+  select pg_temp.haz(format('%s: select public.alert_card(x) as v from public.alerts x where x.id = %L', quien, a))::jsonb -> 0 -> 'v' -> 'fault' $f$;
+-- Los avisos que le salieron al guarda por algo por decidir.
+create function pg_temp.le_avisan(a uuid) returns int language sql stable as $f$
+  select count(*)::int from public.push_outbox o where o.subject_id = a and o.title = 'Le reportaron algo por revisar' $f$;
 create function pg_temp.avisos(quien text) returns int language sql stable as $f$ select count(*)::int from public.push_outbox where user_id = prueba.u(quien) $f$;
 
 do $$
@@ -49,10 +59,14 @@ begin
       r := pg_temp.t(r, c || ' cierra con falta: queda por decidir, con su nombre y sin resultado', pg_temp.quedo(a) = 'por decidir · terminó ' || w || ' · round_missed' and x.case_outcome is null and x.fault_type is null, v || pg_temp.quedo(a));
       r := pg_temp.t(r, c || ' ... con su nota, su hora y número de caso', x.resolved_note = 'No mandó la foto' and x.resolved_at = now() and x.case_no is not null and private.alert_status(x) = 'por_decidir', coalesce(x.resolved_note, '-') || ' ' || coalesce(x.case_no::text, 'sin número') || private.alert_status(x));
       r := pg_temp.t(r, c || ' ... y en el registro, sin decir que fue falta', pg_temp.reportes(a) = w || ' photo_missing' and pg_temp.historia(a, 'Reportó una posible falta · No mandó la foto · La administración decide.'), pg_temp.reportes(a));
-      r := pg_temp.t(r, 'C7 ' || q || ' reporta: no sale ningún aviso a nadie', n = (select count(*) from public.push_outbox) and pg_temp.corre(a, 60) = 'nadie');
+      select string_agg((select e.nombre from prueba.nombres e where e.id = p.user_id) || '|' || p.kind || '|' || p.title || '|' || p.body, ' / ') into v from public.push_outbox p where p.subject_id = a and p.title ~ 'reportaron';
+      r := pg_temp.t(r, 'C7 ' || q || ' reporta: solo le sale un aviso normal al guarda, con la nota y sin nombre', n + 1 = (select count(*) from public.push_outbox) and pg_temp.corre(a, 60) = 'nadie' and pg_temp.le_avisan(a) = 1
+                     and v like 'g1|alert_response|Le reportaron algo por revisar|%«No mandó la foto». Todavía no es una falta: toque para dar su versión antes de que la administración decida.' and v !~ w, v);
       v := pg_temp.haz('g1: select public.guard_alert_threads() as v');
-      r := pg_temp.t(r, 'C7 ' || q || ' ... y al guarda no le llega ni la nota ni el mensaje ni el nombre', v !~ 'ERROR' and v !~ ('No mandó la foto|Reportó|' || w), v);
-      r := pg_temp.t(r, 'C7 ' || q || ' ... ni queda en su historial', pg_temp.faltas() = 0);
+      r := pg_temp.t(r, 'C7 ' || q || ' ... en su conversación no aparece ni la nota ni el nombre', v !~ 'ERROR' and v !~ ('No mandó la foto|Reportó|' || w), v);
+      j := pg_temp.mia(a);
+      r := pg_temp.t(r, 'C7 ' || q || ' ... en "Mis faltas" ve la nota y el rol, no el nombre', (j ->> 'pending')::boolean and j -> 'reports' -> 0 ->> 'note' = 'No mandó la foto'
+                     and j -> 'reports' -> 0 ->> 'role' = case q when 'sup' then 'supervisor' else 'monitor' end and j::text !~ w, j::text);
       raise exception using errcode = 'P0F02';
     exception when sqlstate 'P0F02' then null; end;
   end loop;
@@ -194,7 +208,7 @@ begin
     a := pg_temp.vacia(); update public.alerts set guard_id = prueba.u('g1') where id = a;
     v := pg_temp.resuelve('sup', a, 'fault', 'absent', 'Se fue'); w := pg_temp.minutos(29); q := pg_temp.minutos(1); x := pg_temp.ultima();
     r := pg_temp.t(r, 'C12 puesto vacío reportado y sigue vacío: vuelve a los 30, ni antes ni después, en el paso siguiente', pg_temp.quedo(a) like 'por decidir · terminó Supervisor Uno%' and w = 'nadie' and q = '1 mon sup sup2' and x.id <> a and x.step = 2 and x.related_alert_id = a, v || pg_temp.quedo(a) || w || ' / ' || q || ' ' || x.step);
-    r := pg_temp.t(r, 'C12 ... y dice quién la reportó y qué toca', x.detail like 'Garita sigue sin guarda y nadie va en camino. Supervisor Uno reportó esta alerta como posible falta a las __:__. Mande a alguien.', x.detail);
+    r := pg_temp.t(r, 'C12 ... y dice quién la reportó y qué toca', x.detail like 'Garita sigue sin guarda y nadie va en camino. Supervisor Uno reportó esta alerta como posible falta a las %__:__. Mande a alguien.', x.detail);
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 
@@ -469,6 +483,104 @@ begin
       exception when sqlstate 'P0F02' then null; end;
     end loop;
   end loop;
+
+  -- ══ La versión del guarda, antes de decidir ══
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); n := (select count(*) from public.push_outbox); v := pg_temp.dice(a, 'Se me apagó el teléfono');
+    j := pg_temp.de_la_falta(a, 'adm');
+    r := pg_temp.t(r, 'C50 da su versión sin que se haya decidido: la administración la lee en el caso y sigue por decidir', v !~ 'ERROR' and pg_temp.quedo(a) like 'por decidir%' and j -> 'said' -> 0 ->> 'body' = 'Se me apagó el teléfono' and j ->> 'guard' = 'Guarda Uno', v || coalesce(j::text, '-'));
+    r := pg_temp.t(r, 'C50 ... sin aviso al teléfono de nadie', n = (select count(*) from public.push_outbox));
+    foreach q in array array['sup', 'mon'] loop
+      j := pg_temp.de_la_falta(a, q);
+      r := pg_temp.t(r, 'C61 ' || q || ' abre la tarjeta: ni la versión ni si la dio', (j ->> 'pending')::boolean and not j ? 'said' and not j ? 'guard', coalesce(j::text, '-'));
+    end loop;
+    v := pg_temp.resuelve('adm', a); j := pg_temp.mia(a);
+    r := pg_temp.t(r, 'C50 ... y al decidirla como falta sale en su historial, decidida y con su versión', v !~ 'ERROR' and not (j ->> 'pending')::boolean and not j ? 'reports' and j::text ~ 'apagó', coalesce(j::text, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); j := pg_temp.de_la_falta(a, 'adm'); v := pg_temp.resuelve('adm', a);
+    r := pg_temp.t(r, 'C51 no contesta: la tarjeta dice que no hay versión y la administración decide igual', j -> 'said' = '[]' and v !~ 'ERROR' and pg_temp.quedo(a) like 'cerrada fault%', v || coalesce(j::text, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  foreach q in array array['fault', 'justified'] loop
+    begin
+      a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); perform pg_temp.resuelve('adm', a, q); w := pg_temp.quedo(a); v := pg_temp.dice(a, 'Estaba con una visita');
+      r := pg_temp.t(r, 'C52 la deciden (' || q || ') mientras escribe: su versión queda en el caso y no cambia lo decidido', v !~ 'ERROR' and pg_temp.dato(a, 'Estaba con una visita') = 1 and pg_temp.quedo(a) = w, v || w);
+      raise exception using errcode = 'P0F02';
+    exception when sqlstate 'P0F02' then null; end;
+  end loop;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); v := '';
+    for n in 1..3 loop perform prueba.pasa(1); v := v || pg_temp.dice(a, 'Versión ' || n); end loop;
+    j := pg_temp.mia(a); w := pg_temp.dice(a, 'Versión 4');
+    r := pg_temp.t(r, 'C53 tres versiones antes de decidir; la cuarta se rechaza y dice por qué', v !~ 'ERROR' and (j ->> 'replies_left')::int = 0 and w ~ 'ya dio su versión 3 veces .*podrá responder otra vez cuando decida', v || w);
+    perform prueba.pasa(1); perform pg_temp.resuelve('adm', a); j := pg_temp.mia(a); perform prueba.pasa(1); v := pg_temp.dice(a, 'No es justo');
+    r := pg_temp.t(r, 'C53 ... decidida, puede responder otra vez', (j ->> 'replies_left')::int = 3 and v !~ 'ERROR' and (pg_temp.mia(a) ->> 'replies_left')::int = 2, v || coalesce(j::text, '-'));
+    v := pg_temp.reabre(a); j := pg_temp.mia(a);
+    r := pg_temp.t(r, 'C53 ... reabrir no devuelve ninguna', v !~ 'ERROR' and (j ->> 'replies_left')::int = 2, v || coalesce(j::text, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    update public.site_posts set guards_on_duty = 1, guards_required = 1 where id = prueba.u('porton');
+    perform prueba.haz(prueba.turno_porton('turno2')); perform prueba.pasa(16); perform private.start_tick(); a := (select id from public.alerts where source = 'late_start' and severity = 'orange' limit 1); perform prueba.pasa(24);
+    perform pg_temp.haz('g2: ' || prueba.inicia('g2', 'porton-sitio', 'i2')); perform pg_temp.haz('g2: ' || prueba.recibe('porton', 'r2')); j := pg_temp.mia(a, 'g2'); v := pg_temp.dice(a, 'No pasó el bus', 'g2');
+    r := pg_temp.t(r, 'C54 la que dejó el sistema: la ve por decidir, con "Sistema", su hora y lo que pasó, y da su versión', (j ->> 'pending')::boolean and j ->> 'recorded_role' = 'system' and j ->> 'recorded_at' is not null and j ->> 'note' is not null and j -> 'reports' = '[]'
+                   and j ->> 'fault_type' = 'late' and pg_temp.le_avisan(a) = 1 and v !~ 'ERROR' and pg_temp.quedo(a) like 'por decidir%', v || coalesce(j::text, '-') || pg_temp.le_avisan(a));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); b := pg_temp.sin_falta('red'); v := pg_temp.dice(a, 'Todavía suena'); perform pg_temp.resuelve('sup', a); perform pg_temp.resuelve('sup', b, 'justified', null, 'Todo en orden');
+    w := pg_temp.dice(a, 'Yo lo vi', 'g2') || pg_temp.dice(b, 'Yo no fui');
+    r := pg_temp.t(r, 'C55 otro guarda ni la ve ni la contesta; mientras suena o sin posible falta no se acepta versión', pg_temp.mia(a, 'g2') is null and pg_temp.mia(b) is null and w ~ 'no autorizado.*no tiene una falta por decidir ni registrada' and v ~ 'no tiene una falta por decidir ni registrada', v || w);
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); b := gen_random_uuid(); v := pg_temp.dice(a, 'Una sola vez', 'g1', b) || pg_temp.dice(a, 'Una sola vez', 'g1', b);
+    r := pg_temp.t(r, 'C56 la misma versión dos veces por la cola queda una', v !~ 'ERROR' and pg_temp.dato(a, 'Una sola vez') = 1 and (pg_temp.mia(a) ->> 'replies_left')::int = 2, v);
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  foreach q in array array['sin guarda', 'guarda dado de baja'] loop
+    begin
+      a := pg_temp.posible();
+      if q = 'sin guarda' then update public.alerts set guard_id = null where id = a; else update public.profiles set active = false where id = prueba.u('g1'); end if;
+      v := pg_temp.resuelve('sup', a, 'justified', null, 'Ya hay guarda'); j := pg_temp.de_la_falta(a, 'adm');
+      r := pg_temp.t(r, 'C57 ' || q || ': queda por decidir y no sale aviso', v !~ 'ERROR' and pg_temp.quedo(a) like 'por decidir%' and pg_temp.le_avisan(a) = 0 and j ? 'said' = (q <> 'sin guarda'), v || pg_temp.quedo(a) || coalesce(j::text, '-'));
+      raise exception using errcode = 'P0F02';
+    exception when sqlstate 'P0F02' then null; end;
+  end loop;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a, 'fault', 'photo_missing', 'La primera nota'); perform prueba.pasa(1); perform pg_temp.resuelve('mon', a, 'fault', 'other', 'Otro reporte'); n := pg_temp.le_avisan(a);
+    j := pg_temp.mia(a); perform prueba.pasa(1); perform pg_temp.resuelve('adm', a); perform prueba.pasa(1); v := pg_temp.reabre(a); perform prueba.pasa(1);
+    update public.alerts set resolved_at = now(), resolved_name = 'Sistema', resolved_note = 'Ya reporta' where id = a;
+    r := pg_temp.t(r, 'C58 dos reportes: un solo aviso, y ve los dos en orden', n = 1 and jsonb_array_length(j -> 'reports') = 2 and j ->> 'note' = 'La primera nota', n || coalesce(j::text, '-'));
+    j := pg_temp.mia(a);
+    r := pg_temp.t(r, 'C58 ... reabierta y otra vez por decidir: avisa de nuevo y no trae los reportes de antes', v !~ 'ERROR' and pg_temp.le_avisan(a) = 2 and j -> 'reports' = '[]' and j ->> 'note' = 'Ya reporta' and (j ->> 'pending')::boolean, v || pg_temp.le_avisan(a) || coalesce(j::text, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.vacia(); update public.alerts set guard_id = prueba.u('g1') where id = a; perform pg_temp.minutos(19); v := pg_temp.recibe('g2'); w := pg_temp.quedo(a); perform prueba.pasa(5);
+    -- Lo que hace private.alert_fact cuando el puesto vuelve a quedar vacío, y private.post_guard_back cuando se cubre otra vez.
+    perform private.alert_commit('suelta', a); c := pg_temp.quedo(a); perform prueba.pasa(5); v := v || pg_temp.haz(format('reloj: select private.fault_report(%L, ''Garita ya tiene guarda'', p_who => ''Guarda Dos'')', a)); o := pg_temp.quedo(a);
+    r := pg_temp.t(r, 'C62 el sistema la saca de "por decidir" y la vuelve a dejar: un solo aviso', v !~ 'ERROR' and w like 'por decidir%' and c like 'sonando%' and o like 'por decidir%' and pg_temp.le_avisan(a) = 1, v || w || ' / ' || c || ' / ' || o || ' ' || pg_temp.le_avisan(a));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a); t := (pg_temp.al(a)).resolved_at; perform prueba.pasa(5); j := pg_temp.mia(a); w := '';
+    foreach q in array array['status', 'fault_type', 'recorded_role', 'recorded_by', 'note'] loop w := w || coalesce(j ->> q, 'vacío') || '|'; end loop;
+    r := pg_temp.t(r, 'C63 lo que recibe el APK de hoy, dato por dato', w = 'review|round_missed|supervisor|vacío|No mandó la foto|' and (j ->> 'recorded_at')::timestamptz = t - interval '5 minutes', w || (j ->> 'recorded_at') || ' ' || t);
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); perform prueba.como('sup'); update public.alerts set reviewed_at = now(), reviewed_by = prueba.u('sup'), review_note = 'Ya la vi' where id = a; perform prueba.como(null); j := pg_temp.mia(a);
+    r := pg_temp.t(r, 'C54 la que una persona dio por vista en otra pantalla: dice "Supervisión" y su nota, no el nombre', j ->> 'recorded_role' = 'staff' and j ->> 'note' = 'Ya la vi' and j::text !~ 'Supervisor Uno', coalesce(j::text, '-'));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+  begin
+    a := pg_temp.posible(); perform pg_temp.resuelve('sup', a, 'fault', 'photo_missing', repeat('muy largo ', 40)); select body into v from public.push_outbox where subject_id = a and title ~ 'reportaron';
+    r := pg_temp.t(r, 'C7 una nota larga se corta y el aviso conserva qué hacer', length(v) < 300 and v like '%…». Todavía no es una falta: toque para dar su versión antes de que la administración decida.', v);
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
 
   -- La que el sistema dejó por decidir en administración no tiene hora de término; si el problema termina, la toma.
   begin

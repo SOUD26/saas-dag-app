@@ -124,7 +124,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                 (_outcome == 'none' ? r['case_outcome'] == null : r['case_outcome'] == _outcome)) &&
             (_fault == null || r['fault_type'] == _fault) &&
             (_type == null || alertTypeOfTitle((r['title'] as String?) ?? '') == _type) &&
-            (!_reviewOnly || r['review_pending'] == true) &&
+            (!_reviewOnly || r['undecided'] == true) &&
             (!_consOnly || _needsConsequence(r)))
           r,
     ];
@@ -240,8 +240,8 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     final fault = a['case_outcome'] == 'fault';
     final (String, Color) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
-      // Con una posible falta sin decidir, eso va primero: es lo mismo que busca el filtro "Por revisar".
-      _ when a['review_pending'] == true => ('Por revisar · ${faultLabel(a['suggested_fault'] as String?)}', kOrange),
+      // Si está por decidir lo contesta la base (private.fault_undecided), y va primero: es lo mismo que busca el filtro "Por revisar".
+      _ when a['undecided'] == true => ('Por revisar · ${faultLabel(a['suggested_fault'] as String?)}', kOrange),
       'escalated' => (a['escalated_auto'] == true && AlertReturn.parse(a['alert_return_card'])?.needsPerson != true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
       _ => ('Abierto', AppColors.navy),
     };

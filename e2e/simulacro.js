@@ -889,14 +889,14 @@ async function escribir(p, textoNota) {
   });
 
   // ---------- La falta la decide solo la administración (regla base 36; C26 de docs/disenos/quien-decide-la-falta.md) ----------
-  await paso('16. El supervisor reporta una posible falta; el administrador la ve por decidir, la confirma y queda en el historial del guarda', [sup, adm], async () => {
+  await paso('16. El supervisor reporta una posible falta; el guarda da su versión; el administrador la lee, decide y queda en el historial del guarda', [sup, adm], async () => {
     await setup.reset();
     const { shiftId } = await setup.createShift();
     correrPrimero();
     const nacida = await esperarAPI('nace la alerta "Puesto sin guarda" del turno nuevo', alertaAbierta, { timeout: 420000 });
     const leer = async () => (await api.rest('admin', `alerts?id=eq.${nacida.id}&select=case_state,case_outcome,review_pending,resolved_name,closed_name,alert_card`))[0];
-    const faltas = async () => ((await api.rpc('guard', 'guard_faults', {})) || []).filter((f) => JSON.stringify(f).includes(nacida.id)).length;
-    if (await faltas()) throw new Error(`La falta del turno ${shiftId} ya estaba en el historial del guarda antes de decidirse`);
+    const misFaltas = async () => ((await api.rpc('guard', 'guard_faults', {})) || []).filter((f) => f.alert_id === nacida.id);
+    if ((await misFaltas()).length) throw new Error(`La falta del turno ${shiftId} ya estaba en el historial del guarda antes de decidirse`);
 
     await ui.recargar(sup);
     await irAInicio(sup);
@@ -918,7 +918,11 @@ async function escribir(p, textoNota) {
     const r = await esperarAPI('el reporte queda por decidir', async () => { const x = await leer(); return x && x.review_pending ? x : null; }, { timeout: 30000, cada: 2000 });
     if (r.case_state === 'closed' || r.case_outcome || r.closed_name) throw new Error(`El supervisor decidió la falta: ${JSON.stringify(r)}`);
     if (!r.alert_card.fault.pending || !r.alert_card.fault.decides) throw new Error(`La tarjeta del administrador no dice que le toca decidir: ${JSON.stringify(r.alert_card.fault)}`);
-    if (await faltas()) throw new Error('El reporte del supervisor ya quedó como falta en el historial del guarda');
+    // El guarda ve lo que le reportaron, sin el nombre, y da su versión antes de que se decida.
+    const mia = await misFaltas();
+    if (mia.length !== 1 || !mia[0].pending || mia[0].status !== 'review' || !JSON.stringify(mia[0].reports).includes('no se presento')) throw new Error(`El guarda no ve por decidir lo que le reportaron: ${JSON.stringify(mia)}`);
+    if (/PRUEBA Supervisor/.test(JSON.stringify(mia))) throw new Error('Al guarda se le dice quién lo reportó');
+    await api.rpc('guard', 'fault_reply', { p_alert_id: nacida.id, p_body: 'Simulacro automatico: no paso el bus', p_id: api.uuid() });
 
     await ui.recargar(adm);
     await irAInicio(adm);
@@ -927,13 +931,16 @@ async function escribir(p, textoNota) {
     await ui.screenshot(adm, '16b-por-decidir-admin');
     await abrirFila(adm);
     await ui.see(adm, /PRUEBA Supervisor reportó a las [^\n]*posible falta, ausencia/);
+    await ui.see(adm, /dice \([^)]*\): "Simulacro automatico: no paso el bus"/);
+    await ui.screenshot(adm, '16c-version-del-guarda-admin');
     await ui.tap(adm, /^Confirmar falta o justificar/, { wait: 2500 });
     await ui.see(adm, /Falta del guarda/);
     await escribir(adm, 'Simulacro automatico: falta confirmada');
     await ui.tap(adm, /^Guardar$/, { wait: 3000 });
     const c = await esperarAPI('el administrador confirma la falta', async () => { const x = await leer(); return x && x.case_state === 'closed' ? x : null; }, { timeout: 30000, cada: 2000 });
     if (c.case_outcome !== 'fault' || !/PRUEBA Supervisor/.test(c.resolved_name || '')) throw new Error(`Quedó ${JSON.stringify(c)}: debía ser falta, reportada por el supervisor y decidida por el administrador`);
-    if ((await faltas()) !== 1) throw new Error('La falta confirmada no quedó una vez en el historial del guarda');
+    const fin = await misFaltas();
+    if (fin.length !== 1 || fin[0].pending || fin[0].status !== 'active') throw new Error(`La falta confirmada no quedó una vez en el historial del guarda: ${JSON.stringify(fin)}`);
   });
 
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------

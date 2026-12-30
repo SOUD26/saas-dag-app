@@ -8,6 +8,8 @@
 --   private.fault_left          cómo queda una alerta por decidir
 --   private.alert_case_sync     que ninguna falta se termine sin decidirla, sea cual sea la pantalla
 --   private.ended_by_person_at  desde cuándo una persona la dio por terminada
+--   private.fault_hears         si el guarda puede dar su versión (antes, solo con la falta ya puesta)
+--   private.fault_reports       qué se reportó
 -- Primero las que leen y al final el cierre: nada queda por decidir antes de que todas sepan leerlo. No toma la tabla de alertas.
 -- El candado (private.alert_case_sync) va en el 2: un cierre que ya empezó sigue con su texto viejo, y con el candado puesto quedaría a medias.
 -- private.closed_by_person y private.fault_to_decide siguen aquí para lo que ya empezó.
@@ -17,6 +19,9 @@
 -- barrera: quita líneas de private.outside_to_case: la condición de "por decidir" la contesta private.fault_undecided
 -- barrera: quita líneas de private.post_no_shift_tick: quién la terminó y a qué hora lo contesta private.ended_by_person_at
 -- barrera: quita líneas de public.case_consequence_set: el supervisor ya no pone la primera consecuencia; quién decide lo contesta private.fault_decides
+-- barrera: quita líneas de public.fault_reply: si puede dar su versión lo contesta private.fault_hears
+-- barrera: quita líneas de public.guard_faults: cuáles se muestran lo contesta private.fault_hears
+-- barrera: quita líneas de public.guard_alert_threads: si está por decidir lo contesta private.fault_undecided
 -- ───────────────────────── 1. El registro acepta "reported" ─────────────────────────
 -- Espera 2 segundos como mucho. Si está ocupada se suelta y se reintenta, para que nada se quede formado detrás de la publicación.
 do $$
@@ -62,16 +67,38 @@ create function private.fault_decides(a public.alerts, p_outcome text) returns b
 $function$;
 revoke all on function private.fault_decides(public.alerts, text) from public, anon, authenticated, service_role;
 
+create function private.fault_hears(a public.alerts) returns text language sql stable security definer set search_path to '' as $function$
+  -- ¿Se le oye al guarda en esta alerta? 'pending': falta decidir. 'decided': ya tuvo una falta. 'cleared': una persona decidió que no la hubo; una versión
+  -- que venía en camino no se pierde. Nada: no hay de qué dar versión.
+  select case when a.guard_id is null then null
+              when private.fault_undecided(a) then 'pending'
+              when exists (select 1 from public.alert_case_events e where e.alert_id = a.id and e.outcome = 'fault') then 'decided'
+              when a.case_state = 'closed' and a.closed_by is not null and a.suggested_fault is not null then 'cleared' end
+$function$;
+revoke all on function private.fault_hears(public.alerts) from public, anon, authenticated, service_role;
+
+create function private.fault_reports(a public.alerts) returns table (id uuid, name text, role text, at timestamptz, fault text, note text) language sql stable security definer set search_path to '' as $function$
+  -- Lo que reportó cada persona desde que se abrió la alerta, en orden.
+  select e.id, e.actor_name, e.actor_role, e.created_at, e.fault_type, e.note
+    from public.alert_case_events e
+   where e.alert_id = a.id and e.kind = 'reported'
+     and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')
+   order by e.created_at, e.id
+$function$;
+revoke all on function private.fault_reports(public.alerts) from public, anon, authenticated, service_role;
+
 create function private.alert_card_fault(a public.alerts) returns jsonb language sql stable security definer set search_path to '' as $function$
-  -- Lo que la tarjeta dice de la falta: si quien mira la decide, si está por decidir y lo que reportó cada persona desde que se abrió.
+  -- Lo que la tarjeta dice de la falta: si quien mira la decide, si está por decidir, lo que reportó cada persona y lo que dice el guarda. Su versión, y si
+  -- la dio, solo a quien ya la podía leer (private.is_fault_reply_recipient).
   select jsonb_build_object('fault', jsonb_build_object(
     'decides', private.fault_decides(a, 'fault'), 'clears', private.fault_decides(a, 'justified'), 'pending', private.fault_undecided(a), 'looks', a.suggested_fault,
     'reports', case when private.fault_undecided(a) then (
-      select coalesce(jsonb_agg(jsonb_build_object('name', e.actor_name, 'at', private.hora(a.company_id, e.created_at), 'fault', e.fault_type, 'note', e.note)
-                                order by e.created_at, e.id), '[]'::jsonb)
-        from public.alert_case_events e
-       where e.alert_id = a.id and e.kind = 'reported'
-         and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')) end))
+      select coalesce(jsonb_agg(jsonb_build_object('name', p.name, 'at', private.hora(a.company_id, p.at), 'fault', p.fault, 'note', p.note) order by p.at, p.id), '[]'::jsonb)
+        from private.fault_reports(a) p) end)
+    || case when private.fault_hears(a) = 'pending' and private.is_fault_reply_recipient(a.id) then jsonb_build_object(
+      'guard', (select p.full_name from public.profiles p where p.id = a.guard_id),
+      'said', (select coalesce(jsonb_agg(jsonb_build_object('at', private.hora(a.company_id, m.created_at), 'body', m.body) order by m.created_at, m.id), '[]'::jsonb)
+                 from public.alert_messages m where m.alert_id = a.id and m.kind = 'fault_reply')) else '{}'::jsonb end)
 $function$;
 -- public.alert_card la llama con los permisos de quien mira la pantalla.
 revoke all on function private.alert_card_fault(public.alerts) from public, anon, service_role;
@@ -125,7 +152,7 @@ begin
   insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_id, actor_name, actor_role, fault_type, note)
   values (a.company_id, a.id, a.site_id, a.guard_id, 'reported', p_by, v_name, v_role, p_fault, p_note);
   insert into public.alert_messages (company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
-  values (a.company_id, a.id, a.site_id, p_by, v_name, v_role, 'resolved',
+  values (a.company_id, a.id, a.site_id, p_by, v_name, v_role, 'reported',
           left(case when p_fault is null then 'Reportó: cree que no fue falta' else 'Reportó una posible falta' end || ' · ' || p_note || ' · La administración decide.', 600));
 end $function$;
 revoke all on function private.fault_report(uuid, text, text, text, uuid) from public, anon, authenticated, service_role;
@@ -313,37 +340,233 @@ AS $function$
       'case_no', al.case_no,
       'created_at', al.created_at,
       'site', (select s.name from public.sites s where s.id = al.site_id),
-      'resolved_at', case when al.case_state = 'closed' or al.review_pending is false then al.resolved_at end,
-      -- Mientras está por decidir no se le dice qué reportaron de él; al decidirse, lo que se decidió.
+      'resolved_at', case when not u.pending then al.resolved_at end,
+      -- Lo que le reportan lo ve en "Mis faltas" (public.guard_faults), sin el nombre de quien lo hizo; aquí, lo que se decidió.
       'resolved_name', case when not u.pending then case when al.closed_by is null then al.resolved_name else al.closed_name end end,
       'resolved_note', case when not u.pending then case when al.closed_by is null then al.resolved_note else al.case_note end end,
       'case_state', al.case_state,
       'case_outcome', case when al.case_state = 'closed' then al.case_outcome end,
       'fault_type', case when al.case_state = 'closed' then al.fault_type end,
       'last_at', (select max(m.created_at) from public.alert_messages m
-                   where m.alert_id = al.id and m.author_role <> 'system' and (u.since is null or m.kind <> 'resolved' or m.created_at < u.since)),
+                   where m.alert_id = al.id and m.author_role <> 'system' and m.kind <> 'reported'),
       'unread', exists (select 1 from public.alert_messages m
-                         where m.alert_id = al.id and m.author_role not in ('guard', 'system') and (u.since is null or m.kind <> 'resolved' or m.created_at < u.since)
+                         where m.alert_id = al.id and m.author_role not in ('guard', 'system') and m.kind <> 'reported'
                            and m.created_at > coalesce(al.guard_read_at, '-infinity'::timestamptz)),
       'messages', (select jsonb_agg(jsonb_build_object('role', m.author_role, 'name', m.author_name,
                                                        'kind', m.kind, 'body', m.body, 'at', m.created_at)
                                     order by m.created_at)
                      from public.alert_messages m
-                    where m.alert_id = al.id and m.author_role <> 'system' and (u.since is null or m.kind <> 'resolved' or m.created_at < u.since))
+                    where m.alert_id = al.id and m.author_role <> 'system' and m.kind <> 'reported')
     ) as t
     from public.alerts al
-    cross join lateral (select p.pending, case when p.pending then coalesce(al.resolved_at, al.attend_since) end as since
-                          from (select private.fault_undecided(al) as pending) p) u
+    cross join lateral (select private.fault_undecided(al) as pending) u
     where al.guard_id = (select auth.uid())
       and al.created_at > now() - interval '7 days'
       and (al.resolved_at is null or al.resolved_at > now() - interval '7 days')
       and exists (select 1 from public.alert_messages m
-                   where m.alert_id = al.id and m.author_role <> 'system' and (u.since is null or m.kind <> 'resolved' or m.created_at < u.since))
+                   where m.alert_id = al.id and m.author_role <> 'system' and m.kind <> 'reported')
     order by al.created_at desc
     limit 20
   ) x
 $function$;
 
+
+CREATE OR REPLACE FUNCTION public.case_files(p_from timestamp with time zone DEFAULT NULL::timestamp with time zone, p_to timestamp with time zone DEFAULT NULL::timestamp with time zone, p_limit integer DEFAULT 800)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(t order by t ->> 'created_at' desc), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', al.id, 'case_no', al.case_no, 'title', al.title, 'severity', al.severity, 'source', al.source,
+      'created_at', al.created_at,
+      'site_id', al.site_id, 'site_name', s.name,
+      'guard_id', al.guard_id, 'guard_name', g.full_name,
+      'case_state', al.case_state, 'case_outcome', al.case_outcome, 'fault_type', al.fault_type,
+      'suggested_fault', al.suggested_fault, 'review_pending', al.review_pending,
+      'undecided', private.fault_undecided(al),
+      'case_note', al.case_note,
+      'closed_at', al.closed_at, 'closed_name', al.closed_name, 'closed_role', al.closed_role,
+      'escalated_at', al.escalated_at, 'escalated_auto', al.escalated_auto, 'escalated_name', al.escalated_name,
+      'first_response_at', al.first_response_at, 'first_response_name', al.first_response_name,
+      'first_response_role', al.first_response_role,
+      -- Para decir por qué subió: lo decide una persona, o nadie la atendió (AlertReturn.needsPerson).
+      'alert_return_card', case when al.case_state = 'escalated' then private.alert_return_data(al.id) end,
+      'reopen_count', al.reopen_count, 'resolved_at', al.resolved_at,
+      'cons_kind', c.kind, 'cons_state', c.state
+    ) as t
+    from public.alerts al
+    left join public.sites s on s.id = al.site_id
+    left join public.profiles g on g.id = al.guard_id
+    left join public.case_consequences c on c.alert_id = al.id and c.state <> 'void'
+                                        and (private.is_admin_of(al.company_id)
+                                             or private.supervisor_sees_alert(al))
+    where al.created_at >= coalesce(p_from, now() - interval '30 days')
+      and al.created_at <= coalesce(p_to, now())
+      and (private.is_admin_of(al.company_id)
+           or private.supervisor_sees_alert(al)
+           or private.monitor_company() = al.company_id)
+    order by al.created_at desc
+    limit least(coalesce(p_limit, 800), 2000)
+  ) x
+$function$;
+
+-- ───────────────────────── La versión del guarda, antes de decidir ─────────────────────────
+CREATE OR REPLACE FUNCTION private.fault_replies_left(p_alert uuid, p_guard uuid)
+ RETURNS integer
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select greatest(0, 3 - (select count(*)::int from public.alert_messages m
+                           where m.alert_id = p_alert and m.author_id = p_guard and m.kind = 'fault_reply'
+                             -- Tres antes de decidir y tres después de cada decisión (cerrar o cambiar el resultado); reabrir no es decidir.
+                             and m.created_at >= coalesce((select max(e.created_at) from public.alert_case_events e
+                                                            where e.alert_id = p_alert and e.outcome is not null), '-infinity')))
+$function$;
+
+CREATE OR REPLACE FUNCTION public.guard_faults()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(t order by t ->> 'recorded_at' desc), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'alert_id', al.id,
+      'case_no', al.case_no,
+      'title', al.title,
+      'site', (select s.name from public.sites s where s.id = al.site_id),
+      'alert_at', al.created_at,
+      'status', case when al.case_state = 'closed' and al.case_outcome = 'fault' then 'active'
+                     when al.case_state = 'closed' then 'annulled' else 'review' end,
+      'pending', u.pending,
+      'fault_type', case when u.pending then al.suggested_fault else coalesce(al.fault_type,
+                    (select e.fault_type from public.alert_case_events e
+                      where e.alert_id = al.id and e.outcome = 'fault' order by e.created_at desc limit 1)) end,
+      'note', case when al.case_state = 'closed' then al.case_note when u.pending then u.note end,
+      'recorded_at', case when u.pending then u.at else (select min(e.created_at) from public.alert_case_events e
+                       where e.alert_id = al.id and e.outcome = 'fault') end,
+      -- De una por decidir no se le dice quién la reportó, solo su rol (regla base 36).
+      'recorded_by', case when not u.pending then (select e.actor_name from public.alert_case_events e
+                       where e.alert_id = al.id and e.outcome = 'fault' order by e.created_at limit 1) end,
+      'recorded_role', case when u.pending then u.role else (select e.actor_role from public.alert_case_events e
+                         where e.alert_id = al.id and e.outcome = 'fault' order by e.created_at limit 1) end,
+      'reports', case when u.pending then coalesce((select jsonb_agg(jsonb_build_object('role', p.role, 'at', p.at, 'fault', p.fault, 'note', p.note) order by p.at, p.id)
+                                                      from private.fault_reports(al) p), '[]'::jsonb) end,
+      'replies_left', private.fault_replies_left(al.id, al.guard_id),
+      'changed_at', al.changed_at,
+      'changed_by', al.changed_name,
+      'change_reason', al.change_reason,
+      'consequence', (select jsonb_build_object(
+                        'kind', c.kind, 'note', c.note, 'state', c.state,
+                        'damage_description', c.damage_description, 'damage_amount', c.damage_amount,
+                        'decided_name', c.decided_name, 'decided_role', c.decided_role, 'decided_at', c.decided_at,
+                        'answered_at', c.answered_at, 'guard_comment', c.guard_comment)
+                        from public.case_consequences c where c.alert_id = al.id and c.state <> 'void'),
+      'replies', coalesce((select jsonb_agg(jsonb_build_object('body', m.body, 'at', m.created_at) order by m.created_at)
+                             from public.alert_messages m where m.alert_id = al.id and m.kind = 'fault_reply'), '[]'::jsonb)
+    ) as t
+    from public.alerts al
+    -- El primer reporte de una por decidir; si no lo hay, lo que anotó quien la dio por vista en otra pantalla (la app dice "Supervisión"), o el sistema.
+    cross join lateral (
+      select private.fault_undecided(al) as pending, coalesce(p.role, case when private.ended_by_person_at(al) is null then 'system' else 'staff' end) as role, coalesce(p.at, al.resolved_at, al.attend_since) as at,
+             case when p.id is null then coalesce(al.resolved_note, al.attend_note) else p.note end as note
+        from (select 1) x left join lateral (select * from private.fault_reports(al) f order by f.at, f.id limit 1) p on true) u
+    where al.guard_id = (select auth.uid())
+      and private.fault_hears(al) in ('pending', 'decided')
+    order by al.created_at desc
+    limit 200
+  ) x
+$function$;
+
+CREATE OR REPLACE FUNCTION public.fault_reply(p_alert_id uuid, p_body text, p_id uuid DEFAULT NULL::uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+  v_uid uuid := (select auth.uid());
+  v_name text;
+  v_body text := left(private.norm_text(p_body), 600);
+  v_msg uuid := coalesce(p_id, gen_random_uuid());
+  v_n int;
+  v_hears text;
+  v_site text;
+  u uuid;
+begin
+  if v_body is null or length(v_body) < 3 then
+    raise exception 'escribe tu versión' using errcode = '22023';
+  end if;
+  select * into a from public.alerts where id = p_alert_id for no key update;
+  if not found or a.guard_id is distinct from v_uid then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  v_hears := private.fault_hears(a);
+  if v_hears is null then
+    raise exception 'este caso no tiene una falta por decidir ni registrada' using errcode = '22023';
+  end if;
+  -- La cola del teléfono puede repetir el envío: el mismo mensaje no cuenta dos veces.
+  if exists (select 1 from public.alert_messages m where m.id = v_msg) then return; end if;
+  if private.fault_replies_left(a.id, v_uid) = 0 then
+    raise exception '%', case when v_hears = 'pending' then 'ya dio su versión 3 veces (es el máximo). La administración ya la tiene y podrá responder otra vez cuando decida'
+                              else 'ya dio su versión 3 veces en esta falta (es el máximo)' end using errcode = '22023';
+  end if;
+  select full_name into v_name from public.profiles where id = v_uid;
+  insert into public.alert_messages (id, company_id, alert_id, site_id, author_id, author_name, author_role, kind, body)
+  values (v_msg, a.company_id, a.id, a.site_id, v_uid, v_name, 'guard', 'fault_reply', v_body)
+  on conflict (id) do nothing;
+  get diagnostics v_n = row_count;
+  -- Mientras falta decidir no le avisa al teléfono de nadie: la administración la lee en el caso (decidir no suena ni urge, regla base 36).
+  if v_n = 0 or v_hears <> 'decided' then return; end if;
+  begin
+    select s.name into v_site from public.sites s where s.id = a.site_id;
+    for u in select * from private.fault_reply_recipients(a.id) loop
+      perform private.push_enqueue(u, a.company_id, 'alert',
+        'El guarda dio su versión de una falta: ' || a.title,
+        coalesce(v_site || ' · ', '') || coalesce(v_name || ': ', '') || left(v_body, 120),
+        'fault_reply:' || v_msg::text || ':' || u::text,
+        jsonb_build_object('site_id', a.site_id, 'alert_id', a.id), interval '24 hours');
+    end loop;
+  exception when others then
+    raise warning 'fault_reply push: %', sqlerrm;
+  end;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.alert_case_auto_event()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_note text;
+begin
+  if new.case_state = 'closed' and new.closed_role = 'system'
+     and (tg_op = 'INSERT' or old.case_state <> 'closed') then
+    insert into public.alert_case_events (company_id, alert_id, site_id, guard_id, kind, actor_name, actor_role,
+                                          outcome, note)
+    values (new.company_id, new.id, new.site_id, new.guard_id, 'auto_closed', 'Sistema', 'system',
+            'justified', new.case_note);
+  end if;
+  -- Quedó por decidir: se le avisa al guarda para que dé su versión antes (regla base 36). Una vez por alerta y por reapertura, venga del camino que venga.
+  if private.fault_undecided(new) and (tg_op = 'INSERT' or not private.fault_undecided(old))
+     and exists (select 1 from public.profiles p where p.id = new.guard_id and p.active) then
+    v_note := coalesce(new.resolved_note, new.attend_note);
+    perform private.push_enqueue(new.guard_id, new.company_id, 'alert_response', 'Le reportaron algo por revisar',
+      new.title || coalesce(' · ' || (select s.name from public.sites s where s.id = new.site_id), '')
+        || coalesce('. «' || case when length(v_note) > 90 then rtrim(left(v_note, 89)) || '…' else v_note end || '»', '')
+        || '. Todavía no es una falta: toque para dar su versión antes de que la administración decida.',
+      'fault_pending:' || new.id::text || ':' || coalesce(new.reopen_count, 0)::text,
+      jsonb_build_object('site_id', new.site_id, 'alert_id', new.id), interval '12 hours');
+  end if;
+  return null;
+end $function$;
 
 -- ───────────────────────── 4. Quien lee la hora en que una persona la terminó ─────────────────────────
 CREATE OR REPLACE FUNCTION private.closed_alert_note(p_alert uuid)
