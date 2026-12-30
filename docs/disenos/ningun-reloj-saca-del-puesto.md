@@ -115,7 +115,7 @@ De 10 lugares queda 1. El motivo `abandoned` se queda en la tabla por lo ya escr
 | Los mismos, al cubrir | El guarda enviado se fue y no volvió en 30 minutos | "Pedro dejó de cubrir Garita a las 8:10 PM. No volvió al sitio." |
 | Supervisor, monitoreo y administración, en el caso | Beto vuelve al sitio, o entran los reportes que guardó sin señal | "Beto volvió al sitio. El relevo sigue sin llegar." (ya existe) |
 | Los mismos | Beto recibe otra vez | "Beto volvió y recibió el puesto otra vez: ya tiene guarda." Hoy dice "Llegó el relevo (Beto)" |
-| Guarda | Abre la app después de irse sin entregar | "Usted salió de Garita sin entregarla y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y toque Iniciar turno. Si ya terminó, avise a su supervisor." |
+| Guarda | Abre la app después de irse sin entregar | "Usted salió de Garita sin entregar el puesto y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y toque Iniciar turno. Si ya terminó, avise a su supervisor." |
 | Administración | Apaga un puesto con un turno abierto | "El puesto «Garita» tiene un turno abierto: primero mueva o releve al guarda, o cierre su turno." |
 
 La nota de los 30 minutos no se borra si después aparecen los reportes: a esa hora nadie sabía dónde estaba. El renglón de que volvió queda debajo, en el mismo caso.
@@ -124,7 +124,8 @@ La roja, la naranja y las pantallas del puesto no cambian de texto. Se quita "El
 
 ## Publicar, y volver atrás
 
-- **Una migración,** sin tocar datos. Las funciones que otras usan se reemplazan sin borrarlas y con las mismas columnas. Las dos que se borran solo las llama el reloj de cada minuto, y la misma migración lo cambia antes.
+- **Dos migraciones seguidas,** sin tocar datos (`docs/contrato-y-revision.md` §10). La primera cambia la regla: las funciones que otras usan se reemplazan sin borrarlas y con las mismas columnas. La segunda espera a que termine lo que ya había empezado y borra `private.post_release_tick` y `private.post_stay_expire`.
+- **Lo que ya había empezado:** a las dos que se borran solo las llama el reloj de cada minuto, `private.shift_rules_tick`. Si ese reloj iba a la mitad cuando entra la primera, sigue con su texto viejo y las llama. Con el borrado en la misma migración, esa vuelta falla. Con su cuerpo de antes, leería el `stale` nuevo y sacaría a alguien a los 30 minutos. Por eso la primera les cambia el cuerpo: `private.post_release_tick` solo llama a `private.post_absent_tick` y `private.post_stay_expire` ya no saca a nadie. Si la segunda no entra, todo funciona igual.
 - **Con gente adentro:** quien tenga un puesto recibido lo conserva. Nadie cambia de estado por publicar, salvo quien ya pasaba de 14 horas y sigue reportando desde el sitio: vuelve a contar.
 - **Quien ya fue sacado antes** no se revive: su recepción está cerrada y el historial no se toca. Recibe de nuevo.
 - **APK viejo:** funciona igual; solo muestra el texto anterior.
@@ -197,6 +198,7 @@ Ninguna cambia quién puede entrar a un puesto ni a quién le suena una alerta.
 | C18 | Una función nueva que saque por horas, o que decida por su cuenta cuándo suelta el teléfono, sale en rojo | `supabase/tests/una_regla_un_dueno.sql` |
 | C19 | Las 152 pruebas de la base que ya existen, antes y después con el prototipo: 137 dan lo mismo y 15 cambian, todas explicadas abajo | `supabase/tests/quien_esta_en_el_puesto.sql` |
 | C20 | El texto de quien se fue sin entregar, completo a 360 píxeles | `test/ningun_reloj_saca_test.dart` |
+| C26 | El reloj de cada minuto iba a la mitad cuando se publica, con Beto ausente hace 40 minutos y a menos de 14 horas de recibir: termina sin error y no lo saca, ni con la primera migración sola ni con las dos | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 
 ## Pruebas que cambian (C19)
 
