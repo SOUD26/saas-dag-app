@@ -589,7 +589,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
 
   /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
   /// recibir igual (el saliente pudo irse sin entregar), pero se avisa antes a quién deja sin puesto.
-  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts, {String? exclude}) async {
+  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts) async {
     final s = _s;
     final occ = <String, Map<String, dynamic>>{};
     try {
@@ -617,11 +617,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       return 'Completo · $names';
     }
 
-    final list = [for (final p in posts) if (p['id'] != exclude) p];
-    if (list.isEmpty) return null;
     Map<String, dynamic>? chosen;
-    if (list.length == 1 && exclude == null) {
-      chosen = list.first;
+    if (posts.length == 1) {
+      chosen = posts.first;
     } else {
       chosen = await showDialog<Map<String, dynamic>>(
         context: context,
@@ -635,8 +633,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  GuardTitle(exclude == null ? '¿En qué puesto está?' : '¿A qué puesto se cambia?'),
-                  for (final p in list)
+                  const GuardTitle('¿En qué puesto está?'),
+                  for (final p in posts)
                     GuardButton(
                       icon: Icons.shield_rounded,
                       label: p['name'] as String? ?? 'Puesto',
@@ -1059,14 +1057,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     ];
   }
 
-  /// Cambiar de puesto dentro del mismo sitio sin cerrar el turno: entrega lo del puesto viejo, recibe lo del
-  /// nuevo y se manda en un solo registro (sirve sin señal). El turno, el latido y las alertas siguen igual.
-  Future<void> _rotate() async {
+  /// Pasarse al puesto [to], que es el que le pusieron (regla base 3: el guarda no lo escoge). Entrega lo del puesto viejo, recibe
+  /// lo del nuevo y se manda en un solo registro (sirve sin señal), sin cerrar el turno.
+  Future<void> _rotate(Map<String, dynamic> to) async {
     final s = _s;
     final from = s?.dutyPost;
     if (s == null || from == null) return;
-    final to = await _choosePost(s.posts, exclude: from['id'] as String);
-    if (to == null || !mounted) return;
     var ordersSeen = false;
     final orders = ((to['orders'] as String?) ?? '').trim();
     if (orders.isNotEmpty) {
@@ -1429,6 +1425,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
+        if (duty != null && s.moveTo != null) PostMovedBanner(from: duty['name'] as String? ?? 'su puesto', to: s.moveTo!, onMove: _rotate),
         ReturnQuestionBanner(session: s),
         PendingReportBanner(
           reports: s.pendingReports,
@@ -1490,8 +1487,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
               ),
             ),
           if (phone != null && phone.isNotEmpty) GuardRow(icon: Icons.phone_rounded, label: 'Llamar a mi supervisor', onTap: () => _call(phone)),
-          if (duty != null && s.posts.length > 1)
-            GuardRow(icon: Icons.swap_horiz_rounded, label: 'Cambiar de puesto', sub: 'Dentro de este sitio, sin cerrar el turno', onTap: _rotate),
           if (duty != null) GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', sub: 'Al terminar su turno', onTap: _deliver),
         ]),
         if (s.faults.isNotEmpty)

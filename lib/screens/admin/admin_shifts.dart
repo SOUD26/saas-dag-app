@@ -501,6 +501,7 @@ Future<void> showShiftSheet(
             const SizedBox(height: 12),
             row('Sitio', d.siteName(x.siteId)),
             row('Puesto', x.postName ?? 'Sin puesto'),
+            if (x.moved) row('Cambio', 'Cambió de puesto a media jornada'),
             row('Día', _dayTitle(x.startsAt)),
             row('Horario', _hours(x)),
             row('Tolerancia', '${x.grace} min'),

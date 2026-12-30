@@ -88,6 +88,9 @@ class _ShiftDialogState extends State<_ShiftDialog> {
   bool _busy = false;
   String? _error;
 
+  /// Ya cambió de puesto a media jornada: lo trabajado no se toca y solo queda la hora de salida (la base también lo exige).
+  bool get _onlyEnd => widget.existing?.moved ?? false;
+
   ShiftPlan get _plan => ShiftPlan(_from, _to, every: _every ?? ShiftPlan.proposedEvery(_to.difference(_from)), times: _times);
 
   @override
@@ -209,7 +212,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
       if (x == null) {
         await insertShifts([for (final r in rows) {'company_id': widget.companyId, ...r}]);
       } else {
-        await updateShift(x, rows.first);
+        await updateShift(x, _onlyEnd ? {'ends_at': rows.first['ends_at']} : rows.first);
       }
       await widget.reload();
       if (!mounted) return;
@@ -238,7 +241,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
           flex: 3,
           child: OutlinedButton(
             style: smallOutline(),
-            onPressed: _busy ? null : () => _pickDay(start),
+            onPressed: _busy || start && _onlyEnd ? null : () => _pickDay(start),
             child: Text('${start ? 'Entra' : 'Sale'}: ${fmtDayShort(at)}'),
           ),
         ),
@@ -247,7 +250,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
           flex: 2,
           child: OutlinedButton(
             style: smallOutline(),
-            onPressed: _busy ? null : () => _pickTime(start),
+            onPressed: _busy || start && _onlyEnd ? null : () => _pickTime(start),
             child: Text(timeOf(at)),
           ),
         ),
@@ -270,7 +273,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             : (_postsState.waiting ? 'Buscando los puestos del sitio' : (_posts.isEmpty ? 'Este sitio todavía no tiene puestos' : null)),
       ),
       items: [for (final p in _posts) DropdownMenuItem(value: p.$1, child: Text(p.$2))],
-      onChanged: _busy || _posts.isEmpty ? null : (v) => setState(() => _postId = v),
+      onChanged: _busy || _onlyEnd || _posts.isEmpty ? null : (v) => setState(() => _postId = v),
     );
   }
 
@@ -317,12 +320,17 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_onlyEnd) ...[
+                const Text('Este turno ya cambió de puesto a media jornada: aquí solo se cambia la hora de salida, o se cancela lo que falta.',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 14),
+              ],
               DropdownButtonFormField<String>(
                 initialValue: _guardId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Guarda'),
                 items: [for (final g in guards) DropdownMenuItem(value: g.id, child: Text(g.name))],
-                onChanged: _busy
+                onChanged: _busy || _onlyEnd
                     ? null
                     : (v) => setState(() {
                           _guardId = v;
@@ -335,7 +343,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Sitio'),
                 items: [for (final s in sites) DropdownMenuItem(value: s.id, child: Text(s.name))],
-                onChanged: _busy ? null : _pickSite,
+                onChanged: _busy || _onlyEnd ? null : _pickSite,
               ),
               const SizedBox(height: 12),
               _post(),

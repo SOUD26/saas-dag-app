@@ -22,6 +22,7 @@ import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
 import '../supervisor/shift_cover.dart' show SiteCoverButton;
 import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels, kNoLongerHere, loadSiteBoard, markUnsure;
+import 'post_move.dart';
 import 'post_state.dart';
 import 'emergency_card.dart';
 import 'gate_card.dart';
@@ -1610,6 +1611,16 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   if (g['counts'] == false) kNoLongerHere else if (since != null) 'desde ${_hm(since)}'
                 ].join(' · '),
                 style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
+              ),
+            if (movingTo(g, _states) case final to?)
+              Text('Su puesto ahora es $to. Todavía no lo recibe.', style: const TextStyle(color: kOrange, fontSize: 13.5)),
+            if (movableShift(g) != null && postsToMove(g, _states).isNotEmpty)
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 44)),
+                onPressed: () async {
+                  if (await moveGuard(context, g, _states)) await _refreshAll();
+                },
+                child: const Text('Cambiar de puesto'),
               ),
             // Se fue sin entregar el puesto: solo el administrador (el servidor lo exige).
             if (widget.asAdmin && g['guard_id'] != null)

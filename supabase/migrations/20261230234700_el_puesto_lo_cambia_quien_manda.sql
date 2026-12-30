@@ -1224,7 +1224,9 @@ begin
       coalesce(v_actor, 'La administración') || ' lo pasó de ' || q.f || ' a ' || q.p || case when v_t0 <= now() then '. Abra la app y toque «Cambiar a ' || q.p || '».' else ' desde las ' || private.hora(st.company_id, v_t0) || '.' end,
       'post_move:' || q.s || ':' || extract(epoch from clock_timestamp())::bigint, jsonb_build_object('site_id', st.id, 'shift_id', q.s), interval '12 hours')
       from (values (sh.guard_id, v_to, v_from, v_ids[1]), (case when v_how = 'swapped' then x.guard_id end, v_from, v_to, v_ids[2])) q(g, p, f, s) where q.g is not null;
-  return jsonb_build_object('how', v_how, 'shift', v_ids[1], 'text', v_text, 'leaves_empty', case when v_how = 'swapped' then null else v_from end);
+  return jsonb_build_object('how', v_how, 'shift', v_ids[1], 'text', v_text, 'leaves_empty', case when v_how = 'swapped' then null else v_from end,
+    -- A qué hora suena el puesto nuevo si no lo recibe. Nulo si ya hay quien lo tenga.
+    'rings_at', (select e.alert_at from private.post_empty(p_post) e));
 exception when exclusion_violation then
   raise exception 'No se puede: en ese rato uno de los dos puestos ya tiene el turno de otro guarda. Revise los turnos de % y %.', v_from, v_to using errcode = '22023';
 end $function$;
@@ -1337,6 +1339,172 @@ begin
     'pending_reports', private.guard_pending_reports(v_uid),
     'pending_report', private.guard_pending_reports(v_uid) -> 0
   );
+end $function$;
+
+-- Las tres dicen a qué hora entraba alguien: es la de su turno entero, no la del cambio de puesto. La primera dice además si quien mira puede cambiarlo.
+CREATE OR REPLACE FUNCTION private.guard_duty(p_site uuid, p_guard uuid, p_since timestamp with time zone)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  cur public.shifts%rowtype;
+  v_started timestamptz;
+  v_block_end timestamptz;
+  v_block_days int;
+  v_relief jsonb;
+  v_state jsonb;
+begin
+  select * into cur from public.shifts sh
+   where sh.site_id = p_site and sh.guard_id = p_guard and not coalesce(sh.cancelled, false)
+     and private.arrival_from(sh.starts_at) <= now()
+     and sh.ends_at > p_since - interval '2 hours'
+   order by (now() between sh.starts_at and sh.ends_at) desc, sh.starts_at desc
+   limit 1;
+
+  if cur.id is not null then
+    v_state := private.shift_state(cur.id);  -- una sola vez (antes se calculaba dos veces)
+    v_started := (v_state ->> 'arrived_at')::timestamptz;
+    -- La hora de entrada y la de salida son las del turno entero, aunque a media jornada lo hayan cambiado de puesto.
+    cur.starts_at := (v_state ->> 'scheduled')::timestamptz; cur.ends_at := (v_state ->> 'ends_at')::timestamptz;
+
+    with recursive b as (
+      select cur.ends_at as e, 1 as n
+      union all
+      select sh.ends_at, b.n + 1
+        from b
+        join lateral (select s2.ends_at from public.shifts s2
+                       where s2.site_id = p_site and s2.guard_id = p_guard and not coalesce(s2.cancelled, false)
+                         and s2.starts_at > b.e - interval '1 hour' and s2.starts_at <= b.e + interval '18 hours'
+                       order by s2.starts_at limit 1) sh on true
+       where b.n < 21
+    )
+    select max(e), max(n) into v_block_end, v_block_days from b;
+
+    select jsonb_build_object('name', p.full_name, 'phone', p.phone, 'starts_at', sh.starts_at)
+      into v_relief
+      from public.shifts sh
+      left join public.profiles p on p.id = sh.guard_id
+     where sh.site_id = p_site and sh.guard_id <> p_guard and not coalesce(sh.cancelled, false)
+       and sh.starts_at >= v_block_end - interval '3 hours'
+       and (cur.post_id is null or sh.post_id is null or sh.post_id = cur.post_id)
+     order by sh.starts_at
+     limit 1;
+  end if;
+
+  return jsonb_build_object(
+    'on_post_since', p_since, 'covering', private.guard_covering(p_guard, p_site),
+    'shift', case when cur.id is null then null else jsonb_build_object(
+      'id', cur.id, 'post_id', cur.post_id, 'can_move', private.can_assign_post(p_site),
+      'starts_at', cur.starts_at,
+      'ends_at', cur.ends_at,
+      'grace', cur.grace_minutes,
+      'started_at', v_started,
+      'state', v_state ->> 'state',
+      'diff_min', case when v_started is null then null
+                       else floor(extract(epoch from (v_started - cur.starts_at)) / 60)::int end,
+      'block_end', v_block_end,
+      'block_days', v_block_days) end,
+    'relief', v_relief);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.alert_contacts(p_alert_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  a public.alerts%rowtype;
+begin
+  select * into a from public.alerts where id = p_alert_id;
+  if not found or not private.case_can_act(a) then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'cover', case when a.attend_how = 'cubre' and private.relief_case_open(a) or a.attend_state = 'cumplido' and a.source <> 'presence' then (
+      select jsonb_build_object('id', a.attend_by, 'name', coalesce(a.attend_name, p.full_name), 'phone', p.phone,
+                                'state', case a.attend_state when 'cumplido' then 'cubierto' when 'tarde' then 'tarde' else 'en_camino' end,
+                                'eta', a.attend_eta, 'since', a.attend_since,
+                                'arrived_at', (select ar.happened_at from public.shift_events ar
+                                                where ar.event = 'cover_arrived' and ar.ref_id = a.cover_event limit 1))
+        from (select 1) x left join public.profiles p on p.id = a.attend_by) end,
+    'guard', (select jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone)
+                from public.profiles p where p.id = a.guard_id),
+    'due', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone,
+                                          'shift_id', sh.id, 'starts_at', st.f -> 'scheduled', 'state', st.state,
+                                          -- ¿Se ofrece "Cubrir turno" junto a este guarda? Lo dice la dueña, no la pantalla.
+                                          'can_cover', private.shift_cover_refusal(sh.id) is null)
+                       order by sh.starts_at)
+        from public.shifts sh
+        join public.profiles p on p.id = sh.guard_id and p.active
+        cross join lateral (select x.f, x.f ->> 'state' as state from (select private.shift_state(sh.id) as f) x) st
+       where sh.site_id = a.site_id and not sh.cancelled
+         and sh.starts_at <= now() + interval '30 minutes' and sh.ends_at > now()
+         and st.state in ('esperando', 'sin_llegada', 'ausente')), '[]'::jsonb),
+    'supervisors', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.full_name, 'phone', p.phone,
+                                          'last_activity_at', private.supervisor_last_activity(p.id))
+                       order by p.full_name)
+        from public.supervisor_sites ss
+        join public.profiles p on p.id = ss.supervisor_id and p.active
+       where ss.site_id = a.site_id), '[]'::jsonb));
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.post_guard_back(p_post uuid, a alerts)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  g record;
+  v_now record;  -- lo que pasa ahora: hecho, título y color
+  v_name text;
+  v_post text;
+  v_end timestamptz;  -- la hora a la que debía llegar el relevo
+begin
+  -- Alguien va en camino: no suena, y él sigue decidiendo.
+  if a.attend_how = 'cubre' and exists (select 1 from private.post_on_way(a.site_id, p_post) o where not o.late) then return; end if;
+  -- Volvió quien cubría.
+  perform private.cover_fills_post(k.event_id) from private.post_people(p_post) k where k.event_id is not null and k.gone_since is null;
+  if found then return; end if;
+  -- Dentro del sitio y reportando después de la alerta. Si había callado, con regularidad: un latido suelto no es volver.
+  select x.guard_id, x.ends_at into g
+    from private.post_people(p_post) x
+    join public.guard_presence gp on gp.guard_id = x.guard_id and gp.site_id = a.site_id
+   where x.reception_id is not null and x.counts and x.gone_since is null and gp.inside_site and gp.last_beat_at >= a.created_at
+     and (a.detail like '%está fuera del sitio desde%'
+          or private.beats_steady(x.guard_id, (select l.orange_s from private.presence_rule('silent', a.site_id) l)))
+   order by x.since desc limit 1;
+  if g.guard_id is null then return; end if;
+  select coalesce(full_name, 'El guarda') into v_name from public.profiles where id = g.guard_id;
+  select c.ends_at into v_end from private.relief_check(p_post) c;
+  if a.source = 'late_start' and a.guard_id is distinct from g.guard_id then
+    select coalesce(max((private.shift_facts(sh.id) ->> 'scheduled')::timestamptz), v_end) into v_end from public.shifts sh
+     where sh.guard_id = a.guard_id and sh.site_id = a.site_id and not sh.cancelled and sh.starts_at <= now() and sh.ends_at > now();
+  end if;
+  if v_end <= now() then
+    -- Volvió el de antes, pero el relevo sigue sin llegar: el caso sigue abierto y dice eso. Se escribe una sola vez, porque desde aquí
+    -- ya no dice que el puesto está solo; si se va otra vez, private.post_empty_check lo vuelve a poner en rojo.
+    select sp.name into v_post from public.site_posts sp where sp.id = p_post;
+    select t.kind, t.title, t.sev into v_now from (values
+        (1, a.source = 'late_start' and v_end <= now() - interval '30 minutes',
+            'relevo_sigue_sin_llegar', left('El relevo no llegó (30 min): ' || v_name || ' sigue en el puesto', 200), 'red'),
+        (2, a.source = 'relief' and v_end <= now() - interval '60 minutes'
+            and exists (select 1 from public.shift_coverages k where k.post_id = p_post and k.ended_at is null and k.decided_by is null),
+            'relevo_sin_decision', 'El relevo no llegó (1 hora sin decisión)', 'red'),
+        (3, true, 'relevo_no_llego', 'El relevo no llegó', 'orange')) t(ord, applies, kind, title, sev) where t.applies order by t.ord limit 1;
+    perform private.alert_fact(a.id, v_now.kind, v_now.title,
+      v_post || ': el relevo debía llegar a las ' || private.hora(a.company_id, v_end) || '. ' || v_name || ' volvió y sigue en el puesto.', v_now.sev);
+    insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
+    values (a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline', v_name || ' volvió al sitio. El relevo sigue sin llegar.');
+  else
+    perform private.post_case_filled(a, private.case_admin_closed(a.id, a.source, a.source_id, a.guard_id) is not null,
+      v_name || ' volvió al sitio: el puesto ya tiene guarda.', 'Resuelta: ' || v_name || ' volvió al sitio.', v_name, g.guard_id);
+  end if;
 end $function$;
 
 
