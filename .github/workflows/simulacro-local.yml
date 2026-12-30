@@ -82,16 +82,11 @@ jobs:
         if: ${{ steps.ya.outputs.paso != 'true' }}
         run: node e2e/uniones.js
 
-      - uses: subosito/flutter-action@v2
+      - uses: ./.github/actions/flutter
         if: ${{ steps.ya.outputs.paso != 'true' }}
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
       - name: Compilar la web apuntando a la base local
         if: ${{ steps.ya.outputs.paso != 'true' }}
         run: |
-          flutter pub get
           flutter build web --release --pwa-strategy=none \
             --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
 
