@@ -2,7 +2,7 @@
 -- No escribe datos ni toma ninguna tabla. Las que ya existían se reemplazan con los mismos campos, por si alguien las está usando.
 -- barrera: quita líneas de private.post_empty: su cuerpo entero pasó a private.post_need; aquí queda el recorte que usa la alerta.
 -- barrera: quita líneas de private.post_off_hours: la pregunta la contesta private.post_need.
-CREATE OR REPLACE FUNCTION private.post_need(p_post uuid, p_open boolean DEFAULT false)
+CREATE OR REPLACE FUNCTION private.post_need(p_post uuid, p_ask text DEFAULT 'alert')
  RETURNS TABLE(manned boolean, needs boolean, red boolean, empty_since timestamp with time zone, red_at timestamp with time zone, tells boolean, reason text, guard_id uuid, since timestamp with time zone, alert_at timestamp with time zone, key uuid, detail text)
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER ROWS 1
@@ -20,15 +20,19 @@ begin
    where sp.id = p_post and sp.active;
   if not found then needs := private.post_needs_guard(p_post); manned := false; red := false; tells := false; return next; return; end if;
   needs := private.post_needs_guard(p_post);
-  manned := exists (select 1 from private.post_people(p_post) g where g.counts);
+  -- Quien solo pregunta por el horario [p_ask = 'hours'] ya tiene su respuesta: lo que sigue puede sumar motivos para pedir guarda, no quitarlos.
+  if needs and p_ask = 'hours' then return next; return; end if;
+  -- El que cuenta; si nadie cuenta, el que sigue anotado en el puesto pero ya no está: lo tenía sin entregar, o lo cubría.
+  select g.counts, case when g.event_id is null then 'gone' else 'cover' end as why, g.guard_id as who,
+         case when g.event_id is null then greatest(g.gone_since, g.since) else g.gone_since end as at, coalesce(g.reception_id, g.event_id) as ref,
+         g.shift_id as shift, g.outside as outside, g.ends_at as ends, g.scheduled as sched
+    into x from private.post_people(p_post) g where g.counts or g.event_id is null or g.gone_since is not null
+   order by g.counts desc, 4 desc limit 1;
+  manned := coalesce(x.counts, false);
   if manned then red := false; tells := false; return next; return; end if;
 
   select q.* into x from (
-    -- Sigue anotado en el puesto, pero ya no está: lo tenía sin entregar, o lo cubría.
-    select case when g.event_id is null then 'gone' else 'cover' end as why, g.guard_id as who,
-           case when g.event_id is null then greatest(g.gone_since, g.since) else g.gone_since end as at, coalesce(g.reception_id, g.event_id) as ref,
-           g.shift_id as shift, g.outside as outside, g.ends_at as ends, g.scheduled as sched
-      from private.post_people(p_post) g where g.event_id is null or g.gone_since is not null
+    select x.why, x.who, x.at, x.ref, x.shift, x.outside, x.ends, x.sched where x.why is not null
     union all
     -- El último que estuvo y por qué dejó de estar.
     select u.why, u.guard_id, u.at, u.ref, u.shift_id, false, null, false from private.post_last_out(p_post, true) u
@@ -54,10 +58,10 @@ begin
   needs := needs or tells;
   if not needs then red := false; return next; return; end if;
   reason := x.why;  -- vacío: nunca entró nadie y no tiene turno cargado
-  -- Desde cuándo pide guarda sin parar: solo si lo preguntan [p_open], porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
+  -- Desde cuándo pide guarda sin parar: solo si lo preguntan [p_ask = 'screen'], porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
   -- turnos no lo corta, y lo anterior al último que estuvo no cambia nada. Se mira una semana de horario y de turnos (el horario se repite
   -- cada semana), más el turno en curso, dure lo que dure.
-  if p_open then
+  if p_ask = 'screen' then
     select c.at into v_open from (
       select sh.starts_at as at from public.shifts sh
        where sh.site_id = p.site_id and not sh.cancelled and (sh.post_id is null or sh.post_id = p_post)
@@ -132,7 +136,7 @@ $f$;
 create or replace function private.post_off_hours(p_post uuid) returns boolean
 language sql stable security definer set search_path to '' as $f$
   -- ¿A esta hora ya no pide guarda? private.post_need. No decide nada.
-  select coalesce((select not n.needs from private.post_need(p_post) n where p_post is not null), false)
+  select coalesce((select not n.needs from private.post_need(p_post, 'hours') n where p_post is not null), false)
 $f$;
 create or replace function private.post_state(p_post uuid)
 returns table(post_id uuid, post text, state text, level text, since timestamptz, red_at timestamptz, no_shift boolean, people jsonb, coming jsonb)
@@ -142,7 +146,7 @@ language sql stable security definer set search_path to '' as $f$
          case x.state when 'coming' then 'yellow' when 'empty' then case when n.red then 'red' else 'orange' end else 'ok' end,
          n.empty_since, case when not n.red then n.red_at end, n.needs and not n.manned and n.reason is null, g.people, w.coming
     from public.site_posts sp join public.sites st on st.id = sp.site_id and st.active
-   cross join lateral private.post_need(sp.id, true) n
+   cross join lateral private.post_need(sp.id, 'screen') n
     left join lateral (
       select jsonb_agg(jsonb_build_object('guard_id', q.guard_id, 'name', pr.full_name, 'since', coalesce(q.held_since, q.since), 'cover', q.event_id is not null,
                                           'away', case when q.gone_since is not null then private.gone_text(st.company_id, q.outside, q.gone_since) end) order by q.since) as people
@@ -272,7 +276,7 @@ AS $function$
    where sp.site_id = p_site and sp.active and h.reception_id is not null and not h.stale
 $function$
 ;
-revoke all on function private.post_need(uuid, boolean) from public, anon, authenticated;
+revoke all on function private.post_need(uuid, text) from public, anon, authenticated;
 revoke all on function private.post_state(uuid) from public, anon, authenticated;
 revoke all on function public.post_states() from public, anon;
 grant execute on function public.post_states() to authenticated;
