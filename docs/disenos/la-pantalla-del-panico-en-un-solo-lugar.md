@@ -109,7 +109,7 @@ Lo que se dice en su lugar es lo que sí pasó: desde qué hora va, `attended_at
 ## Qué más cambia
 
 - Una migración que borra `public.attend_panic` y la crea sin `p_eta` (el aviso, el renglón del caso, y no escribir la hora en la alerta), y reescribe `private.panic_help_tick` (dos frases). Mismos permisos y mismos plazos. Las apps instaladas llaman solo con el pánico y siguen sirviendo; `public.panic_answer` también la llama así y no se toca.
-- Las pruebas que usaban `p_eta` para no esperar mueven `help_eta`: `supabase/tests/la_alarma_se_repite.sql`, `supabase/tests/panico_companeros.sql`, `supabase/tests/presencia_gps_y_panico_cerrado.sql`, `supabase/tests/ningun_aviso_colgado.sql` y `e2e/simulacro.js`, que en su base local lo mueve y en staging, de noche, espera los 10 minutos.
+- Las pruebas que usaban `p_eta` para no esperar mueven `help_eta`: `supabase/tests/la_alarma_se_repite.sql`, `supabase/tests/panico_companeros.sql`, `supabase/tests/presencia_gps_y_panico_cerrado.sql`, `supabase/tests/ningun_aviso_colgado.sql` y `e2e/simulacro.js`, que en su base local lo mueve y en staging, de noche, espera los 10 minutos. Ese guion también busca las palabras viejas de la franja ("SIN ATENDER", "ATENDIDO (…)") y se ajusta.
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAnswerService.kt` y `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAlarm.kt`: la notificación usa el título y el texto de la tabla. Hoy el título fijo es "Pánico".
 - `lib/panic/panic_open_banner.dart` y `lib/screens/sites/site_alerts_card.dart`: toman la frase corta de la tabla.
 - `lib/panic/panic_page.dart` y `lib/screens/sites/site_location.dart`: la barra de desplazamiento y el botón del mapa toman la letra del color en que están.
@@ -129,7 +129,7 @@ Lo que se dice en su lugar es lo que sí pasó: desde qué hora va, `attended_at
 | Beto | Aviso en su teléfono, Ana va | "🚨 Ayuda en camino": el mismo texto |
 | Beto | Carlos lo atiende, pantalla y aviso "🚨 Ya lo atienden" | "Carlos atiende su pánico a distancia, desde monitoreo. Póngase a salvo y llame si puede." Es la del aviso de hoy; la pantalla decía otra |
 | Beto | Lo atienden y no consta quién va | "Carlos está atendiendo su pánico. Póngase a salvo y llame si puede." (como hoy) |
-| Beto | Alguien iba y no recibe noticias hace 45 s | "A las 12:07 Ana iba hacia usted. Desde entonces este teléfono no recibe noticias. Llame ahora: las llamadas sí funcionan." Con Carlos: "A las 12:07 Carlos atendía su pánico…" |
+| Beto | Alguien iba y no recibe noticias hace 45 s | "A las 12:07 Ana iba hacia usted. Desde entonces este teléfono no recibe noticias. Llame ahora para saber si siguen en camino." Con Carlos: "A las 12:07 Carlos atendía su pánico…" |
 | Beto | Recibido, sin nadie, y no recibe noticias hace 45 s | Se agrega: "Este teléfono no recibe noticias desde las 12:07: puede que ya lo atiendan. Llame ahora." |
 | Beto | Ana llegó | "Ana ya llegó." (como hoy) |
 | Beto | Nadie marcó la llegada en 10 minutos | "Nadie ha marcado que llegó con usted. Se está avisando otra vez. Póngase a salvo y llame si puede." |
@@ -218,7 +218,7 @@ Ninguno cambia quién puede, a quién le suena ni quién responde.
 ## Aparte, no entra aquí
 
 - **Hora de llegada calculada con el GPS de Ana:** Isaac la quiere. Necesita que el teléfono del supervisor reporte su ubicación (regla base 34). Cuando exista, entra como un dato más de la fila "Alguien va".
-- **La franja fija de arriba** ("PÁNICO · ATENDIDO") sigue roja en todos los estados, con el rojo de la tabla; sus palabras sí salen de ella. Isaac la pidió roja, y dice que la empresa tiene un pánico abierto, no cómo va para quien mira.
+- **El color de la franja fija de arriba** ("PÁNICO · …") sigue rojo en todos los estados, con el rojo de la tabla; sus palabras sí salen de ella. Isaac la pidió roja, y la franja dice que la empresa tiene un pánico abierto, no cómo va para quien mira.
 - **Quién va cuando Ana toca ATENDER:** el botón ya dice "ATENDER: VOY EN CAMINO". No cambia.
 - **Ana sin señal** no se entera del cierre hasta que vuelve. Lo que lee sigue siendo cierto: ella dijo que iba y quedó registrado.
 - La tarjeta y los avisos de las demás alertas tienen sus propias palabras y colores.
