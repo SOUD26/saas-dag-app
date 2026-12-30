@@ -32,17 +32,17 @@ UnreadChat _chat(DateTime? at) => UnreadChat({
     });
 
 Widget _card(List<Map<String, dynamic>> rows) =>
-    Theme(data: buildTheme(), child: Padding(padding: const EdgeInsets.all(16), child: SiteAlertsCard(testRows: rows)));
+    Theme(data: buildTheme(), child: Padding(padding: const EdgeInsets.all(16), child: SiteAlertsCard(testRows: rows, posts: const [])));
 
 void main() {
   test('Nunca "Todo atendido" si queda algo abierto', () {
-    expect(emptyPendingText(held: 0, decide: 0), 'Todo atendido.');
-    expect(emptyPendingText(held: 1, decide: 0), isNot(contains('Todo atendido')));
-    expect(emptyPendingText(held: 0, decide: 2), isNot(contains('Todo atendido')));
-    expect(emptyPendingText(held: 1, decide: 0), contains('1 sigue abierta'));
-    expect(emptyPendingText(held: 2, decide: 1), contains('3 siguen abiertas'));
+    expect(emptyPendingText(posts: const [], held: 0, decide: 0), 'Todo atendido.');
+    expect(emptyPendingText(posts: const [], held: 1, decide: 0), isNot(contains('Todo atendido')));
+    expect(emptyPendingText(posts: const [], held: 0, decide: 2), isNot(contains('Todo atendido')));
+    expect(emptyPendingText(posts: const [], held: 1, decide: 0), contains('1 sigue abierta'));
+    expect(emptyPendingText(posts: const [], held: 2, decide: 1), contains('3 siguen abiertas'));
     // Un pánico en curso sigue abierto aunque alguien ya lo atienda (#332).
-    expect(emptyPendingText(held: 0, decide: 0, going: 1), contains('1 sigue abierta'));
+    expect(emptyPendingText(posts: const [], held: 0, decide: 0, going: 1), contains('1 sigue abierta'));
   });
 
   testWidgets('Pánico en manos del administrador: la tarjeta NO dice "Todo atendido"', (tester) async {

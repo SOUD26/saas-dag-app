@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/alerts/alert_live.dart';
+import 'package:saas_dag_app/vista/vista_datos.dart' show Respuesta;
 
 import 'fake_supabase.dart';
 import 'load_fail.dart';
@@ -44,6 +45,11 @@ class PanelServer {
         'arrived_at': arrived ? _now.subtract(const Duration(hours: 1)).toIso8601String() : null, 'status': status,
       };
 
+  /// Lo que contestaría la base de sus puestos: con guarda donde alguien recibió, y ninguno si el sitio no está activo.
+  static List<Map<String, dynamic>> _posts(Map<String, Object?> s) => s['active'] != true
+      ? const []
+      : Respuesta.estados(s['posts'] as int, [for (final g in s['on_duty']! as List) Map<String, dynamic>.from(g as Map)]);
+
   void install() {
     FakeSupabase.answers
       ..addAll(healthy())
@@ -63,7 +69,11 @@ class PanelServer {
         ],
         'rpc/document_alerts': (Uri _) => documents,
         'rpc/supervisor_overview': (Uri _) => [
-              for (final s in sites) {...s, 'pending_alerts': alerts.where((a) => a['site_id'] == s['id']).length, 'pending_red': alerts.where((a) => a['site_id'] == s['id']).length},
+              for (final s in sites) {...s, 'post_states': _posts(s), 'pending_alerts': alerts.where((a) => a['site_id'] == s['id']).length, 'pending_red': alerts.where((a) => a['site_id'] == s['id']).length},
+            ],
+        'rpc/post_states': (Uri _) => [
+              for (final s in sites)
+                for (final p in _posts(s)) {...p, 'site_id': s['id'], 'site': s['name']},
             ],
         'rpc/profile_gaps': <Object>[],
         'rpc/presence_justifications_list': <Object>[],

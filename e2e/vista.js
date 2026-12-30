@@ -627,7 +627,7 @@ const cerca = (a, b, x) => Math.abs(a - b) <= x;
       exigir(!/a propósito|de turno: \d+ de/.test(await dice()), 'quedó un mensaje viejo');
       await p.locator('.vm-sitio').first().click();
       await p.getByText('Próximo turno: Guarda Demo').waitFor();
-      exigir((await p.locator('.vm-guarda').count()) === 0 && /Nadie de turno/.test(await dice()), 'inventó a alguien');
+      exigir((await p.locator('.vm-guarda').count()) === 0 && /sin guarda/.test(await dice()), 'inventó a alguien');
       exigir(p.errores.length === 0, `errores: ${p.errores.join(' | ')}`);
     });
   }

@@ -360,7 +360,10 @@ begin
   -- de noche; si no, solo `demo-viva`, que es lo de siempre en staging.
   -- A las 7:00 y a las 19:00 entra otro guarda, y nadie lee por el que se fue: con el relevo recién hecho, la ronda de antes se cancela, como
   -- debe ser. Aquí el turno empezó hace rato: si el relevo fue hace menos de 6 horas, turnos y relevos del sitio se corren 6 horas atrás.
+  -- Cerca de esas horas unos ya relevaron y otros no (cada guarda llega unos minutos antes o después de su hora): correrlo así deja turnos terminados hace 6
+  -- horas sin su relevo, y la base avisa con razón. Por eso primero termina el cambio de turno, con la hora de media hora después.
   if exists (select 1 from public.post_handovers where site_id = residencial and kind = 'reception' and created_at > now() - interval '6 hours') then
+    perform demo.poner_al_dia(now() + interval '30 minutes');
     update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where site_id = residencial;
     update public.post_handovers set created_at = created_at - interval '6 hours', happened_at = happened_at - interval '6 hours' where site_id = residencial;
   end if;

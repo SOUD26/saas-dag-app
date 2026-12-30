@@ -97,7 +97,7 @@ void main() {
         await tap(t, 'Guardar cambios');
         expect(asked.take(), _sorted([
           'rpc/save_site', ..._data, 'rpc/sites_attention', 'rpc/supervisor_overview',
-          'alerts', 'clients', 'sites', 'guard_sites', 'supervisor_sites', ...more,
+          'rpc/post_states', 'alerts', 'clients', 'sites', 'guard_sites', 'supervisor_sites', ...more,
         ]));
         expect(find.text('Sitio Renombrado'), findsWidgets, reason: 'en la ficha');
         await back(t);

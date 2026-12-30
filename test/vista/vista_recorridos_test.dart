@@ -83,9 +83,11 @@ void main() {
   });
 
   void dar({String rol = 'company_admin', bool puede = true, List<Fila> rondas = const [], String estado = 'encendidas', List<Fila>? lugares, List<String> enGarita = const ['Juan']}) {
+    final gente = [for (final n in enGarita) Respuesta.guarda(n.toLowerCase(), n, 'Garita', DateTime.now().subtract(const Duration(hours: 1)))];
     contestar(rol: rol, lugares: lugares, sitios: [
-      Respuesta.sitio('s', 'Los Pinos', deTurno: [
-        for (final n in enGarita) Respuesta.guarda(n.toLowerCase(), n, 'Garita', DateTime.now().subtract(const Duration(hours: 1))),
+      Respuesta.sitio('s', 'Los Pinos', deTurno: gente, estados: [
+        if (gente.isEmpty) Respuesta.estado('Garita', 'empty', 'red') else ...Respuesta.estados(1, gente),
+        Respuesta.estado('Patio', 'empty', 'red'),
       ]),
     ]);
     Nube.respuestas['rpc/site_rounds'] = (_) => Respuesta.rondas(estado: estado, porPuesto: base.porPuesto, manages: puede, rondas: rondas, puntos: [

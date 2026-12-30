@@ -645,7 +645,7 @@ async function escribir(p, textoNota) {
     await ui.tap(adm, /^Sitios/, { wait: 3000 });
     await ui.see(adm, /PRUEBA Sitio B/, { timeout: 30000 });
     await ui.see(adm, /Ordenar por/);
-    await ui.see(adm, /guardas en turno/);
+    await ui.see(adm, /puestos con guarda/);
     // Los accesos de arriba (catálogo, visitas, fotos de documentos) viven en el menú "Más".
     await ui.tap(adm, /^Más opciones/, { wait: 1500 });
     await ui.see(adm, /Fotos de documentos/);
@@ -752,7 +752,7 @@ async function escribir(p, textoNota) {
   });
 
   // ---------- "Voy a cubrir" va por puesto (contrato de turnos, R15) ----------
-  await paso('14. Dos puestos solos: el supervisor va a uno y el otro sigue en rojo', [sup], async () => {
+  await paso('14. Dos puestos solos: el supervisor va a uno y el otro sigue en rojo; al irse, los tres roles leen el mismo puesto sin guarda', [sup, adm, mon], async () => {
     const SITIO = 'PRUEBA Dos puestos';
     const [guardId, supId] = await Promise.all(['username=eq.e2eguarda', 'full_name=eq.PRUEBA%20Supervisor'].map(
       async (q) => (await api.rest('admin', `profiles?company_id=eq.${api.COMPANY}&${q}&select=id`))[0].id));
@@ -828,6 +828,26 @@ async function escribir(p, textoNota) {
       await ui.see(sup, new RegExp(`Ya no cubre ${nombre}`), { timeout: 20000 });
       const activas = await api.rpc('supervisor', 'my_cover_active', {});
       if (activas.length) throw new Error(`Tocó "Me voy" y el servidor dice que sigue cubriendo: ${JSON.stringify(activas)}`);
+      // Falla 85 (C20 de docs/disenos/estado-del-puesto.md): la administración cierra la alerta y el puesto sigue solo. La base le
+      // contesta lo mismo a los tres, y las tres pantallas lo dicen: ninguna queda "Todo en orden" ni deduce otra cosa.
+      for (const a of await api.rest('admin', `alerts?site_id=eq.${sitio}&case_state=neq.closed&select=id`)) {
+        await api.rpc('admin', 'case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Simulacro automatico: cerrada con el puesto solo' });
+      }
+      const estados = [];
+      for (const rol of ['supervisor', 'monitoreo', 'admin']) {
+        const l = (await api.rpc(rol, 'post_states', {})).filter((x) => x.site_id === sitio).map((x) => `${x.post}: ${x.state}, desde ${x.since}`).sort();
+        estados.push(l.join(' | '));
+      }
+      if (new Set(estados).size !== 1 || !estados[0].includes(`${nombre}: empty`) || !estados[0].includes(`${elegido}: occupied`)) {
+        throw new Error(`Los tres roles deben leer ${nombre} sin guarda y ${elegido} con guarda, y leen ${JSON.stringify(estados)}`);
+      }
+      for (const p of [sup, mon, adm]) {
+        await ui.recargar(p);
+        if (p !== mon) await irAInicio(p);
+        if (p === adm) await ui.tap(adm, /^Sitios/, { wait: 3000 });
+        await ui.see(p, new RegExp(`${SITIO}[\\s\\S]*${nombre} sin guarda`), { timeout: 45000 });
+        await ui.screenshot(p, `14d-puesto-solo-${p.role}`);
+      }
     } finally {
       const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
       if (v) await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Limpieza automatica del simulacro' });

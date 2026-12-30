@@ -59,6 +59,82 @@ begin
   return v;
 end $f$;
 
+-- E · Cómo está el puesto (docs/disenos/estado-del-puesto.md, C1, C2, C24 y C25; falla 85). En una empresa aparte y con monitoreo encendido.
+-- Lo que lee una persona de los puestos de un sitio, por el resumen y por el panel. Si las dos puertas no dicen lo mismo, lo dice.
+create function pg_temp.puestos(p uuid, p_site uuid) returns text language plpgsql as $f$
+declare v text; w text;
+begin
+  perform pg_temp.as_user(p);
+  select string_agg(x::text, ' ' order by x ->> 'post') into v from jsonb_array_elements(public.supervisor_overview()) o, jsonb_array_elements(o -> 'post_states') x where o ->> 'id' = p_site::text;
+  select string_agg((x - 'site_id' - 'site')::text, ' ' order by x ->> 'post') into w from jsonb_array_elements(public.post_states()) x where x ->> 'site_id' = p_site::text;
+  execute 'reset role';
+  return case when v is distinct from w then 'el resumen dice ' || coalesce(v, 'nada') || ' y el panel ' || coalesce(w, 'nada') else coalesce(v, 'nada') end;
+end $f$;
+-- Los tres leen lo mismo, y es lo esperado: estado, color, desde cuándo y quién está.
+create function pg_temp.iguales(r text, nombre text, p uuid[], p_site uuid, p_espera text) returns text language plpgsql as $f$
+declare v text; w text; u uuid; j jsonb;
+begin
+  foreach u in array p loop
+    w := pg_temp.puestos(u, p_site);
+    if v is not null and w <> v then return r || E'\n' || nombre || ': FALLA  [uno lee ' || v || ' y ' || (select full_name from public.profiles where id = u) || ' lee ' || w || ']'; end if;
+    v := w;
+  end loop;
+  if v !~ '^\{' then return r || E'\n' || nombre || ': FALLA  [' || v || ']'; end if;
+  j := v::jsonb;
+  w := concat_ws(' ', j ->> 'state', j ->> 'level', round(extract(epoch from now() - (j ->> 'since')::timestamptz) / 60)::text, j -> 'people' -> 0 ->> 'name');
+  return r || E'\n' || nombre || ': ' || case when w = p_espera then 'ok' else 'FALLA  [' || w || ']' end;
+end $f$;
+create function pg_temp.estado_del_puesto() returns text language plpgsql as $f$
+declare
+  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); p uuid; a uuid; ac uuid := gen_random_uuid(); tres uuid[]; r text := ''; v text;
+  adm uuid; sup uuid; otro uuid; mon uuid; dos uuid; isa uuid;
+begin
+  insert into public.companies (id, name) values (co, 'Coherencia 85');
+  insert into public.company_modules (company_id, module, enabled) values (co, 'monitoreo', true) on conflict (company_id, module) do update set enabled = true;
+  adm := pg_temp.mk('company_admin', co, 'Josselyn'); sup := pg_temp.mk('supervisor', co, 'Sahir'); otro := pg_temp.mk('supervisor', co, 'Otro'); mon := pg_temp.mk('monitoreo', co, 'Operador');
+  dos := pg_temp.mk('guard', co, 'Prueba Dos'); isa := pg_temp.mk('guard', co, 'Isaac Guarda'); tres := array[sup, mon, adm];
+  update public.company_alert_engine set new_engine = true where company_id = co;
+  with ses as (insert into auth.sessions (id, user_id) select gen_random_uuid(), u from unnest(tres) u returning id, user_id)
+  insert into public.device_tokens (user_id, company_id, token, session_id) select user_id, co, 'ficha-' || user_id, id from ses;
+  insert into public.sites (id, company_id, name, lat, lng, radius_m, status) values (s, co, 'Casa', 14.6, -90.5, 100, 'approved');
+  delete from public.site_posts where site_id = s;
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita') returning id into p;
+  insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
+  insert into public.guard_sites (guard_id, site_id, company_id) values (dos, s, co), (isa, s, co);
+  -- El turno de Prueba Dos terminó hace 83 min; el de Isaac empezó entonces y no lo ha iniciado.
+  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
+  values (co, s, dos, now() - interval '203 minutes', now() - interval '83 minutes'), (co, s, isa, now() - interval '83 minutes', now() + interval '37 minutes');
+  perform private.post_empty_check(p);
+  select x.id into a from public.alerts x where x.post_id = p and x.kind in ('puesto_sin_guarda', 'sitio_sin_guarda') and x.case_state <> 'closed';
+  r := pg_temp.iguales(r, 'E1 C2 (regla base 17) Garita sola y con su roja: supervisor, monitoreo y administración leen lo mismo', tres, s, 'empty red 83');
+
+  -- C24 (regla base 15): el supervisor la toma con una hora, sin mandar a nadie. Ningún botón de hoy lo ofrece en un puesto sin guarda ("La
+  -- atiendo" está sin construir): el compromiso se anota con su dueña, private.alert_commit, que es a donde llegará ese botón.
+  v := private.alert_commit('va', a, p_who => sup, p_until => now() + interval '20 minutes', p_note => 'Lo estoy resolviendo', p_by => sup);
+  r := pg_temp.t(r, 'E2 C24 (regla base 15) la tomó con su nombre y una hora: ya no suena (' || v || ')', (select private.alert_hold(x) > now() from public.alerts x where x.id = a));
+  r := pg_temp.iguales(r, 'E2 C24 (regla base 15) y los tres siguen leyendo sin guarda, rojo', tres, s, 'empty red 83');
+
+  -- C2: la administración cierra la roja y el puesto sigue solo.
+  perform pg_temp.as_user(adm); perform public.case_close(a, 'justified', null, 'Ya lo vi'); execute 'reset role';
+  perform private.post_empty_check(p);
+  r := pg_temp.t(r, 'E3 C2 la roja quedó cerrada y no hay otra', not exists (select 1 from public.alerts x where x.post_id = p and x.kind in ('puesto_sin_guarda', 'sitio_sin_guarda') and x.case_state <> 'closed'));
+  r := pg_temp.iguales(r, 'E3 C2 (regla base 17) cerrada la roja, los tres leen sin guarda, rojo, desde la misma hora', tres, s, 'empty red 83');
+
+  -- C1, la falla 85: recibe un guarda sin turno y el del turno no inició.
+  insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values (ac, co, s, p, 'reception', dos, now() - interval '2 minutes');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m) values (dos, co, s, now(), now(), 14.6, -90.5, true, 5);
+  r := pg_temp.t(r, 'E4 C1 el guarda del turno sigue sin iniciar', private.site_punctuality(s) ->> 'status' in ('missing', 'closed'));
+  r := pg_temp.iguales(r, 'E4 C1 (regla base 1) falla 85: recibió otro y la roja está cerrada, los tres leen con guarda y su nombre', tres, s, 'occupied ok Prueba Dos');
+
+  -- C25 (regla base 23): quien cubre monitoreo lee lo mismo que monitoreo, también de un sitio que no es suyo.
+  r := pg_temp.t(r, 'E5 C25 (regla base 23) un supervisor de otro sitio, sin cubrir monitoreo, no lee nada', pg_temp.puestos(otro, s) = 'nada');
+  insert into public.monitor_covers (company_id, user_id, granted_by, expires_at) values (co, otro, adm, now() + interval '8 hours');
+  r := pg_temp.iguales(r, 'E5 C25 (regla base 23) mientras cubre monitoreo lee lo mismo que los tres', tres || otro, s, 'occupied ok Prueba Dos');
+  update public.monitor_covers set ended_at = now() where user_id = otro;
+  r := pg_temp.t(r, 'E5 C25 (regla base 23) al dejar de cubrir no lee nada', pg_temp.puestos(otro, s) = 'nada');
+  return r;
+end $f$;
+
 do $$
 declare
   co uuid := gen_random_uuid(); cl uuid := gen_random_uuid();
@@ -264,5 +340,6 @@ begin
   r := pg_temp.t(r, 'H1 los avisos de relevo y fin de turno usan 12 h (empresa en 12 h) [' || coalesce(txt, '') || ']',
     txt is not null and txt !~ '\m([01]?[0-9]|2[0-3]):[0-5][0-9]\M(?!\s?[AaPp]\.?\s?[Mm])');
 
+  r := r || pg_temp.estado_del_puesto();
   raise exception E'\nINFORME:%', r;
 end $$;
