@@ -1,0 +1,378 @@
+import 'package:flutter/material.dart';
+
+import '../../supabase.dart';
+import '../../theme.dart';
+import '../../util/clock.dart';
+import '../../util/orden.dart';
+import '../../widgets/load_state.dart';
+import 'admin_data.dart';
+import 'admin_sheets.dart' show Reload;
+import 'admin_ui.dart';
+import 'shift_day.dart';
+
+/// Las horas que se van a cargar: la primera entrada, la primera salida y cómo se repite. Van en hora de Guatemala.
+/// Si un turno cabe o no lo decide la base (`private.shift_fits`); aquí solo se arma y se cuenta.
+class ShiftPlan {
+  const ShiftPlan(this.from, this.to, {this.every = 1, this.times = 1});
+  final DateTime from, to;
+  final int every; // cada cuántos días
+  final int times; // cuántas veces
+
+  Duration get lasts => to.difference(from);
+
+  /// Hasta 24 horas se repite al día siguiente; uno largo trabaja y libra lo mismo (7 y 7).
+  static int proposedEvery(Duration lasts) =>
+      lasts <= const Duration(hours: 24) ? 1 : 2 * (lasts.inMinutes / Duration.minutesPerDay).ceil();
+
+  /// Se pisaría consigo mismo: vuelve a empezar antes de haber terminado.
+  bool get overlapsItself => times > 1 && Duration(days: every) < lasts;
+
+  List<(DateTime, DateTime)> get all => [
+        for (var i = 0; i < times; i++) (from.add(Duration(days: every * i)), to.add(Duration(days: every * i))),
+      ];
+
+  /// "Trabaja 12 horas" o "Trabaja 7 días seguidos (168 horas)".
+  String get total {
+    if (lasts <= Duration.zero) return 'La salida tiene que ser después de la entrada';
+    final d = lasts.inDays, h = lasts.inHours % 24, m = lasts.inMinutes % 60;
+    String n(int v, String one) => '$v ${v == 1 ? one : '${one}s'}';
+    final parts = [if (d > 0) n(d, 'día'), if (h > 0) n(h, 'hora'), if (m > 0) n(m, 'minuto')];
+    final text = parts.length == 1 ? parts.first : '${parts.sublist(0, parts.length - 1).join(', ')} y ${parts.last}';
+    return d == 0 ? 'Trabaja $text' : 'Trabaja $text ${d == 1 && parts.length == 1 ? 'seguido' : 'seguidos'} (${lasts.inHours} horas)';
+  }
+
+  bool get long => lasts >= const Duration(hours: 24);
+
+  String get summary {
+    final first = fmtSpan(from, to, day: true, join: ' → ');
+    if (times == 1) return first;
+    final last = all.last.$2;
+    return '$times turnos. El primero: $first. El último termina ${fmtDayShort(last)} ${timeOf(last)}';
+  }
+}
+
+Future<void> showShiftDialog(
+  BuildContext context,
+  AdminData d,
+  String companyId,
+  Reload reload, {
+  AShift? existing,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _ShiftDialog(d: d, companyId: companyId, reload: reload, existing: existing),
+  );
+}
+
+class _ShiftDialog extends StatefulWidget {
+  const _ShiftDialog({required this.d, required this.companyId, required this.reload, this.existing});
+  final AdminData d;
+  final String companyId;
+  final Reload reload;
+  final AShift? existing;
+
+  @override
+  State<_ShiftDialog> createState() => _ShiftDialogState();
+}
+
+class _ShiftDialogState extends State<_ShiftDialog> {
+  String? _guardId;
+  String? _siteId;
+  String? _postId;
+  List<(String, String)> _posts = const [];
+  Map<String, String> _fixed = const {}; // guarda → su puesto fijo en este sitio
+  final LoadState _postsState = LoadState();
+  late DateTime _from, _to; // hora de Guatemala
+  int _times = 1;
+  int? _every; // nulo = lo que se propone
+  bool _busy = false;
+  String? _error;
+
+  ShiftPlan get _plan => ShiftPlan(_from, _to, every: _every ?? ShiftPlan.proposedEvery(_to.difference(_from)), times: _times);
+
+  @override
+  void initState() {
+    super.initState();
+    final x = widget.existing;
+    if (x != null) {
+      _guardId = x.guardId;
+      _siteId = x.siteId;
+      _from = gtLocal(x.startsAt);
+      _to = gtLocal(x.endsAt);
+      _loadPosts();
+    } else {
+      final now = gtLocal(DateTime.now());
+      _from = DateTime.utc(now.year, now.month, now.day, 6);
+      _to = _from.add(const Duration(hours: 12));
+    }
+  }
+
+  Future<void> _loadPosts() async {
+    final site = _siteId;
+    if (site == null) return;
+    try {
+      final p = await supabase.from('site_posts').select('id, name').eq('site_id', site).eq('active', true)
+          .ordenDeLaEmpresa(desempate: 'name').limit(kMaxRows);
+      final a = await supabase.from('guard_sites').select('guard_id, post_id').eq('site_id', site).eq('active', true).limit(kMaxRows);
+      if (!mounted || site != _siteId) return;
+      setState(() {
+        _posts = [for (final x in p) (x['id'] as String, x['name'] as String)];
+        _fixed = {for (final x in a) if (x['post_id'] != null) x['guard_id'] as String: x['post_id'] as String};
+        _postsState.ok();
+        _proposePost();
+      });
+    } catch (_) {
+      if (mounted && site == _siteId) setState(_postsState.fail);
+    }
+  }
+
+  /// El del turno que se cambia, el fijo del guarda en ese sitio o el único que hay. Siempre se puede escoger otro.
+  void _proposePost() {
+    final x = widget.existing;
+    final options = [
+      if (x != null && x.siteId == _siteId) x.postId,
+      _fixed[_guardId],
+      if (_posts.length == 1) _posts.first.$1,
+    ];
+    _postId = options.whereType<String>().where((id) => _posts.any((p) => p.$1 == id)).firstOrNull;
+  }
+
+  void _pickSite(String? v) {
+    setState(() {
+      _siteId = v;
+      _postId = null;
+      _posts = const [];
+      _fixed = const {};
+      _postsState.reset();
+    });
+    _loadPosts();
+  }
+
+  Future<void> _pickDay(bool start) async {
+    final at = start ? _from : _to;
+    // La salida, desde el día de entrada; una fecha muy lejana la frena la base con su mensaje.
+    final p = await showDatePicker(
+      context: context,
+      initialDate: DateTime(at.year, at.month, at.day),
+      firstDate: start ? DateTime(at.year - 1) : DateTime(_from.year, _from.month, _from.day),
+      lastDate: DateTime(at.year + 2),
+    );
+    if (p != null) setState(() => _set(start, DateTime.utc(p.year, p.month, p.day, at.hour, at.minute)));
+  }
+
+  Future<void> _pickTime(bool start) async {
+    final at = start ? _from : _to;
+    final p = await showTimePicker(context: context, initialTime: TimeOfDay(hour: at.hour, minute: at.minute));
+    if (p == null) return;
+    var t = DateTime.utc(at.year, at.month, at.day, p.hour, p.minute);
+    if (!start && !t.isAfter(_from)) t = t.add(const Duration(days: 1)); // sale al día siguiente (turno nocturno)
+    setState(() => _set(start, t));
+  }
+
+  /// Al mover la entrada, la salida se mueve igual: el turno sigue durando lo mismo (12 horas mientras no se cambie).
+  void _set(bool start, DateTime t) {
+    if (start) {
+      _to = t.add(_to.difference(_from));
+      _from = t;
+    } else {
+      _to = t;
+    }
+  }
+
+  Future<void> _save() async {
+    if (_guardId == null || _siteId == null) {
+      setState(() => _error = 'Elija el guarda y el sitio.');
+      return;
+    }
+    final plan = _plan;
+    if (plan.overlapsItself) {
+      setState(() => _error = 'Cada turno empezaría antes de que termine el anterior. Repítalo cada '
+          '${(plan.lasts.inMinutes / Duration.minutesPerDay).ceil()} días o más.');
+      return;
+    }
+    final rows = <Map<String, dynamic>>[
+      for (final (from, to) in plan.all)
+        {
+          'site_id': _siteId,
+          'post_id': _postId,
+          'guard_id': _guardId,
+          'starts_at': gtToUtc(from.year, from.month, from.day, from.hour, from.minute).toIso8601String(),
+          'ends_at': gtToUtc(to.year, to.month, to.day, to.hour, to.minute).toIso8601String(),
+        },
+    ];
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final x = widget.existing;
+      if (x == null) {
+        await insertShifts([for (final r in rows) {'company_id': widget.companyId, ...r}]);
+      } else {
+        await updateShift(x.id, rows.first);
+      }
+      await widget.reload();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      toast(context, x != null ? 'Turno actualizado.' : (rows.length == 1 ? 'Turno guardado.' : '${rows.length} turnos guardados.'));
+    } on ShiftError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'No se pudo guardar el turno. Revise su conexión e intente de nuevo.';
+      });
+    }
+  }
+
+  Widget _moment(bool start) {
+    final at = start ? _from : _to;
+    return Row(
+      children: [
+        Expanded(
+          flex: 3,
+          child: OutlinedButton(
+            style: smallOutline(),
+            onPressed: _busy ? null : () => _pickDay(start),
+            child: Text('${start ? 'Entra' : 'Sale'}: ${fmtDayShort(at)}'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: OutlinedButton(
+            style: smallOutline(),
+            onPressed: _busy ? null : () => _pickTime(start),
+            child: Text(timeOf(at)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _post() {
+    if (_postsState.failed) {
+      return StaleStrip.card(since: _postsState.at, what: 'puestos', onRetry: _loadPosts);
+    }
+    return DropdownButtonFormField<String>(
+      key: ValueKey('puesto $_siteId $_postId ${_posts.length}'),
+      initialValue: _postId,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Puesto',
+        helperText: _siteId == null
+            ? 'Elija primero el sitio'
+            : (_postsState.waiting ? 'Buscando los puestos del sitio' : (_posts.isEmpty ? 'Este sitio todavía no tiene puestos' : null)),
+      ),
+      items: [for (final p in _posts) DropdownMenuItem(value: p.$1, child: Text(p.$2))],
+      onChanged: _busy || _posts.isEmpty ? null : (v) => setState(() => _postId = v),
+    );
+  }
+
+  Widget _repeat(ShiftPlan plan) {
+    final days = {for (var i = 1; i <= 14; i++) i, 21, 28, 30, plan.every, ShiftPlan.proposedEvery(plan.lasts)}.where((n) => n > 0).toList()..sort();
+    return Column(
+      children: [
+        DropdownButtonFormField<int>(
+          initialValue: _times,
+          decoration: const InputDecoration(labelText: 'Cuántas veces'),
+          items: [
+            for (final n in const [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 21, 28])
+              DropdownMenuItem(value: n, child: Text(n == 1 ? 'Una sola vez' : '$n veces')),
+          ],
+          onChanged: _busy ? null : (v) => setState(() => _times = v ?? 1),
+        ),
+        if (_times > 1) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            key: ValueKey('cada ${plan.every}'),
+            initialValue: plan.every,
+            decoration: const InputDecoration(labelText: 'Cada cuántos días'),
+            items: [for (final n in days) DropdownMenuItem(value: n, child: Text(n == 1 ? 'Cada día' : 'Cada $n días'))],
+            onChanged: _busy ? null : (v) => setState(() => _every = v),
+          ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final guards = widget.d.guards.where((g) => g.active || g.id == _guardId).toList();
+    final sites = widget.d.sites.where((s) => s.active || s.id == _siteId).toList();
+    final editing = widget.existing != null;
+    final plan = _plan;
+    final warn = plan.long || plan.lasts <= Duration.zero || plan.lasts > ShiftDay.maxShift;
+    return AlertDialog(
+      title: Text(editing ? 'Editar turno' : 'Nuevo turno'),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _guardId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Guarda'),
+                items: [for (final g in guards) DropdownMenuItem(value: g.id, child: Text(g.name))],
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() {
+                          _guardId = v;
+                          _proposePost();
+                        }),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _siteId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Sitio'),
+                items: [for (final s in sites) DropdownMenuItem(value: s.id, child: Text(s.name))],
+                onChanged: _busy ? null : _pickSite,
+              ),
+              const SizedBox(height: 12),
+              _post(),
+              const SizedBox(height: 12),
+              _moment(true),
+              const SizedBox(height: 8),
+              _moment(false),
+              const SizedBox(height: 8),
+              Text(
+                plan.total,
+                style: TextStyle(
+                  fontWeight: warn ? FontWeight.w800 : FontWeight.w600,
+                  color: warn ? kWarn : AppColors.muted,
+                ),
+              ),
+              if (!editing) ...[const SizedBox(height: 12), _repeat(plan)],
+              const SizedBox(height: 12),
+              Text(plan.summary, style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: AppColors.danger)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          style: smallBtn(),
+          onPressed: _busy ? null : _save,
+          child: const Text('Guardar'),
+        ),
+      ],
+    );
+  }
+}

@@ -587,7 +587,7 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
               title: Text('Turno de ${s['guard'] ?? 'guarda'}'),
               subtitle: Text(
                   '${several ? '${s['post'] ?? 'Sin puesto asignado'} · ' : ''}'
-                  '${_hm(DateTime.parse('${s['starts_at']}'))} a ${_hm(DateTime.parse('${s['ends_at']}'))}'
+                  '${fmtSpan(DateTime.parse('${s['starts_at']}').toLocal(), DateTime.parse('${s['ends_at']}').toLocal())}'
                   '${coverOnWay(s) == null ? '' : ' · ${coverOnWay(s)!['name'] ?? 'alguien'} ya va en camino'}'),
               onTap: () => Navigator.pop(ctx, s),
             ),

@@ -69,6 +69,26 @@ String? fmtDayName(DateTime d, {DateTime? now}) {
   return '${_days[d.weekday - 1]} ${d.day}${d.month == n.month && d.year == n.year ? '' : ' de ${_months[d.month - 1]}'}';
 }
 
+const _weekdays = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+
+/// "mié 06/01".
+String fmtDayShort(DateTime d) => '${_weekdays[d.weekday - 1]} ${_dm(d)}';
+
+/// De una hora a otra: "6:00 AM a 6:00 PM" si es el mismo día; si no, cada una con el suyo ("mié 06/01 12:00 PM a mié 13/01 12:00 PM").
+/// Con [day] dice el día también cuando es el mismo. Las dos horas vienen ya en hora local.
+String fmtSpan(DateTime from, DateTime to, {bool day = false, String join = ' a '}) {
+  final same = from.year == to.year && from.month == to.month && from.day == to.day;
+  final first = same && !day ? timeOf(from) : '${fmtDayShort(from)} ${timeOf(from)}';
+  return '$first$join${same ? timeOf(to) : '${fmtDayShort(to)} ${timeOf(to)}'}';
+}
+
+/// "a las 3:05 PM" si es de hoy; si no, "el mié 06/01 a las 3:05 PM".
+String fmtAt(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final today = d.year == n.year && d.month == n.month && d.day == n.day;
+  return today ? 'a las ${timeOf(d)}' : 'el ${fmtDayShort(d)} a las ${timeOf(d)}';
+}
+
 /// "13/12/2026 3:05 PM".
 String fmtFullDateTime(DateTime d) => '${_dm(d)}/${d.year} ${timeOf(d)}';
 

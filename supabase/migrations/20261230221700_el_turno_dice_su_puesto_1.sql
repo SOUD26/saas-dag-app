@@ -108,3 +108,52 @@ begin
   return v_id;
 end $function$;
 revoke all on function private.post_hours(uuid, timestamptz, timestamptz), private.day_list(smallint[]), private.late_key(uuid, text) from public, anon, authenticated;
+-- La lista de turnos dice el puesto y si es una cobertura (tres columnas al final; lo demás, igual).
+create or replace view public.shift_log with (security_invoker = true) as
+ SELECT s.id AS shift_id,
+    s.company_id,
+    s.site_id,
+    s.guard_id,
+    s.starts_at,
+    s.ends_at,
+    s.grace_minutes,
+    s.cancelled,
+    s.notes,
+    (q.st ->> 'arrived_at'::text)::timestamp with time zone AS arrived_at,
+        CASE
+            WHEN (q.st ->> 'arrived_at'::text) IS NULL THEN NULL::integer
+            WHEN COALESCE((q.st ->> 'stayed'::text)::boolean, false) THEN 0
+            ELSE GREATEST(0::numeric, ceil(EXTRACT(epoch FROM ((q.st ->> 'arrived_at'::text)::timestamp with time zone) - s.starts_at) / 60::numeric))::integer
+        END AS late_minutes,
+    COALESCE(c.checks, 0::bigint) AS checks,
+    GREATEST(COALESCE(c.flags, 0::bigint), COALESCE(c.alerts, 0::bigint)) AS flags,
+        CASE private.shift_state_name(q.st, s.cancelled, s.starts_at, s.ends_at, s.grace_minutes, now())
+            WHEN 'cancelado'::text THEN 'cancelado'::text
+            WHEN 'programado'::text THEN 'programado'::text
+            WHEN 'esperando'::text THEN 'por_iniciar'::text
+            WHEN 'sin_llegada'::text THEN 'sin_llegada'::text
+            WHEN 'ausente'::text THEN 'ausente'::text
+            WHEN 'falta'::text THEN 'falta'::text
+            WHEN 'falta_justificada'::text THEN 'falta_justificada'::text
+            WHEN 'cubierto'::text THEN 'cubierto'::text
+            WHEN 'cubierto_camino'::text THEN 'cubierto_camino'::text
+            WHEN 'reloj_revisar'::text THEN 'reloj_revisar'::text
+            WHEN 'tarde'::text THEN 'tarde'::text
+            WHEN 'tarde_visto'::text THEN 'tarde'::text
+            ELSE 'a_tiempo'::text
+        END AS status,
+    q.st ->> 'covered_by_name'::text AS covered_by_name,
+    (q.st ->> 'covered_from'::text)::timestamp with time zone AS covered_from,
+    q.st ->> 'cover_note'::text AS cover_note,
+    (q.st ->> 'cover_arrived_at'::text)::timestamp with time zone AS cover_arrived_at,
+    (q.st ->> 'double_of'::text) IS NOT NULL AS double_shift,
+    COALESCE((q.st ->> 'cover_no_gps'::text)::boolean, false) AS cover_no_gps,
+    s.post_id,
+    sp.name AS post_name,
+    s.is_cover
+   FROM shifts s
+     LEFT JOIN public.site_posts sp ON sp.id = s.post_id
+     LEFT JOIN private.shift_snapshots n ON n.shift_id = s.id
+     CROSS JOIN LATERAL ( SELECT COALESCE(n.facts, private.shift_facts(s.id)) AS st
+         OFFSET 0) q
+     LEFT JOIN LATERAL private.shift_log_counts(s.guard_id, s.site_id, s.starts_at, s.ends_at) c(checks, flags, alerts) ON true;

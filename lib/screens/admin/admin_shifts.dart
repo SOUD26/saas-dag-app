@@ -11,6 +11,7 @@ import 'admin_ui.dart';
 import 'shift_entry_scans.dart';
 import 'shift_day.dart';
 import 'shift_face_photo.dart';
+import 'shift_form.dart';
 import '../sites/close_duty.dart' show ShiftClosureSection;
 import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
@@ -71,18 +72,21 @@ Color shiftStatusColor(String status) {
   }
 }
 
-String _hours(AShift x) => '${fmtTime(x.startsAt)}–${fmtTime(x.endsAt)}';
-
-const _weekdays = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-
-String _dayTitle(DateTime t) {
-  final l = gtLocal(t);
-  return '${_weekdays[l.weekday - 1]} ${fmtDay(t)}';
+/// "6:00 AM–6:00 PM", o los dos días si no termina el mismo día: "jue 24/12 6:00 PM → vie 25/12 6:00 AM".
+String _hours(AShift x) {
+  final from = gtLocal(x.startsAt), to = gtLocal(x.endsAt);
+  return from.day == to.day && from.month == to.month
+      ? '${fmtTime(x.startsAt)}–${fmtTime(x.endsAt)}'
+      : fmtSpan(from, to, join: ' → ');
 }
 
-/// "jue 24/12 18:00 → vie 25/12 06:00".
-String _daysAndHours(AShift x) =>
-    '${_dayTitle(x.startsAt)} ${fmtTime(x.startsAt)} → ${_dayTitle(x.endsAt)} ${fmtTime(x.endsAt)}';
+String _dayTitle(DateTime t) => fmtDayShort(gtLocal(t));
+
+/// Lo mismo en una fila que no va debajo de su día.
+String _dayAndHours(AShift x) {
+  final h = _hours(x);
+  return h.contains('→') ? h : '${_dayTitle(x.startsAt)} · $h';
+}
 
 // ───────────────────────── Pestaña Turnos ─────────────────────────
 
@@ -236,7 +240,7 @@ class _ShiftsViewState extends State<ShiftsView> {
         }
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: ShiftTile(d: d, x: x, reload: widget.reload, bothDays: earlier),
+          child: ShiftTile(d: d, x: x, reload: widget.reload),
         ));
       }
       if (_upcoming && d.moreShifts) {
@@ -270,15 +274,11 @@ class ShiftTile extends StatelessWidget {
     required this.x,
     required this.reload,
     this.showGuard = true,
-    this.bothDays = false,
   });
   final AdminData d;
   final AShift x;
   final Reload reload;
   final bool showGuard;
-
-  /// Dice el día en que empezó y el día en que termina (turno que viene de un día anterior).
-  final bool bothDays;
 
   @override
   Widget build(BuildContext context) {
@@ -302,8 +302,8 @@ class ShiftTile extends StatelessWidget {
                 ),
                 Text(
                   showGuard
-                      ? '${bothDays ? _daysAndHours(x) : _hours(x)} · ${d.siteName(x.siteId)}${x.doubleShift ? ' · Turno doble' : ''}'
-                      : '${_dayTitle(x.startsAt)} · ${_hours(x)}${x.doubleShift ? ' · Turno doble' : ''}',
+                      ? '${_hours(x)} · ${d.siteName(x.siteId)}${x.doubleShift ? ' · Turno doble' : ''}'
+                      : '${_dayAndHours(x)}${x.doubleShift ? ' · Turno doble' : ''}',
                   style: const TextStyle(color: AppColors.muted, fontSize: 13),
                 ),
               ],
@@ -447,7 +447,7 @@ class _ShiftLogSectionState extends State<ShiftLogSection> {
                     : Icons.schedule_rounded,
                 color: shiftStatusColor(x.status),
               ),
-              title: Text('${_dayTitle(x.startsAt)} · ${_hours(x)}'),
+              title: Text(_dayAndHours(x)),
               subtitle: Text(
                 '${d.siteName(x.siteId)}'
                 '${x.arrivedAt != null ? ' · llegó ${fmtTime(x.arrivedAt!)}' : ''}${x.doubleShift ? ' · Turno doble' : ''}',
@@ -500,6 +500,7 @@ Future<void> showShiftSheet(
             ),
             const SizedBox(height: 12),
             row('Sitio', d.siteName(x.siteId)),
+            row('Puesto', x.postName ?? 'Sin puesto'),
             row('Día', _dayTitle(x.startsAt)),
             row('Horario', _hours(x)),
             row('Tolerancia', '${x.grace} min'),
@@ -660,251 +661,5 @@ Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
   } catch (_) {
     if (context.mounted) toast(context, 'No se pudo cerrar la falta. Revise su conexión.');
     return null;
-  }
-}
-
-// ───────────────────────── Crear / editar turno ─────────────────────────
-
-Future<void> showShiftDialog(
-  BuildContext context,
-  AdminData d,
-  String companyId,
-  Reload reload, {
-  AShift? existing,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) => _ShiftDialog(
-      d: d,
-      companyId: companyId,
-      reload: reload,
-      existing: existing,
-    ),
-  );
-}
-
-class _ShiftDialog extends StatefulWidget {
-  const _ShiftDialog({
-    required this.d,
-    required this.companyId,
-    required this.reload,
-    this.existing,
-  });
-  final AdminData d;
-  final String companyId;
-  final Reload reload;
-  final AShift? existing;
-
-  @override
-  State<_ShiftDialog> createState() => _ShiftDialogState();
-}
-
-class _ShiftDialogState extends State<_ShiftDialog> {
-  String? _guardId;
-  String? _siteId;
-  late DateTime _date; // día local de Guatemala (año, mes, día)
-  TimeOfDay _start = const TimeOfDay(hour: 6, minute: 0);
-  TimeOfDay _end = const TimeOfDay(hour: 18, minute: 0);
-  int _days = 1;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final x = widget.existing;
-    final now = gtLocal(DateTime.now());
-    _date = DateTime(now.year, now.month, now.day);
-    if (x != null) {
-      final s = gtLocal(x.startsAt);
-      final e = gtLocal(x.endsAt);
-      _guardId = x.guardId;
-      _siteId = x.siteId;
-      _date = DateTime(s.year, s.month, s.day);
-      _start = TimeOfDay(hour: s.hour, minute: s.minute);
-      _end = TimeOfDay(hour: e.hour, minute: e.minute);
-    }
-  }
-
-  String _t(TimeOfDay t) => Clock.hm(t.hour, t.minute);
-
-  Future<void> _pickDate() async {
-    final p = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime(_date.year - 1),
-      lastDate: DateTime(_date.year + 2),
-    );
-    if (p != null) setState(() => _date = DateTime(p.year, p.month, p.day));
-  }
-
-  Future<void> _pickTime(bool start) async {
-    final p = await showTimePicker(
-      context: context,
-      initialTime: start ? _start : _end,
-    );
-    if (p != null) setState(() => start ? _start = p : _end = p);
-  }
-
-  Future<void> _save() async {
-    if (_guardId == null || _siteId == null) {
-      setState(() => _error = 'Elija el guarda y el sitio.');
-      return;
-    }
-    final startMin = _start.hour * 60 + _start.minute;
-    var dur = (_end.hour * 60 + _end.minute) - startMin;
-    if (dur <= 0) dur += 24 * 60; // termina al día siguiente (turno nocturno)
-
-    final rows = <Map<String, dynamic>>[];
-    final n = widget.existing == null ? _days : 1;
-    for (var i = 0; i < n; i++) {
-      final day = DateTime(_date.year, _date.month, _date.day + i);
-      final s = gtToUtc(day.year, day.month, day.day, _start.hour, _start.minute);
-      rows.add({
-        'company_id': widget.companyId,
-        'site_id': _siteId,
-        'guard_id': _guardId,
-        'starts_at': s.toIso8601String(),
-        'ends_at': s.add(Duration(minutes: dur)).toIso8601String(),
-      });
-    }
-
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final x = widget.existing;
-      if (x == null) {
-        await insertShifts(rows);
-      } else {
-        await updateShift(x.id, {
-          'site_id': _siteId,
-          'guard_id': _guardId,
-          'starts_at': rows.first['starts_at'],
-          'ends_at': rows.first['ends_at'],
-        });
-      }
-      await widget.reload();
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      toast(context, x == null ? 'Turno guardado.' : 'Turno actualizado.');
-    } on ShiftError catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = e.message;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = 'No se pudo guardar el turno.';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final guards = widget.d.guards.where((g) => g.active || g.id == _guardId).toList();
-    final sites = widget.d.sites.where((s) => s.active || s.id == _siteId).toList();
-    final editing = widget.existing != null;
-    final dateText =
-        '${_date.day.toString().padLeft(2, '0')}/${_date.month.toString().padLeft(2, '0')}/${_date.year}';
-    return AlertDialog(
-      title: Text(editing ? 'Editar turno' : 'Nuevo turno'),
-      content: SizedBox(
-        width: 360,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              DropdownButtonFormField<String>(
-                value: _guardId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Guarda'),
-                items: [
-                  for (final g in guards)
-                    DropdownMenuItem(value: g.id, child: Text(g.name)),
-                ],
-                onChanged: _busy ? null : (v) => setState(() => _guardId = v),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: _siteId,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Sitio'),
-                items: [
-                  for (final s in sites)
-                    DropdownMenuItem(value: s.id, child: Text(s.name)),
-                ],
-                onChanged: _busy ? null : (v) => setState(() => _siteId = v),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                style: smallOutline(),
-                onPressed: _busy ? null : _pickDate,
-                icon: const Icon(Icons.calendar_today_rounded, size: 18),
-                label: Text(editing ? 'Día: $dateText' : 'Desde el día: $dateText'),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: smallOutline(),
-                      onPressed: _busy ? null : () => _pickTime(true),
-                      child: Text('Entra ${_t(_start)}'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      style: smallOutline(),
-                      onPressed: _busy ? null : () => _pickTime(false),
-                      child: Text('Sale ${_t(_end)}'),
-                    ),
-                  ),
-                ],
-              ),
-              if (!editing) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  value: _days,
-                  decoration: const InputDecoration(
-                    labelText: 'Repetir',
-                    helperText: 'Se crea el mismo turno en días seguidos',
-                  ),
-                  items: [
-                    for (final n in const [1, 2, 3, 4, 5, 6, 7, 14, 28])
-                      DropdownMenuItem(
-                        value: n,
-                        child: Text(n == 1 ? 'Solo ese día' : '$n días seguidos'),
-                      ),
-                  ],
-                  onChanged: _busy ? null : (v) => setState(() => _days = v ?? 1),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!, style: const TextStyle(color: AppColors.danger)),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          style: smallBtn(),
-          onPressed: _busy ? null : _save,
-          child: const Text('Guardar'),
-        ),
-      ],
-    );
   }
 }

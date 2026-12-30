@@ -17,9 +17,9 @@ class ShiftDay {
   /// Las 00:00 de ese día, en UTC.
   final DateTime dayStart;
 
-  /// La base no guarda un turno más largo (`shifts_check1`). Con esto las consultas acotan también la hora de inicio,
+  /// La base no guarda un turno más largo (`private.shift_fits`, regla base 1). Con esto las consultas acotan también la hora de inicio,
   /// que es la que tiene índice, sin dejar fuera ninguno.
-  static const maxShift = Duration(hours: 24);
+  static const maxShift = Duration(days: 31);
 
   /// De hoy en adelante, ya cargado.
   bool isFromToday(AShift x) => x.endsAt.isAfter(dayStart);
