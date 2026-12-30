@@ -75,7 +75,7 @@ begin
 
   -- ===== El puesto ya tiene guarda y solo falta decidir =====
   a5 := pg_temp.al(co, s, p4, g, 'red', 'Puesto sin guarda');
-  perform private.fault_to_decide(a5, 'Llegó el relevo.', 'Guarda Dos');
+  perform private.fault_report(a5, 'Llegó el relevo.', 'off_site', 'Guarda Dos');
   r := pg_temp.t(r, 'D1 caso abierto y cubierto: por decidir y no rojo, para los tres, aunque nació roja',
     (select severity = 'red' from public.alerts where id = a5)
     and (select bool_and(pg_temp.ve(x, a5) ->> 'group' = 'por_decidir' and pg_temp.ve(x, a5) ->> 'color' <> 'rojo') from unnest(array[adm, sup, mon]) x));
@@ -83,7 +83,7 @@ begin
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = a6;
   r := pg_temp.t(r, 'D2 pasada al administrador y sin cubrir: actuar ya, en rojo',
     pg_temp.ve(adm, a6) ->> 'group' = 'actuar_ya' and pg_temp.ve(adm, a6) ->> 'color' = 'rojo');
-  perform private.fault_to_decide(a6, 'Llegó el relevo.', 'Guarda Dos');
+  perform private.fault_report(a6, 'Llegó el relevo.', 'off_site', 'Guarda Dos');
   r := pg_temp.t(r, 'D3 pasada al administrador y ya cubierta: por decidir y no rojo',
     pg_temp.ve(adm, a6) ->> 'group' = 'por_decidir' and pg_temp.ve(adm, a6) ->> 'color' <> 'rojo');
   r := pg_temp.t(r, 'D4 por decidir es lo mismo haya subido o no: mismo grupo, mismo color, y las dos suman al administrador',
@@ -109,7 +109,8 @@ begin
   r := pg_temp.t(r, 'C4c y suma a su número, en rojo; en Sitios cuenta como pasada sin respuesta',
     (select sum(con_admin) = 1 from private.alert_counts(co, 'admin', adm))
     and (select escalated = 1 from public.sites_attention() q where q.site_id = s));
-  update public.alerts set case_state = 'closed' where id = a5;
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  perform public.case_close(a5, 'justified', null, 'Llegó a tiempo');  -- por decidir solo la cierra la administración (regla base 36)
   r := pg_temp.t(r, 'C5 cerrada: sin grupo', pg_temp.ve(adm, a5) ->> 'group' is null);
   r := pg_temp.t(r, 'C6 las rojas del número del administrador son exactamente las rojas que se pintan y cuentan',
     (select coalesce(sum(numero_rojo), 0) from private.alert_counts(co, 'admin', adm))

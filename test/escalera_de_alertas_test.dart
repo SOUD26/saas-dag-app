@@ -52,7 +52,7 @@ void main() {
         'detail': 'Garita: nadie recibió el puesto.', 'created_at': DateTime.now().toUtc().toIso8601String(), 'case_state': 'open',
         'case_no': null, 'escalated_auto': false, 'reopen_count': 0, 'alert_admin_only': false, 'review_pending': false,
         'response_kind': null, 'resolved_at': null, 'sites': {'name': 'Casa'}, 'alert_view_role': 'supervisor',
-        'alert_card': const {'group': 'actuar_ya', 'color': 'rojo', 'needs_cover': true, 'unattended': true, 'step': 1, 'next': 'monitoreo'},
+        'alert_card': const {'group': 'actuar_ya', 'color': 'rojo', 'needs_cover': true, 'unattended': true, 'step': 1, 'next': 'monitoreo', 'fault': {'clears': true}},
         ...mas,
       };
 

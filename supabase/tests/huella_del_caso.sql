@@ -77,8 +77,9 @@ begin
     'mon: select public.alert_respond(prueba.de(''panic''), ''text'', ''¿Está bien?'')|monitoreo escribe',
     'sup: select public.alert_respond(prueba.de(''panic''), ''ack'')|alguien responde',
     'datos: insert into public.alert_case_events (company_id, alert_id, site_id, kind, actor_name, actor_role) select company_id, id, site_id, ''peer_coming'', ''Guarda Dos'', ''guard'' from public.alerts where source = ''panic''|entra una línea a la historia',
-    'sup: select public.case_close(prueba.de(''panic''), ''fault'', ''other'', ''nota'')|se cierra como falta',
-    'sup: select public.case_consequence_set(prueba.de(''panic''), ''verbal'', ''Se habló con el guarda'', null, null, 40)|se decide la consecuencia'] loop
+    'sup: select public.case_close(prueba.de(''panic''), ''fault'', ''other'', ''nota'')|el supervisor reporta una posible falta',
+    'adm: select public.case_close(prueba.de(''panic''), ''fault'', ''other'', ''nota'')|la administración decide que fue falta',
+    'adm: select public.case_consequence_set(prueba.de(''panic''), ''verbal'', ''Se habló con el guarda'', null, null, 40)|se decide la consecuencia'] loop
     begin
       v := pg_temp.cambia(al, split_part(q, '|', 1));
     exception when others then v := sqlerrm; end;

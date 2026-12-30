@@ -18,6 +18,7 @@ import 'panic_route_view.dart';
 import 'panic_screens.dart';
 import 'panic_track.dart';
 
+import '../alerts/alert_card.dart' show AlertCard;
 import '../alerts/web_alarm.dart';
 import '../models/profile.dart';
 import '../widgets/top_layer.dart';
@@ -1078,10 +1079,12 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     _syncAlarm();
   }
 
-  Future<String?> _alertIdFor(String eventId) async {
+  Future<String?> _alertIdFor(String eventId) async => (await _alertOf(eventId))?['id'] as String?;
+
+  /// La alerta de ese pánico y lo que la base dice de ella a quien mira.
+  Future<Map<String, dynamic>?> _alertOf(String eventId) async {
     try {
-      final r = await supabase.from('alerts').select('id').eq('source', 'panic').eq('source_id', eventId).limit(1).maybeSingle();
-      return r?['id'] as String?;
+      return await supabase.from('alerts').select('id, alert_card').eq('source', 'panic').eq('source_id', eventId).limit(1).maybeSingle();
     } catch (_) {
       return null;
     }
@@ -1104,16 +1107,17 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
 
   /// El guarda marcó "fue un error": quien lo recibe lo confirma llamando y cierra el caso con su nota.
   Future<void> _falseAlarm(Map<String, dynamic> e) async {
-    final id = await _alertIdFor(e['id'] as String);
-    if (id == null) {
+    final alert = await _alertOf(e['id'] as String);
+    if (alert == null) {
       if (mounted) _say(e, 'No se pudo abrir el cierre. Revise la señal e intente de nuevo.');
       return;
     }
     if (!mounted) return;
     // El cierre abre un cuadro de diálogo: la alarma se reduce un momento para que se vea y se pueda escribir.
     _minimize(e);
-    final ok = await closeCaseFlow(context, id,
+    final ok = await closeCaseFlow(context, alert['id'] as String,
         hasGuard: e['sender_role'] == 'guard',
+        rule: AlertCard.parse(alert['alert_card']).fault,
         title: 'Falsa alarma confirmada',
         initialOutcome: 'justified',
         reasonLabel: 'Nota (obligatoria): con quién habló y por qué es falsa alarma');

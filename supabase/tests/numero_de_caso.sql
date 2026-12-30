@@ -117,7 +117,9 @@ begin
     exception when sqlstate 'P0F03' then null; end;
     begin
       perform pg_temp.pasos(format(cierra, 'Sin señales%', 'fault', 'other'));
-      r := pg_temp.t(r, 'C10 se cierra con falta: recibe número', pg_temp.hay() = 'sin_senales #1 closed · va en 1', pg_temp.hay());
+      r := pg_temp.t(r, 'C10 el supervisor la reporta como posible falta: recibe número', pg_temp.hay() = 'sin_senales #1 open · va en 1', pg_temp.hay());
+      perform pg_temp.pasos(replace(format(cierra, 'Sin señales%', 'fault', 'other'), 'sup:', 'adm:'));
+      r := pg_temp.t(r, 'C10 la administración decide que fue falta: sigue con el mismo número', pg_temp.hay() = 'sin_senales #1 closed · va en 1', pg_temp.hay());
       raise exception using errcode = 'P0F03';
     exception when sqlstate 'P0F03' then null; end;
     raise exception using errcode = 'P0F02';
@@ -179,7 +181,7 @@ begin
   begin
     create function prueba.rompe() returns trigger language plpgsql as $f$ begin raise exception 'falla de prueba en la numeración'; end $f$;
     create trigger aaa_rompe before insert or update on public.company_case_counter for each row execute function prueba.rompe();
-    perform pg_temp.pasos(variadic callado || array[format(cierra, 'Sin señales%', 'fault', 'other')]);
+    perform pg_temp.pasos(variadic callado || array[replace(format(cierra, 'Sin señales%', 'fault', 'other'), 'sup:', 'adm:')]);
     select * into x from private.alert_number_todo;
     r := pg_temp.t(r, 'C11 (antes) la falta se guarda aunque no se le pueda dar número, y queda en la lista con el motivo',
       pg_temp.hay() = 'sin_senales sin número closed · va en 0' and x.last_error = 'falla de prueba en la numeración' and x.tries >= 1, pg_temp.hay() || ' ' || coalesce(x.last_error, 'no está en la lista'));

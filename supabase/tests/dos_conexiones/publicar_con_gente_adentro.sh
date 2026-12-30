@@ -16,6 +16,7 @@
 # Las migraciones salen solas de la carpeta: desde la que se anota en base_antes, las últimas 8 que nombran las alertas o el pánico. Las de
 # antes ya están publicadas, no se vuelven a publicar y son parte de "lo que ya había".
 # Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".
+# Cómo termina un cierre con falta a medias: C24 de docs/disenos/quien-decide-la-falta.md, al final.
 # Uso: publicar_con_gente_adentro.sh <url de la base de pruebas>. Solo usa esa dirección para crear bases aparte, que borra al final.
 set -u
 DB="${1:?falta la url de la base}"
@@ -143,6 +144,36 @@ if [ -n "$QUIEN" ]; then
   sin="$(b -c "select count(*) from public.post_handovers h where h.kind = 'reception' and h.post_id is not null and not exists (select 1 from public.post_stays s where s.reception_id = h.id)")"
   t "C25 (reglas base 1 y 5) con guardas entregando y recibiendo mientras se publica: ninguna acción falla, ningún acta se queda sin anotar y cada puesto tiene al suyo ($sale; sin anotar: $sin)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [ "$sin" = 0 ] && [[ "$sale" =~ ^[^:]+:\ 1\ de\ 1,\ [^:]+:\ 1\ de\ 1$ ]] && echo 1)"
+fi
+# C24 de docs/disenos/quien-decide-la-falta.md (regla base 36): el supervisor cierra con falta mientras se publica quién la decide. En cada una de las
+# dos migraciones, uno empezó antes y espera a que suelten esa alerta, y otro empieza con la migración hecha y sin guardar. Cada cierre queda entero:
+# la falta puesta por el supervisor, como antes, o reportada y por decidir, como después. Decir "Caso cerrado" en una que quedó por decidir es FALLA.
+# Al guarda le llega un solo aviso, y se mira cuál: "Se registró una falta" si quedó como antes; el de dar su versión, por su llave, si quedó como después.
+FALTA="$(ls supabase/migrations/*_quien_decide_la_falta_[12].sql 2>/dev/null)"
+if [ -n "$FALTA" ]; then
+  cierra_con_falta() { haz "sup: select public.case_close(prueba.u(''falta$1''), ''fault'', ''round_missed'', ''No hizo la ronda'')"; }
+  nueva $N; for x in $SIGUEN; do [[ "$x" = *_quien_decide_la_falta_1.sql ]] && break; aplica "$x"; done
+  b -c "insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, kind, severity, title) select prueba.u('falta' || i), prueba.u('empresa'), prueba.u('garita-sitio'), prueba.u('g1'), 'round', gen_random_uuid(), 'ronda_incompleta', 'orange', 'Ronda ' || i
+    from generate_series(1, 5) i" > "$TMP/ins"; cayo="$(grep -m1 ERROR "$TMP/ins")"; i=0
+  for x in $FALTA; do
+    i=$((i+1)); antes=$i; i=$((i+1))
+    ( b -c "begin" -c "select 1 from public.alerts where id = prueba.u('falta$antes') for update" -c "select pg_sleep(4)" -c "commit" > /dev/null ) &
+    for k in $(seq 200); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(4)%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    cierra_con_falta $antes &
+    for k in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where not granted and locktype in ('transactionid', 'tuple')")" -ge 1 ] && break; sleep 0.02; done
+    ( b -1 -f "$x" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    for k in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    cierra_con_falta $i; wait; [ "$(cat "$TMP/publica.rc")" = 0 ] || cayo="$cayo $(grep -m1 ERROR "$TMP/publica")"
+  done
+  cierra_con_falta 5
+  sale="$(b -c "select string_agg(case
+      when a.case_state = 'closed' and a.case_outcome = 'fault' and a.closed_by = prueba.u('sup') and not a.review_pending and e.k = 'closed' and m.k like 'Caso cerrado%' and w.k = 'Se registró una falta en tu historial' then 'antes'
+      when a.case_state = 'open' and a.case_outcome is null and a.closed_by is null and a.reviewed_at is null and a.review_pending and a.resolved_by = prueba.u('sup') and e.k = 'reported' and m.k like 'Reportó%' and w.llaves = 'fault_pending:' || a.id || ':0' then 'después'
+      else 'a medias: ' || a.case_state || ' ' || coalesce(e.k, '-') || ' ' || coalesce(m.k, '-') || ' avisos: ' || coalesce(w.k, 'ninguno') end, ', ' order by a.title)
+    from public.alerts a, lateral (select string_agg(kind, '+') as k from public.alert_case_events where alert_id = a.id) e, lateral (select string_agg(body, '+' order by created_at) as k from public.alert_messages where alert_id = a.id) m,
+         lateral (select string_agg(title, '+' order by created_at) as k, string_agg(dedupe_key, '+' order by created_at) as llaves from public.push_outbox where user_id = prueba.u('g1') and data ->> 'alert_id' = a.id::text) w where a.title like 'Ronda _'")"
+  t "C24 (regla base 36) el supervisor cierra con falta mientras se publica: cada cierre queda entero, como antes o como después ($sale)$cayo $(errores)" \
+    "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^(antes|después)(,\ (antes|después)){3},\ después$ ]] && echo 1)"
 fi
 # C16 de docs/disenos/la-hora-del-toque.md (regla base 33): se cambia quién decide a qué hora pasó algo mientras entran a la vez un pánico, un acta de
 # hace 30 h con su contador y una novedad de hace 10 h. Cada una queda una vez y con una hora entera: la de antes (recortada a 24 h y a 2 h) o la verdadera.

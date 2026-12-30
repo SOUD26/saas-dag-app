@@ -18,7 +18,8 @@ import 'alert_chat.dart';
 import 'alert_cover.dart';
 import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'alert_history.dart';
-import 'case_panel.dart' show alertRole, faultLabel;
+import '../../alerts/alert_fault.dart';
+import 'case_panel.dart' show alertRole;
 import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 import '../../util/ritmo.dart';
@@ -183,9 +184,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
     if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && attendSummary(a) == null) {
       return _Part.maybe;
     }
+    if (_card(a).fault.pending) return _Part.decide;
     if (state == 'escalated') return _Part.pending;
-    // La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-    if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
     // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
     // Le sigue sonando a alguien: "Entendido" solo calla el teléfono de quien lo toca.
@@ -246,7 +246,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
         .select(
             'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
             'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-            'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
+            'case_state, case_outcome, fault_type, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
             '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
     // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
     q = engine
@@ -544,10 +544,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                                   ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
                               : take != null
                                   ? '$sub · $take${sender == null ? '' : ' · lo mandó $sender'}'
+                              : _card(a).fault.pending
+                                  ? '$sub · Por revisar: ${faultLabel(_card(a).fault.looks)}'
                               : a['case_state'] == 'escalated'
                                   ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Con el administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
-                                  : a['review_pending'] == true
-                                      ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done
@@ -723,8 +723,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
               Text('$kDecideTitle (${decide.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text(kDecideHint,
-                  style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              Text(_card(decide.first).fault.hint,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in decide) _tile(a, done: false),
             ],
