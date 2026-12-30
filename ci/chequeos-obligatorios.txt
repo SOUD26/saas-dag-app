@@ -16,7 +16,7 @@ todas-las-pruebas
 numeracion-casos
 sonda-staging
 matriz-local
-pendiente: recorridos turnos
-pendiente: recorridos cubrir
-pendiente: recorridos alertas
-pendiente: recorridos panico
+recorridos turnos
+recorridos cubrir
+recorridos alertas
+recorridos panico
