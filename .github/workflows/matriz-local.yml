@@ -66,6 +66,11 @@ jobs:
           CATALOGO: /tmp/catalogo.json
           VERIFICAR_FRENO: '1'
         run: node ci/matriz-roles/matriz.mjs
+      # Después del ataque: crea su propio guarda en esta base. Falla si una foto guardada en el teléfono se puede reemplazar, leer o quedar a medias.
+      - name: Las fotos del cuaderno entran solo a su archivo
+        env:
+          MATRIZ_LOCAL: '1'
+        run: node ci/matriz-roles/fotos-cuaderno.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

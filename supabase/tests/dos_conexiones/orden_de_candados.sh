@@ -25,7 +25,7 @@ t "C126 $(grep '^INFORME' "$TMP/hoy" | sed 's/^INFORME: //')" "$([ "$bien" = 0 ]
 # ── El guion, contra cambios malos ──
 copia candados_falsos "$COMUN/cambios_falsos.sql"; F1="$COPIA"
 copia candados_nuestras "$COMUN/cambios_falsos_en_las_nuestras.sql"; F2="$COPIA"
-lee "$F1" > "$TMP/f1" & lee "$F2" > "$TMP/f2" & wait
+lee "$F1" > "$TMP/f1"; lee "$F2" > "$TMP/f2"  # una después de la otra: juntas piden más de 13 GB y la máquina mata a una
 revisa() {  # archivo de cambios, informe
   awk -f "$COMUN/en_rojo.awk" "$2" > "$2.rojo"
   sed -nE 's/^ *-- falso: (.*) · (.*)/\1~\2/p' "$COMUN/$1" > "$TMP/esperados"
