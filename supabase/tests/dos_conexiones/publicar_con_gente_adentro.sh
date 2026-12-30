@@ -144,4 +144,26 @@ if [ -n "$QUIEN" ]; then
   t "C25 (reglas base 1 y 5) con guardas entregando y recibiendo mientras se publica: ninguna acción falla, ningún acta se queda sin anotar y cada puesto tiene al suyo ($sale; sin anotar: $sin)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [ "$sin" = 0 ] && [[ "$sale" =~ ^[^:]+:\ 1\ de\ 1,\ [^:]+:\ 1\ de\ 1$ ]] && echo 1)"
 fi
+# C16 de docs/disenos/la-hora-del-toque.md (regla base 33): se cambia quién decide a qué hora pasó algo mientras entran a la vez un pánico, un acta de
+# hace 30 h con su contador y una novedad de hace 10 h. Cada una queda una vez y con una hora entera: la de antes (recortada a 24 h y a 2 h) o la verdadera.
+HORA="$(ls supabase/migrations/*_la_hora_del_toque_[12].sql 2>/dev/null)"
+if [ -n "$HORA" ]; then
+  tarde() {
+    panico & haz "g3: select r_id from public.record_handover(prueba.n(''acta''), prueba.u(''porton''), ''reception'', ''[]''::jsonb, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - interval ''30 hours'', p_clock => ''{\"age_s\": 108000}'')" &
+    haz "g1: select public.add_log_entry(prueba.n(''tarde''), prueba.u(''garita-sitio''), prueba.u(''garita''), ''novedad'', ''nota'', now() - interval ''10 hours'')" &
+  }
+  horas() { b -c "select concat_ws(' ', (select count(*) from public.panic_events),
+    (select string_agg(round(extract(epoch from now() - happened_at) / 3600)::text, ',') from public.post_handovers where client_id = prueba.u('acta')),
+    (select string_agg(round(extract(epoch from now() - happened_at) / 3600)::text, ',') from public.site_log where id = prueba.u('tarde')))"; }
+  for m in $HORA; do
+    n="$(basename "$m" .sql)"; nueva $N; for x in $SIGUEN; do [ "$x" = "$m" ] && break; aplica "$x"; done
+    ( b -1 -f "$m" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    tarde; wait; sale="$(horas)"
+    t "C16 $n: el pánico, el acta y la novedad entran una vez, cada una con la hora de antes entera o la nueva entera ($sale) $(errores)" \
+      "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [[ "$sale" =~ ^1\ (24|30)\ (2|10)$ ]] && echo 1)"
+  done
+  nueva $N; for x in $SIGUEN; do aplica "$x"; done; tarde; wait; sale="$(horas)"
+  t "C16 con todo publicado: el acta queda hace 30 h y la novedad hace 10 h ($sale) $(errores)" "$([ -z "$(errores)" ] && [ "$sale" = "1 30 10" ] && echo 1)"
+fi
 echo "INFORME:$r"

@@ -12,6 +12,7 @@ import 'alert_chat.dart' show AlertChatPage;
 import 'photo_request.dart' show openPhotoRequest;
 import 'site_data.dart' show EditContact, kOrange;
 import '../../util/clock.dart';
+import '../../util/hora_sin_comprobar.dart';
 
 // Reportes de punto con foto (fase 1). Diseño en `plan-reportes-foto`.
 // El servidor sortea los avisos, vence los que no se cumplen (pg_cron) y crea las alertas.
@@ -363,19 +364,21 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
           .eq('adhoc', false)
           .ordenDeLaEmpresa(desempate: 'created_at').limit(kMaxRows);
       final since = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
-      final tasks = await supabase
+      final asked = await supabase
           .from('photo_tasks')
           .select('id, point_id, kind, status, notify_at, expires_at, done_at, postponed_count, entry_paused, '
               'in_rest, note, response_note, reviewed_at, photo_path, photo_deleted_at, photo_distance_m, offline, keep, '
               'done:profiles!photo_tasks_done_by_fkey(full_name), contact:site_contacts(full_name), '
               'point:photo_points(name), requester:profiles!photo_tasks_requested_by_fkey(full_name, role), '
-              'guard_chosen, asked:profiles!photo_tasks_guard_id_fkey(full_name)')
+              'guard_chosen, log_id, asked:profiles!photo_tasks_guard_id_fkey(full_name)')
           .eq('site_id', widget.siteId)
           .neq('status', 'cancelled')
           .lte('notify_at', DateTime.now().toUtc().toIso8601String())
           .gte('notify_at', since)
           .primeroLoMasNuevo('notify_at')
           .limit(150);
+      // La duda de una foto va con su anotación en la bitácora; la de "no puedo dejar el puesto", con la solicitud.
+      final tasks = await withHourDoubts([for (final t in asked) Map<String, dynamic>.from(t)], refs: ['id', 'log_id']);
       final paths = [
         for (final t in tasks)
           if (t['photo_path'] != null && t['photo_deleted_at'] == null) t['photo_path'] as String,
@@ -408,7 +411,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
               active: (p['active'] as bool?) ?? true,
             ),
         ];
-        _tasks = [for (final t in tasks) Map<String, dynamic>.from(t)];
+        _tasks = tasks;
         _state.ok();
       });
     } catch (_) {
@@ -768,6 +771,7 @@ class _PhotoReportsPageState extends State<PhotoReportsPage> {
                 ]),
                 if (done != null) Text(done, style: const TextStyle(fontSize: 13)),
                 if (extras.isNotEmpty) Text(extras.join(' · '), style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                HourDoubt(t),
                 if (t['kind'] == 'request')
                   Align(
                     alignment: Alignment.centerLeft,

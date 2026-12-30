@@ -5,6 +5,9 @@
 \ir replica/con_telefono.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
+-- La hora con que se decide un turno, y si es de fiar, según la dueña.
+create function pg_temp.decide(p_said timestamptz, p_clock jsonb default null) returns record language sql as $f$
+  select h.decides_at, h.sure from private.note_hour(p_said, p_clock) h $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
@@ -352,17 +355,17 @@ begin
     null, true, false, jsonb_build_object('sent', now() - interval '30 minutes'));
   r := pg_temp.t(r, 'R1 un reloj atrasado se corrige: escaneó hace 5 min', (select happened_at = now() - interval '5 minutes' from public.shift_events where shift_id = t and event = 'cover_arrived'));
   r := pg_temp.t(r, 'R2 y no sale "La llegada no cuadra" por culpa del reloj', pg_temp.alertas(x.s, 'La llegada no cuadra') = 0);
-  r := pg_temp.t(r, 'R3 una sola regla: ni más de un día ni del futuro; con el contador vale lo que pasó; un reloj equivocado al enviar se corrige',
-    (private.entry_at(now() - interval '3 days', jsonb_build_object('age_s', 259200))).at = now() - interval '24 hours'
-    and private.entry_at(now() + interval '1 hour') = (now(), false)
-    and private.entry_at(now() - interval '20 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
-    and private.entry_at(now() + interval '9 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
-    and private.entry_at(now() - interval '3 hours', '{"age_s":10805}') = (now() - interval '3 hours', true)
-    and private.entry_at(now() - interval '30 minutes', jsonb_build_object('sent', now() - interval '30 minutes')) = (now(), true));
+  r := pg_temp.t(r, 'R3 una sola regla: ni recortada ni del futuro; con el contador vale lo que pasó; un reloj equivocado al enviar se corrige',
+    pg_temp.decide(now() - interval '3 days', jsonb_build_object('age_s', 259200)) = (now() - interval '3 days', true)
+    and pg_temp.decide(now() + interval '1 hour') = (now(), false)
+    and pg_temp.decide(now() - interval '20 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
+    and pg_temp.decide(now() + interval '9 hours', '{"age_s":600}') = (now() - interval '10 minutes', true)
+    and pg_temp.decide(now() - interval '3 hours', '{"age_s":10805}') = (now() - interval '3 hours', true)
+    and pg_temp.decide(now() - interval '30 minutes', jsonb_build_object('sent', now() - interval '30 minutes')) = (now(), true));
   r := pg_temp.t(r, 'R4 sin contador: vale si es después de la última vez que se vio bien su reloj; si no, la hora en que llegó y "por revisar"',
-    private.entry_at(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '6 hours')) = (now() - interval '5 hours', true)
-    and private.entry_at(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '4 hours')) = (now(), false)
-    and private.entry_at(now() - interval '100 minutes') = (now() - interval '100 minutes', true) and private.entry_at(now() - interval '3 hours') = (now(), false));
+    pg_temp.decide(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '6 hours')) = (now() - interval '5 hours', true)
+    and pg_temp.decide(now() - interval '5 hours', jsonb_build_object('sent', now(), 'good_at', now() - interval '4 hours')) = (now(), false)
+    and pg_temp.decide(now() - interval '100 minutes') = (now() - interval '100 minutes', true) and pg_temp.decide(now() - interval '3 hours') = (now(), false));
 
   -- Cubrir: tocó hace 10 min con el reloj 3 h o 20 h atrasado, y Android lo corrigió antes de enviar
   foreach n in array array[3, 20] loop
