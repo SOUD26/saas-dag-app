@@ -240,12 +240,13 @@ begin
   r := r || ' | 3e quién ve el sitio 1 (' || real || '): ' || case when real = '1100101010000000' then 'ok' else 'FALLA esperado 1100101010000000' end;
 
   -- 4 que no vuelva: ninguna política de lectura llama una función de permiso por cada fila
-  --   (se quitan las que van dentro de "(select ...)", que se preguntan una vez; guard_sees_log no lee nada: compara un texto)
+  --   (se quitan las que van dentro de "(select ...)", que se preguntan una vez; guard_sees_log no lee nada: compara un texto; is_fault_reply_recipient se
+  --   pregunta solo por las filas que llevan la versión del guarda, y eso lo cuenta version_guarda_solo_a_quien_decide.sql)
   select coalesce(array_agg(k.relname || '.' || pol.polname order by k.relname, pol.polname), '{}') into hallada
     from pg_policy pol join pg_class k on k.oid = pol.polrelid
    where k.relnamespace = 'public'::regnamespace and pol.polcmd in ('r', '*')
      and regexp_replace(regexp_replace(coalesce(pg_get_expr(pol.polqual, pol.polrelid), ''),
-           '\(\s*SELECT (private|auth)\.[a-z_]+\(\) AS [a-z_]+\)', '', 'g'), 'private\.guard_sees_log\(', '', 'g')
+           '\(\s*SELECT (private|auth)\.[a-z_]+\(\) AS [a-z_]+\)', '', 'g'), 'private\.guard_sees_log\(|THEN \(\((author|actor)_id = \) OR private\.is_fault_reply_recipient\(alert_id\)\)', '', 'g')
          ~ '(private|auth)\.[a-z_0-9]+\(';
   r := r || ' | 4a ninguna política de lectura pregunta el permiso fila por fila fuera de la lista: '
          || case when not exists (select 1 from unnest(hallada) h where h <> all (excepciones)) then 'ok'
