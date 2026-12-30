@@ -54,7 +54,7 @@ jobs:
   simulacro:
     needs: compilar
     runs-on: ubuntu-latest
-    timeout-minutes: 180 # incluye la espera en la fila; la prueba en sí tiene su propio límite de 40 min
+    timeout-minutes: 180 # incluye la espera en la fila; la prueba en sí tiene su propio límite de 50 min
     env:
       # Todo contra el STAGING: contraseña de sus cuentas de prueba, dirección y llave pública.
       E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
@@ -137,7 +137,7 @@ jobs:
           echo $! > "$RUNNER_TEMP/medir.pid"
 
       - name: Correr el simulacro
-        timeout-minutes: 40
+        timeout-minutes: 50 # el paso 9 espera los 10 minutos enteros del pánico
         working-directory: e2e
         run: node simulacro.js
 

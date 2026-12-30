@@ -1,34 +1,7 @@
-# El acuerdo entre la pantalla roja (PanicAnswer.kt) y la app y la web (lib/panic/panic_answer.dart): qué se dice al
-# contestar un pánico y cómo se lee cada respuesta del servidor. Las dos pruebas leen este archivo: si una cambia y la
-# otra no, falla. Diseños: docs/disenos/atender-avisa-antes-de-callar.md y docs/disenos/la-pantalla-roja-dice-la-verdad.md.
-#
-# texto|qué pasó|quién (va, atiende, companero)|lugar (sitio, persona)|lo que lee. Pide auxilio Beto; ya lo atiende Carlos.
-# Quedó a las 12:05 y se cerró a las 12:19. "ahora_otro": esta persona iba y lo tomó otro. "cerrado_sin_hora": no vino la hora.
-# Lo de "companero", "sin_llave" y "prueba" solo existe en la pantalla roja del teléfono.
-texto|avisando|va|sitio|AVISANDO QUE USTED VA… La sirena se calla cuando quede registrado.
-texto|avisando|atiende|sitio|AVISANDO QUE USTED LO ATIENDE… La sirena se calla cuando quede registrado.
-texto|avisando|companero|sitio|AVISANDO QUE USTED VA… La sirena se calla cuando quede registrado.
-texto|quedo|va|sitio|QUEDÓ REGISTRADO A LAS 12:05: USTED VA. A Beto se le avisa. Al llegar, abra la app y marque «Llegué».
-texto|quedo|atiende|sitio|QUEDÓ REGISTRADO A LAS 12:05: USTED LO ATIENDE A DISTANCIA. A Beto se le avisa. Abra la app para seguir el caso.
-texto|quedo|companero|sitio|QUEDÓ REGISTRADO A LAS 12:05: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene.
-texto|otro|va|sitio|Ya lo atiende Carlos. La sirena se calló aquí.
-texto|ahora_otro|va|sitio|Ahora lo atiende Carlos. Llame a la central o a la administración para saber si usted sigue yendo.
-texto|ahora_otro|atiende|sitio|Ahora lo atiende Carlos. Abra la app para ver el caso.
-texto|cerrado|va|sitio|PÁNICO CERRADO A LAS 12:19. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración.
-texto|cerrado|atiende|sitio|PÁNICO CERRADO A LAS 12:19. Ya no tiene que atenderlo.
-texto|cerrado|companero|sitio|PÁNICO CERRADO A LAS 12:19. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración.
-texto|cerrado_sin_hora|va|sitio|ESTE PÁNICO YA SE CERRÓ. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración.
-texto|cerrado_sin_hora|atiende|sitio|ESTE PÁNICO YA SE CERRÓ. Ya no tiene que atenderlo.
-texto|fallo|va|sitio|No se pudo registrar que usted va: el sistema no responde. Toque REINTENTAR o llame al sitio.
-texto|fallo|va|persona|No se pudo registrar que usted va: el sistema no responde. Toque REINTENTAR o llame a la persona.
-texto|fallo|atiende|sitio|No se pudo registrar que usted lo atiende: el sistema no responde. Toque REINTENTAR o llame al sitio.
-texto|sin_respuesta|va|sitio|No hubo respuesta: puede que haya quedado registrado que usted va, o que no. Toque REINTENTAR para confirmarlo, o llame al sitio.
-texto|sin_respuesta|va|persona|No hubo respuesta: puede que haya quedado registrado que usted va, o que no. Toque REINTENTAR para confirmarlo, o llame a la persona.
-texto|sin_respuesta|atiende|sitio|No hubo respuesta: puede que haya quedado registrado que usted lo atiende, o que no. Toque REINTENTAR para confirmarlo, o llame al sitio.
-texto|sin_internet|va|sitio|No se pudo registrar que usted va: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame al sitio.
-texto|sin_internet|va|persona|No se pudo registrar que usted va: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame a la persona.
-texto|sin_internet|atiende|sitio|No se pudo registrar que usted lo atiende: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o llame al sitio.
-texto|rechazo|va|sitio|Usted no puede atender este pánico: lo envió usted, o cambió su sitio o su cuenta. Llame a la central o a la administración.
+# El acuerdo entre la pantalla del teléfono (PanicAnswer.kt) y la app y la web (lib/panic/panic_answer.dart): cómo se lee
+# cada respuesta del servidor y qué queda a la vista. Las dos pruebas leen este archivo: si una cambia y la otra no, falla.
+# Lo que se lee en cada estado no está aquí: sale de lib/panic/panic_screens.dart.
+# Diseños: docs/disenos/atender-avisa-antes-de-callar.md y docs/disenos/la-pantalla-roja-dice-la-verdad.md.
 #
 # respuesta|código HTTP|cuerpo|cómo se lee
 respuesta|200|{"result":"registrado","sender_name":"Beto","goes":true}|quedo

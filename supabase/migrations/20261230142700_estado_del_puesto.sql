@@ -217,7 +217,7 @@ begin
         select count(*) from public.alerts a
          where a.site_id = s.id and private.alert_color(a) in ('red', 'orange')
            and a.reviewed_at is null and a.case_state <> 'escalated'
-           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+           and (case when a.guard_id is not null then a.case_state = 'open' and not private.fault_undecided(a)
                      else (a.response_kind is null or a.response_kind = 'text'
                            or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))) end)
            and a.created_at > now() - interval '7 days') end,
@@ -227,7 +227,7 @@ begin
         select count(*) from public.alerts a
          where a.site_id = s.id and private.alert_color(a) = 'red'
            and a.reviewed_at is null and a.case_state <> 'escalated'
-           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+           and (case when a.guard_id is not null then a.case_state = 'open' and not private.fault_undecided(a)
                      else (a.response_kind is null or a.response_kind = 'text'
                            or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))) end)
            and a.created_at > now() - interval '7 days') end,

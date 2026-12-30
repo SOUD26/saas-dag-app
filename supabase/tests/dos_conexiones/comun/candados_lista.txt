@@ -119,7 +119,7 @@ segunda private.duty_end
 segunda private.emergency_gap_tick
 segunda private.emergency_numbers_changed
 segunda private.entry_scan_add
-segunda private.fault_to_decide
+segunda private.fault_report
 segunda private.late_start_close
 segunda private.location_marks_tick
 segunda private.monitor_gap_tick

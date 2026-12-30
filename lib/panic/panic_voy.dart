@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../errors/error_reporter.dart';
 import '../push/native_alarm.dart';
 import '../screens/sites/site_location.dart' show LocationButton;
+import 'panic_page.dart';
+import 'panic_screens.dart';
 import '../supabase.dart';
 import 'panic_answer.dart';
 
@@ -130,7 +132,7 @@ class PanicVoy {
       useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         title: Text(title,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: failed ? const Color(0xFFC62828) : Colors.green.shade800)),
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: failed ? PanicTone.red.fill : Colors.green.shade800)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

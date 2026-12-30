@@ -83,8 +83,8 @@ begin
     r := pg_temp.t(r, 'C1 Ana atiende sin sesión: contesta "registrado", que ella va, y a quién', j = '{"result": "registrado", "sender_name": "Beto", "goes": true}', j::text);
     v := pg_temp.foto(e);
     r := pg_temp.t(r, 'C2 queda igual que desde la app: el pánico, el caso, los avisos y la bitácora', v = antes, v || E'\n--- desde la app ---\n' || antes);
-    r := pg_temp.t(r, 'C2 a Beto le llega "Ayuda en camino", el caso dice que Ana llega, y la sirena sin entregar ya no sale',
-      v like '%Ayuda en camino%Ana va hacia usted%' and v like '%timeline Ayuda en camino: Ana llega a las%'
+    r := pg_temp.t(r, 'C2 a Beto le llega "Ayuda en camino", el caso dice desde cuándo va Ana, y la sirena sin entregar ya no sale',
+      v like '%Ayuda en camino%Ana va hacia usted%' and v like '%timeline Ayuda en camino: Ana, desde las%'
       and not exists (select 1 from public.push_outbox o where o.kind = 'panic' and o.expires_at > now()), v);
     r := pg_temp.t(r, 'C2 a los demás les llega "Pánico atendido"', exists (select 1 from public.push_outbox where kind = 'panic_attended' and user_id = carlos));
 

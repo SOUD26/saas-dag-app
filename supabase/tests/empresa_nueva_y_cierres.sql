@@ -138,7 +138,7 @@ begin
   -- ── V: versión del guarda, máximo 3 ──
   insert into public.alerts (company_id, site_id, guard_id, source, severity, title, kind)
   values (co, s1, g1, 'other', 'orange', 'Falta de prueba', 'otro') returning id into a;
-  perform pg_temp.as_user(u_sup);
+  perform pg_temp.as_user(u_admin);
   perform public.case_close(a, 'fault', 'other', 'Falta de prueba');
   reset role;
   perform pg_temp.as_user(g1);

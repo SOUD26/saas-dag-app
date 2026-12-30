@@ -22,7 +22,6 @@ object PanicAlarm {
     // Canal nuevo (v2) y SIN sonido propio: el sonido lo pone PanicAlarmService en bucle.
     // Los canales de Android no se pueden cambiar una vez creados, por eso cambia el nombre.
     const val CHANNEL = "panic_alarm_v2"
-    const val ANSWER_TITLE = "Pánico"
     // Respaldo si el teléfono no deja arrancar la sirena: aquí el sonido lo pone la notificación.
     const val FALLBACK_CHANNEL = "panic_alarm_fallback_v2"
     // La sirena suena y la pantalla roja ya está delante: el aviso se queda en la barra, sin tapar el nombre ni el sitio.
@@ -262,7 +261,7 @@ object PanicAlarm {
     }
 
     /** Aviso que no suena: "Avisando que usted va…" y "QUEDÓ REGISTRADO". */
-    fun answerNotice(context: Context, text: String, open: PendingIntent): Notification {
+    fun answerNotice(context: Context, title: String, text: String, open: PendingIntent): Notification {
         ensureChannels(context)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, ANSWER_CHANNEL)
@@ -271,7 +270,7 @@ object PanicAlarm {
             Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
         }
         return builder.setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(ANSWER_TITLE)
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setVisibility(Notification.VISIBILITY_PUBLIC)

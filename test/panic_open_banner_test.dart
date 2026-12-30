@@ -21,21 +21,26 @@ void main() {
         'sites': {'name': 'Casa'},
       };
 
+  String line(Map<String, dynamic> e) {
+    final st = PanicHelpStatus.fromRow(e);
+    return st.how.line(st.who);
+  }
+
   test('el estado sale de la misma lectura que ve el guarda', () {
-    expect(PanicHelpStatus.fromRow(panic('a')).forStaff, 'SIN ATENDER');
-    expect(PanicHelpStatus.fromRow(panic('a', attended: 'Sahir Lopez')).forStaff, 'ATENDIDO (Sahir Lopez va en camino)');
-    expect(PanicHelpStatus.fromRow(panic('a', attended: 'Sahir Lopez', arrived: 'Sahir Lopez')).forStaff, 'AYUDA EN EL SITIO (Sahir Lopez)');
+    expect(line(panic('a')), 'Sin atender');
+    expect(line(panic('a', attended: 'Sahir Lopez')), 'Sahir Lopez va en camino');
+    expect(line(panic('a', attended: 'Sahir Lopez', arrived: 'Sahir Lopez')), 'Sahir Lopez ya llegó');
   });
 
   test('monitoreo atiende a distancia: ni la franja ni quien envió leen "va en camino"', () {
-    final st = PanicHelpStatus.fromRow(panic('a', attended: 'Marta Central', role: 'monitoreo'));
-    expect(st.forStaff, 'ATENDIDO A DISTANCIA (Marta Central)');
-    final (head, detail) = st.text(queued: false);
-    expect('$head $detail'.toLowerCase(), isNot(contains('camino')));
-    expect(detail, isNot(contains('va hacia usted')));
-    expect(detail, contains('Marta Central'));
+    final e = panic('a', attended: 'Marta Central', role: 'monitoreo');
+    expect(line(e), 'Marta Central lo atiende a distancia');
+    final seen = PanicHelpStatus.fromRow(e).screen(queued: false);
+    expect('${seen.title} ${seen.text}'.toLowerCase(), isNot(contains('camino')));
+    expect(seen.text, isNot(contains('va hacia usted')));
+    expect(seen.text, contains('Marta Central'));
     // sin saber el rol (base vieja) tampoco se afirma
-    expect(PanicHelpStatus.fromRow(panic('a', attended: 'X', role: null)).forStaff, 'ATENDIDO (X)');
+    expect(line(panic('a', attended: 'X', role: null)), 'X lo atiende');
   });
 
   test('primero el que nadie atiende; el cerrado no sale', () {
@@ -62,7 +67,7 @@ void main() {
     Map<String, dynamic>? opened;
     await pump(t, PanicOpenBanner.sortForBanner([panic('a'), panic('b', attended: 'Sahir Lopez')]), onOpen: (e) => opened = e);
     expect(t.takeException(), isNull);
-    expect(find.textContaining('PÁNICO · SIN ATENDER · y 1 más'), findsOneWidget);
+    expect(find.textContaining('PÁNICO · Sin atender · y 1 más'), findsOneWidget);
     expect(find.textContaining('Isaac Guarda · Casa · '), findsOneWidget);
     expect(find.byType(FilledButton), findsOneWidget);
     await t.tap(find.text('Abrir'));

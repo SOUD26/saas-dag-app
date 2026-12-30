@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /**
  * UNA regla para contestar un pánico desde la pantalla roja: qué significa cada respuesta del servidor, cuándo se calla
- * el teléfono, cuánto se espera, qué se dice y qué queda a la vista cuando algo cambia ([after]). Sin Android, para poder probarla. Quien avisa es PanicAnswerService;
- * quien lo enseña, PanicAlarmActivity: ninguno decide.
+ * el teléfono, cuánto se espera y qué queda a la vista cuando algo cambia ([after]). Sin Android, para poder probarla. Quien avisa es PanicAnswerService;
+ * quien lo enseña, PanicAlarmActivity: ninguno decide. De qué color va y qué dice cada estado: [PanicScreens].
  *
  * El teléfono se calla solo por una respuesta del servidor (o porque la persona tocó un botón que dice que calla).
  * Dentro de la app y en la web la misma regla vive en lib/panic/panic_answer.dart; las dos se comparan con
@@ -36,7 +36,7 @@ object PanicAnswer {
         NO_KEY("sin_llave"),
     }
 
-    /** Quién contesta, solo para el texto: va en camino, atiende a distancia o es compañero del sitio. */
+    /** Quién contesta, solo para lo que se lee: va en camino, atiende a distancia o es compañero del sitio. */
     enum class Who(val key: String) { GOES("va"), REMOTE("atiende"), PEER("companero") }
 
     /** Lo que contestó el servidor. [name]: quien pidió auxilio, o quien ya lo atiende. [goes] nulo: no lo dijo. */
@@ -106,60 +106,5 @@ object PanicAnswer {
         lost -> Step.LOST
         failed || online -> Step.FAILED
         else -> Step.OFFLINE
-    }
-
-    // ---------- Lo que se lee ----------
-
-    const val HUSH = "SOLO CALLAR ESTE TELÉFONO"
-
-    /** Debajo de cada botón que calla sin atender. */
-    const val HUSHES = "Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar."
-    const val PEER_QUEUE = "También puede tocar ABRIR LA APP: su «Voy» se guarda y se manda solo cuando vuelva la señal."
-
-    private fun thatYou(who: Who) = if (who == Who.REMOTE) "usted lo atiende" else "usted va"
-
-    /** Mientras suena, debajo de quién y dónde. */
-    fun ringing(who: Who) = "La sirena sigue hasta que quede registrado que ${thatYou(who)} o toque $HUSH. Abrir la app no la calla."
-
-    /** Mientras avisa, si la persona salió de la pantalla. */
-    fun sendingNotice(who: Who) = "Avisando que ${thatYou(who)}… Todavía no está registrado."
-
-    private const val ASK = "llame a la central o a la administración"
-
-    /**
-     * [name]: el de [Said]. [site]: el pánico tiene sitio al cual llamar. [at]: la hora en que quedó o en que se cerró; vacía, no
-     * se sabe. [was]: esta persona ya iba (o ya lo atendía) cuando lo tomó otro.
-     */
-    fun text(step: Step, who: Who, name: String, site: Boolean, at: String = "", was: Boolean = false): String {
-        val you = thatYou(who)
-        val call = if (site) "llame al sitio" else "llame a la persona"
-        return when (step) {
-            Step.SENDING -> "AVISANDO QUE ${you.uppercase()}… La sirena se calla cuando quede registrado."
-            Step.DONE -> {
-                val told = "A ${name.ifBlank { "quien pidió ayuda" }} se le avisa."
-                val done = if (at.isEmpty()) "QUEDÓ REGISTRADO" else "QUEDÓ REGISTRADO A LAS $at"
-                when (who) {
-                    Who.GOES -> "$done: USTED VA. $told Al llegar, abra la app y marque «Llegué»."
-                    Who.REMOTE -> "$done: USTED LO ATIENDE A DISTANCIA. $told Abra la app para seguir el caso."
-                    Who.PEER -> "$done: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene."
-                }
-            }
-            Step.OTHER -> {
-                val other = name.ifBlank { "otra persona" }
-                when {
-                    !was -> "Ya lo atiende $other. La sirena se calló aquí."
-                    who == Who.REMOTE -> "Ahora lo atiende $other. Abra la app para ver el caso."
-                    else -> "Ahora lo atiende $other. ${ASK.replaceFirstChar { it.uppercase() }} para saber si usted sigue yendo."
-                }
-            }
-            Step.CLOSED -> (if (at.isEmpty()) "ESTE PÁNICO YA SE CERRÓ." else "PÁNICO CERRADO A LAS $at.") +
-                (if (who == Who.REMOTE) " Ya no tiene que atenderlo." else " Ya no tiene que ir. Si tiene dudas, $ASK.")
-            Step.TEST -> "Era una prueba: la alarma de pánico funciona en este teléfono."
-            Step.FAILED -> "No se pudo registrar que $you: el sistema no responde. Toque REINTENTAR o $call."
-            Step.LOST -> "No hubo respuesta: puede que haya quedado registrado que $you, o que no. Toque REINTENTAR para confirmarlo, o $call."
-            Step.OFFLINE -> "No se pudo registrar que $you: este teléfono no tiene internet. Active los datos o el Wi-Fi y toque REINTENTAR, o $call."
-            Step.REFUSED -> "Usted no puede atender este pánico: lo envió usted, o cambió su sitio o su cuenta. Llame a la central o a la administración."
-            Step.NO_KEY -> "No se pudo registrar que $you desde esta pantalla. Toque ABRIR LA APP y atiéndalo ahí."
-        }
     }
 }

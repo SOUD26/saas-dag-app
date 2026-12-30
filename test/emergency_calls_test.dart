@@ -18,7 +18,7 @@ void main() {
     await tester.tap(find.text('abrir'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Cerrar'), 300);
-    final button = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Cerrar'));
+    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Cerrar'));
     expect(button.style?.backgroundColor?.resolve({}), Colors.transparent);
     expect(button.style?.foregroundColor?.resolve({}), Colors.white);
   });

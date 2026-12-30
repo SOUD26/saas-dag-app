@@ -377,7 +377,7 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*E2E Guarda[\s\S]*PRUEBA Sitio B[\s\S]*ATENDIENDO/, { timeout: 45000 });
     // Al administrador todavía no le suena (le toca a los 2 min), pero ya lo ve en la franja roja fija de arriba.
-    await ui.see(adm, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · PRUEBA Sitio B/, { timeout: 45000 });
+    await ui.see(adm, /PÁNICO · Sin atender[\s\S]*E2E Guarda · PRUEBA Sitio B/, { timeout: 45000 });
   });
 
   await paso('8. Nadie responde: a los 2 minutos suena también al administrador', [adm, sup], async () => {
@@ -391,12 +391,17 @@ async function escribir(p, textoNota) {
   });
 
   await paso('9. Alguien dice "voy en camino" pero NO llega: el pánico vuelve a sonar solo', [sup, mon], async () => {
-    // La hora estimada se pone en "ahora" para no esperar 10 minutos (la pantalla usa 10 y hace lo mismo).
-    await api.rpc('supervisor', 'attend_panic', { p_id: panico, p_eta: new Date().toISOString() });
+    await api.rpc('supervisor', 'attend_panic', { p_id: panico });
+    // El plazo es de 10 minutos y nadie lo corre desde fuera. En la base propia del chequeo se adelanta; en staging se espera entero.
+    const db = process.env.E2E_DB_URL || '';
+    const propia = /@(127\.0\.0\.1|localhost):/.test(db);
+    if (propia) {
+      require('child_process').execFileSync('psql', [db, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', `update public.panic_events set help_eta = now() where id = '${panico}'`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    }
     await esperarAPI('el pánico se reabre', async () => {
       const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=reopen_count,attended_at`);
       return r.length && r[0].reopen_count >= 1 && !r[0].attended_at ? r[0] : null;
-    }, { timeout: 150000, cada: 4000 });
+    }, { timeout: propia ? 150000 : 780000, cada: propia ? 4000 : 10000 });
     await ui.see(sup, /PÁNICO[\s\S]*VOY EN CAMINO/, { timeout: 45000 });
     await ui.see(mon, /PÁNICO[\s\S]*ATENDIENDO/, { timeout: 45000 });
   });
@@ -405,7 +410,7 @@ async function escribir(p, textoNota) {
     await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
     await ui.see(sup, /AYUDA EN CAMINO/);
     // Monitoreo lee quién va (franja roja fija de arriba).
-    await ui.see(mon, /PÁNICO · ATENDIDO \(PRUEBA Supervisor[^)]*va en camino\)/, { timeout: 45000 });
+    await ui.see(mon, /PÁNICO · PRUEBA Supervisor[^\n]*va en camino/, { timeout: 45000 });
     await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
     await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);
@@ -499,7 +504,7 @@ async function escribir(p, textoNota) {
     await ui.see(adm, /Ubicación de PRUEBA · [\s\S]*precisión 10 m/, { timeout: 20000 });
     // Él lo ve en la franja fija de arriba (sabe que salió), nunca como alarma para atender. Su pantalla vuelve a leer
     // cada 20 s: se esperan dos vueltas antes de mirar.
-    await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*PRUEBA Supervisor · En ruta/, { timeout: 45000 });
+    await ui.see(sup, /PÁNICO · Sin atender[\s\S]*PRUEBA Supervisor · En ruta/, { timeout: 45000 });
     await sup.page.waitForTimeout(45000);
     const pantalla = await ui.text(sup);
     if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
@@ -607,7 +612,7 @@ async function escribir(p, textoNota) {
       await ui.see(mon, /PIDIÓ AYUDA[\s\S]*E2E Guarda[\s\S]*No está de turno[\s\S]*ATENDIENDO/, { timeout: 45000 });
       await ui.screenshot(mon, '10e-pidio-ayuda-monitoreo');
       // El supervisor lo ve en la franja fija de arriba, pero no le suena ni le sale la alarma: primero es de monitoreo.
-      await ui.see(sup, /PÁNICO · SIN ATENDER[\s\S]*E2E Guarda · No está de turno/, { timeout: 45000 });
+      await ui.see(sup, /PÁNICO · Sin atender[\s\S]*E2E Guarda · No está de turno/, { timeout: 45000 });
       await sup.page.waitForTimeout(45000);
       const pantalla = await ui.text(sup);
       if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(pantalla)) {
@@ -906,6 +911,61 @@ async function escribir(p, textoNota) {
       await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [] });
       await api.rest('admin', `sites?id=eq.${sitio}`, { method: 'PATCH', body: { active: false } });
     }
+  });
+
+  // ---------- La falta la decide solo la administración (regla base 36; C26 de docs/disenos/quien-decide-la-falta.md) ----------
+  await paso('16. El supervisor reporta una posible falta; el guarda da su versión; el administrador la lee, decide y queda en el historial del guarda', [sup, adm], async () => {
+    await setup.reset();
+    const { shiftId } = await setup.createShift();
+    correrPrimero();
+    const nacida = await esperarAPI('nace la alerta "Puesto sin guarda" del turno nuevo', alertaAbierta, { timeout: 420000 });
+    const leer = async () => (await api.rest('admin', `alerts?id=eq.${nacida.id}&select=case_state,case_outcome,review_pending,resolved_name,closed_name,alert_card`))[0];
+    const misFaltas = async () => ((await api.rpc('guard', 'guard_faults', {})) || []).filter((f) => f.alert_id === nacida.id);
+    if ((await misFaltas()).length) throw new Error(`La falta del turno ${shiftId} ya estaba en el historial del guarda antes de decidirse`);
+
+    await ui.recargar(sup);
+    await irAInicio(sup);
+    await ui.tap(sup, /^Alertas/, { wait: 3000 });
+    await verRefrescando(sup, reFila);
+    await abrirFila(sup);
+    await ui.tap(sup, /^(Reportar lo que vi|Cerrar el caso con resultado)/, { wait: 2500 });
+    // Quien no decide no puede escoger "Falta del guarda": lo suyo es un reporte.
+    const hoja = await ui.see(sup, /Posible falta[\s\S]*La reporta usted y decide la administración/);
+    if (/Falta del guarda/.test(hoja)) throw Object.assign(new Error('Al supervisor se le ofrece decidir "Falta del guarda"'), { screen: hoja });
+    await ui.tap(sup, /^Posible falta/, { wait: 1000 });
+    if (!/Ausencia \(no llegó al puesto\)/.test(await ui.text(sup))) {
+      await ui.tap(sup, /Tipo de falta/, { wait: 1000 });
+      await ui.tap(sup, /^Ausencia/, { wait: 1000 });
+    }
+    await escribir(sup, 'Simulacro automatico: no se presento');
+    await ui.screenshot(sup, '16a-reporta-supervisor');
+    await ui.tap(sup, /^Reportar$/, { wait: 3000 });
+    const r = await esperarAPI('el reporte queda por decidir', async () => { const x = await leer(); return x && x.review_pending ? x : null; }, { timeout: 30000, cada: 2000 });
+    if (r.case_state === 'closed' || r.case_outcome || r.closed_name) throw new Error(`El supervisor decidió la falta: ${JSON.stringify(r)}`);
+    if (!r.alert_card.fault.pending || !r.alert_card.fault.decides) throw new Error(`La tarjeta del administrador no dice que le toca decidir: ${JSON.stringify(r.alert_card.fault)}`);
+    // El guarda ve lo que le reportaron, sin el nombre, y da su versión antes de que se decida.
+    const mia = await misFaltas();
+    if (mia.length !== 1 || !mia[0].pending || mia[0].status !== 'review' || !JSON.stringify(mia[0].reports).includes('no se presento')) throw new Error(`El guarda no ve por decidir lo que le reportaron: ${JSON.stringify(mia)}`);
+    if (/PRUEBA Supervisor/.test(JSON.stringify(mia))) throw new Error('Al guarda se le dice quién lo reportó');
+    await api.rpc('guard', 'fault_reply', { p_alert_id: nacida.id, p_body: 'Simulacro automatico: no paso el bus', p_id: api.uuid() });
+
+    await ui.recargar(adm);
+    await irAInicio(adm);
+    await ui.tap(adm, /Alertas/, { wait: 3000 });
+    await verRefrescando(adm, /Por decidir falta \(\d+\)/);
+    await ui.screenshot(adm, '16b-por-decidir-admin');
+    await abrirFila(adm);
+    await ui.see(adm, /PRUEBA Supervisor reportó a las [^\n]*posible falta, ausencia/);
+    await ui.see(adm, /dice \([^)]*\): "Simulacro automatico: no paso el bus"/);
+    await ui.screenshot(adm, '16c-version-del-guarda-admin');
+    await ui.tap(adm, /^Confirmar falta o justificar/, { wait: 2500 });
+    await ui.see(adm, /Falta del guarda/);
+    await escribir(adm, 'Simulacro automatico: falta confirmada');
+    await ui.tap(adm, /^Guardar$/, { wait: 3000 });
+    const c = await esperarAPI('el administrador confirma la falta', async () => { const x = await leer(); return x && x.case_state === 'closed' ? x : null; }, { timeout: 30000, cada: 2000 });
+    if (c.case_outcome !== 'fault' || !/PRUEBA Supervisor/.test(c.resolved_name || '')) throw new Error(`Quedó ${JSON.stringify(c)}: debía ser falta, reportada por el supervisor y decidida por el administrador`);
+    const fin = await misFaltas();
+    if (fin.length !== 1 || fin[0].pending || fin[0].status !== 'active') throw new Error(`La falta confirmada no quedó una vez en el historial del guarda: ${JSON.stringify(fin)}`);
   });
 
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------

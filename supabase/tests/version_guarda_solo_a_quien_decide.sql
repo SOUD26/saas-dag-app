@@ -28,12 +28,15 @@ begin
 
   set constraints all immediate; set constraints all deferred;  -- el número se da al final de la acción
 
-  -- El supervisor cierra como falta y decide la consecuencia
-  perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
+  -- La administración decide la falta y la consecuencia (regla base 36)
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform public.case_close(a1, 'fault', 'other', 'Pánico sin motivo');
   perform public.case_consequence_set(a1, 'verbal', 'Se habló con el guarda');
   reset role;
+  -- Las faltas de antes de la regla base 36 las pudo decidir el supervisor: siguen siendo suyas y la versión del guarda le llega igual.
+  update public.alert_case_events set actor_id = sup, actor_name = 'Super que decide', actor_role = 'supervisor' where alert_id = a1;
+  update public.case_consequences set decided_by = sup where alert_id = a1;
   delete from public.push_outbox where company_id = co;
 
   set constraints all immediate; set constraints all deferred;

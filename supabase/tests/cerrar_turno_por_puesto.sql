@@ -147,7 +147,7 @@ begin
   update public.alerts set case_state = 'escalated', escalated_at = now(), escalated_auto = true, escalated_name = 'Sistema', step = 3, step_since = now() where id = ca;
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'G3f ya había subido al administrador: sigue en su bandeja como cubierta, sin sonar',
-    pg_temp.motor(ca) = 'en_sitio' and (select q.review_pending and private.alert_color(q) = 'yellow' and q.cover_name = 'Guarda C' from public.alerts q where q.id = ca));
+    pg_temp.motor(ca) = 'por_decidir' and (select q.review_pending and private.alert_color(q) = 'yellow' and q.cover_name = 'Guarda C' from public.alerts q where q.id = ca));
   j := pg_temp.cierra(adm, x.s, x.c);
   select * into al from public.alerts where site_id = x.s and guard_id = x.c and title = 'Puesto sin guarda';
   r := pg_temp.t(r, 'G3g C también se va: nace otra roja que suena; no se esconde en el caso ya cubierto',
@@ -206,7 +206,7 @@ begin
   n := pg_temp.sonidos(ca);
   perform private.alert_ladder_tick();
   r := pg_temp.t(r, 'H1b pasa la hora con el puesto ocupado: sigue cubierta y no le vuelve a sonar a nadie',
-    pg_temp.motor(ca) = 'en_sitio' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca) and pg_temp.sonidos(ca) = n);
+    pg_temp.motor(ca) = 'por_decidir' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca) and pg_temp.sonidos(ca) = n);
   -- y sin relevo le vuelve a sonar
   x := pg_temp.sitio(co, sup, 60, false);
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
@@ -236,11 +236,11 @@ begin
   perform public.shift_cover(uid, null, null, 'Voy yo', now() + interval '10 minutes');
   reset role;
   r := pg_temp.t(r, 'H2a va al Portón: el Portón queda en camino y la Garita sigue cubierta',
-    pg_temp.motor(cb) = 'tomada' and pg_temp.motor(ca) = 'en_sitio');
+    pg_temp.motor(cb) = 'tomada' and pg_temp.motor(ca) = 'por_decidir');
   update public.shift_cover_eta set eta = now() - interval '1 minute' where event_id = (select q.cover_event from public.alerts q where q.id = cb);
   perform private.alert_ladder_tick();
   r := pg_temp.t(r, 'H2b no llega: vuelve a rojo el Portón, la Garita no',
-    pg_temp.motor(cb) = 'tomada_vencida' and pg_temp.motor(ca) = 'en_sitio' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca));
+    pg_temp.motor(cb) = 'tomada_vencida' and pg_temp.motor(ca) = 'por_decidir' and (select private.alert_color(q) = 'yellow' from public.alerts q where q.id = ca));
 
   -- ===== G6: un turno sin puesto en un sitio con dos: no se adivina =====
   x := pg_temp.sitio(co, sup, 40, true);
