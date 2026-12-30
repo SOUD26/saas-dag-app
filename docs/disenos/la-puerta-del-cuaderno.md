@@ -1,10 +1,15 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 10, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
+Parte 2 de la comunicación madre. Versión 11, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 9 a la 10.** Salió de la lectura previa del código. Las dueñas y a quién le suena son los mismos:
+**Qué cambia de la versión 10 a la 11.** Salió de las observaciones a la 10. Las dueñas y a quién le suena son los mismos:
+
+- **L2. Si dos acciones se cruzan, cede siempre la puerta.** Cuando por fin entra lo que llevaba rato sin guardarse, la puerta cierra ese aviso con los candados de lo que acaba de guardar todavía tomados. Probado: si otra acción tenía el aviso y esperaba a la puerta desde antes, **Postgres cortaba a la otra**. Ahora la puerta pide el aviso sin esperar: si está ocupado, falla la llamada entera y el teléfono la repite (C35).
+- **L3.** Dicho y probado qué pasa si el mismo pedido de foto se contesta por los dos caminos, el de hoy y la puerta (C31).
+
+**Qué cambió de la versión 9 a la 10.** Salió de la lectura previa del código. Las dueñas y a quién le suena son los mismos:
 
 - **P1.** Lo de otra persona solo lo entrega quien usa la app para trabajar (un rol que esté en `private.note_kinds`), y hasta 1,000 por día. Antes bastaba con ser de la empresa: también un cliente o un condómino.
 - **P2. La foto pedida va siempre con el id de su anotación.** Hoy dos guardas que contestan el mismo pedido usan el mismo archivo: el segundo se quedaba sin lugar, o el pedido quedaba hecho por él con la foto del otro. `public.photo_submit` toma por la puerta el archivo de esa anotación, y quien la pidió la ve por la foto que quedó escrita en el pedido, no por el nombre del archivo.
@@ -230,7 +235,7 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 - Pide los lugares de uno en uno y sale en cuanto tiene el suyo: una llamada nunca ocupa dos.
 - Esperar un candado dura 1 segundo como mucho, y la llamada entera 8, el tope de `public.panic_answer`. Si el candado es el de su propio renglón, porque la misma anotación está entrando por otro lado, falla la llamada entera y el teléfono la conserva.
 - **Por la puerta se piden los mismos candados que hoy y en el mismo orden**, porque llama a las mismas funciones. Los lugares del freno no entran en ese orden: se piden con `pg_try_advisory_xact_lock`, que contesta en el acto y no espera a nadie. La prueba lo exige: si `private.note_turn` esperara, o si otra función pidiera esos lugares, sale en rojo.
-- **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. Lo que hizo la función rechazada ya se deshizo, y con ello sus candados. Si aun así dos llamadas se cruzan, Postgres corta una entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
+- **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. En ese caso lo que hizo la función rechazada ya se deshizo, y con ello sus candados. **Cuando la anotación sí entra después de un "Todavía no se guarda", no se deshizo nada:** ahí la puerta pide ese aviso con `for no key update nowait`. Si alguien lo tiene, la llamada falla entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Nunca se corta el pánico ni a quien atiende el aviso. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
 - **El pánico no lo pregunta, porque no pasa por aquí.**
 - **Medida que aprueba esta parte, y sin ella no empieza la 3:** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. Primero en base local y después en staging, sola. Si no pasa, bajan el 4 y el 2.
 - **Ya medido en base local, con los 100 teléfonos en la misma empresa, que es lo peor (ahí entran solo 2 a la vez):** las 20,000 entraron en 182 segundos, una vez cada una; de 36 pánicos, el peor tardó 56 milésimas; de 36 "Voy", 19; ningún latido falló. Eran novedades, ingresos y ubicaciones. En cada PR corre una vuelta corta con las mismas exigencias. Falta staging.
@@ -260,7 +265,7 @@ Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clas
 | `private.note_take` | Pregunta la hora y anota si no se comprobó | Se la pregunta a `private.note_read`. La constancia se escribe igual que hoy |
 | `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.record_location_evidence` | Le preguntan a `private.note_hour` para decidir | Le preguntan a `private.note_read`. Sin puerta contesta lo mismo |
 | `public.photo_submit` | Usa el archivo con el id del pedido | Por la puerta, el de esa anotación (`private.note_current`). Sin puerta, el de hoy |
-| `private.can_view_photo_report` | Quien pidió la foto la ve si el archivo se llama como su pedido | La ve si es la foto que quedó escrita en su pedido. **Ve lo mismo que hoy** |
+| `private.can_view_photo_report` | Quien pidió la foto la ve si el archivo se llama como su pedido | La ve si es la foto que quedó escrita en su pedido. En pantalla ve lo mismo que hoy. Es más estrecho: ya no puede abrir un archivo subido y todavía sin entregar |
 | `public.photo_cleanup_batch` | Dice qué fotos viejas borrar | Suma, a los 90 días, las que llegaron por la puerta y ningún registro usa (`private.note_photo_used`) |
 | `public.photo_cleanup_done` | Marca las borradas | Marca también esas. Gana un parámetro: se borra la firma de antes y se crea la nueva |
 | `supabase/functions/photo-cleanup` | Borra de tres carpetas | Suma la de fotos de incidente, y pasa lo del cuaderno aparte |
@@ -277,7 +282,7 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 - `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90 (si su foto no la usa nadie, después de borrarla), y las llaves 30 días después de cerradas o vencidas.
 - Un renglón aplicado se puede borrar sin riesgo: si la misma anotación llegara después, el hecho lleva el mismo id y la función de siempre contesta "ya estaba".
 - `supabase/tests/una_regla_un_dueno.sql`: entran las cinco dueñas y la regla de quién escribe y quién pregunta.
-- `supabase/tests/dos_conexiones/comun/`: el lector y el espía de candados aprenden la puerta, y su lista suma los caminos que empiezan en `public.note_send`. `orden_de_candados.sh` lee sus dos copias con errores una después de la otra: juntas pedían más de 13 GB, ya antes de la puerta.
+- `supabase/tests/dos_conexiones/comun/`: el lector y el espía de candados aprenden la puerta, y su lista suma los caminos que empiezan en `public.note_send`. La matriz que cruza las acciones de dos en dos suma la puerta. `orden_de_candados.sh` lee sus dos copias con errores una después de la otra: juntas pedían más de 13 GB, ya antes de la puerta.
 - `registro-datos-legal`: lo recibido, lo que decían y llaves.
 
 ## Qué se borra
@@ -352,10 +357,11 @@ Si es de otro día, lleva el día, como toda hora del sistema. Al guarda nunca s
 | C28 | "Llegué" por la puerta: entra, entra tarde, está lejos, y sin llave del pánico espera. Esa llave no queda escrita en ninguna parte | `supabase/tests/puerta_respuestas.sql` |
 | C29 | Una anotación con hora comprobada **no** sale como dudosa; una sin comprobar, sí. El aviso "Se guardó" lleva su propia hora y no cambia nada de la anotación | `supabase/tests/puerta_hora.sql` |
 | C30 | La garita entra con su sesión, no puede pedir llave, y un "no" suyo no abre alerta | `supabase/tests/puerta_clases.sql` |
-| C31 | Guardar una foto: gasta tope, no se guarda en el id de algo que hizo otro. Dos contestan el mismo pedido: cada foto en su archivo, el pedido queda con la del que llegó completo, y quien la pidió ve solo esa. La que no se acepta: al mandar la anotación queda escrito por qué, con un solo aviso | `supabase/tests/puerta_llave_solo_entrega.sql` |
+| C31 | Guardar una foto: gasta tope, no se guarda en el id de algo que hizo otro. Dos contestan el mismo pedido: cada foto en su archivo, el pedido queda con la del que llegó completo, y quien la pidió ve solo esa. Lo mismo si uno contesta con la app de hoy y otro por la puerta, en los dos órdenes. La que no se acepta: al mandar la anotación queda escrito por qué, con un solo aviso | `supabase/tests/puerta_llave_solo_entrega.sql` |
 | C32 | Las cinco que preguntan la hora antes de escribir deciden con la del renglón, también en el segundo intento. En el primero, "No puedo llegar" y "Voy tarde" siguen con `clock_timestamp()` | `supabase/tests/puerta_hora.sql` |
 | C33 | Publicar con gente adentro: un "No puedo llegar" y un "no puedo dejar el puesto" con hora sin comprobar, a medias con el texto de antes, dejan su alerta y su constancia como en calma | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
-| C34 | Por la puerta nadie traba a nadie: cada acción toma los mismos candados y en el mismo orden que hoy, leído en el código y medido al ejecutar. Sale en rojo si el freno espera o si otra función pide sus lugares | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
+| C34 | Por la puerta nadie traba a nadie: cada acción toma los mismos candados y en el mismo orden que hoy, leído en el código y medido al ejecutar; y cruzada con cada una de las otras acciones en el mismo instante, ningún choque. Sale en rojo si el freno espera o si otra función pide sus lugares | `supabase/tests/dos_conexiones/orden_de_candados.sh`, `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` y su `_2` |
+| C35 | Dos que se cruzan: lo que por fin entra y otra acción que tiene su aviso y espera desde antes. Cede la puerta, la otra termina, y al repetir entra una vez y el aviso se cierra | `supabase/tests/dos_conexiones/puerta_a_la_vez.sh` |
 
 Todos salen en rojo hoy, porque la puerta no existe, salvo las que cuidan lo que no puede cambiar: el pánico de C16, el teléfono de hoy de C7 y C33.
 
@@ -371,7 +377,7 @@ Una migración: agrega tablas, columnas y funciones, y cambia las que están en 
 - Quitar un teléfono registrado cierra también sus llaves del cuaderno.
 - 30 días de vida, 1,000 anotaciones por día y por llave, 50 llaves por persona al día, 90 días lo no aplicado.
 - Lo de otra persona no lo entrega un cliente ni un condómino, y hasta 1,000 por día.
-- La foto pedida va con el id de su anotación.
+- La foto pedida va con el id de su anotación. Si dos guardas contestan el mismo pedido, vale la del primero que llega completo; la del segundo queda `aplicada` y su foto se borra a los 90 días.
 - La foto pasa por `note-photo` (V1), y el mensaje tardío dice a qué hora se escribió (V3).
 - El freno: 4 y 2, sujeto a la medida.
 
@@ -399,6 +405,7 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 | W5 | La baja solo en la fila 2; R15 no cierra la llave. C27 |
 | P1 a P6, M1, M2 | Arriba. C17, C31, C23, C21, C25, C11 y C24 |
 | L1 | "El freno". C34 |
+| L2, L3 | "El freno", C35 y C31 |
 | M3 | Dicho en "Cómo llega el reloj". C6 |
 | M4 | La foto primero, siempre. La parte 3 lo prueba |
 | W6 | Ya no hay enlace de subida, y nunca se reemplaza. C23 |
