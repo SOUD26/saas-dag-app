@@ -3,6 +3,7 @@
 -- "Llegué" (cuándo lo toca y cuándo entra), pasan otros hechos en cualquier orden. Después de CADA hecho: lo guardado es lo que hoy se deduce,
 -- hora incluida, y volver a cargar da lo mismo. Las únicas diferencias que se aceptan son D1, D4 y D6, con su causa en los datos.
 -- Los caminos que empiezan igual se recorren una sola vez, y lo que la base no acepta (entregar sin tener) corta ese camino.
+-- Es también el caso C23 de docs/disenos/quien-esta-en-el-puesto.md (regla base 33): lo guardado es de donde la dueña, private.post_people, contesta.
 -- Se deshace sola (INFORME). Esperado: todo "ok". En el CI van hasta dos hechos; antes de publicar, tres: psql -v largo=3 -f …
 -- Los de dos envíos a la vez son los más largos: los corre, repartidos, dos_conexiones/estancias_en_cualquier_orden.sh con modo y tenia.
 \if :{?largo}
@@ -57,7 +58,7 @@ begin
     when 'le cierran el turno' then
       insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
       select h.company_id, h.site_id, h.post_id, h.id, h.actor_id, 'admin_closed', reloj.now()
-        from public.site_posts sp cross join lateral private.post_occupants(sp.id) o join public.post_handovers h on h.id = o.reception_id
+        from public.site_posts sp cross join lateral est.antes_tenia(sp.id) o join public.post_handovers h on h.id = o.reception_id
        where sp.company_id = est.i('empresa') and o.guard_id = est.i('El') order by o.since desc limit 1;
       return found;
     when 'lo desactivan' then update public.profiles set active = false where id = est.i('El') and active; return found;

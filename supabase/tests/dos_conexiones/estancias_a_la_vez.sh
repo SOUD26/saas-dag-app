@@ -70,6 +70,27 @@ cruza "C23 Ana cambia de puesto mientras corre el reloj" "select est.recibe('Ana
 cruza "C23 Ana entrega mientras Beto recibe" "select est.recibe('Ana', 'Garita')" "select est.entrega('Ana', 'Garita')" "select est.recibe('Beto', 'Garita')" "Beto tiene Garita" -
 cruza "C23 desactivan a Ana mientras recibe otro puesto" "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Portón')" "select est.desactiva('Ana')" "nadie" "Ana tiene Portón"
 
+# Le asignan el puesto a quien ya había llegado sin que se supiera cuál (C48 de docs/disenos/quien-esta-en-el-puesto.md, reglas base 1 y 4).
+SIN="update public.shifts set post_id = null where id = est.i('turno'); update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Juan'); select est.va(30); select est.llega('Juan');"
+ASIGNA="update public.shifts set post_id = est.i('Portón') where id = est.i('turno');"
+LLEGO="select private.cover_arrival_tick()"
+cruza "C48 el reloj anota a Juan en Portón mientras él recibe Bodega" "$SIN $ASIGNA" "$LLEGO" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
+cruza "C48 el reloj anota a Juan en Portón mientras él recibe Garita" "$SIN $ASIGNA" "$LLEGO" "select est.recibe('Juan', 'Garita')" "Juan tiene Garita" -
+cruza "C48 el reloj corre dos veces a la vez" "$SIN $ASIGNA" "$LLEGO" "$LLEGO" "Juan cubre Portón" -
+cruza "C48 el reloj anota a Juan mientras vuelve a entrar su \"Llegué\"" "$SIN $ASIGNA" "$LLEGO" "select est.llega('Juan')" "Juan cubre Portón" -
+# C52: la primera de la fila tiene su candado tomado (su teléfono está a media acción y no termina). El reloj no la espera más de lo que tiene
+# para esperar (5 segundos en private.clock_lap; aquí medio): entra Juan, y ella en la pasada siguiente.
+arma "update public.shifts set post_id = null where id = est.i('turno'); update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Sahir'); select est.va(25); select est.llega('Sahir');
+  insert into est.quien values ('otro', gen_random_uuid()); insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (est.i('otro'), est.i('empresa'), est.i('Norte'), null, est.i('Eva'), est.hora(0), est.hora(120));
+  insert into public.site_posts (company_id, site_id, name) values (est.i('empresa'), est.i('Norte'), 'Rampa');
+  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind) values (est.i('empresa'), est.i('Norte'), est.i('Bodega'), est.i('Eva'), 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
+  select est.ya('Josselyn', format('select public.shift_cover(%L, %L, null, ''prueba'', %L, false)', est.i('otro'), est.i('Juan'), reloj.now() + interval '15 minutes')); select est.va(30); select est.llega('Juan', null, est.i('otro'));
+  update public.shifts set post_id = est.i('Portón') where id = est.i('turno'); update public.shifts set post_id = est.i('Bodega') where id = est.i('otro');"
+rm -f "$TMP"/marca*; lado "select private.post_person_lock(est.i('Sahir'))" 2 "$TMP/marca1" "$TMP/uno" & while [ ! -e "$TMP/marca1" ]; do sleep 0.02; done
+c -1 -c "set local lock_timeout = '500ms'" -c "select est.va(50)" -c "$LLEGO" > /dev/null; sale="$(c -c "select est.abiertas()")"; wait $!
+c -1 -c "select est.va(51)" -c "$LLEGO" > /dev/null; despues="$(c -c "select est.abiertas()")"
+t "C52 la primera de la fila tiene su candado tomado: Juan entra igual ($sale), y ella en la pasada siguiente ($despues)" "$([ "$sale" = "Juan cubre Bodega" ] && [ "$despues" = "Juan cubre Bodega | Sahir cubre Portón" ] && echo 1)"
+
 # La prueba se prueba: se le quita al código un candado a la vez, sobre la función de verdad, y algún cruce tiene que salir mal.
 # Un candado nuevo de esta parte se agrega aquí con el cruce que lo cuida.
 sin() {  # función, lo que se le quita, lo que queda en su lugar
@@ -97,6 +118,9 @@ devuelve
 sin private.cover_arrive_lock "$PERSONA(p_user)" "null"
 ve "C22b si llegar a cubrir no toma a la persona" "$ENVIO" "select est.llega('Juan')" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" - \
   "$ENVIO" "select est.llega('Juan', 40)" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
+devuelve
+sin private.post_stay_place "$PERSONA(c.covered_by)" "null"
+ve "C48 si el reloj no toma a la persona" "$SIN $ASIGNA" "$LLEGO" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
 devuelve
 sin private.post_move_lock "st.guard_id = p_guard" "false"
 juntos "${CRUCE[@]}" 40 "hasta la primera"

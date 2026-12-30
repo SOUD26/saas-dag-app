@@ -7,6 +7,7 @@
 --   V11 y V12: las rondas y los incidentes. M5b: guardar el levantamiento cambia `updated_at`, que es con lo que la vista se entera.
 -- Se deshace al final: pasa si todas las líneas terminan en "ok" y no hay "FALLA".
 begin;
+\ir dos_conexiones/comun/mover_los_hechos.sql
 -- Lo que la nube trae en auth y la réplica no.
 alter table auth.users add column if not exists confirmation_token text, add column if not exists recovery_token text,
   add column if not exists email_change_token_new text, add column if not exists email_change text;

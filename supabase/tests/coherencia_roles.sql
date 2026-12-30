@@ -142,6 +142,7 @@ begin
   -- Los relojes corren como en la real.
   perform private.shift_end_tick();
 
+  -- C27 de docs/disenos/quien-esta-en-el-puesto.md (regla base 1): P1 a P4, todos leen lo mismo de la Garita. P5 sigue pendiente: la tarjeta esconde la recepción vencida, como antes (paso 3).
   -- ===== P · Quién tiene el puesto (tarjeta = tablero = teléfono del guarda = reloj de alarmas) =====
   perform pg_temp.as_user(sup);
   select array_agg((g ->> 'guard_id')::uuid order by g ->> 'guard_id') into tarjeta
@@ -151,7 +152,7 @@ begin
    where (s ->> 'id')::uuid = casa and (d ->> 'post_id')::uuid = garita;
   select o.cupo, jsonb_array_length(o.guards) into n, n2 from public.post_occupancy(casa) o where o.post_id = garita;
   reset role;
-  select array_agg(x.guard_id order by x.guard_id::text) into alarma from private.post_occupants(garita) x;
+  select array_agg(x.guard_id order by x.guard_id::text) into alarma from private.post_guards(garita) x where x.reception_id is not null;
   select array_agg(g order by g::text) into en_turno from unnest(array[g_real, g_fant]) g
    where private.guard_duty_now(g) is not null and not coalesce((private.guard_duty_now(g) ->> 'stale')::boolean, false);
 
@@ -159,7 +160,7 @@ begin
   r := pg_temp.t(r, 'P2 "1 de 2" es verdad: cupo 2, 1 guarda', n = 2 and n2 = 1);
   r := pg_temp.t(r, 'P3 tablero del supervisor (on_duty) = tarjeta', tablero is not distinct from tarjeta);
   r := pg_temp.t(r, 'P4 teléfono de cada guarda ("En turno") = tarjeta', en_turno is not distinct from tarjeta);
-  r := pg_temp.pend(r, 'P5 el reloj de fin de turno (post_occupants) ve los mismos guardas que la tarjeta',
+  r := pg_temp.pend(r, 'P5 el reloj de fin de turno (post_guards) ve los mismos guardas que la tarjeta',
     alarma is not distinct from tarjeta, 'PR 162 unificó los relojes en post_guards; falta la tarjeta: site_on_duty esconde al vencido y aún lee post_holders (revisión del PR 162, F5 y F6)');
   r := pg_temp.t(r, 'P6 guarda real sin señales tras pasarse de horas y SIN otro guarda real: sale la roja "Puesto sin guarda"',
     exists (select 1 from public.alerts a where a.guard_id = g_real and a.title = 'Puesto sin guarda' and a.severity = 'red'));
