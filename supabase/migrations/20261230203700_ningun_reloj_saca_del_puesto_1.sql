@@ -23,7 +23,8 @@ AS $function$
 begin
   return query
   -- La ÚNICA respuesta a "¿quién está en este puesto?". Quién lo tiene o lo cubre sale de public.post_stays; aquí se le suma si sigue ahí.
-  with o as (
+  -- Se calculan una sola vez: sin esto cada columna que los nombra vuelve a armar y a correr sus subconsultas.
+  with o as materialized (
     select s.reception_id, s.guard_id, s.since, s.site_id, coalesce(sp.shift_hours, 12) as shift_hours,
            -- Desde cuándo lo tiene sin soltarlo: volver a recibirlo no empieza de cero.
            (select min(r.since) from public.post_stays r
@@ -32,7 +33,7 @@ begin
                                   and z.since >= r.since and z.since < s.since and z.reason is distinct from 'renewed')) as held_since
       from public.post_stays s join public.site_posts sp on sp.id = s.post_id
      where s.post_id = p_post and s.ended_at is null and s.reception_id is not null
-  ), e as (
+  ), e as materialized (
     select o.*,
            exists (select 1 from public.shifts x
                     where x.guard_id = o.guard_id and x.site_id = o.site_id and not x.cancelled
