@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../panic/panic_screens.dart' show PanicTone;
 import '../../alerts/alert_about.dart';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart';
@@ -239,20 +240,13 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
   );
 }
 
-const _panicPill = {
-  'en_camino': ('En camino', kYellow),
-  'a_distancia': ('Lo atienden a distancia', kYellow),
-  'en_sitio': ('En el sitio', kYellow),
-  'tomada': ('Tomada', kYellow),
-  'tarde': ('Volvió a sonar', AppColors.danger),
-};
-
 Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
   final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
   final attended = alert?['first_response_at'] != null;
   final take = AlertTake.of(alert);
+  final how = alert?['source'] == 'panic' ? panicCase(alert!) : null;
   final alone = AlertCard.parse(alert?['alert_card']).unattended;
   final (String, Color) s = resolved
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
@@ -262,8 +256,8 @@ Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
       ? ('Volvió sola', AppColors.muted)
       : take != null
       ? (take.label, take.color)
-      : alert?['source'] == 'panic' && _panicPill[alert?['attend_state']] != null
-      ? _panicPill[alert?['attend_state']]!
+      : how != null
+      ? (how.pill, how.tone == PanicTone.red ? AppColors.danger : kYellow)
       : state == 'escalated'
           ? ('Escalada', kOrange)
               // "Entendido" o un mensaje no la calla para los demás: mientras le suene a alguien, está sin atender.

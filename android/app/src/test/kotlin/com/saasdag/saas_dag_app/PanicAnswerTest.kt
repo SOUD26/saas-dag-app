@@ -128,7 +128,7 @@ class PanicAnswerTest : PantallaRoja() {
         until("contestó") { step() == Step.OTHER }
         assertFalse(suena())
         assertTrue(sees("Ya lo atiende Carlos. La sirena se calló aquí."))
-        tap("QUITAR ESTA PANTALLA")
+        tap("ENTENDIDO")
         assertTrue(closed())
     }
 
@@ -373,39 +373,31 @@ class PanicAnswerTest : PantallaRoja() {
         for (peer in listOf("", "1")) {
             suenaLaAlarma(mapOf("event_id" to "prueba", "sender_name" to "PRUEBA", "site_name" to "Este teléfono", "peer" to peer))
             tap(if (peer == "1") "VOY" else "ATENDER: VOY EN CAMINO")
-            assertTrue(sees("Era una prueba: la alarma de pánico funciona en este teléfono."))
+            assertTrue(sees("ERA UNA PRUEBA"))
+            assertTrue(sees("La alarma de pánico funciona en este teléfono."))
             assertFalse(suena())
-            tap("QUITAR ESTA PANTALLA")
+            tap("ENTENDIDO")
         }
         assertTrue(calls.isEmpty())
     }
 
     // C30
     @Test
-    fun c30LasFrasesSonLasDelAcuerdo() {
+    fun c30LaLecturaDeCadaRespuestaEsLaDelAcuerdo() {
         var d: File? = File("").absoluteFile
         while (d != null && !File(d, "pubspec.yaml").exists()) d = d.parentFile
         val rows = File(d ?: error("no se encontró la raíz del proyecto"), "test/fixtures/panico_respuesta_frases.txt").readLines()
-        var texts = 0
         var replies = 0
         for (row in rows) {
             val p = row.split("|")
             when (p[0]) {
-                "texto" -> {
-                    val s = Step.entries.first { it.key == p[1].removePrefix("ahora_").removeSuffix("_sin_hora") }
-                    val at = when (p[1]) { "quedo" -> "12:05"; "cerrado" -> "12:19"; else -> "" }
-                    val said = PanicAnswer.text(s, Who.entries.first { it.key == p[2] }, if (s == Step.OTHER) "Carlos" else "Beto", p[3] == "sitio", at, p[1] == "ahora_otro")
-                    assertEquals(row, p[4], said)
-                    texts++
-                }
                 "respuesta" -> {
                     assertEquals(row, p[3], PanicAnswer.read(p[1].toInt(), p[2]).step.key)
                     replies++
                 }
             }
         }
-        assertTrue("se leyó el archivo", texts >= 18 && replies >= 12)
-        for (s in Step.entries) for (w in Who.entries) assertFalse("$s sin sitio", PanicAnswer.text(s, w, "Beto", false).contains("llame al sitio"))
+        assertTrue("se leyó el archivo", replies >= 12)
         assertEquals(Who.REMOTE, PanicAnswer.who(false, "monitoreo"))
     }
 
@@ -431,7 +423,7 @@ class PanicAnswerTest : PantallaRoja() {
             suenaLaAlarma()
             PanicAnswerRun.happened(app, mapOf("event_id" to event) + if (hora == null) emptyMap() else mapOf("queued_at" to hora), PanicAnswer.Fact.CLOSED)
             idle()
-            assertTrue("$hora: ${read()}", sees("ESTE PÁNICO YA SE CERRÓ. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración."))
+            assertTrue("$hora: ${read()}", sees("ESTE PÁNICO YA SE CERRÓ") && sees("Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración."))
             assertFalse(sees("A LAS"))
         }
     }

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../util/clock.dart';
 import 'emergency_calls.dart' show PanicHelpStatus;
+import 'panic_page.dart';
 import 'panic_route_view.dart';
+import 'panic_screens.dart';
 
 /// Franja roja fija arriba mientras la empresa tenga un pánico abierto (administración, supervisor y monitoreo,
 /// en cualquier pantalla). Dice quién, dónde, a qué hora y en qué va, con UN botón que abre el caso.
-/// El estado sale de `PanicHelpStatus` (la misma lectura de `panic_events` que ve el guarda): no hay otra regla.
+/// En qué va lo dice `PanicHelpStatus` (la misma lectura de `panic_events` que ve el guarda), con la frase corta de la tabla.
 /// Se quita sola cuando el pánico se cierra (deja de venir en [rows]).
 class PanicOpenBanner extends StatelessWidget {
   const PanicOpenBanner({super.key, required this.rows, required this.onOpen});
@@ -17,8 +19,6 @@ class PanicOpenBanner extends StatelessWidget {
 
   /// Alto de la franja sin contar la barra de estado: lo que se baja el resto de la pantalla.
   static const double height = 56;
-
-  static const _red = Color(0xFFC62828);
 
   /// Primero los que nadie atiende, luego en camino, luego con ayuda en el sitio; dentro de cada grupo, el más nuevo.
   static List<Map<String, dynamic>> sortForBanner(Iterable<Map<String, dynamic>> open) {
@@ -39,9 +39,11 @@ class PanicOpenBanner extends StatelessWidget {
     final name = e['sender_name'] as String? ?? 'Alguien';
     final at = DateTime.tryParse('${e['happened_at'] ?? e['created_at']}')?.toLocal();
     final more = rows.length - 1;
-    final state = PanicHelpStatus.fromRow(e).forStaff;
+    final status = PanicHelpStatus.fromRow(e);
+    final state = status.how.line(status.who);
+    final red = PanicTone.red.fill;
     return Material(
-      color: _red,
+      color: red,
       elevation: 6,
       child: SafeArea(
         bottom: false,
@@ -69,7 +71,7 @@ class PanicOpenBanner extends StatelessWidget {
               FilledButton(
                 key: const Key('panic-banner-open'),
                 style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white, foregroundColor: _red, minimumSize: const Size(72, 40)),
+                    backgroundColor: Colors.white, foregroundColor: red, minimumSize: const Size(72, 40)),
                 onPressed: () => onOpen(e),
                 child: const Text('Abrir', style: TextStyle(fontWeight: FontWeight.w700)),
               ),

@@ -1,10 +1,21 @@
 import 'package:flutter/material.dart';
 
-/// Cómo se acomoda la pantalla roja del pánico en la app y en la web. Parado, una columna. Acostado no cabe una: a la
+import 'panic_screens.dart';
+
+/// Los colores de la tabla, como los pide Flutter.
+extension PanicToneColors on PanicTone {
+  Color get fill => Color(background);
+  Color get letter => Color(ink);
+  Color get onWhite => Color(strong);
+  Color get onSoft => Color(soft);
+}
+
+/// Cómo se acomoda la pantalla del pánico en la app y en la web. Parado, una columna. Acostado no cabe una: a la
 /// izquierda quién, dónde y qué pasa; a la derecha los botones. En la pantalla del teléfono lo mismo vive en
 /// `PanicAlarmActivity.kt`.
 class PanicPage extends StatelessWidget {
-  const PanicPage({super.key, required this.told, required this.buttons});
+  const PanicPage({super.key, required this.tone, required this.told, required this.buttons});
+  final PanicTone tone;
   final List<Widget> told, buttons;
 
   /// Menos de 480 puntos de alto y más ancho que alto.
@@ -15,13 +26,14 @@ class PanicPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => wide(context)
-      ? Row(children: [Expanded(child: _Part(told, pad: 12)), Expanded(child: _Part(buttons, pad: 12))])
-      : _Part([...told, ...buttons], pad: 22);
+      ? Row(children: [Expanded(child: _Part(told, tone, pad: 12)), Expanded(child: _Part(buttons, tone, pad: 12))])
+      : _Part([...told, ...buttons], tone, pad: 22);
 }
 
 /// Con letra grande no cabe todo: se desplaza, y la barra que lo dice se ve siempre.
 class _Part extends StatefulWidget {
-  const _Part(this.children, {required this.pad});
+  const _Part(this.children, this.tone, {required this.pad});
+  final PanicTone tone;
   final List<Widget> children;
   final double pad;
 
@@ -42,7 +54,7 @@ class _PartState extends State<_Part> {
   Widget build(BuildContext context) => RawScrollbar(
         controller: _scroll,
         thumbVisibility: true,
-        thumbColor: Colors.white,
+        thumbColor: widget.tone.letter,
         thickness: 5,
         radius: const Radius.circular(3),
         child: Center(

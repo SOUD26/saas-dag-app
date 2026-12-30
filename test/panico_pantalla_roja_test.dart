@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_answer.dart';
+import 'package:saas_dag_app/panic/panic_screens.dart';
 import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:saas_dag_app/widgets/top_layer.dart';
@@ -115,6 +116,12 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   }
 
+  /// El título en grande y, debajo, qué pasa y qué hacer.
+  void says(String title, String text, {String? reason}) {
+    expect(find.text(title), findsOneWidget, reason: reason);
+    expect(find.text(text), findsOneWidget, reason: reason);
+  }
+
   Finder button(String label) => find.widgetWithText(FilledButton, label);
 
   Future<void> tap(WidgetTester t, Finder f) async {
@@ -133,9 +140,9 @@ void main() {
     expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
   }
 
-  test('C7 y C10: la tabla y las frases son las del acuerdo', () {
+  test('C7: qué queda a la vista es lo del acuerdo', () {
     final steps = {for (final s in PanicStep.values) s.key: s};
-    var cells = 0, texts = 0;
+    var cells = 0;
     for (final row in File('test/fixtures/panico_respuesta_frases.txt').readAsLinesSync()) {
       final p = row.split('|');
       // El compañero, "sin llave" y la prueba de sonidos solo existen en la pantalla roja del teléfono.
@@ -143,18 +150,8 @@ void main() {
         expect(PanicAnswer.after(steps[p[1]], PanicFact.values.firstWhere((f) => f.key == p[3])).key, p[4], reason: row);
         cells++;
       }
-      if (p.first == 'texto' && p[2] != 'companero' && p[1].contains(RegExp('cerrado|ahora'))) {
-        final sure = p[1] == 'cerrado';
-        expect(
-            // En la pantalla roja se le manda a la app; aquí ya está dentro.
-            PanicAnswer.text(p[1].startsWith('cerrado') ? PanicStep.closed : PanicStep.other,
-                remote: p[2] == 'atiende', site: true, name: 'Carlos', at: sure ? '12:19' : '', was: p[1] == 'ahora_otro'),
-            p[4].replaceFirst('Abra la app para ver el caso.', 'Puede ver el caso en la lista de alertas.'),
-            reason: row);
-        texts++;
-      }
     }
-    expect((cells, texts), ((1 + PanicStep.values.length) * 2 * PanicFact.values.length, 6));
+    expect(cells, (1 + PanicStep.values.length) * 2 * PanicFact.values.length);
   });
 
   for (final (label, role, words) in [
@@ -175,13 +172,13 @@ void main() {
       }
       close();
       await nextRead(t);
-      expect(find.text('$cerrado. $words'), findsOneWidget);
+      says(cerrado, words);
       expect(find.text('Beto · Casa'), findsOneWidget);
       expect(find.text('AYUDA EN CAMINO'), findsNothing);
       expect(hushed, greaterThan(0));
       await t.pump(const Duration(minutes: 5));
       await settle(t);
-      expect(find.text('$cerrado. $words'), findsOneWidget, reason: 'no se va solo');
+      says(cerrado, words, reason: 'no se va solo');
       await tap(t, button('ENTENDIDO'));
       expect(find.textContaining('CERRADO'), findsNothing);
       expect(find.text('Inicio').hitTestable(), findsOneWidget);
@@ -194,7 +191,7 @@ void main() {
   testWidgets('C23: lo tenía reducido y se cierra: pastilla con ENTENDIDO, sin tapar el trabajo', (t) async {
     panic();
     await open(t);
-    await tap(t, button(PanicAnswer.hush()));
+    await tap(t, button(PanicScreens.hush(web: false)));
     expect(find.textContaining('PÁNICO ACTIVO'), findsOneWidget);
     close();
     await nextRead(t);
@@ -235,11 +232,11 @@ void main() {
     await anaGoes(t);
     taken('carlos');
     await nextRead(t);
-    expect(find.text('Ahora lo atiende Carlos. Llame a la central o a la administración para saber si usted sigue yendo.'), findsOneWidget);
+    says('LO ATIENDE OTRA PERSONA', 'Ahora lo atiende Carlos. Llame a la central o a la administración para saber si usted sigue yendo.');
     expect(button('ENTENDIDO'), findsOneWidget);
     close();
     await nextRead(t);
-    expect(find.text('$cerrado. $sinDudas'), findsOneWidget);
+    says(cerrado, sinDudas);
     await finish(t);
   });
 
@@ -253,7 +250,7 @@ void main() {
     await tap(t, button('ATENDIENDO'));
     taken('carlos');
     await nextRead(t);
-    expect(find.text('Ahora lo atiende Carlos. Puede ver el caso en la lista de alertas.'), findsOneWidget);
+    says('LO ATIENDE OTRA PERSONA', 'Ahora lo atiende Carlos. Puede ver el caso en la lista de alertas.');
     expect(find.textContaining('Abra la app'), findsNothing);
     await finish(t);
   });
@@ -266,7 +263,7 @@ void main() {
     db['p1']!['help_arrived_at'] = DateTime.now().toUtc().toIso8601String();
     close();
     await nextRead(t);
-    expect(find.text('$cerrado.'), findsOneWidget);
+    expect(find.text(cerrado), findsOneWidget);
     expect(find.textContaining('Ya no tiene que ir'), findsNothing);
     expect(find.text('Beto · Casa'), findsOneWidget);
     await tap(t, button('ENTENDIDO'));
@@ -276,10 +273,10 @@ void main() {
 
   for (final (label, then, words) in [
     ('lo atiende otro', () => taken('carlos'), 'Ya lo atiende Carlos. La sirena se calló aquí.'),
-    ('se cerró', () => close(), '$cerrado. $sinDudas'),
+    ('se cerró', () => close(), sinDudas),
   ]) {
     testWidgets('C34: toca atender y ya no era suyo: no afirma cuál de los dos fue hasta saberlo; $label', (t) async {
-      const unsure = 'Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.';
+      const unsure = 'YA LO ATIENDEN O YA SE CERRÓ';
       panic();
       await open(t);
       FakeSupabase.answers['rpc/attend_panic'] = (Uri _) {
@@ -322,7 +319,7 @@ void main() {
     unreadable = false;
     await t.pump(const Duration(minutes: 1));
     await settle(t);
-    expect(find.text('$cerrado. $sinDudas'), findsOneWidget);
+    says(cerrado, sinDudas);
     await finish(t);
   });
 
@@ -338,10 +335,10 @@ void main() {
     await t.pump(const Duration(seconds: 9));
     await t.pump(const Duration(seconds: 11));
     await settle(t);
-    expect(find.text('$cerrado. $sinDudas'), findsOneWidget);
+    says(cerrado, sinDudas);
     go.complete(false);
     await settle(t);
-    expect(find.text('$cerrado. $sinDudas'), findsOneWidget);
+    says(cerrado, sinDudas);
     expect(find.textContaining('Ya lo atiende'), findsNothing);
     await finish(t);
   });
@@ -395,7 +392,7 @@ void main() {
     await open(t);
     expect(find.text('La sirena sigue hasta que quede registrado que usted va o toque SOLO CALLAR ESTE TELÉFONO. Abrir la app no la calla.'), findsOneWidget);
     expect(
-        t.getTopLeft(find.text(PanicAnswer.hushes()).first).dy, greaterThan(t.getTopLeft(button('SOLO CALLAR ESTE TELÉFONO')).dy));
+        t.getTopLeft(find.text(PanicScreens.hushes(web: false)).first).dy, greaterThan(t.getTopLeft(button('SOLO CALLAR ESTE TELÉFONO')).dy));
     await tap(t, button('SOLO CALLAR ESTE TELÉFONO'));
     expect(hushed, 1);
     expect(FakeSupabase.asked, isNot(contains('rpc/attend_panic')));
@@ -407,9 +404,9 @@ void main() {
   });
 
   test('C27: en la web dice "equipo"', () {
-    expect(PanicAnswer.hush(web: true), 'SOLO CALLAR ESTE EQUIPO');
-    expect(PanicAnswer.hushes(web: true), startsWith('Calla solo este equipo; no atiende el pánico.'));
-    expect(PanicAnswer.ringing(remote: true, web: true),
+    expect(PanicScreens.hush(web: true), 'SOLO CALLAR ESTE EQUIPO');
+    expect(PanicScreens.hushes(web: true), startsWith('Calla solo este equipo; no atiende el pánico.'));
+    expect(PanicScreens.ringing(PanicEye.remote, web: true),
         'La sirena sigue hasta que quede registrado que usted lo atiende o toque SOLO CALLAR ESTE EQUIPO.');
   });
 
@@ -417,7 +414,7 @@ void main() {
     panic();
     await open(t);
     expect(shown, ['p1']);
-    await tap(t, button(PanicAnswer.hush()));
+    await tap(t, button(PanicScreens.hush(web: false)));
     expect(shown, ['p1', ''], reason: 'reducido ya no está en grande');
     await tap(t, find.textContaining('PÁNICO ACTIVO'));
     expect(shown.last, 'p1');
@@ -467,7 +464,7 @@ void main() {
       await open(t, size: size);
       expect(find.byType(RawScrollbar), findsOneWidget, reason: 'una columna en $size');
       whole(t, button('VOY EN CAMINO'), size, '$size');
-      whole(t, button(PanicAnswer.hush()), size, '$size');
+      whole(t, button(PanicScreens.hush(web: false)), size, '$size');
       await finish(t);
     }
   });

@@ -73,12 +73,14 @@ module.exports = async (aud) => {
   });
   await paso('C1 y C29 Va en camino y se cierra el caso: la pantalla roja lo dice, con la hora que escribió la base', [], async () => {
     entrega(id, 'panic');
-    t.ver('ATENDER', 20); t.tocar('ATENDER'); t.ver('QUEDÓ REGISTRADO', 40); t.foto('c1-usted-va');
+    t.ver('ATENDER', 20); t.tocar('ATENDER'); t.ver('AYUDA EN CAMINO', 40); t.ver('QUEDÓ REGISTRADO', 10); t.foto('c1-usted-va');
     const { queued_at: escrita } = await cierra(id); await dormir(4000); t.foto('c1-cerrado');
     t.ver('PÁNICO CERRADO A LAS', 10);
     const dice = (t.texto().match(/CERRADO A LAS (\d+:\d+)/) || [])[1];
     const era = t.sh(`date -d @${Math.floor(new Date(escrita).getTime() / 1000)} '+%H:%M %I:%M'`).trim().split(' ').map((h) => h.replace(/^0/, ''));
     if (!era.includes((dice || '').replace(/^0/, ''))) throw new Error(`dice ${dice} y la base escribió ${era.join(' o ')}`);
+    t.tocar('ENTENDIDO'); await dormir(2000);
+    if (/PÁNICO CERRADO A LAS/.test(t.texto())) throw new Error('ENTENDIDO no quitó la pantalla');
     return `a las ${dice}`;
   });
   await paso('C20 Teléfono acostado, dentro de la app: la app no gira (solo la web lo hace) y se ve entera', [], async () => {

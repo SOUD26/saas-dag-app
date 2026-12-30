@@ -35,9 +35,11 @@ object PanicAnswerRun {
             goes != null -> if (goes == true) PanicAnswer.Who.GOES else PanicAnswer.Who.REMOTE
             else -> PanicAnswer.who(false, data["answer_role"])
         }
-        fun text(c: Context): String = step?.let {
-            PanicAnswer.text(it, who, name, !data["site_id"].isNullOrBlank(), at?.let { t -> DutyNotice.hour(c, t) } ?: "", was)
-        } ?: ""
+        /** Su fila de la tabla: de qué color va y qué dice. */
+        fun row(c: Context): PanicScreens.Row = PanicScreens.of(
+            if (step == Step.OTHER && was) "ahora_otro" else step?.key ?: "suena",
+            who, name, at?.let { DutyNotice.hour(c, it) } ?: "", !data["site_id"].isNullOrBlank(),
+        )
     }
 
     /** Una pantalla roja abierta, se vea o no. */
@@ -148,17 +150,17 @@ object PanicAnswerRun {
 
     /** Si quedó, se lee sin sonido; si no quedó, suena como aviso normal. */
     private fun notice(c: Context, a: Answer) {
-        val text = a.text(c)
+        val row = a.row(c)
         if (a.step?.quiet == true) {
             val app = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            c.getSystemService(NotificationManager::class.java)?.notify(noticeId(a.event), PanicAlarm.answerNotice(c, text, pending(c, a, app)))
+            c.getSystemService(NotificationManager::class.java)?.notify(noticeId(a.event), PanicAlarm.answerNotice(c, row.title, row.text, pending(c, a, app)))
             return
         }
         AlertSound.post(c, noticeId(a.event), AlertSoundRule.Tone.SHORT, null) {
             it.setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(PanicAlarm.ANSWER_TITLE)
-                .setContentText(text)
-                .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setContentTitle(row.title)
+                .setContentText(row.text)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(row.text))
                 .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(pending(c, a, PanicAlarm.alarmIntent(c, a.data)))
@@ -172,7 +174,7 @@ object PanicAnswerRun {
     /** Lo que Android obliga a mostrar mientras el servicio avisa. */
     fun sendingNotice(c: Context): android.app.Notification {
         val a = sending() ?: Answer("", emptyMap(), Step.SENDING)
-        return PanicAlarm.answerNotice(c, PanicAnswer.sendingNotice(a.who), pending(c, a, PanicAlarm.alarmIntent(c, a.data)))
+        return PanicAlarm.answerNotice(c, a.row(c).title, PanicScreens.sending(a.who), pending(c, a, PanicAlarm.alarmIntent(c, a.data)))
     }
 
     fun opens(s: Screen) { screens.addIfAbsent(s) }

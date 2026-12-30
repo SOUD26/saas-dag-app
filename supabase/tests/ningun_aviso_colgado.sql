@@ -171,7 +171,7 @@ begin
   -- P3 se atiende otra vez; llegada lejos rechazada; dentro aceptada y ya no vuelve a sonar
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform public.attend_panic(pe, now() + interval '8 minutes');
+  perform public.attend_panic(pe);
   j := public.panic_arrive(pe, 14.9, -90.9);
   reset role;
   r := r || ' | P3 llegada lejos rechazada: ' ||

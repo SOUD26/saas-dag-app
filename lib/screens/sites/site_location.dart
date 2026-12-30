@@ -31,11 +31,11 @@ Future<void> openLocation(BuildContext context, double lat, double lng) async {
 
 /// El único botón de ubicación: "Ubicación". Maps o Waze lo elige la persona al tocarlo.
 class LocationButton extends StatelessWidget {
-  const LocationButton({super.key, required this.lat, required this.lng, this.big = false, this.light = false});
+  const LocationButton({super.key, required this.lat, required this.lng, this.big = false, this.onTone});
   final double lat;
   final double lng;
   final bool big; // pantallas de emergencia: botón grande
-  final bool light; // sobre fondo rojo
+  final Color? onTone; // en la pantalla del pánico: botón blanco con esta letra
   @override
   Widget build(BuildContext context) {
     final size = Size.fromHeight(big ? 60 : 52);
@@ -46,8 +46,8 @@ class LocationButton extends StatelessWidget {
       return OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: size), onPressed: open, icon: icon, label: label);
     }
     return FilledButton.icon(
-      style: light
-          ? FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFFB3261E), minimumSize: size)
+      style: onTone != null
+          ? FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: onTone, minimumSize: size)
           : FilledButton.styleFrom(minimumSize: size),
       onPressed: open,
       icon: icon,
