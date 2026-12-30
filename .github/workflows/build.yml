@@ -224,16 +224,11 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - uses: subosito/flutter-action@v2
+      - uses: ./.github/actions/flutter
         if: ${{ steps.ya.outputs.paso != 'true' }}
-        with:
-          channel: stable
-          # Versión fija: así un Flutter nuevo no rompe el build sin que nadie toque el código.
-          flutter-version: 3.50.1
-          cache: true
 
       - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
         if: ${{ github.event_name != 'pull_request' }}
@@ -263,10 +258,6 @@ jobs:
             NEW_PLATFORMS=1
           fi
           python3 ci/patch_android.py
-
-      - name: Dependencias
-        if: ${{ steps.ya.outputs.paso != 'true' }}
-        run: flutter pub get 2>&1 | tee ci-logs/01-pub-get.txt
 
       - name: Analizar
         if: ${{ steps.ya.outputs.paso != 'true' }}
@@ -527,14 +518,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
 
       - name: Llave de firma propia (secretos de GitHub; la llave NO está en el repo)
         env:
@@ -555,9 +542,6 @@ jobs:
         run: |
           python3 -m pip install --quiet pillow
           python3 ci/patch_android.py
-
-      - name: Dependencias
-        run: flutter pub get
 
       - name: Compilar web y APK de staging
         run: |
