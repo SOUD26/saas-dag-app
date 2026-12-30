@@ -16,7 +16,8 @@
 # Las migraciones salen solas de la carpeta: desde la que se anota en base_antes, las últimas 8 que nombran las alertas o el pánico. Las de
 # antes ya están publicadas, no se vuelven a publicar y son parte de "lo que ya había".
 # Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".
-# Cómo termina un cierre con falta a medias: C24 de docs/disenos/quien-decide-la-falta.md, al final.
+# Cómo termina un cierre con falta a medias: C24 de docs/disenos/quien-decide-la-falta.md, al final. Y un desacuerdo del guarda: C19 de
+# docs/disenos/version-del-guarda-en-la-conversacion.md, después.
 # Uso: publicar_con_gente_adentro.sh <url de la base de pruebas>. Solo usa esa dirección para crear bases aparte, que borra al final.
 set -u
 DB="${1:?falta la url de la base}"
@@ -225,5 +226,37 @@ if [ -n "$HORA" ]; then
   done
   nueva $N; for x in $SIGUEN; do aplica "$x"; done; tarde; wait; sale="$(horas)"
   t "C16 con todo publicado: el acta queda hace 30 h y la novedad hace 10 h ($sale) $(errores)" "$([ -z "$(errores)" ] && [ "$sale" = "1 30 10" ] && echo 1)"
+fi
+# C19 de docs/disenos/version-del-guarda-en-la-conversacion.md (regla base 36): el guarda no acepta la consecuencia mientras se publica quién lee su
+# versión. En cada una de las dos migraciones, uno empezó antes y espera a que suelten esa alerta, y otro empieza con la migración hecha y sin
+# guardar. Se mira lo que quedó escrito: con el texto de antes, en la consecuencia y en el historial; con el nuevo, solo en el historial. En los dos,
+# un mensaje en la conversación y un aviso a la administración. Con todo publicado ya no queda ninguna copia, y no se perdió ninguna.
+VERSION="$(ls supabase/migrations/*_version_del_guarda_[12].sql 2>/dev/null)"
+if [ -n "$VERSION" ]; then
+  no_acepta() { haz "g1: select public.case_consequence_answer(prueba.u(''version$1''), ''disagree'', ''No fui yo $1'')"; }
+  escrito() { b -c "select string_agg(case when c.state = 'disagreed' and e.k = 'No fui yo ' || i and m.k = 'No estoy de acuerdo con la consecuencia: No fui yo ' || i and w.k = 1
+        then case when c.guard_comment is null then 'después' when c.guard_comment = e.k then 'antes' else 'a medias: otra copia' end
+      else 'a medias: ' || c.state || ' ' || coalesce(e.k, '-') || ' ' || coalesce(m.k, '-') || ' avisos ' || w.k end, ', ' order by i)
+    from generate_series(1, $1) i join public.case_consequences c on c.alert_id = prueba.u('version' || i), lateral (select string_agg(note, '+') as k from public.case_consequence_events where alert_id = c.alert_id and kind = 'disagreed') e,
+         lateral (select string_agg(body, '+') as k from public.alert_messages where alert_id = c.alert_id and kind = 'fault_reply') m,
+         lateral (select count(*) as k from public.push_outbox where user_id = prueba.u('adm') and data ->> 'alert_id' = c.alert_id::text and dedupe_key like 'case_consequence_answer:%') w"; }
+  nueva $N; for x in $SIGUEN; do [[ "$x" = *_version_del_guarda_1.sql ]] && break; aplica "$x"; done
+  b -c "insert into public.alerts (id, company_id, site_id, guard_id, source, source_id, kind, severity, title) select prueba.u('version' || i), prueba.u('empresa'), prueba.u('garita-sitio'), prueba.u('g1'), 'round', gen_random_uuid(), 'ronda_incompleta', 'orange', 'Versión ' || i
+    from generate_series(1, 5) i" -c "insert into public.case_consequences (alert_id, company_id, site_id, guard_id, kind, note, state, decided_by) select prueba.u('version' || i), prueba.u('empresa'), prueba.u('garita-sitio'), prueba.u('g1'), 'verbal', 'Nota', 'notified', prueba.u('adm')
+    from generate_series(1, 5) i" > "$TMP/ins"; cayo="$(grep -m1 ERROR "$TMP/ins")"; i=0; sale=""
+  for x in $VERSION; do
+    i=$((i+1)); antes=$i; i=$((i+1))
+    ( b -c "begin" -c "select 1 from public.alerts where id = prueba.u('version$antes') for update" -c "select pg_sleep(4)" -c "commit" > /dev/null ) &
+    for k in $(seq 200); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(4)%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    no_acepta $antes &
+    for k in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where not granted and locktype in ('transactionid', 'tuple')")" -ge 1 ] && break; sleep 0.02; done
+    ( b -1 -f "$x" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    for k in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    no_acepta $i; wait; [ "$(cat "$TMP/publica.rc")" = 0 ] || cayo="$cayo $(grep -m1 ERROR "$TMP/publica")"
+    sale="$sale$(escrito $i); "
+  done
+  no_acepta 5; sale="$sale$(escrito 5)"
+  t "C19 (regla base 36) el guarda no acepta la consecuencia mientras se publica: su versión queda entera, como antes o como después, y al final sin copias ($sale)$cayo $(errores)" \
+    "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^antes,\ (antes|después)\;\ después(,\ después){3}\;\ después(,\ después){4}$ ]] && echo 1)"
 fi
 echo "INFORME:$r"

@@ -1,3 +1,4 @@
+-- C15 y C16 de docs/disenos/version-del-guarda-en-la-conversacion.md: lo que escribió el guarda al no aceptar una consecuencia.
 -- Prueba: número de caso y consecuencias (registro, firma del guarda, desacuerdo, anulación, aislamiento).
 -- Corre como cada rol real y se deshace al final (raise con el informe). Esperado: todo "ok".
 do $$
@@ -129,7 +130,11 @@ begin
     r := r || ' | G3 desacuerdo sin versión: FALLA(pasó)';
   exception when others then r := r || ' | G3 desacuerdo exige versión: ok'; end;
   perform public.case_consequence_answer(a2, 'disagree', 'El cargador ya venía dañado');
-  r := r || ' | G4 desacuerdo guardado con su versión: ' || case when (select guard_comment from public.case_consequences where alert_id = a2) = 'El cargador ya venía dañado' and (select state from public.case_consequences where alert_id = a2) = 'disagreed' then 'ok' else 'FALLA' end;
+  r := r || ' | G4 desacuerdo guardado con su versión: ' || case when exists (select 1 from jsonb_array_elements(public.guard_faults()) x where x ->> 'alert_id' = a2::text and x -> 'consequence' ->> 'guard_comment' = 'El cargador ya venía dañado') and (select state from public.case_consequences where alert_id = a2) = 'disagreed' then 'ok' else 'FALLA' end;
+  perform public.case_consequence_answer(a2, 'disagree', 'El cargador ya venía dañado');
+  select count(*) into n from public.case_consequence_events where alert_id = a2 and kind = 'disagreed';
+  r := r || ' | C16 el teléfono manda dos veces el mismo desacuerdo y queda una vez: ' || case when n = 1 and (select count(*) from public.alert_messages where alert_id = a2 and kind = 'fault_reply') = 1 then 'ok' else 'FALLA ' || n end;
+  r := r || ' | C15 la versión no queda copiada en la consecuencia: ' || case when (select guard_comment from public.case_consequences where alert_id = a2) is null then 'ok' else 'FALLA' end;
   begin
     update public.case_consequences set state = 'notified';
     r := r || ' | G5 el guarda edita directo: ' || case when found then 'FALLA(pasó)' else 'ok(0 filas)' end;
@@ -151,6 +156,10 @@ begin
   perform public.case_consequence_set(a2, 'written', 'Se mantiene como escrita', null, null, null);
   select state into st from public.case_consequences where alert_id = a2;
   r := r || ' | A2 admin cambia y vuelve a notificada: ' || case when st = 'notified' and (select guard_comment from public.case_consequences where alert_id = a2) is null then 'ok' else 'FALLA ' || st end;
+  reset role; perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true); set local role authenticated;
+  r := r || ' | C15 la consecuencia cambió: su versión anterior no sale como respuesta a la nueva: ' || case when exists (select 1 from jsonb_array_elements(public.guard_faults()) x
+    where x ->> 'alert_id' = a2::text and x -> 'consequence' ->> 'state' = 'notified' and x -> 'consequence' ->> 'guard_comment' is null) then 'ok' else 'FALLA' end;
+  reset role; perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true); set local role authenticated;
   r := r || ' | A3 versión del guarda queda en el expediente: ' || case when exists (select 1 from public.case_consequence_events where alert_id = a2 and kind = 'disagreed' and note = 'El cargador ya venía dañado') then 'ok' else 'FALLA' end;
   r := r || ' | A4 expediente trae cons_state: ' || case when exists (select 1 from jsonb_array_elements(public.case_files()) x where x ->> 'id' = a1::text and x ->> 'cons_state' = 'signed' and x ->> 'case_no' is not null) then 'ok' else 'FALLA' end;
   perform public.case_reopen(a1, 'Reviso otra vez');

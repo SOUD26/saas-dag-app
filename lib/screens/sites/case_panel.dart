@@ -509,7 +509,7 @@ class _CasePanelState extends State<CasePanel> {
     ask: () async {
       final cF = runOnce(supabase
           .from('case_consequences')
-          .select('kind, note, state, damage_description, damage_amount, missing_minutes, guard_comment, decided_name, decided_role, decided_at, answered_at')
+          .select('kind, note, state, damage_description, damage_amount, missing_minutes, decided_name, decided_role, decided_at, answered_at')
           .eq('alert_id', widget.alertId)
           .neq('state', 'void')
           .maybeSingle());
@@ -716,6 +716,12 @@ class _CasePanelState extends State<CasePanel> {
     );
   }
 
+  /// Lo que escribió el guarda al no aceptar la consecuencia. La base entrega ese renglón del historial solo a quien puede leerlo.
+  String? get _disagreement {
+    final said = [for (final e in _consEvents) if (e['kind'] == 'disagreed') e['note']];
+    return said.isEmpty ? null : 'Versión del guarda: "${said.last}"';
+  }
+
   Widget _consequence(Map<String, dynamic> a) {
     final c = _cons;
     final decides = AlertCard.parse(a['alert_card']).fault.decides;
@@ -752,7 +758,8 @@ class _CasePanelState extends State<CasePanel> {
               style: const TextStyle(color: AppColors.muted, fontSize: 13)),
           if (st == 'signed') Text('Firmada ${chatTime(c['answered_at'] as String?)}', style: const TextStyle(color: kOk, fontWeight: FontWeight.w700)),
           if (st == 'disagreed')
-            Text('Versión del guarda: "${c['guard_comment'] ?? ''}"', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+            Text(_disagreement ?? 'El guarda no está de acuerdo. Su versión la lee la administración.',
+                style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
         ],
         if (sure && decides) ...[
           const SizedBox(height: 8),
