@@ -1,31 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/guard/guard_ui.dart';
+import 'package:saas_dag_app/screens/sites/post_state.dart';
 import 'package:saas_dag_app/screens/sites/site_detail.dart';
-import 'package:saas_dag_app/theme.dart';
+import 'package:saas_dag_app/vista/vista_datos.dart' show Respuesta;
 
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 import 'support/load_fail.dart';
 
 void main() {
-  testWidgets('De turno por puesto: nombres largos, con guarda y vacío', (tester) async {
-    await checkLayout(
-      tester,
-      () => Theme(
-        data: buildTheme(),
-        child: const Column(children: [
-          DutyPostHeader(name: 'Garita principal del centro comercial, acceso norte', empty: false),
-          DutyPostHeader(name: 'Parqueo de visitas del centro comercial, acceso norte', empty: true),
-          DutyPostHeader(name: 'Entrada de proveedores', empty: true),
-        ]),
-      ),
-      label: 'Encabezado de puesto',
-    );
-  });
-
   // C320 de docs/disenos/un-puesto-un-guarda-en-la-ficha.md
-  testWidgets('C320 De turno ahora: "Sin guarda" donde no hay nadie; con una o dos personas, sus nombres y ningún número', (tester) async {
+  testWidgets('C320 De turno ahora: "sin guarda" donde no hay nadie; con una o dos personas, sus nombres y ningún número', (tester) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await FakeSupabase.start();
     await FakeSupabase.signIn();
@@ -39,16 +25,25 @@ void main() {
       ..addAll({
         'site_posts': [puesto('p1', 'Garita', 0), puesto('p2', 'Lobby', 1), puesto('p3', 'Parqueo', 2)],
         'rpc/supervisor_overview': [
-          {...site, 'on_duty': [guarda('g1', 'Beto Uno', 'p1'), guarda('g2', 'Carla Dos', 'p2'), guarda('g3', 'Delia Tres', 'p2')]},
+          {
+            ...site,
+            'posts': 3,
+            'on_duty': [guarda('g1', 'Beto Uno', 'p1'), guarda('g2', 'Carla Dos', 'p2'), guarda('g3', 'Delia Tres', 'p2')],
+            'post_states': [
+              Respuesta.estado('Garita', 'occupied', 'ok', id: 'p1', gente: [guarda('g1', 'Beto Uno', 'p1')]),
+              Respuesta.estado('Lobby', 'occupied', 'ok', id: 'p2', gente: [guarda('g2', 'Carla Dos', 'p2'), guarda('g3', 'Delia Tres', 'p2')]),
+              Respuesta.estado('Parqueo', 'empty', 'red', id: 'p3', desde: DateTime.now()),
+            ],
+          },
         ],
       });
     await show(tester, const SiteDetailPage(siteId: 's1', asAdmin: true), size: const Size(1280, 6000));
     for (final n in ['Beto Uno', 'Carla Dos', 'Delia Tres']) {
       expect(find.textContaining(n), findsWidgets, reason: n);
     }
-    final cabezas = tester.widgetList<DutyPostHeader>(find.byType(DutyPostHeader));
-    expect([for (final h in cabezas) (h.name, h.empty)], [('Garita', false), ('Lobby', false), ('Parqueo', true)]);
-    expect(find.descendant(of: find.byType(DutyPostHeader), matching: find.text('Sin guarda')), findsOneWidget);
+    final lineas = tester.widgetList<PostStateLine>(find.byType(PostStateLine)).map((l) => l.post);
+    expect([for (final p in lineas) (p.name, p.alone, p.people.length)], [('Garita', false, 1), ('Lobby', false, 2), ('Parqueo', true, 0)]);
+    expect(find.textContaining('Parqueo sin guarda'), findsWidgets);
     expect(texts(tester).where((x) => RegExp(r'\d de \d|nadie ·').hasMatch(x)), isEmpty);
     await FakeSupabase.closeScreen(tester);
   });

@@ -24,6 +24,7 @@ import '../../panic/sos_nav_item.dart';
 import '../../modules.dart';
 import '../monitor/monitor_home.dart';
 import '../monitor/monitor_relief.dart';
+import '../sites/post_state.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
 import '../sites/site_form.dart';
@@ -376,7 +377,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           (s['id'] as String, (s['name'] as String?) ?? 'Sitio'),
     ];
     final onDuty = mine
-        .where((s) => (s['on_duty'] as List? ?? const []).isNotEmpty)
+        .where((s) => (postsOf(s) ?? const []).any((p) => p.status == PostStatus.occupied))
         .length;
     final returned = proposals.where((s) => s['status'] == 'returned').length;
     // La lista de Alertas trae las de todos los sitios que ve: el número suma los mismos.
@@ -408,7 +409,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
             widget.profile.firstName,
             mine.isEmpty
                 ? (_state.good ? 'Sin sitios asignados.' : 'Sitios: $kNoData')
-                : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda de turno'),
+                : '${mine.length} sitio${mine.length == 1 ? '' : 's'} · $onDuty con guarda'),
         CompanyCodeLine(code: widget.profile.companyCode, companyId: widget.profile.companyId),
         if (relief != null && covering) _reliefBanner(relief),
         if (relief != null && relief.expired)
@@ -452,6 +453,8 @@ class _SupervisorHomeState extends State<SupervisorHome> {
         SiteAlertsCard(
           key: _alerts,
           title: covering ? 'Alertas de todos los sitios' : 'Alertas de mis sitios',
+          posts: _state.good ? postsOfAll(approved) : null,
+          postsWaiting: _state.waiting,
           onOpenSite: _openSite,
           onChanged: _load,
         ),

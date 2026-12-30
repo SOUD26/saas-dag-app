@@ -97,7 +97,7 @@ class PhotoStatus {
   String get line {
     if (!enabled) return 'Apagado';
     if (points == 0) return 'Sin puntos configurados';
-    if (!onDuty) return 'Sin guarda de turno';
+    if (!onDuty) return 'Nadie a quien pedirle la foto';
     return 'Último reporte ${agoText(minutesSince)}${inRest ? ' · en descanso' : ''}';
   }
 }

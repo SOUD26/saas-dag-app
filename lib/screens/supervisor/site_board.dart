@@ -9,6 +9,7 @@ import '../../widgets/load_state.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/novelties.dart';
+import '../sites/post_state.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'cover_arrive.dart' show CoverArriveButton;
 import 'shift_cover.dart';
@@ -32,18 +33,19 @@ abstract final class _Board {
     return '${d.day}/${d.month} $t';
   }
 
-  /// Algo que el supervisor debe mirar: alertas, sin guarda o sin números de emergencia.
+  /// Algo que el supervisor debe mirar: alertas, un puesto sin guarda o sin números de emergencia.
   static int trouble(Map<String, dynamic> s) {
     var n = 0;
     if (((s['pending_red'] as num?) ?? 0) > 0) n += 100;
     if (((s['pending_alerts'] as num?) ?? 0) > 0) n += 10;
     n += 20 * (((s['unanswered'] as num?) ?? 0).toInt().clamp(0, 4));
-    if ((s['on_duty'] as List? ?? const []).isEmpty &&
-        ((s['posts'] as num?) ?? 0) > 0) n += 5;
-    final ps = (s['punctuality'] as Map?)?['status'];
-    if (ps == 'missing') n += 50;
-    if (ps == 'late') n += 3;
-    if (ps == 'covered_way') n += 30;
+    n += switch (worstOf(postsOf(s) ?? const [])) {
+      SiteLevel.red => 50,
+      SiteLevel.orange => 30,
+      SiteLevel.yellow => 5,
+      _ => 0,
+    };
+    if ((s['punctuality'] as Map?)?['status'] == 'late') n += 3;
     if (s['missing_emergency'] != null) n += 1;
     return n;
   }
@@ -262,38 +264,32 @@ void applyAttention(List<Map<String, dynamic>> sites, Map<String, Map>? by) {
   }
 }
 
+/// El único lugar del color de un sitio: el peor entre sus puestos (`post_states`) y lo demás que le pasa.
 class SiteLevels {
   static SiteLevel of(Map<String, dynamic> s) {
     final red = ((s['pending_red'] as num?) ?? 0).toInt();
     final pend = ((s['pending_alerts'] as num?) ?? 0).toInt();
     final un = ((s['unanswered'] as num?) ?? 0).toInt();
-    final posts = ((s['posts'] as num?) ?? 0).toInt();
-    final noDuty = (s['on_duty'] as List? ?? const []).isEmpty;
-    final ps = (s['punctuality'] as Map?)?['status'];
+    final posts = postsOf(s);
+    final worst = worstOf(posts ?? const []);
+    final late = (s['punctuality'] as Map?)?['status'] == 'late';
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
-    if (red > 0 || ps == 'missing') return SiteLevel.red;
+    if (red > 0 || worst == SiteLevel.red) return SiteLevel.red;
     // Un aviso sin respuesta nunca deja el sitio en verde.
-    if (un > 0 ||
-        pend >= 3 ||
-        (posts > 0 && noDuty) ||
-        ps == 'late' ||
-        ps == 'covered_way') {
-      return SiteLevel.orange;
-    }
+    if (un > 0 || pend >= 3 || worst == SiteLevel.orange || late) return SiteLevel.orange;
     final cases = ((s['open_cases'] as num?) ?? 0).toInt();
-    if (pend > 0 || s['missing_emergency'] != null || missed > 0 || cases > 0) {
+    if (pend > 0 || worst == SiteLevel.yellow || s['missing_emergency'] != null || missed > 0 || cases > 0) {
       return SiteLevel.yellow;
     }
-    return s[_kUnsure] == true ? SiteLevel.unknown : SiteLevel.ok;
+    // Sin el estado de los puestos no se sabe si está en orden.
+    return s[_kUnsure] == true || posts == null || worst == SiteLevel.unknown ? SiteLevel.unknown : SiteLevel.ok;
   }
 
   /// Lo que dice la tarjeta con palabras (el color nunca es lo único que informa).
   static String label(Map<String, dynamic> s, SiteLevel l) {
     final red = ((s['pending_red'] as num?) ?? 0).toInt();
     final pend = ((s['pending_alerts'] as num?) ?? 0).toInt();
-    final posts = ((s['posts'] as num?) ?? 0).toInt();
-    final noDuty = (s['on_duty'] as List? ?? const []).isEmpty;
-    final ps = (s['punctuality'] as Map?)?['status'];
+    final alone = aloneShort(postsOf(s) ?? const []);
     final missed = (((s['photo_24h'] as Map?)?['missed'] as num?) ?? 0).toInt();
     final parts = <String>[];
     final un = ((s['unanswered'] as num?) ?? 0).toInt();
@@ -310,16 +306,14 @@ class SiteLevels {
           parts.add(
               '$red alerta${red == 1 ? '' : 's'} roja${red == 1 ? '' : 's'}');
         }
-        if (ps == 'missing') parts.add('Guarda sin iniciar');
-        if (posts > 0 && noDuty && red == 0) parts.add('Sin guarda');
+        if (alone != null) parts.add(alone);
       case SiteLevel.orange:
         if (pend >= 3) parts.add('$pend alertas por atender');
-        if (posts > 0 && noDuty && ps != 'covered_way')
-          parts.add('Sin guarda de turno');
-        if (ps == 'late') parts.add('Guarda llegó tarde');
-        if (ps == 'covered_way') parts.add('Alguien va en camino a cubrir');
+        if (alone != null) parts.add(alone);
+        if ((s['punctuality'] as Map?)?['status'] == 'late') parts.add('Guarda llegó tarde');
       case SiteLevel.yellow:
         if (pend > 0) parts.add('$pend alerta${pend == 1 ? '' : 's'}');
+        if (alone != null) parts.add(alone);
         if (s['missing_emergency'] != null) {
           parts.add('Falta ${s['missing_emergency']}');
         }
@@ -333,30 +327,14 @@ class SiteLevels {
       case SiteLevel.unknown:
         parts.add('No se pudo actualizar');
       case SiteLevel.ok:
-        if (un == 0)
-          parts.add(posts == 0 ? 'Sin puestos configurados' : 'Todo en orden');
+        // Un sitio inactivo tiene puestos, pero ninguno pide guarda: no tienen estado.
+        parts.add((s['posts'] as num? ?? 0) == 0
+            ? 'Sin puestos configurados'
+            : (postsOf(s) ?? const []).isEmpty
+                ? 'Sitio inactivo'
+                : 'Todo en orden');
     }
     return parts.join(' · ');
-  }
-
-  /// Debajo del título, en un sitio sin nadie en turno: qué pasa y qué le toca hacer a quien lo lee. El título no
-  /// siempre lo dice (con una alerta roja solo cuenta las rojas), así que este renglón nunca se calla.
-  static String emptyPost(Map<String, dynamic> s) {
-    if (s[_kUnsure] == true) return 'No se pudo confirmar quién está de turno. Vuelva a actualizar.';
-    // `punctuality` habla de UN turno (el último que empezó): con varios puestos no dice nada de los demás.
-    final status = (s['punctuality'] as Map?)?['status'];
-    final several = (((s['posts'] as num?) ?? 0).toInt()) > 1;
-    final red = (((s['pending_red'] as num?) ?? 0).toInt()) > 0;
-    const empty = 'El sitio está sin guarda ahora.';
-    return switch (status) {
-      'covered_way' when several => '$empty Alguien va en camino a un puesto: abra el sitio y revise los demás.',
-      'covered_way' => '$empty Alguien ya va en camino: si tarda, llámelo.',
-      'covered' when several => 'Un puesto figura cubierto, sin guarda de turno propio: abra el sitio y revise los demás.',
-      'covered' when red => 'El puesto figura cubierto, pero hay alertas rojas: abra el sitio y revíselas.',
-      'covered' => 'El puesto está cubierto, sin guarda de turno propio.',
-      _ when several => '$empty Abra el sitio, revise cada puesto y llame a quien debía estar.',
-      _ => '$empty Revise sus turnos y llame a quien debía estar.',
-    };
   }
 
   /// Para ordenar: los sitios con problemas primero.
@@ -427,16 +405,16 @@ List<Map<String, dynamic>> _dutyGuards(Map<String, dynamic> s) {
   ];
 }
 
-/// Color del anillo de un guarda: verde en orden, naranja si llegó tarde, rojo si no inició turno.
+/// Color del anillo de un guarda: verde si tiene el puesto, naranja si llegó tarde, gris si ya no está o no se pudo confirmar.
 Color _guardRing(Map<String, dynamic> site, Map<String, dynamic> g) {
   final p = site['punctuality'] as Map?;
-  if (p != null && p['name'] == g['name']) {
-    if (p['status'] == 'late') return const Color(0xFFE8780C);
-    if (p['status'] == 'missing') return AppColors.danger;
-  }
-  // Verde solo con el dato confirmado.
-  return site[_kUnsure] == true ? AppColors.muted : const Color(0xFF2E9E5B);
+  if (g['counts'] == false) return AppColors.muted;
+  if (p != null && p['name'] == g['name'] && p['status'] == 'late') return SiteLevels.colors(SiteLevel.orange).$1;
+  return SiteLevels.colors(site[_kUnsure] == true ? SiteLevel.unknown : SiteLevel.ok).$1;
 }
+
+/// De quien salió sin entregar y ya no cuenta.
+const kNoLongerHere = 'Ya no está en el puesto';
 
 /// Detalle de un sitio: quién está de turno (con llamada), puntualidad, próximo turno y avisos.
 class SiteDetailsPanel extends StatelessWidget {
@@ -463,6 +441,7 @@ class SiteDetailsPanel extends StatelessWidget {
     final (dot, tint, border) = SiteLevels.colors(level);
     final reason = SiteLevels.label(site, level);
     final duty = _dutyGuards(site);
+    final states = postsOf(site), sure = site[_kUnsure] != true;
     final posts = ((site['posts'] as num?) ?? 0).toInt();
     final pend = ((site['pending_alerts'] as num?) ?? 0).toInt();
     final red = ((site['pending_red'] as num?) ?? 0).toInt();
@@ -525,10 +504,10 @@ class SiteDetailsPanel extends StatelessWidget {
             if (posts == 0)
               const Text('Para asignar guardas, el administrador debe agregar un puesto en la ficha del sitio.',
                   style: TextStyle(color: AppColors.muted))
-            else if (duty.isEmpty)
-              Text(SiteLevels.emptyPost(site),
-                  style: const TextStyle(color: kOrange, fontWeight: FontWeight.w700))
-            else
+            else ...[
+              // Cómo está cada puesto, con las mismas palabras para los tres roles; debajo, a quién se puede llamar.
+              if (states == null || !sure) const PostsUnread(),
+              for (final p in states ?? const <PostState>[]) PostStateLine(p, confirmed: sure),
               for (final g in duty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
@@ -569,7 +548,7 @@ class SiteDetailsPanel extends StatelessWidget {
                                             fontWeight: FontWeight.w600),
                                       ),
                                       Text(
-                                        'desde ${_Board._hm(g['since'] as String?)} · ver opciones',
+                                        g['counts'] == false ? '$kNoLongerHere · ver opciones' : 'Ver opciones',
                                         maxLines:
                                             2, // nombres largos: dos líneas, no cortados
                                         overflow: TextOverflow.ellipsis,
@@ -600,6 +579,7 @@ class SiteDetailsPanel extends StatelessWidget {
                     ],
                   ]),
                 ),
+            ],
             if (punct != null)
               _Board._punctLine(punct,
                   canMark: mine,
@@ -896,7 +876,7 @@ class _PunctualityLineState extends State<PunctualityLine> {
         ),
       'missing' => (
           Icons.error_rounded,
-          AppColors.danger,
+          kOrange, // habla de su turno, no del puesto: el color es el de su alerta
           '$who no ha iniciado su turno de las $at'
         ),
       'closed' => (

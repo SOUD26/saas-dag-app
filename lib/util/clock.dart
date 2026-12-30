@@ -54,6 +54,19 @@ String fmtSince(DateTime d, {DateTime? now}) {
   return today ? 'desde las ${timeOf(d)}' : 'desde el ${_dm(d)} a las ${timeOf(d)}';
 }
 
+const _days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const _months = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/// El día de una hora que no es de hoy, para decirlo en una frase: "miércoles 23", o "miércoles 23 de noviembre" si no es de este
+/// mes. Nulo si es de hoy.
+String? fmtDayName(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  if (d.year == n.year && d.month == n.month && d.day == n.day) return null;
+  return '${_days[d.weekday - 1]} ${d.day}${d.month == n.month && d.year == n.year ? '' : ' de ${_months[d.month - 1]}'}';
+}
+
 /// "13/12/2026 3:05 PM".
 String fmtFullDateTime(DateTime d) => '${_dm(d)}/${d.year} ${timeOf(d)}';
 

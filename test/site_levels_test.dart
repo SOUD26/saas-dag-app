@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/supervisor/site_board.dart';
+import 'package:saas_dag_app/vista/vista_datos.dart' show Respuesta;
 
 Map<String, dynamic> site(
         {int red = 0,
@@ -19,6 +20,7 @@ Map<String, dynamic> site(
       'on_duty': [
         for (final g in guards) {'guard_id': g, 'name': g}
       ],
+      'post_states': Respuesta.estados(posts, [for (final g in guards) {'guard_id': g, 'name': g, 'post': 'Garita'}]),
       'punctuality': ps == null ? null : {'status': ps, 'name': 'Ana'},
       'photo_24h': {'done': 3, 'missed': missed},
     };
@@ -37,7 +39,8 @@ void main() {
     // Llegada tarde ya marcada "Visto": la tarjeta vuelve a verde.
     expect(SiteLevels.of(site(ps: 'late_seen')), SiteLevel.ok);
     expect(SiteLevels.of(site(red: 1)), SiteLevel.red);
-    expect(SiteLevels.of(site(ps: 'missing')), SiteLevel.red);
+    // Falla 85: el del turno no inició, pero otro tiene el puesto. El puesto tiene guarda y el sitio no se pinta.
+    expect(SiteLevels.of(site(ps: 'missing')), SiteLevel.ok);
     // Lo más grave manda aunque haya cosas menores.
     expect(
         SiteLevels.of(site(red: 1, pend: 5, miss: 'bomberos')), SiteLevel.red);
