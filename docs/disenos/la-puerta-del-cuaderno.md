@@ -13,6 +13,7 @@ Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turno
 - **P5.** `private.note_turn` pide los lugares de uno en uno: una llamada nunca ocupa dos.
 - **P6.** R29 vigila también cuál es la anotación en curso (nace `private.note_current`, la única que lo lee), quién le pone la hora a un mensaje y quién decide que una foto no tiene dueño (nace `private.note_photo_used`).
 - **M1.** 50 llaves por persona en un día.
+- **L1. Los candados de la puerta, medidos.** Al correr la prueba que vigila el orden de los candados faltaba contar los de la puerta. Están en "El freno" y en C34.
 - **M2.** También se borra a los 90 días la foto aplicada que ningún registro usa: pasa cuando otra persona ya había contestado ese pedido.
 
 **Qué cambió de la versión 8 a la 9.** Las dueñas, la llave, la tabla de respuestas y a quién le suena son los mismos. Al programarla y correrla salieron ocho cosas:
@@ -228,6 +229,8 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 - Deja entrar 4 anotaciones a la vez en total y 2 por empresa. Si no hay lugar no hace fila: contesta en el acto `otra_vez`, con una espera de 5 a 20 segundos al azar. Eso no cuenta como falla.
 - Pide los lugares de uno en uno y sale en cuanto tiene el suyo: una llamada nunca ocupa dos.
 - Esperar un candado dura 1 segundo como mucho, y la llamada entera 8, el tope de `public.panic_answer`. Si el candado es el de su propio renglón, porque la misma anotación está entrando por otro lado, falla la llamada entera y el teléfono la conserva.
+- **Por la puerta se piden los mismos candados que hoy y en el mismo orden**, porque llama a las mismas funciones. Los lugares del freno no entran en ese orden: se piden con `pg_try_advisory_xact_lock`, que contesta en el acto y no espera a nadie. La prueba lo exige: si `private.note_turn` esperara, o si otra función pidiera esos lugares, sale en rojo.
+- **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. Lo que hizo la función rechazada ya se deshizo, y con ello sus candados. Si aun así dos llamadas se cruzan, Postgres corta una entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
 - **El pánico no lo pregunta, porque no pasa por aquí.**
 - **Medida que aprueba esta parte, y sin ella no empieza la 3:** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. Primero en base local y después en staging, sola. Si no pasa, bajan el 4 y el 2.
 - **Ya medido en base local, con los 100 teléfonos en la misma empresa, que es lo peor (ahí entran solo 2 a la vez):** las 20,000 entraron en 182 segundos, una vez cada una; de 36 pánicos, el peor tardó 56 milésimas; de 36 "Voy", 19; ningún latido falló. Eran novedades, ingresos y ubicaciones. En cada PR corre una vuelta corta con las mismas exigencias. Falta staging.
@@ -274,6 +277,7 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 - `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90 (si su foto no la usa nadie, después de borrarla), y las llaves 30 días después de cerradas o vencidas.
 - Un renglón aplicado se puede borrar sin riesgo: si la misma anotación llegara después, el hecho lleva el mismo id y la función de siempre contesta "ya estaba".
 - `supabase/tests/una_regla_un_dueno.sql`: entran las cinco dueñas y la regla de quién escribe y quién pregunta.
+- `supabase/tests/dos_conexiones/comun/`: el lector y el espía de candados aprenden la puerta, y su lista suma los caminos que empiezan en `public.note_send`. `orden_de_candados.sh` lee sus dos copias con errores una después de la otra: juntas pedían más de 13 GB, ya antes de la puerta.
 - `registro-datos-legal`: lo recibido, lo que decían y llaves.
 
 ## Qué se borra
@@ -351,6 +355,7 @@ Si es de otro día, lleva el día, como toda hora del sistema. Al guarda nunca s
 | C31 | Guardar una foto: gasta tope, no se guarda en el id de algo que hizo otro. Dos contestan el mismo pedido: cada foto en su archivo, el pedido queda con la del que llegó completo, y quien la pidió ve solo esa. La que no se acepta: al mandar la anotación queda escrito por qué, con un solo aviso | `supabase/tests/puerta_llave_solo_entrega.sql` |
 | C32 | Las cinco que preguntan la hora antes de escribir deciden con la del renglón, también en el segundo intento. En el primero, "No puedo llegar" y "Voy tarde" siguen con `clock_timestamp()` | `supabase/tests/puerta_hora.sql` |
 | C33 | Publicar con gente adentro: un "No puedo llegar" y un "no puedo dejar el puesto" con hora sin comprobar, a medias con el texto de antes, dejan su alerta y su constancia como en calma | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
+| C34 | Por la puerta nadie traba a nadie: cada acción toma los mismos candados y en el mismo orden que hoy, leído en el código y medido al ejecutar. Sale en rojo si el freno espera o si otra función pide sus lugares | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
 
 Todos salen en rojo hoy, porque la puerta no existe, salvo las que cuidan lo que no puede cambiar: el pánico de C16, el teléfono de hoy de C7 y C33.
 
@@ -393,6 +398,7 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 | W4 | "Por revisar" es final. Dicho |
 | W5 | La baja solo en la fila 2; R15 no cierra la llave. C27 |
 | P1 a P6, M1, M2 | Arriba. C17, C31, C23, C21, C25, C11 y C24 |
+| L1 | "El freno". C34 |
 | M3 | Dicho en "Cómo llega el reloj". C6 |
 | M4 | La foto primero, siempre. La parte 3 lo prueba |
 | W6 | Ya no hay enlace de subida, y nunca se reemplaza. C23 |
