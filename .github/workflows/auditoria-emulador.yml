@@ -160,7 +160,7 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/e2e/node_modules
         with:
-          api-level: 34
+          api-level: ${{ contains(matrix.guion, 'android17') && '37.0' || '34' }}
           target: default
           arch: x86_64
           profile: pixel_6
