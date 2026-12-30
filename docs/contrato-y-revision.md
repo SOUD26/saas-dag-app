@@ -10,17 +10,7 @@
 - Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar.
 
 ## 2. Revisor independiente (obligatorio)
-Aplica a **todo PR, salvo los que solo tocan pruebas o documentos**: también a los de pantallas y a los del CI.
-1. Cuándo: antes de pasar el PR de borrador a listo. El hilo que construye lo pide al coordinador (no se revisa a sí mismo).
-2. Quién: otro Claude en Opus (decisión de Isaac, 2026-12-20) que no participó; quien construye nunca se revisa a sí mismo. Recibe SOLO el PR (diff) y el contrato del módulo; no recibe la explicación del hilo, para no heredar sus supuestos.
-3. Lista fija que responde:
-   - ¿Esta regla ya existe en otra parte (SQL o `lib/`)?
-   - ¿Quién más lee o escribe estas tablas y qué verá cada rol (admin, supervisor, guarda, monitoreo, cliente, condómino)?
-   - ¿Qué pasa con datos viejos, con interruptores apagados (como en Seguridad Guatemala) y con una empresa nueva?
-   - ¿Contradice el contrato?
-   - Si el PR reescribe funciones SQL: leer el informe "Funciones SQL reescritas" del chequeo `barrera` (o correr `python3 ci/barrera/funciones_reescritas.py origin/app-login`) y comprobar, función por función, que cada trozo quitado o cambiado es a propósito y que el motivo escrito en la migración (`-- barrera: quita líneas de …`) es cierto. Un motivo falso o vago es NO PASA.
-   - Leer en la descripción las secciones "Reglas del contrato que toca y su prueba" y "Supuestos y decidido por Claude" contra el contrato completo, y abrir cada enlace de "Isaac lo vio". `barrera` solo comprueba que existan y que cada punto lleve su marca; que sean verdad y estén completas lo decide el revisor. Cada "regla base N" es la que de verdad toca, y cada "Sin regla base" es cierto: `barrera` solo mira la forma. Un punto marcado "no cambia quién puede, a quién le suena ni quién responde" que sí lo cambia = NO PASA. Lo mismo con "Causa raíz", "Función dueña de la regla" y "Qué se borró": el revisor busca en `supabase/migrations` y `lib` si la regla se decide también en otro lugar; una copia que quedó o una condición agregada fuera de la dueña = NO PASA.
-4. Resultado: **"pasa"** o una lista de fallas. Sin "pasa" por escrito en el PR, no se fusiona. Con fallas, se corrigen y se pide nueva revisión.
+Quién revisa, qué lee, en qué orden, qué bloquea y qué entrega: `docs/hoja-revisor.md`. El hilo que construye lo pide al coordinador antes de pasar el PR de borrador a listo.
 
 ## 3. Pruebas de coherencia
 - "Pruebas de coherencia" = pruebas que comparan lo que ve cada rol con la verdad de la base, con datos como los de Seguridad Guatemala (interruptores apagados, datos viejos). Se construyen en un hilo aparte.
