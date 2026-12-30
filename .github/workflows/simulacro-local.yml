@@ -97,10 +97,10 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
 
-      - name: La medición de consultas en espera cuenta bien
+      - name: La medición de consultas en espera y el toque de botones hacen lo que dicen
         if: ${{ steps.ya.outputs.paso != 'true' }}
         working-directory: e2e
-        run: node --test en-vuelo.test.js
+        run: node --test en-vuelo.test.js ui.test.js
 
       # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
       - name: Dejar lista la empresa de prueba
