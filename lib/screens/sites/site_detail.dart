@@ -1172,9 +1172,11 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 15.5)),
+                // Una etiqueta larga (varios puestos por su nombre) baja al renglón siguiente en vez de salirse.
+                child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5)),
+                  if (tag != null && level != null) Pill(tag, SiteLevels.colors(level).$1),
+                ]),
               ),
               if (small != null && tag == null)
                 Flexible(
@@ -1184,8 +1186,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                       style: const TextStyle(
                           color: AppColors.muted, fontSize: 13.5)),
                 ),
-              if (tag != null && level != null)
-                Pill(tag, SiteLevels.colors(level).$1),
               const SizedBox(width: 6),
               const Icon(Icons.chevron_right_rounded,
                   size: 20, color: Color(0xFF9AA0AB)),

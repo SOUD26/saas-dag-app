@@ -25,13 +25,16 @@ import 'support/panel_server.dart';
 const _photosOfPeople = '/storage/v1/object/sign/avatars';
 const _sites = ['guard_sites', 'sites', 'supervisor_sites'];
 const _people = [_photosOfPeople, 'guard_sites', 'profiles', 'profiles', 'rpc/document_alerts', 'supervisor_sites', 'user_permissions'];
-const _minute = ['alerts', ..._sites, 'shift_log', 'shift_verifications'];
+const _minute = ['alerts', 'rpc/post_states', ..._sites, 'shift_log', 'shift_verifications'];
 
-/// Todo: el panel (14 partes) y las fotos de la gente.
+/// Con cada aviso de alerta: ella y cómo están los puestos.
+const _notice = ['alerts', 'rpc/post_states'];
+
+/// Todo: el panel (15 partes) y las fotos de la gente.
 const _photoUpload = '/storage/v1/object/avatars';
 const _everything = [
   _photosOfPeople, 'alerts', 'clients', 'guard_repeat_reviews', 'guard_sites', 'permissions', 'profiles', 'profiles', 'profiles',
-  'rpc/document_alerts', 'shift_log', 'shift_verifications', 'sites', 'supervisor_sites', 'user_permissions',
+  'rpc/document_alerts', 'rpc/post_states', 'shift_log', 'shift_verifications', 'sites', 'supervisor_sites', 'user_permissions',
 ];
 
 List<String> _sorted(List<String> l) => [...l]..sort();
@@ -80,7 +83,7 @@ void main() {
         final asked = Asked();
         server.alerts.add(server.alert('a1'));
         await liveNotice(t);
-        expect(asked.take(), ['alerts', ...notice], reason: 'C1: un aviso');
+        expect(asked.take(), _sorted([..._notice, ...notice]), reason: 'C1: un aviso');
 
         await breathe(t);
         expect(asked.take(), isEmpty, reason: 'C31: quieto');
@@ -120,8 +123,8 @@ void main() {
   });
 
   group('un guardado, una recarga', () {
-    const duty = ['alerts', 'guard_sites', 'shift_log', 'shift_verifications'];
-    const place = ['alerts', 'clients', ..._sites];
+    const duty = ['alerts', 'guard_sites', 'rpc/post_states', 'shift_log', 'shift_verifications'];
+    const place = ['alerts', 'clients', 'rpc/post_states', ..._sites];
     const person = ['alerts', ..._people, 'rpc/profile_gaps'];
     // Los renglones de la tabla del diseño: qué se guarda → qué se pide, con la pestaña Panel a la vista.
     final rows = <List<String>, List<String>>{
@@ -136,9 +139,9 @@ void main() {
       place: ['save_site', 'approve_site', 'return_site'],
       [...place, 'shift_log']: ['sites'],
       ['alerts', 'guard_sites', 'supervisor_sites']: ['set_site_guards', 'set_guard_sites', 'set_site_supervisors', 'set_supervisor_sites'],
-      ['alerts', 'clients', 'sites']: ['clients', 'save_client', 'set_client_sites'],
+      ['alerts', 'clients', 'rpc/post_states', 'sites']: ['clients', 'save_client', 'set_client_sites'],
       person: ['admin-users', 'save_staff_file', 'profiles'],
-      [...person, 'shift_log']: ['profiles.active', 'deactivate_unit_member', 'unit_move_out'],
+      [...person, 'rpc/post_states', 'shift_log']: ['profiles.active', 'deactivate_unit_member', 'unit_move_out'],
       ['alerts', 'user_permissions']: ['user_permissions'],
       ['alerts', 'rpc/document_alerts']: ['documents', 'snooze_document_alert'],
       ['alerts', 'guard_repeat_reviews']: ['review_repeat_guard'],
@@ -193,7 +196,7 @@ void main() {
       await settle(t);
       await t.pump(const Duration(seconds: 3));
       await settle(t);
-      expect(asked.take(), _sorted(['rpc/save_client', 'alerts', 'clients', 'sites']));
+      expect(asked.take(), _sorted(['rpc/save_client', 'alerts', 'clients', 'rpc/post_states', 'sites']));
       await t.pump(const Duration(seconds: 3));
       await settle(t);
       expect(find.text('Cliente Nuevo'), findsOneWidget);
@@ -248,7 +251,7 @@ void main() {
       final asked = Asked();
       server.alerts.add(server.alert('a1', title: 'Alerta nueva'));
       await liveNotice(t);
-      expect(asked.take(), ['alerts'], reason: 'clientes no se repite con cada aviso');
+      expect(asked.take(), _notice, reason: 'clientes no se repite con cada aviso');
       expect(find.textContaining('Alerta nueva'), findsWidgets);
       expect(find.textContaining('$notUpdated: clientes.'), findsOneWidget);
 
@@ -269,16 +272,17 @@ void main() {
       FakeSupabase.failures['alerts'] = down;
       final asked = Asked();
       await liveNotice(t);
-      expect(asked.take(), ['alerts']);
+      expect(asked.take(), _notice);
       expect(find.textContaining('$notUpdated. '), findsWidgets);
       expect(find.textContaining('Alerta vieja'), findsWidgets);
       // Ocho segundos ya no bastan: la siguiente sale a los 16.
       await liveNotice(t);
       await breathe(t);
-      final first = asked.take().length;
+      int alerts() => asked.take().where((p) => p == 'alerts').length;
+      final first = alerts();
       await liveNotice(t);
       await breathe(t);
-      expect(first + asked.take().length, 1);
+      expect(first + alerts(), 1);
       final old = t.widgetList<StaleStrip>(find.byType(StaleStrip)).first;
       expect(old.what, isNull);
       expect(old.since, isNotNull, reason: 'de qué hora son las que se ven');
@@ -324,7 +328,7 @@ void main() {
     final asked = Asked();
     await liveNotice(t);
     await breathe(t);
-    expect(asked.take(), _sorted(['alerts', _photosOfPeople, 'profiles', 'profiles', 'sites', 'rpc/profile_gaps']));
+    expect(asked.take(), _sorted([..._notice, 'rpc/post_states', _photosOfPeople, 'profiles', 'profiles', 'sites', 'rpc/profile_gaps']));
     expect(find.textContaining('Sitio Recién Creado'), findsWidgets);
 
     server.alerts.add(server.alert('a2', siteId: 'no-aparece'));
@@ -334,7 +338,7 @@ void main() {
     await liveNotice(t);
     await breathe(t);
     await liveNotice(t);
-    expect(asked.take(), ['alerts', 'alerts']);
+    expect(asked.take(), _sorted([..._notice, ..._notice]));
     await FakeSupabase.closeScreen(t);
   });
 
@@ -372,7 +376,7 @@ void main() {
     expect(asked.take(), ['rpc/presence_justifications_list']);
     await breathe(t);
     await liveNotice(t);
-    expect(asked.take(), ['alerts'], reason: 'Sitios ya no pide');
+    expect(asked.take(), _notice, reason: 'Sitios ya no pide');
     await FakeSupabase.closeScreen(t);
   });
 
@@ -547,7 +551,7 @@ void main() {
       await t.enterText(find.byType(TextField).first, 'Residencial Nueva');
       final asked = Asked();
       await tapText(t, 'Crear cliente');
-      expect(asked.take(), _sorted(['rpc/save_client', 'alerts', 'clients', 'sites']));
+      expect(asked.take(), _sorted(['rpc/save_client', 'alerts', 'clients', 'rpc/post_states', 'sites']));
       await back(t);
       expect(find.text('Residencial Nueva'), findsOneWidget);
       await FakeSupabase.closeScreen(t);
@@ -562,12 +566,12 @@ void main() {
       }
       final asked = Asked();
       await tapText(t, 'Guardar');
-      expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'shift_log', 'shift_verifications']));
+      expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'rpc/post_states', 'shift_log', 'shift_verifications']));
       expect(find.text('Guarda Uno'), findsOneWidget);
       await tapText(t, 'Guarda Uno');
       asked.take();
       await tapText(t, 'Cancelar turno');
-      expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'shift_log', 'shift_verifications']));
+      expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'rpc/post_states', 'shift_log', 'shift_verifications']));
       expect(find.text('Guarda Uno'), findsNothing, reason: 'ya no está entre los próximos');
       await tapText(t, 'Historial');
       expect(find.textContaining('Cancelado'), findsWidgets);
