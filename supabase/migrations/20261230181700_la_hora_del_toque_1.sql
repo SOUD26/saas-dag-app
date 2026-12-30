@@ -11,6 +11,8 @@
 -- Este paso crea lo nuevo y cambia las que preguntan. Lo viejo se borra en el paso 2, cuando termine lo que ya había empezado.
 -- barrera: quita líneas de private.shift_apply: su copia de "una hora del futuro no existe"; quien la llama ya trae la hora de private.note_hour
 -- barrera: quita líneas de private.panic_create: las tres llamadas a private.device_time; la hora sale una sola vez de private.note_hour
+-- barrera: quita líneas de public.shift_cover_arrive: la llamada a private.entry_at; pregunta a private.note_hour con el mismo piso, guardado antes en v_sent
+-- barrera: quita líneas de public.cover_delay: la llamada a private.entry_at y su propio "si no trae hora, ahora"; las dos cosas las contesta private.note_hour
 -- barrera: quita líneas de public.report_op_saved: nada, el mismo update quedó unos renglones más abajo; antes busca la alerta para saber su sitio
 
 -- ───────────────────────── 1. La dueña ─────────────────────────
