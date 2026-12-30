@@ -59,7 +59,6 @@ create function private.cover_at_post(p_event uuid, p_site uuid, p_post uuid) re
 $function$;
 revoke all on function private.cover_at_post(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 
-
 create function private.post_people(p_post uuid)
  returns table(reception_id uuid, guard_id uuid, since timestamptz, ends_at timestamptz, scheduled boolean, stale boolean, gone_since timestamptz, counts boolean,
                outside boolean, held_since timestamptz, event_id uuid, shift_id uuid, cover_until timestamptz, gone_at timestamptz, inside_at timestamptz)
@@ -174,7 +173,7 @@ $function$;
 
 create or replace function private.post_holders(p_site uuid)
  returns table(post_id uuid, post_name text, guard_id uuid, since timestamptz, stale boolean) language sql stable security definer set search_path to '' as $function$
-  -- Los que tienen puesto en el sitio: private.post_guards, puesto por puesto. No decide nada.
+  -- Los que tienen puesto en el sitio: private.post_people, puesto por puesto. No decide nada.
   select sp.id, sp.name, g.guard_id, g.since, g.stale
     from public.site_posts sp cross join lateral private.post_people(sp.id) g
    where sp.site_id = p_site and sp.active and g.reception_id is not null
@@ -186,7 +185,7 @@ create or replace function private.photo_duty(p_site uuid)
 $function$;
 create or replace function private.guard_post_held(p_guard uuid, p_site uuid default null)
  returns table(site_id uuid, post_id uuid, post_name text, since timestamptz, stale boolean, covering boolean) language sql stable security definer set search_path to '' as $function$
-  -- El puesto de una persona: private.post_guards de los puestos donde tiene una estancia abierta. No decide nada.
+  -- El puesto de una persona: private.post_people de los puestos donde tiene una estancia abierta. No decide nada.
   select sp.site_id, sp.id, sp.name, g.since, g.stale, g.reception_id is null
     from (select distinct s.post_id from public.post_stays s where s.guard_id = p_guard and s.ended_at is null and (p_site is null or s.site_id = p_site)) k
     join public.site_posts sp on sp.id = k.post_id and sp.active
