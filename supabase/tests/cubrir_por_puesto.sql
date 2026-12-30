@@ -1,5 +1,6 @@
 -- Prueba (contrato de turnos R15): "Voy a cubrir" va por PUESTO, y "El puesto sigue sin guarda" es un hecho del puesto. Un sitio
 -- con Garita y Portón, los dos solos: ir a uno nunca apaga la roja del otro. Se deshace sola (INFORME). Todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -235,22 +236,23 @@ begin
   x := pg_temp.sitio(co, sup, 0, true);
   perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'K4l recibió hace 8 h y otra vez ahora: lo tiene desde hace 8 h',
-    private.post_held_since(x.a, x.garita) = now() - interval '8 hours');
+    (select held_since from private.post_people(x.garita) where guard_id = x.a and reception_id is not null) = now() - interval '8 hours');
   insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
   select h.company_id, h.site_id, h.post_id, h.id, h.actor_id, 'abandoned', now() - interval '1 hour'
     from public.post_handovers h where h.site_id = x.s and h.created_at < now();
-  r := pg_temp.t(r, 'K4m el sistema lo había sacado: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+  perform hechos.recarga();  -- el cierre se anota una hora atrás, antes de que volviera a recibir
+  r := pg_temp.t(r, 'K4m el sistema lo había sacado: lo tiene desde ahora', (select held_since from private.post_people(x.garita) where guard_id = x.a and reception_id is not null) >= now());
   x := pg_temp.sitio(co, sup, 0, true);
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
   values (co, x.s, x.garita, 'delivery', x.a, now() - interval '1 hour', now() - interval '1 hour');
-  r := pg_temp.t(r, 'K4n entregó: no lo tiene', private.post_held_since(x.a, x.garita) is null);
+  r := pg_temp.t(r, 'K4n entregó: no lo tiene', (select held_since from private.post_people(x.garita) where guard_id = x.a and reception_id is not null) is null);
   perform pg_temp.recibe(x.a, x.garita);
-  r := pg_temp.t(r, 'K4o entregó y volvió a recibir: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+  r := pg_temp.t(r, 'K4o entregó y volvió a recibir: lo tiene desde ahora', (select held_since from private.post_people(x.garita) where guard_id = x.a and reception_id is not null) >= now());
   x := pg_temp.sitio(co, sup, 0, true);
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
   values (co, x.s, x.porton, 'reception', x.a, now() - interval '1 hour', now() - interval '1 hour');
   perform pg_temp.recibe(x.a, x.garita);
-  r := pg_temp.t(r, 'K4p se había pasado al otro puesto: lo tiene desde ahora', private.post_held_since(x.a, x.garita) >= now());
+  r := pg_temp.t(r, 'K4p se había pasado al otro puesto: lo tiene desde ahora', (select held_since from private.post_people(x.garita) where guard_id = x.a and reception_id is not null) >= now());
 
   -- ===== K5: iniciar turno no es recibir el puesto =====
   x := pg_temp.sitio(co, sup, 40, false);

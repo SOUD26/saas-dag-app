@@ -2,6 +2,7 @@
 -- public.round_path. Casos C501 a C555 de docs/disenos/ubicacion-real-del-guarda.md; los de dos conexiones están en
 -- dos_conexiones/ubicacion_dos_envios.sh y los del teléfono, en Kotlin.
 -- Datos propios; termina en error con el INFORME y todo se deshace. Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create type pg_temp.escena as (co uuid, s uuid, p uuid, g uuid, tel uuid, llave text);
 
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_client uuid default null) returns uuid

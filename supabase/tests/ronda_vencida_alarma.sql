@@ -2,6 +2,7 @@
 -- El guarda ve la ronda no hecha mientras su alerta siga abierta; a la mitad sin ningún punto y al vencer sale el
 -- aviso tipo alarma 'patrol_alarm'; "vio el aviso" queda en la alerta sin contar como respuesta; la alerta llega
 -- al supervisor y, sin respuesta, pasa al admin (escalera de siempre). Datos propios; termina con el INFORME.
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$

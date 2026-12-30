@@ -5,6 +5,7 @@ create schema est;
 grant usage on schema est to public;
 create table est.quien (k text primary key, id uuid not null) with (autovacuum_enabled = false);
 grant select on est.quien to public;
+\ir deduccion_de_antes.sql
 -- En plpgsql a propósito: así la base prepara la consulta una vez y no en cada llamada.
 create function est.i(p text) returns uuid language plpgsql stable as $$ begin return (select id from est.quien where k = p); end $$;
 -- La carga del día de publicar, sacada de su migración (que la borra al terminar). Por eso estas pruebas corren desde la raíz del repositorio.
@@ -133,10 +134,10 @@ create function est.abiertas() returns text language sql stable as $$
 -- llevarlo exige la causa en los datos: la que no la tenga sale "SIN NOMBRE". "igual" = ninguna.
 create function est.difs() returns text language plpgsql stable as $$ begin return (
   with hoy as (
-    select sp.id as post, o.guard_id as guard, true as tiene, o.since from public.site_posts sp cross join lateral private.post_occupants(sp.id) o
+    select sp.id as post, o.guard_id as guard, true as tiene, o.since from public.site_posts sp cross join lateral est.antes_tenia(sp.id) o
      where sp.company_id = est.i('empresa')
     union all
-    select sp.id, c.user_id, false, null from public.site_posts sp cross join lateral private.post_cover(sp.id) c where sp.company_id = est.i('empresa')),
+    select sp.id, c.user_id, false, null from public.site_posts sp cross join lateral est.antes_cubria(sp.id) c where sp.company_id = est.i('empresa')),
   guardado as (
     select s.post_id as post, s.guard_id as guard, s.reception_id is not null as tiene, case when s.reception_id is not null then s.since end as since,
            s.reception_id, s.cover_event
@@ -157,7 +158,7 @@ create function est.difs() returns text language plpgsql stable as $$ begin retu
              where x.actor_id = d.guard and x.kind = 'reception' and x.created_at > d.hoy_desde and x.site_id <> sp.site_id) then 'D1'
       when d.en_hoy and not d.tiene and exists (select 1 from ll where ll.guard = d.guard and ll.post = d.post
              and not exists (select 1 from public.post_stays s where s.cover_event = ll.envio)) then 'D2'
-      when d.en_hoy and not d.tiene and exists (select 1 from private.post_cover(d.post) c join public.post_stays s on s.cover_event = c.event_id
+      when d.en_hoy and not d.tiene and exists (select 1 from est.antes_cubria(d.post) c join public.post_stays s on s.cover_event = c.event_id
              and s.ended_at is null and s.post_id <> d.post where c.user_id = d.guard) then 'D3'
       when not d.en_hoy and not d.tiene and (select private.shift_post(e.shift_id) from public.shift_events e where e.id = d.cover_event) is distinct from d.post then 'D3'
       when not d.en_hoy and not d.tiene and exists (select 1 from ll join public.post_handovers x on x.actor_id = d.guard and x.post_id = d.post and x.kind = 'delivery'
