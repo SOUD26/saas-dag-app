@@ -910,10 +910,10 @@ begin
   r := pg_temp.t(r, 'Q6 vuelve: se cierra sola, porque quien faltaba es él mismo',
     not a2.review_pending and not private.relief_case_open(a2) and a2.review_note = 'Resuelta: Guarda A volvió al sitio.');
 
-  -- Q7 Llega a cubrir el guarda cuyo turno sin iniciar está en el caso (A se fue a mitad de turno y mandaron a B, que entraba después).
+  -- Q7 Llega a cubrir el guarda cuyo turno sin iniciar está en el caso (A se fue antes de su hora y mandaron a B, que entraba después).
   x := pg_temp.sitio(co, sup);
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (co, x.s, x.p, x.a, now() - interval '4 hours', now() + interval '4 hours') returning id into c;
+  values (co, x.s, x.p, x.a, now() - interval '4 hours', now() - interval '20 minutes') returning id into c;
   insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, actor_id)
   values (co, x.s, c, x.a, 'arrival', 'app', now() - interval '4 hours', x.a);
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)

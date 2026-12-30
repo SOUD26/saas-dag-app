@@ -234,6 +234,8 @@ begin
   begin
     update public.profiles set full_name = 'Otra persona' where id = (id0 || '52')::uuid;
     update public.sites set name = 'Oficinas del cliente' where id = oficinas;
+    -- Un horario no se acorta con turnos por venir afuera: primero se cancelan los de la noche.
+    update public.shifts set cancelled = true where post_id = (id0 || '21')::uuid and ends_at > now() and (starts_at at time zone 'America/Guatemala')::time = '19:00';
     update public.site_posts set name = 'Entrada norte', cover_to = '19:00' where id = (id0 || '21')::uuid;
     update public.patrol_points set name = 'Portón azul' where id = (id0 || '32')::uuid;
     select sh.id into antes from public.shifts sh where sh.post_id = (id0 || '23')::uuid and sh.starts_at > now() order by sh.starts_at desc limit 1;
@@ -280,7 +282,7 @@ create temp table al_nacer as select (select string_agg(que, '; ') from relevos_
 create temp table de_baja as
   select g.id from demo.guardas() g
    where g.post_id = 'de300000-0000-4000-8000-000000000026' and g.id not in (select h.guard_id from private.post_holders(g.site_id) h);
-update public.site_posts set cover_to = '19:00' where id = 'de300000-0000-4000-8000-000000000026';
+update public.site_posts set cover_from = '06:00', cover_to = '06:00' where id = 'de300000-0000-4000-8000-000000000026';
 update public.profiles set full_name = 'Iván Pérez' where username = 'inventado51';
 update public.sites set active = true where id = 'de300000-0000-4000-8000-000000000013';
 update public.profiles set active = false where id in (select id from de_baja);
@@ -318,11 +320,11 @@ begin
   r := r || E'\nV2 correr dos veces no repite nada: ' || case when (select p = c from primera p, conteo c) then 'ok'
          else 'FALLA ' || (select row(p.*)::text || row(c.*)::text from primera p, conteo c) end;
   select count(*) into n from public.site_posts sp, public.sites s, public.profiles i, public.profiles p
-   where sp.id = 'de300000-0000-4000-8000-000000000026' and sp.cover_to = '19:00' and s.id = 'de300000-0000-4000-8000-000000000013' and s.active
+   where sp.id = 'de300000-0000-4000-8000-000000000026' and sp.cover_to = '06:00' and s.id = 'de300000-0000-4000-8000-000000000013' and s.active
      and i.username = 'inventado51' and i.full_name = 'Iván Pérez' and p.id = (select id from de_baja) and not p.active;
   r := r || E'\nV3 lo cambiado a mano sigue igual tras publicar otra vez: ' || case when n = 1 then 'ok' else 'FALLA' end;
   update public.profiles set active = true where id = (select id from de_baja);
-  update public.site_posts set cover_to = '07:00' where id = 'de300000-0000-4000-8000-000000000026';
+  update public.site_posts set cover_from = '07:00', cover_to = '07:00' where id = 'de300000-0000-4000-8000-000000000026';
   update public.sites set active = false where id = 'de300000-0000-4000-8000-000000000013';
 
   -- Dos puestos con puntos de ronda, cada uno con los suyos.
