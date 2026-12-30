@@ -10,7 +10,9 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mal=0; n=0
 # Repositorio de juguete donde existen las pruebas que nombran las descripciones.
 mkdir -p "$T/repo/supabase/tests" "$T/repo/test"; : > "$T/repo/supabase/tests/turnos.sql"; : > "$T/repo/test/cubrir_test.dart"
-toca() { printf '%s\n' "$@" > "$T/tocados"; }
+# Todo PR de estos casos trae además su prueba; `toca_sin_prueba` es para los que no.
+toca() { printf '%s\n' "$@" test/cubrir_test.dart > "$T/tocados"; }
+toca_sin_prueba() { printf '%s\n' "$@" > "$T/tocados"; }
 # caso <nombre> <salida esperada> [texto que debe salir]   (la descripción llega por la entrada; antes se llama a `toca`)
 caso() {
   n=$((n+1)); cat > "$T/d.md"
@@ -75,6 +77,14 @@ for f in supabase/migrations/20270101193000_x.sql supabase/functions/send-push/i
   toca "$f"; caso "toca $f sin causa, dueña ni borrado: frena" 1 'Falta la sección "## Función dueña' <<<"$BUENA"
   caso "toca $f con todo: pasa" 0 <<<"$COMPLETA"
 done
+# Quien cambia código con reglas trae su prueba (agregada o cambiada en el mismo PR).
+toca_sin_prueba lib/alerts/alert_engine.dart;                 caso "regla sin ninguna prueba en el PR: frena" 1 "no agrega ni cambia ninguna prueba" <<<"$COMPLETA"
+toca_sin_prueba lib/alerts/alert_engine.dart test/borrada_test.dart; caso "solo borra una prueba: frena" 1 "no agrega ni cambia ninguna prueba" <<<"$COMPLETA"
+toca_sin_prueba lib/alerts/alert_engine.dart auditoria/no_existe.js docs/a.md; caso "un documento o una prueba que ya no está no cuentan: frena" 1 "no agrega ni cambia ninguna prueba" <<<"$COMPLETA"
+toca_sin_prueba lib/alerts/alert_engine.dart;                 caso "«Ninguna: motivo» en la dueña: no pide prueba" 0 <<<"$(printf '%s\n%s\n%s\n%s\n%s' "$BUENA" "## Causa raíz
+El texto de ayuda tenía una falta de ortografía en la pantalla." "## Función dueña de la regla" "Ninguna: solo cambia un texto de ayuda." "## Qué se borró
+Nada: la regla no tenía copias.")"
+toca_sin_prueba ci/x.sh;                                      caso "sin código de reglas: no pide prueba" 0 <<<"$BUENA"
 for f in ci/x.sh .github/workflows/build.yml lib/theme.dart web/index.html; do
   toca "$f"; caso "toca solo $f: bastan las tres secciones de siempre" 0 <<<"$BUENA"
 done

@@ -26,6 +26,7 @@ o la app (`REGLAS`; de la app solo queda fuera el tema de colores, `ASPECTO`):
      de la app o del servidor (su ruta). O la sección es solo "Ninguna: motivo", que no vale si una migración del PR crea,
      cambia o borra una función, política, restricción o disparador.
   6. "Qué se borró": qué copias de la regla se quitaron, o "Nada: motivo".
+Además, ese PR agrega o cambia un archivo de prueba que exista, salvo que "Función dueña" diga "Ninguna: motivo".
 
 LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
 NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde
@@ -337,6 +338,15 @@ def revisar_borro(renglones):
     return ['Qué se borró: tiene que decir qué copias de la regla se quitaron, o por qué no se borra nada (Nada: motivo).']
 
 
+def revisar_prueba_nueva(descripcion, tocados, raiz):
+    """Quien cambia código donde viven reglas trae la prueba: agrega o cambia al menos un archivo de prueba (Isaac, 2026-12-29:
+    el que corrige una falla escribe su prueba). Se libra solo el que dice "Ninguna: motivo" en "Función dueña"."""
+    if motivo_de_ninguna(secciones(descripcion).get("duena") or []) or any(es_prueba(t, raiz) for t in tocados):
+        return []
+    return ["El PR cambia código donde viven reglas y no agrega ni cambia ninguna prueba. Suma la prueba de lo que cambia (la que "
+            "sale en rojo sin el arreglo); si es de turnos, alertas o pánico y es un recorrido, anótalo en ci/recorridos.txt."]
+
+
 def revisar(descripcion, raiz=".", con_regla=False, regla_en_la_base=False):
     """Devuelve la lista de fallas (textos seguros de imprimir)."""
     fallas = []
@@ -372,7 +382,10 @@ def main():
         print("Descripción del PR: no aplica (el PR solo toca pruebas o documentos).")
         return 0
     con_regla = toca_reglas(tocados)
-    fallas = revisar(leer_descripcion(o.descripcion), o.raiz, con_regla, cambia_regla_en_la_base(tocados, o.raiz))
+    descripcion = leer_descripcion(o.descripcion)
+    fallas = revisar(descripcion, o.raiz, con_regla, cambia_regla_en_la_base(tocados, o.raiz))
+    if con_regla:
+        fallas += revisar_prueba_nueva(descripcion, tocados, o.raiz)
     for f in fallas:
         print(f"::error::Descripción del PR: {f}")
     if fallas:
