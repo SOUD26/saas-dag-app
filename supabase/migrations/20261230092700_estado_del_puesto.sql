@@ -1,9 +1,9 @@
 -- "¿Cómo está este puesto?" se contesta en una sola función, para la alerta y para las pantallas. Diseño: docs/disenos/estado-del-puesto.md.
--- EN CURSO: faltan public.post_states, public.supervisor_overview y private.site_on_duty.
+-- No escribe datos ni toma ninguna tabla. Las que ya existían se reemplazan con los mismos campos, por si alguien las está usando.
 -- barrera: quita líneas de private.post_empty: su cuerpo entero pasó a private.post_need; aquí queda el recorte que usa la alerta.
 -- barrera: quita líneas de private.post_off_hours: la pregunta la contesta private.post_need.
 CREATE OR REPLACE FUNCTION private.post_need(p_post uuid, p_open boolean DEFAULT false)
- RETURNS TABLE(manned boolean, needs boolean, red boolean, empty_since timestamp with time zone, tells boolean, reason text, guard_id uuid, since timestamp with time zone, alert_at timestamp with time zone, key uuid, detail text)
+ RETURNS TABLE(manned boolean, needs boolean, red boolean, empty_since timestamp with time zone, red_at timestamp with time zone, tells boolean, reason text, guard_id uuid, since timestamp with time zone, alert_at timestamp with time zone, key uuid, detail text)
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER ROWS 1
  SET search_path TO ''
@@ -53,6 +53,7 @@ begin
                                                          and (not sh.cancelled or coalesce(sh.notes, '') like 'Cobertura:%')));
   needs := needs or tells;
   if not needs then red := false; return next; return; end if;
+  reason := x.why;  -- vacío: nunca entró nadie y no tiene turno cargado
   -- Desde cuándo pide guarda sin parar: solo si lo preguntan [p_open], porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
   -- turnos no lo corta, y lo anterior al último que estuvo no cambia nada. Se mira una semana de horario y de turnos (el horario se repite
   -- cada semana), más el turno en curso, dure lo que dure.
@@ -71,10 +72,11 @@ begin
        and not private.post_needs_guard(p_post, c.at - interval '5 minutes') and private.post_needs_guard(p_post, c.at)
      order by c.at desc limit 1;
     empty_since := greatest(x.at, v_open);
+    red_at := empty_since + interval '5 minutes';
   end if;
   if not tells then red := v_long; return next; return; end if;
 
-  reason := x.why; guard_id := x.who; since := x.at;
+  guard_id := x.who; since := x.at;
   select pr.full_name into v_who from public.profiles pr where pr.id = x.who;
   if x.why = 'cover' then
     alert_at := x.at + interval '5 minutes';
@@ -133,12 +135,12 @@ language sql stable security definer set search_path to '' as $f$
   select coalesce((select not n.needs from private.post_need(p_post) n where p_post is not null), false)
 $f$;
 create or replace function private.post_state(p_post uuid)
-returns table(post_id uuid, post text, state text, level text, since timestamptz, people jsonb, coming jsonb)
+returns table(post_id uuid, post text, state text, level text, since timestamptz, red_at timestamptz, no_shift boolean, people jsonb, coming jsonb)
 language sql stable security definer set search_path to '' as $f$
   -- Traduce a estado y color lo que contestan private.post_need, private.post_people y private.post_on_way.
   select sp.id, sp.name, x.state,
          case x.state when 'coming' then 'yellow' when 'empty' then case when n.red then 'red' else 'orange' end else 'ok' end,
-         case when n.needs and not n.manned then n.empty_since end, g.people, w.coming
+         n.empty_since, case when not n.red then n.red_at end, n.needs and not n.manned and n.reason is null, g.people, w.coming
     from public.site_posts sp join public.sites st on st.id = sp.site_id and st.active
    cross join lateral private.post_need(sp.id, true) n
     left join lateral (
@@ -151,5 +153,126 @@ language sql stable security definer set search_path to '' as $f$
    cross join lateral (select case when n.manned then 'occupied' when not n.needs then 'off' when not w.late then 'coming' else 'empty' end as state) x
    where sp.id = p_post and sp.active
 $f$;
+create or replace function public.post_states() returns jsonb
+language sql stable security definer set search_path to '' as $f$
+  -- Cómo está cada puesto de los sitios que ve esta persona, para el panel. Lo contesta private.post_state; quién ve el sitio, private.site_role:
+  -- a quien no ve ninguno le llega una lista vacía. El súper admin no tiene empresa y los ve todos.
+  select coalesce(jsonb_agg(to_jsonb(x) || jsonb_build_object('site_id', s.id, 'site', s.name) order by s.name, x.post, x.post_id), '[]'::jsonb)
+    from (select private.user_company() as id offset 0) c
+    join public.sites s on s.active and (c.id is null or s.company_id = c.id)
+   cross join lateral (select private.site_role(s.id) as quien offset 0) q
+    join public.site_posts sp on sp.site_id = s.id
+   cross join lateral private.post_state(sp.id) x
+   where q.quien = 'manager' or q.quien = 'monitor' and s.status = 'approved'
+$f$;
+CREATE OR REPLACE FUNCTION public.supervisor_overview()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_role text := private.user_role()::text;
+  v_co uuid := coalesce(private.user_company(), private.monitor_company());
+  v_out jsonb;
+begin
+  if v_role is null or v_role not in ('supervisor', 'company_admin', 'super_admin', 'monitoreo') then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+
+  select coalesce(jsonb_agg(x order by x ->> 'name'), '[]'::jsonb) into v_out
+  from (
+    select jsonb_build_object(
+      'id', s.id,
+      'name', s.name,
+      'mine', q.quien = 'manager',
+      'status', s.status,
+      'active', s.active,
+      'review_note', s.review_note,
+      'address', s.address,
+      'visitor_control', s.visitor_control,
+      -- Último que recibió cada puesto activo y no lo ha entregado (15 días).
+      'on_duty', private.site_on_duty(s.id),
+      'posts', (select count(*) from public.site_posts sp where sp.site_id = s.id and sp.active),
+      -- Cómo está cada puesto: private.post_state, la misma respuesta para todos los que ven el sitio.
+      'post_states', (select coalesce(jsonb_agg(to_jsonb(x) order by x.post, x.post_id), '[]'::jsonb)
+                        from public.site_posts sp cross join lateral private.post_state(sp.id) x where sp.site_id = s.id),
+      'next_shift', (
+        select jsonb_build_object('name', p.full_name, 'starts_at', sh.starts_at, 'phone', p.phone)
+          from public.shifts sh
+          left join public.profiles p on p.id = sh.guard_id
+         where sh.site_id = s.id and not coalesce(sh.cancelled, false)
+           and sh.starts_at > now() and sh.starts_at < now() + interval '24 hours'
+         order by sh.starts_at limit 1),
+      -- Motor nuevo encendido en la empresa: el número sale de la función única (mismo número en todas las pantallas).
+      'pending_alerts', case when private.new_alert_engine(s.company_id) then (
+        select coalesce(sum(c.numero), 0) from private.alert_counts(s.company_id, r.papel, (select auth.uid()), s.id) c)
+      else (
+        select count(*) from public.alerts a
+         where a.site_id = s.id and private.alert_color(a) in ('red', 'orange')
+           and a.reviewed_at is null and a.case_state <> 'escalated'
+           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+                     else (a.response_kind is null or a.response_kind = 'text'
+                           or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))) end)
+           and a.created_at > now() - interval '7 days') end,
+      'pending_red', case when private.new_alert_engine(s.company_id) then (
+        select coalesce(sum(c.numero_rojo), 0) from private.alert_counts(s.company_id, r.papel, (select auth.uid()), s.id) c)
+      else (
+        select count(*) from public.alerts a
+         where a.site_id = s.id and private.alert_color(a) = 'red'
+           and a.reviewed_at is null and a.case_state <> 'escalated'
+           and (case when a.guard_id is not null then a.case_state = 'open' and not (a.review_pending and a.resolved_at is not null)
+                     else (a.response_kind is null or a.response_kind = 'text'
+                           or (a.guard_reply_at is not null and (a.response_at is null or a.guard_reply_at > a.response_at))) end)
+           and a.created_at > now() - interval '7 days') end,
+      'missing_emergency', nullif(concat_ws(' y ',
+         case when not exists (select 1 from public.site_emergency_numbers n where n.site_id = s.id and n.active and n.kind = 'police') then 'Policía' end,
+         case when not exists (select 1 from public.site_emergency_numbers n where n.site_id = s.id and n.active and n.kind = 'fire') then 'Bomberos' end), ''),
+      'punctuality', private.site_punctuality(s.id),
+      'photo_24h', (
+        select jsonb_build_object(
+                 'done', count(*) filter (where t.status = 'done'),
+                 'missed', count(*) filter (where t.status in ('expired', 'cannot_leave') and t.reviewed_at is null
+                                  and coalesce((select ps.enabled from public.photo_settings ps where ps.site_id = s.id), false)),
+                 'enabled', coalesce((select ps.enabled from public.photo_settings ps where ps.site_id = s.id), false))
+          from public.photo_tasks t
+         where t.site_id = s.id and t.notify_at > now() - interval '24 hours' and t.notify_at <= now()),
+      'inside', case when s.visitor_control and q.quien = 'manager' then (
+        select count(*) from public.access_entries e
+         where e.site_id = s.id and e.exited_at is null and e.entered_at > now() - interval '24 hours') end
+    ) as x
+    from public.sites s
+    -- Una sola pregunta por sitio (el "offset 0" evita que se repita en cada dato que la usa).
+    cross join lateral (select private.site_role(s.id) as quien offset 0) q
+    -- Con qué papel se cuentan sus alertas, en las palabras de private.alert_counts.
+    cross join lateral (select case when q.quien = 'monitor' then 'monitoreo' when v_role = 'supervisor' then 'supervisor' else 'admin' end as papel) r
+    where (v_role = 'super_admin' or s.company_id = v_co)
+      and (q.quien = 'manager' or (q.quien = 'monitor' and s.active and s.status = 'approved'))
+  ) t;
+  return v_out;
+end $function$
+;
+-- barrera: quita líneas de private.site_on_duty: lee private.post_people directo, para sumar `counts` sin preguntar dos veces.
+CREATE OR REPLACE FUNCTION private.site_on_duty(p_site uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'post', sp.name, 'post_id', sp.id, 'guard_id', h.guard_id, 'name', p.full_name, 'phone', p.phone,
+           'since', h.since, 'duty', private.guard_duty(p_site, h.guard_id, h.since),
+           'shift_state', private.shift_state(private.shift_for(h.guard_id, p_site, now())) ->> 'state',
+           -- Falso: salió sin entregar y ya no cuenta. Sigue en la lista para poder llamarlo.
+           'counts', h.counts)
+         order by sp.name, h.since), '[]'::jsonb)
+    from public.site_posts sp
+   cross join lateral private.post_people(sp.id) h
+    left join public.profiles p on p.id = h.guard_id
+   where sp.site_id = p_site and sp.active and h.reception_id is not null and not h.stale
+$function$
+;
 revoke all on function private.post_need(uuid, boolean) from public, anon, authenticated;
 revoke all on function private.post_state(uuid) from public, anon, authenticated;
+revoke all on function public.post_states() from public, anon;
+grant execute on function public.post_states() to authenticated;
