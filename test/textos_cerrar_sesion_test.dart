@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/screens/monitor/monitor_home.dart';
-import 'package:saas_dag_app/screens/supervisor/site_board.dart';
 import 'package:saas_dag_app/screens/supervisor/supervisor_home.dart';
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
