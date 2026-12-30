@@ -2,7 +2,8 @@
 /// botón de quitar de la pantalla roja del teléfono, la grande de la app y la web, y la de quien pidió auxilio; y la frase
 /// corta de la franja, las listas y la tarjeta. Diseño: docs/disenos/la-pantalla-del-panico-en-un-solo-lugar.md.
 ///
-/// En qué estado se está NO se decide aquí: lo dicen `PanicAnswer` y, para quien pidió auxilio, `PanicHelpStatus`.
+/// En qué estado se está NO se decide aquí: lo dicen `PanicAnswer` y, para quien pidió auxilio, `PanicHelpStatus`. Con cuál de
+/// las filas azules se dice que ya no es suyo lo elige cada pantalla: `_leftRow` (panic.dart) y `Answer.row` (PanicAnswerService.kt).
 ///
 /// No depende de Flutter: `tool/pantallas_del_panico.dart` escribe con esta tabla la copia que lee el teléfono,
 /// `PanicScreens.kt`. Después de cambiar algo aquí: `dart run tool/pantallas_del_panico.dart`.
