@@ -1,10 +1,14 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 11, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
+Parte 2 de la comunicación madre. Versión 12, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 10 a la 11.** Salió de las observaciones a la 10. Las dueñas y a quién le suena son los mismos:
+**Qué cambia de la versión 11 a la 12.** Una sola cosa, por la observación 1 a la 11:
+
+- **L4. Cuál es el aviso de "Todavía no se guarda" se decide en un solo lugar.** Lo buscaban con la misma condición `public.report_op_saved`, `public.report_rejected_op` y, desde la 11, la puerta. Nace `private.op_retry_alert`, y las tres le preguntan. Contesta lo mismo que hoy.
+
+**Qué cambió de la versión 10 a la 11.** Salió de las observaciones a la 10. Las dueñas y a quién le suena son los mismos:
 
 - **L2. Si dos acciones se cruzan, cede siempre la puerta.** Cuando por fin entra lo que llevaba rato sin guardarse, la puerta cierra ese aviso con los candados de lo que acaba de guardar todavía tomados. Probado: si otra acción tenía el aviso y esperaba a la puerta desde antes, **Postgres cortaba a la otra**. Ahora la puerta pide el aviso sin esperar: si está ocupado, falla la llamada entera y el teléfono la repite (C35).
 - **L3.** Dicho y probado qué pasa si el mismo pedido de foto se contesta por los dos caminos, el de hoy y la puerta (C31).
@@ -60,6 +64,7 @@ Lo guardado sube con la sesión de quien lo anotó, y el teléfono tiene una sol
 | Si un "no" de la base es para siempre | 2 listas de códigos en el teléfono para lo que pasa por aquí: `guard_store.dart` y `entry_outbox.dart` | 1 en la base. Las 2 del teléfono se borran en la parte 3 |
 | Qué se puede guardar para después | Cada pantalla | 1. Las pantallas dejan de decidirlo en las partes 3 y 5 |
 | Cuántas anotaciones entran a la vez | En ninguna parte | 1 |
+| Cuál es el aviso abierto de "Todavía no se guarda" de esa anotación | En 2 funciones, y la puerta iba a ser la tercera | 1, `private.op_retry_alert` |
 
 La lista de `panic_voy.dart` no entra: es del pánico y sigue en su carril.
 
@@ -70,6 +75,7 @@ La lista de `panic_voy.dart` no entra: es del pánico y sigue en su carril.
 - `private.note_kinds`
 - `private.note_turn`
 - `private.note_photo_path`
+- `private.op_retry_alert`
 
 ## La llave del cuaderno
 
@@ -235,7 +241,7 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 - Pide los lugares de uno en uno y sale en cuanto tiene el suyo: una llamada nunca ocupa dos.
 - Esperar un candado dura 1 segundo como mucho, y la llamada entera 8, el tope de `public.panic_answer`. Si el candado es el de su propio renglón, porque la misma anotación está entrando por otro lado, falla la llamada entera y el teléfono la conserva.
 - **Por la puerta se piden los mismos candados que hoy y en el mismo orden**, porque llama a las mismas funciones. Los lugares del freno no entran en ese orden: se piden con `pg_try_advisory_xact_lock`, que contesta en el acto y no espera a nadie. La prueba lo exige: si `private.note_turn` esperara, o si otra función pidiera esos lugares, sale en rojo.
-- **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. En ese caso lo que hizo la función rechazada ya se deshizo, y con ello sus candados. **Cuando la anotación sí entra después de un "Todavía no se guarda", no se deshizo nada:** ahí la puerta pide ese aviso con `for no key update nowait`. Si alguien lo tiene, la llamada falla entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Nunca se corta el pánico ni a quien atiende el aviso. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
+- **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. En ese caso lo que hizo la función rechazada ya se deshizo, y con ello sus candados. **Cuando la anotación sí entra después de un "Todavía no se guarda", no se deshizo nada:** ahí la puerta le pregunta a `private.op_retry_alert` cuál es y lo pide con `for no key update nowait`. Si alguien lo tiene, la llamada falla entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Nunca se corta el pánico ni a quien atiende el aviso. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
 - **El pánico no lo pregunta, porque no pasa por aquí.**
 - **Medida que aprueba esta parte, y sin ella no empieza la 3:** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. Primero en base local y después en staging, sola. Si no pasa, bajan el 4 y el 2.
 - **Ya medido en base local, con los 100 teléfonos en la misma empresa, que es lo peor (ahí entran solo 2 a la vez):** las 20,000 entraron en 182 segundos, una vez cada una; de 36 pánicos, el peor tardó 56 milésimas; de 36 "Voy", 19; ningún latido falló. Eran novedades, ingresos y ubicaciones. En cada PR corre una vuelta corta con las mismas exigencias. Falta staging.
@@ -258,6 +264,7 @@ Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clas
 | Función de hoy | Qué hace hoy | Qué cambia |
 |---|---|---|
 | `public.alert_reply`, `public.fault_reply`, `public.case_consequence_answer` | Ponen la hora de entrada: no reciben ninguna | La piden a `note_take`: con puerta, la del toque; sin puerta, ahora, como hoy. Con puerta y tarde, el mensaje dice a qué hora se escribió (`private.note_said`). El renglón del mensaje sigue con su hora de llegada, porque de ella salen "sin leer", el orden y el tope de 3 versiones; la del toque va en `guard_reply_at`, en `answered_at` y en la bitácora. `public.alert_reply` descarta el repetido antes de preguntar la hora |
+| `public.report_op_saved`, `public.report_rejected_op` | Buscan cada una el aviso que se sigue intentando | Le preguntan a `private.op_retry_alert`. Hacen lo mismo |
 | `public.password_reset_effects` | Avisa que la clave cambió | Además cierra sus llaves del cuaderno. **No toca la del pánico** |
 | `private.on_account_deactivated` | Cierra sesiones y borra las llaves del pánico | Además cierra las del cuaderno |
 | `public.phone_decide` | Aprueba o quita un teléfono registrado | Al quitarlo, cierra las llaves del cuaderno de ese teléfono |
@@ -276,7 +283,7 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 
 **Clases que acepta en esta parte** (`private.note_kinds`): las que hoy ya se guardan para después, y ninguna más. Inicio, recibir, entregar, cambio de puesto, ingreso, salida, novedad, incidente, ubicación de un registro, punto de ronda, "no puedo dejar el puesto", respuestas a alerta, falta, consecuencia y "¿Qué pasó?", salto de reloj, "Llegué", "No puedo llegar" y "Voy tarde"; ingreso y salida de la garita; y las fotos de documento, novedad, inicio, foto pedida, ronda y la de "Llegué". Cada clase dice rol, grupo de la tabla de arriba y si avisa. `private.note_do` tiene cada llamada escrita, sin armar nombres al vuelo. Una clase que no está: `no_aplicada`.
 
-- Nuevas: `public.note_send`, `public.note_photo_open`, `public.note_key_issue`, `private.note_open`, `private.note_read`, `private.note_said`, `private.note_current`, `private.note_photo_used`, `private.note_key_close`, `private.note_do`, `private.note_cleanup`, la tabla `private.note_keys` y la función de servidor `supabase/functions/note-photo`.
+- Nuevas: `public.note_send`, `public.note_photo_open`, `public.note_key_issue`, `private.note_open`, `private.note_read`, `private.note_said`, `private.note_current`, `private.note_photo_used`, `private.op_retry_alert`, `private.note_key_close`, `private.note_do`, `private.note_cleanup`, la tabla `private.note_keys` y la función de servidor `supabase/functions/note-photo`.
 - `private.note_inbox`, tabla nueva sin acceso desde la app: persona, empresa, clase, hora dicha, reloj, cuándo entró, si la hora se comprobó, respuesta, motivo, intentos, primer fallo, con qué llave, quién la entregó, la foto y lo que decía. `private.note_receipts` y `public.note_doubts` no cambian.
 - `public.fault_reply` y `public.case_consequence_answer` las toca también el PR 313, abierto: la migración parte del texto que esté publicado ese día.
 - `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90 (si su foto no la usa nadie, después de borrarla), y las llaves 30 días después de cerradas o vencidas.
@@ -406,6 +413,7 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 | P1 a P6, M1, M2 | Arriba. C17, C31, C23, C21, C25, C11 y C24 |
 | L1 | "El freno". C34 |
 | L2, L3 | "El freno", C35 y C31 |
+| L4 | `private.op_retry_alert`. C25 y `supabase/tests/aviso_todavia_no_se_guarda.sql` |
 | M3 | Dicho en "Cómo llega el reloj". C6 |
 | M4 | La foto primero, siempre. La parte 3 lo prueba |
 | W6 | Ya no hay enlace de subida, y nunca se reemplaza. C23 |
