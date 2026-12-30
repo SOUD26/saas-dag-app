@@ -133,5 +133,5 @@ ${PRIMERA_VEZ}`);
   }
   const abrir = () => maestro('- launchApp: { stopApp: false }');
   const apagar = () => consola('kill'); // de golpe, como quien se queda sin teléfono
-  return { APP, adb, sh, consola, maestro, texto, ver, tocar, mantener, foto, entrar, iniciarTurno, tomarFoto, red, gps, smsAlModem, aviso, instalar, abrir, apagar, volvio };
+  return { APP, adb, sh, consola, maestro, nodos, texto, ver, tocar, mantener, foto, entrar, iniciarTurno, tomarFoto, red, gps, smsAlModem, aviso, instalar, abrir, apagar, volvio };
 };

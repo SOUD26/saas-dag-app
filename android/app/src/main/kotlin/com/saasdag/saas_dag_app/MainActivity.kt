@@ -96,6 +96,17 @@ class MainActivity : FlutterActivity() {
         AlertSound.silence(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        PanicNotice.appOpen(true)
+    }
+
+    /** Salió de la app: su pantalla grande ya no se ve, aunque Flutter la siga dibujando. */
+    override fun onStop() {
+        PanicNotice.appOpen(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -106,10 +117,14 @@ class MainActivity : FlutterActivity() {
         if (registered !== flutterEngine) {
             super.configureFlutterEngine(flutterEngine)
             registered = flutterEngine
+            PanicNotice.appShows(null) // la app empieza de nuevo y todavía no dibuja nada
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {
-                "stopAll" -> { PanicAlarm.stopAll(this); result.success(true) }
+                // La persona calló este teléfono desde la app, o la app supo que ya no hay por qué sonar.
+                "stopAll" -> { PanicAnswerRun.hushed(this); result.success(true) }
+                // La pantalla grande de la app enseña ese pánico. Sin número: ninguno.
+                "panicShown" -> { PanicNotice.appShows(call.argument<String>("id")?.ifEmpty { null }); result.success(true) }
                 "takeNotice" -> result.success(GuardNotice.take())
                 "clearNotices" -> { GuardNotice.clearAll(this); result.success(true) }
                 // Se abrió esa alerta en la app: su aviso sale de la barra y deja de sonar.

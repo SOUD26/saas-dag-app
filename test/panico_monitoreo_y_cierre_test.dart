@@ -95,6 +95,7 @@ void main() {
     server(panic(attended: true, closed: true)); // el administrador cerró el caso
     await nextRead(t);
     expect(find.textContaining('LO ATIENDE USTED'), findsNothing);
+    expect(find.textContaining(RegExp(r'^PÁNICO CERRADO A LAS .* · Guarda Uno · Casa · ENTENDIDO$')), findsOneWidget);
     expect(find.text('Inicio'), findsOneWidget);
     await finish(t);
   });

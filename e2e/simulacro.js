@@ -432,6 +432,19 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // Quien tenía el pánico a la vista lee que se cerró, y se queda hasta que toque ENTENDIDO.
+  async function leeElCierre(per, captura) {
+    await ui.see(per, /PÁNICO CERRADO A LAS/, { timeout: 60000 });
+    if (captura) await ui.screenshot(per, captura);
+    await ui.tap(per, /^ENTENDIDO/, { wait: 1500 });
+    if (/PÁNICO CERRADO A LAS/.test(await ui.text(per))) throw new Error(`ENTENDIDO no quitó el cierre en ${per.role}`);
+  }
+  // Espera a que `per` deje de tener el pánico a la vista antes de cerrarlo: así no hay a quién decirle del cierre.
+  const yaNoLoTiene = (per) => esperarAPI(`el pánico se quita en ${per.role}`, async () => !/VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+  async function sinCierrePorLeer(...personas) {
+    for (const per of personas) if (/PÁNICO CERRADO A LAS/.test(await ui.text(per))) throw new Error(`A ${per.role} se le dijo del cierre y ya no tenía el pánico a la vista`);
+  }
+
   // La pantalla de pánico no encierra a nadie (2026-12-12): tiene salida y se va sola al confirmar la falsa alarma.
   await paso('10b. Pánico con "fue un error": la alarma tiene salida y el supervisor confirma la falsa alarma', [sup, mon], async () => {
     const p2 = api.uuid();
@@ -473,10 +486,14 @@ async function escribir(p, textoNota) {
       return x.length && x[0].closed_at ? x[0] : null;
     }, { timeout: 30000, cada: 2000 });
     if (!r) throw new Error('El pánico no se cerró al confirmar la falsa alarma');
-    // La pantalla se va sola en supervisor y monitoreo.
+    // La alarma se va sola. A monitoreo, que la tenía en grande, le dice que se cerró; al supervisor, que la cerró, no.
     for (const per of [sup, mon]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO ACTIVO|VER CASO Y MÁS OPCIONES|LLAMÉ Y ES FALSA|ATENDIENDO/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await leeElCierre(mon, '10b-cerrado-monitoreo');
+    if (/PÁNICO CERRADO/.test(await ui.text(sup))) throw new Error('Al supervisor se le avisó del cierre que acababa de hacer');
+    // Al administrador le suena solo si el paso tardó más de 2 minutos: no se sabe de antemano.
+    await ui.tap(adm, /^ENTENDIDO/, { wait: 1500, timeout: 3000 }).catch(() => {});
   });
 
   // SOS en ruta (contrato en docs/alertas-y-panico.md, S1 a S8): el pánico del supervisor y del administrador va por la
@@ -513,6 +530,7 @@ async function escribir(p, textoNota) {
     const pos = await api.rpc('supervisor', 'panic_position', { p_id: p3, p_lat: lejos.lat, p_lng: lejos.lng, p_accuracy_m: 15, p_at: new Date().toISOString() });
     if (!pos || pos.open !== true || pos.stored !== true) throw new Error('La posición nueva del supervisor no quedó guardada: ' + JSON.stringify(pos));
     await api.rpc('admin', 'attend_panic', { p_id: p3 });
+    await yaNoLoTiene(mon);
     const viejo = await api.rpc('admin', 'panic_arrive', { p_id: p3, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
     if (!viejo || viejo.ok !== false) throw new Error('Se aceptó "Llegué" donde el supervisor apretó, a 1 km de donde está ahora');
     const junto = await api.rpc('admin', 'panic_arrive', { p_id: p3, p_lat: lejos.lat, p_lng: lejos.lng });
@@ -536,6 +554,7 @@ async function escribir(p, textoNota) {
     for (const per of [sup, mon, adm]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await sinCierrePorLeer(sup, mon, adm);
   });
 
   // El administrador tiene el mismo SOS (Isaac, 2026-12-23). La empresa de prueba tiene UN administrador: es el dueño
@@ -556,6 +575,7 @@ async function escribir(p, textoNota) {
     await api.rpc('supervisor', 'attend_panic', { p_id: p4 });
     const llego = await api.rpc('supervisor', 'panic_arrive', { p_id: p4, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng });
     if (!llego || llego.ok !== true) throw new Error('El supervisor no pudo marcar "Llegué" junto al administrador: ' + JSON.stringify(llego));
+    for (const per of [sup, mon]) await yaNoLoTiene(per);
     const [pa] = await api.rest('admin', `alerts?source=eq.panic&source_id=eq.${p4}&select=id`);
     if (!pa) throw new Error('El pánico del administrador no tiene caso');
     await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS del administrador, lo cierra el unico administrador' });
@@ -571,6 +591,7 @@ async function escribir(p, textoNota) {
     for (const per of [sup, mon, adm]) {
       await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
+    await sinCierrePorLeer(sup, mon, adm);
   });
 
   // Guarda que no está trabajando y no tiene ningún sitio (24 dic): antes su pánico se RECHAZABA. Ahora se acepta, va
@@ -616,6 +637,8 @@ async function escribir(p, textoNota) {
       for (const per of [sup, mon, adm]) {
         await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |PIDIÓ AYUDA|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
       }
+      await leeElCierre(mon); // lo atendía
+      await sinCierrePorLeer(sup);
     } finally {
       await api.rpc('admin', 'set_guard_sites', { p_guard: g.id, p_items: antes.map((a) => ({ site_id: a.site_id, post_id: a.post_id })) });
     }

@@ -138,7 +138,11 @@ module.exports = async (aud) => {
       const segundo = new RegExp(gb.nombre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       const r = await venEn([sup, mon], segundo, desde, 10);
       await admin.rpc('case_close', { p_alert_id: otro.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
-      for (const p of [sup, mon]) await esperar(`se va la roja del segundo en ${p.role}`, async () => !segundo.test(await ui.text(p)), { max: 60, cada: 1 });
+      for (const p of [sup, mon]) {
+        await ui.see(p, /PÁNICO CERRADO A LAS/, { timeout: 60000 });
+        await ui.tap(p, /^ENTENDIDO/, { wait: 1500 });
+        await esperar(`se va la roja del segundo en ${p.role}`, async () => !segundo.test(await ui.text(p)), { max: 60, cada: 1 });
+      }
       return r;
     });
 

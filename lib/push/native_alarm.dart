@@ -13,6 +13,9 @@ class NativeAlarm {
   /// Deja en el teléfono la dirección del servidor, con cualquier rol: la pantalla roja contesta un pánico sin abrir la app.
   static Future<void> setServer(String url, String key) => _tell('panicServer', {'url': url, 'key': key});
 
+  /// La pantalla grande de la app enseña ese pánico: el aviso de Android no asoma encima. Nulo, ninguno.
+  static Future<void> panicShown(String? id) => _tell('panicShown', {'id': id ?? ''});
+
   static Future<void> stopAll() async {
     if (!available) return;
     try {

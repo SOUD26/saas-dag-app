@@ -133,4 +133,4 @@ jobs:
         run: deno check --no-lock supabase/functions/*/index.ts
       - name: Pruebas de las funciones de servidor (deno test)
         if: ${{ !cancelled() }}
-        run: deno test --no-lock --permit-no-files supabase/functions/
+        run: deno test --no-lock supabase/functions/

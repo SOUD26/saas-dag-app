@@ -1063,7 +1063,7 @@ void main() {
 
   // C35. Una lectura de pánico que se pide sola se repite hasta que conteste. La que no va por el ritmo dice aquí por qué.
   const lecturasDePanico = <String, (int, String)>{
-    'lib/panic/panic.dart': (8, 'seis por el ritmo; el caso que se abre al tocar y el nombre de quien atiende: si fallan, se lo dicen a la persona'),
+    'lib/panic/panic.dart': (9, 'ocho por el ritmo; el caso que se abre al tocar: si falla, se lo dice a la persona'),
     'lib/panic/emergency_calls.dart': (1, 'por el ritmo: quién va'),
     'lib/panic/panic_track.dart': (1, 'por el ritmo: si hay un SOS en ruta abierto'),
     'lib/panic/panic_lane.dart': (1, 'insiste por su cuenta: si ya atendieron, antes del SMS'),
