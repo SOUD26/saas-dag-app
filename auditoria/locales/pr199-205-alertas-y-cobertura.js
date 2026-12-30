@@ -27,8 +27,9 @@ module.exports = async (aud) => {
     await turno(manana, manana + 3 * 3600e3);
     await ga.iniciar(S.id); await ga.puesto(garita); await ga.conSenal();
 
-    // "Hoy y próximos" va por día: la primera fila del guarda es la de hoy y la segunda, la de mañana.
-    const fila = async (n) => { await adm.page.getByText(/–[^\n]*PRUEBA Pendientes/).nth(n).click({ timeout: 15000 }); await dormir(4000); };
+    // "Hoy y próximos" va por hora de inicio: la primera fila del guarda es la de hoy y la segunda, la de mañana. La que empezó
+    // antes de las 00:00 dice sus dos días y une las horas con "→" en vez de "–".
+    const fila = async (n) => { await adm.page.getByText(/(–|→)[^\n]*PRUEBA Pendientes/).nth(n).click({ timeout: 15000 }); await dormir(4000); };
     await paso('205-1 Turnos: el turno de hoy, con el puesto recibido, ofrece "Cerrar turno"', [adm], async () => {
       await pantalla(adm, /Turnos/);
       await fila(0);
