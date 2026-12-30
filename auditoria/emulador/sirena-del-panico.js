@@ -96,15 +96,18 @@ module.exports = async (aud) => {
   aud.anota(`Android API ${version}, código ${(process.env.GITHUB_SHA || '').slice(0, 7)}`);
   uid = t.sh(`pm list packages -U ${t.APP}`).match(/uid:(\d+)/)[1];
   t.gps.en(GEO);
-  try { t.entrar(yoSup.email); } catch (e) {
-    // Android 17: entró, pero le faltan los permisos de los ajustes. Se dan otra vez y se abre de nuevo, como haría la persona.
-    if (+version < 37) throw e;
-    const tiene = () => t.sh(`appops get ${t.APP} USE_FULL_SCREEN_INTENT; appops get ${t.APP} SYSTEM_ALERT_WINDOW; dumpsys deviceidle whitelist | grep ${t.APP}; dumpsys notification | grep -m3 -i "policy access\\|approved.*${t.APP}"; true`).trim().replace(/\s*\n\s*/g, ' | ');
-    aud.anota(`- permisos al entrar: ${tiene()}`);
-    t.permisos(); for (const o of ['USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW']) t.sh(`appops set --uid ${t.APP} ${o} allow`);
-    aud.anota(`- permisos después: ${tiene()}`);
-    t.sh('input keyevent KEYCODE_HOME'); await dormir(2000); t.abrir(); await dormir(5000);
-    t.maestro('- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }', { callado: true });
+  // En Android 17 el emulador falla de dos maneras al entrar: Maestro no alcanza a ver la pantalla recién abierta, o se entró
+  // pero la app dice que le faltan los permisos de los ajustes. Se abre de nuevo, como haría la persona, y se mira en cuál está.
+  for (let i = 1, dentro = false; !dentro; i++) {
+    try { t.entrar(yoSup.email); dentro = true; } catch (e) {
+      if (+version < 37 || i === 3) throw e;
+      aud.anota(`- intento ${i} de entrar: ${e.message}`);
+      t.permisos(); for (const o of ['USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW']) t.sh(`appops set --uid ${t.APP} ${o} allow`);
+      t.sh('input keyevent KEYCODE_HOME'); await dormir(2000); t.abrir(); await dormir(5000);
+      if (/Soy guarda de seguridad/.test(t.texto())) continue;
+      t.maestro('- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }', { callado: true });
+      dentro = true;
+    }
   }
   try { t.ver('PRUEBA Pendientes', 60); } catch (e) { t.foto('no-entro'); aud.anota(`\n${e.screen}\n`); throw e; }
   sql(`insert into public.device_tokens (user_id, company_id, token, platform, session_id) select user_id, '${yoSup.company_id}', 'emulador-' || id, 'android', id from auth.sessions where user_id = '${yoSup.id}' order by created_at desc limit 1`);
