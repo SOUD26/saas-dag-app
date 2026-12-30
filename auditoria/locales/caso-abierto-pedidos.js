@@ -34,7 +34,19 @@ module.exports = async (aud) => {
     union all select 'mensaje ' || m.id, md5(m::text) from public.alert_messages m join public.alerts a on a.id = m.alert_id where a.site_id = '${S.id}') x`);
   // Un pánico que cambia (llamadas, avisos) hace que el panel relea los pánicos: no invalida la cuenta, pero explica un pedido de más.
   const panicos = () => sql(`select count(*) || ' ' || coalesce(md5(string_agg(e::text, '' order by e.id)), '') from public.panic_events e where e.site_id = '${S.id}'`);
+  // Cada 5 minutos el panel de administración vuelve a pedir lo que casi no cambia (`Every.slowPartsRound`): pide de más con o sin
+  // caso abierto, y que caiga o no en una ventana depende de cuánto tardó lo anterior. Una ventana con esa vuelta no se compara
+  // con otra sin ella: se cuenta de nuevo, una sola vez (la siguiente vuelta llega minutos después). `document_alerts` solo sale ahí.
+  const VUELTA_LENTA = 'rpc/document_alerts';
   const contar = async (gente) => {
+    let c = await ventana(gente);
+    if (Object.values(c).some((l) => l.includes(VUELTA_LENTA))) {
+      aud.anota(`  - cayó la vuelta lenta del panel (${gente.map((p) => `${p.role} ${c[p.role].length}`).join(', ')} pedidos): se cuenta otra vez`);
+      c = await ventana(gente);
+    }
+    return c;
+  };
+  const ventana = async (gente) => {
     const antes = JSON.parse(enVivo()), panicosAntes = panicos();
     for (const p of gente) p.pedidos = [];
     await dormir(MEDIR * 1000);
