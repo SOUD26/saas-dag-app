@@ -10,7 +10,7 @@ const accion = '.github/actions/flutter/action.yml';
 Map<String, List<String>> ejecutable() => {
       for (final carpeta in ['.github', 'ci'])
         for (final f in Directory(carpeta).listSync(recursive: true).whereType<File>())
-          if (RegExp(r'\.(ya?ml|sh)$').hasMatch(f.path))
+          if (RegExp(r'\.(ya?ml|sh|py)$').hasMatch(f.path))
             f.path.replaceAll(r'\', '/'): [
               for (final linea in f.readAsLinesSync())
                 if (!linea.trimLeft().startsWith('#')) linea.trim(),
@@ -22,14 +22,16 @@ Set<String> quienesDicen(Pattern algo) =>
 
 void main() {
   test('Flutter se instala en un solo lugar, con versión exacta', () {
-    expect(quienesDicen('subosito/flutter-action'), {accion});
+    expect(quienesDicen(RegExp(r'uses: *subosito/flutter-action|flutter/flutter\b|flutter_infra_release')), {accion});
     expect(quienesDicen(RegExp(r'^flutter-version(-file)?:')), {accion});
     expect(ejecutable()[accion], contains(matches(RegExp(r'^flutter-version: \d+\.\d+\.\d+$'))));
   });
 
   test('las librerías son las guardadas: nadie las vuelve a resolver en el CI', () {
     expect(quienesDicen(RegExp(r'\bpub (get|upgrade|add|downgrade)\b')), {accion});
-    expect(ejecutable()[accion], contains('run: flutter pub get --enforce-lockfile'));
+    expect(ejecutable()[accion], contains(startsWith('flutter pub get --enforce-lockfile ')));
+    // Si no coinciden, dice en español qué pasó y cómo se arregla (docs/ci-y-entorno.md).
+    expect(ejecutable()[accion], contains(startsWith('echo "::error title=')));
     expect(File('pubspec.lock').existsSync(), isTrue);
     expect(File('.gitignore').readAsLinesSync().map((l) => l.trim()), isNot(contains('pubspec.lock')));
   });
