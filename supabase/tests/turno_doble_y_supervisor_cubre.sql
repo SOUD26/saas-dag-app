@@ -903,13 +903,13 @@ begin
   r := pg_temp.t(r, 'S19c vuelve, y C recibe: queda libre', pg_temp.libre(uid) and pg_temp.rojas(x.garita) = 0);
   -- lo cancelan porque a esa hora ya no hace falta nadie, y él toca "Me voy": no es un puesto abandonado
   x := pg_temp.sitio(co, sup, 40, false);
-  update public.site_posts set cover_from = ((now() at time zone 'America/Guatemala') + interval '3 hours')::time, cover_to = ((now() at time zone 'America/Guatemala') + interval '4 hours')::time where id = x.garita;
   update public.post_handovers set kind = 'delivery' where site_id = x.s;
   uid := pg_temp.turno(x.s, x.b);
   perform pg_temp.cubre(sup, uid);
   j := pg_temp.llega(sup, uid);
   perform pg_temp.pasan(x.s, 10);
   update public.shifts set cancelled = true where id = uid;
+  update public.site_posts set cover_from = ((now() at time zone 'America/Guatemala') + interval '3 hours')::time, cover_to = ((now() at time zone 'America/Guatemala') + interval '4 hours')::time where id = x.garita;
   j := pg_temp.seva(sup, uid);
   perform pg_temp.pasan(x.s, 6);
   n := (private.post_needs_guard(x.garita))::int;

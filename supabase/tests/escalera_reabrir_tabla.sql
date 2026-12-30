@@ -120,7 +120,10 @@ begin
   if caso = 'entrega_g1' then v := v || pg_temp.entrega(); end if;
   if caso = 'voy' then v := v || pg_temp.voy('sup', a, 20); end if;
   if caso = 'cancelado' then update public.shifts set cancelled = true where id = pg_temp.titular(lugar); end if;
-  if caso = 'apagado' and lugar = 'garita' and exists (select 1 from private.post_guards(prueba.u('garita')) g where g.counts) then v := v || 'ERROR 22023 tiene un guarda en turno'; elsif caso = 'apagado' then update public.site_posts set active = false where site_id = pg_temp.sitio(lugar); end if;
+  if caso = 'apagado' and lugar = 'garita' and exists (select 1 from private.post_guards(prueba.u('garita')) g where g.counts) then v := v || 'ERROR 22023 tiene un guarda en turno'; elsif caso = 'apagado' then -- un puesto con turnos por venir no se apaga: primero se cancelan
+    update public.shifts set cancelled = true where site_id = pg_temp.sitio(lugar) and ends_at > now() and not cancelled;
+    update public.site_posts set active = false where site_id = pg_temp.sitio(lugar);
+  end if;
   return coalesce(v, '');
 end $f$;
 create function pg_temp.dice(x public.alerts) returns text language sql stable as $f$
