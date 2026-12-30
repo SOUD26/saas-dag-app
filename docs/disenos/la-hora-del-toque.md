@@ -46,8 +46,8 @@ Se mira de arriba abajo y vale la primera fila que se cumpla:
 | | *Desde aquí, sin contador: primero se corrige la hora dicha con `sent`, si vino, y se sigue con la corregida* | | | |
 | 3 | Adelantada hasta 5 minutos | Ahora | Ahora | Sí |
 | 4 | Adelantada más de 5 minutos | Ahora | Ahora | No |
-| 5 | **Trae el último contacto** (`good_at`) o hay piso, y cae entre ese momento y ahora | La corregida | Igual | Sí |
-| 6 | No trae contacto ni piso, y es de hasta 2 horas | La corregida | Igual | Sí |
+| 5 | **Trae el último contacto** (`good_at`) o hay piso, y cae entre ese momento, con 1 minuto de tolerancia, y ahora | La corregida | Igual | Sí |
+| 6 | No trae contacto ni piso, y es de hasta 2 horas (con el mismo minuto de tolerancia de la fila 5) | La corregida | Igual | Sí |
 | 7 | Cualquier otra, de **hasta 48 horas** | La corregida | Ahora | No |
 | 8 | Cualquier otra, de **más de 48 horas** | Ahora | Ahora | No |
 
@@ -125,6 +125,8 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 | `public.report_clock_jump`, `private.flag_clock_arrivals` | Avisan que el reloj está mal. Leerán el registro de la hora en la parte 3 |
 | `public.guard_clock_check` | Mide cuánto se aparta el reloj (más de 3 minutos) para avisarle al guarda y marcar sus llegadas. No le pone hora a nada |
 | `private.guard_turn_site` | Recibe la hora ya decidida y pregunta si es de los últimos 15 minutos. Es la regla de quién está de turno sin horario |
+| `private.shift_cover_do`, `public.site_cover_open`, `public.alert_respond`, `private.alert_commit`, `public.entry_resident_reply` | Es una hora que elige una persona hacia adelante: a qué hora llego, hasta cuándo vale. No dice cuándo pasó algo |
+| `private.guard_duty`, `public.case_files` | Es un "desde cuándo buscar", no la hora de un toque |
 | `private.power_clean` y "estuve dormido desde" en `private.guard_beat_store` | Miden cuánto duró algo entre dos horas del mismo reloj |
 
 `private.panic_create` compara además la hora dicha con la baja de la cuenta (`private.account_was_off_at`). Es otra regla, sigue igual, y recibe `said`: lo mismo de hoy.
@@ -142,9 +144,9 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 ## Qué más cambia
 
 - `private.note_take`, nueva.
-- `private.note_receipts`, tabla nueva, sin acceso desde la app: persona, empresa, sitio, clase, referencia, hora dicha, reloj, hora de entrada, `at`, `sure`. No guarda lo que decía la anotación. Entra a `registro-datos-legal`.
+- `private.note_receipts`, tabla nueva, sin acceso desde la app: persona, empresa, sitio, clase, referencia, hora dicha, reloj, hora de entrada y `at`. Que haya renglón ya dice que no se pudo comprobar. No guarda lo que decía la anotación. Entra a `registro-datos-legal`.
 - `public.note_doubts`, nueva: para las referencias que se están mirando, da las dos horas. Solo supervisor del sitio, administración y monitoreo de esa empresa.
-- Las 26 funciones de las tres tablas (las 22 que llaman a las viejas y las cuatro que tienen o cargan una copia), solo sus líneas de hora: `public.record_verification`, `public.record_handover`, `public.rotate_post`, `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.photo_submit`, `private.entry_insert`, `public.gate_register_exit`, `public.register_exit`, `public.add_log_entry`, `public.submit_incident_report`, `public.photo_cannot_leave`, `public.guard_return_answer`, `public.record_location_evidence`, `public.report_op_saved`, `private.guard_beat_store`, `private.cover_beat_store`, `private.track_store`, `private.panic_create`, `private.panic_sms_note`, `private.panic_position_set`, `private.cover_auto_arrive`, `private.beat_settle`, `private.shift_apply`. `private.cover_auto_arrive` y `private.beat_settle` ganan un parámetro; solo las llaman las funciones de esta lista.
+- Las 26 funciones de las tres tablas (las 22 que llaman a las viejas y las cuatro que tienen o cargan una copia), solo sus líneas de hora: `public.record_verification`, `public.record_handover`, `public.rotate_post`, `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.photo_submit`, `private.entry_insert`, `public.gate_register_exit`, `public.register_exit`, `public.add_log_entry`, `public.submit_incident_report`, `public.photo_cannot_leave`, `public.guard_return_answer`, `public.record_location_evidence`, `public.report_op_saved`, `private.guard_beat_store`, `private.cover_beat_store`, `private.track_store`, `private.panic_create`, `private.panic_sms_note`, `private.panic_position_set`, `private.cover_auto_arrive`, `private.beat_settle`, `private.shift_apply`. `private.cover_auto_arrive` y `private.beat_settle` ganan un parámetro; las llaman las funciones de esta lista y, a la segunda, también el procedimiento `private.beat_finish`, que termina lo que quedó a medias y nunca marca llegadas. Por eso el parámetro nuevo de `private.beat_settle` vale "sí llegó tarde" si no se lo dicen: quien no sabe, no marca una llegada. `private.beat_finish` no se toca.
 - `public.site_novelties`, `lib/screens/sites/site_detail.dart` y `lib/screens/guard/guard_log.dart`: el orden de las listas. Un índice nuevo de `public.site_log` por sitio y hora de entrada.
 - `lib/screens/sites/site_detail.dart`, `visit_history.dart`, `patrol.dart` y `photo_reports.dart`: donde ya dice "sin señal", agregan las dos horas si hay duda. La web lo trae al publicar; el APK, con el siguiente. Ninguna regla depende de eso.
 - `supabase/tests/una_regla_un_dueno.sql`: entra `private.note_hour`. `supabase/tests/una_sola_regla_de_hora.sql` pasa a los nombres nuevos.
@@ -156,6 +158,7 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 |---|---|---|
 | Supervisor, administración, monitoreo | Novedad, visita, ronda o foto con hora sin comprobar | "8:05 según su teléfono. Llegó al sistema a las 18:10. No se pudo comprobar la hora" |
 | Supervisor, administración | Turnos | "Hora por revisar", el de hoy |
+| Supervisor, administración, monitoreo | Alerta de una ronda con hora sin comprobar | "Garita · el teléfono dice que fue a las 8:05 y no se pudo comprobar · no cuenta para la ronda hasta que alguien lo revise". Hoy dice "hace más de 2 horas", que deja de ser el límite |
 | Guarda | | Nada nuevo |
 
 ## Qué pasa si
@@ -208,7 +211,7 @@ Salen en rojo con la base de hoy: C1, C3 a 30 h, C8, C12 en la hora que dice, C1
 
 ## Publicar
 
-Dos migraciones (`docs/contrato-y-revision.md`, §10). La primera crea lo nuevo y cambia las 26 funciones. La segunda espera a que termine lo que ya había empezado y borra las cuatro. No recalcula nada viejo: las horas ya escritas se quedan. Sirve al APK de hoy sin instalar nada; solo el orden nuevo de la bitácora que ve el guarda (`guard_log.dart`) llega con el siguiente APK. Volver atrás: otra migración con el texto anterior; las constancias se quedan. Va después de los PR 304, 306, 308 y 310. Ninguno cambia alguna de las 26 funciones; el 306 sí toca dos de las pantallas (`site_detail.dart` y `photo_reports.dart`), y se parte de cómo las deje. Si otro PR cambia una de las 26 antes, se parte del texto de ese día.
+Dos migraciones (`docs/contrato-y-revision.md`, §10). La primera crea lo nuevo y cambia las 26 funciones. La segunda espera a que termine lo que ya había empezado y borra las cuatro, y las versiones de `private.cover_auto_arrive` y `private.beat_settle` sin el parámetro nuevo: hasta ahí se quedan, porque un latido que ya venía a medias las sigue llamando. No recalcula nada viejo: las horas ya escritas se quedan. Sirve al APK de hoy sin instalar nada; solo el orden nuevo de la bitácora que ve el guarda (`guard_log.dart`) llega con el siguiente APK. Volver atrás: otra migración con el texto anterior; las constancias se quedan. Va después de los PR 304, 306, 308 y 310. Ninguno cambia alguna de las 26 funciones; el 306 sí toca dos de las pantallas (`site_detail.dart` y `photo_reports.dart`), y se parte de cómo las deje. Si otro PR cambia una de las 26 antes, se parte del texto de ese día.
 
 ## Contratos que se corrigen con esta parte
 
