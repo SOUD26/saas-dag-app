@@ -10,6 +10,8 @@
 --
 -- Este paso crea lo nuevo y cambia las que preguntan. Lo viejo se borra en el paso 2, cuando termine lo que ya había empezado.
 -- barrera: quita líneas de private.shift_apply: su copia de "una hora del futuro no existe"; quien la llama ya trae la hora de private.note_hour
+-- barrera: quita líneas de private.panic_create: las tres llamadas a private.device_time; la hora sale una sola vez de private.note_hour
+-- barrera: quita líneas de public.report_op_saved: nada, el mismo update quedó unos renglones más abajo; antes busca la alerta para saber su sitio
 
 -- ───────────────────────── 1. La dueña ─────────────────────────
 create function private.note_hour(p_said timestamptz, p_clock jsonb default null, p_floor timestamptz default null, p_now timestamptz default now(),
