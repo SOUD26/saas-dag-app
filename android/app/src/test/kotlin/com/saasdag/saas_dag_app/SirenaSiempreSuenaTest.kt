@@ -655,6 +655,9 @@ class SirenaSiempreSuenaTest {
         alerta("a", "red")
         assertEquals(roja, canal("a"))
         assertEquals(8, volumen())
+        llegaRonda() // C32: sin ninguna sirena que pueda sonar, la ronda suena
+        assertEquals(RoundAlarm.CHANNEL, canalRonda())
+        RoundAlarm.stop(app)
         app.getSystemService(Vibrator::class.java).cancel() // la de la roja la reemplazó y terminó
         pasan(62)
         assertEquals(3, volumen())
@@ -867,6 +870,25 @@ class SirenaSiempreSuenaTest {
             assertEquals(Tone.ROUND, AlertSound.playing(app))
             RoundAlarm.stop(app)
             assertNull(canalRonda())
+        }
+    }
+
+    // C32
+    @Test
+    fun c32LaSirenaPuestaQueNoSeOyeTambienHaceEsperarALaRonda() {
+        assertEquals(AlertSoundRule.Out.WAIT, AlertSoundRule.out(Tone.ROUND, null, sosOpen = false, audible = true, siren = true))
+        assertEquals(AlertSoundRule.Out.SOUND, AlertSoundRule.out(Tone.ROUND, null, sosOpen = false, audible = true, siren = false))
+        for ((puerta, entra) in puertas) {
+            pone(0)
+            SordoAudioManager.sordo = true
+            entra()
+            assertFalse("$puerta: en cero no se oye", cuenta())
+            llegaRonda()
+            assertEquals("$puerta: espera igual", callada, canalRonda())
+            callan()
+            assertEquals("$puerta: al callar, suena", RoundAlarm.CHANNEL, canalRonda())
+            RoundAlarm.stop(app)
+            SordoAudioManager.sordo = false
         }
     }
 

@@ -157,8 +157,7 @@ object PanicAlarm {
     /** Cuándo se puso el último aviso de respaldo que sigue ahí. Recién puesto, Android puede no listarlo todavía. */
     private fun backupAt(c: Context): Long? = synchronized(AlertSound) {
         val put = backup?.at?.takeIf { SystemClock.elapsedRealtime() - it < START_MS }
-        put ?: c.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
-            .map { it.notification.extras }.filter { rangByNotice(it) }.maxOfOrNull { it.getLong(EXTRA_SIREN_AT) }
+        put ?: AlertSound.listed(c).map { it.notification.extras }.filter { rangByNotice(it) }.maxOfOrNull { it.getLong(EXTRA_SIREN_AT) }
     }
 
     /**

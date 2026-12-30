@@ -89,7 +89,7 @@ module.exports = async (aud) => {
   spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', fs.openSync(`${process.env.E2E_OUT}/../logcat.txt`, 'a'), 'ignore'], detached: true }).unref();
   const version = t.sh('getprop ro.build.version.sdk').trim();
   if (+version >= 37) t.sh('cmd audio set-enable-hardening enable');
-  aud.anota(`Android API ${version}`);
+  aud.anota(`Android API ${version}, código ${(process.env.GITHUB_SHA || '').slice(0, 7)}`);
   uid = t.sh(`pm list packages -U ${t.APP}`).match(/uid:(\d+)/)[1];
   t.gps.en(GEO);
   try { t.entrar(yoSup.email); } catch (e) {

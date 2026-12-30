@@ -169,17 +169,18 @@ object AlertSoundRule {
      *  - [sosOpen]: esta persona pidió auxilio y su SOS sigue abierto; puede estar escondida (Isaac, 2026-12-26: que
      *    solo vibre).
      *  - [audible]: un tono de notificación se oiría ahora (timbre normal, volumen y sin «No molestar»).
-     * Con la sirena o la ronda sonando no se pide otra vibración: cortaría la de ellas. La ronda espera a la sirena: las
-     * dos suenan sin parar y Android toca una sola.
+     *  - [siren]: hay una sirena puesta, se oiga o no en este momento.
+     * Con la sirena o la ronda sonando no se pide otra vibración: cortaría la de ellas. La ronda espera a la sirena puesta:
+     * las dos suenan sin parar y Android toca una sola, así que le taparía cada intento de volver a sonar.
      * Una naranja que llega mientras suena una roja espera a que termine (Isaac, 2026-12-26).
      *  - [busy]: en una llamada Android cambia el sonido por un pitido y no vibra. La naranja y la roja vibran y suenan al
      *    colgar (Isaac, 2026-12-26); el SOS vibra. Con el micrófono en uso sale como siempre: no siempre lo calla.
      */
-    fun out(tone: Tone, playing: Tone?, sosOpen: Boolean, audible: Boolean, busy: Busy = Busy.NONE): Out {
+    fun out(tone: Tone, playing: Tone?, sosOpen: Boolean, audible: Boolean, busy: Busy = Busy.NONE, siren: Boolean = false): Out {
         val color = tone == Tone.RED || tone == Tone.ORANGE
         val hush = if (color) sosOpen else tone == Tone.SOS && (!audible || busy == Busy.CALL)
         return when {
-            tone == Tone.ROUND -> if (playing == Tone.SIREN) Out.WAIT else Out.SOUND
+            tone == Tone.ROUND -> if (siren) Out.WAIT else Out.SOUND
             playing == Tone.SIREN || playing == Tone.ROUND -> Out.QUIET
             hush -> Out.VIBRATE
             color && busy == Busy.CALL -> Out.HOLD
@@ -258,6 +259,13 @@ object AlertSound {
 
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)
 
+    /** Lo que Android lista en la mirada que está corriendo ([release]): se le pide una sola vez. */
+    private var look: List<StatusBarNotification>? = null
+
+    /** Los avisos de la app que lista Android. */
+    @Synchronized
+    fun listed(c: Context): List<StatusBarNotification> = look ?: manager(c)?.activeNotifications.orEmpty().toList()
+
     /**
      * La única que dice qué avisos hay. Android lista un aviso un instante después de mostrarlo, y lo quita un instante
      * después de quitarlo: hasta que se ponga al día vale lo que la app acaba de hacer.
@@ -265,7 +273,7 @@ object AlertSound {
     @Synchronized
     private fun bar(c: Context): List<InBar> {
         val now = SystemClock.elapsedRealtime()
-        val listed = manager(c)?.activeNotifications?.toList() ?: emptyList()
+        val listed = listed(c)
         recent.entries.removeAll { (id, r) ->
             now - r.at !in 0L until LIST_MS || r.notification != null &&
                 listed.any { it.id == id && it.notification.extras.getLong(EXTRA_SHOWN) == r.shown }
@@ -362,14 +370,9 @@ object AlertSound {
         else if (!AlertSoundService.start(c)) cannotWait(c)
     }
 
-    /**
-     * Le pregunta a la dueña cómo sale un aviso ahora. [gone]: los que se van a reemplazar. A la ronda le basta que haya una
-     * sirena puesta, se oiga o no: como no termina sola, le taparía cada intento de volver a sonar.
-     */
-    private fun out(c: Context, tone: AlertSoundRule.Tone, gone: Set<Int>, busy: AlertSoundRule.Busy): AlertSoundRule.Out {
-        val siren = tone == AlertSoundRule.Tone.ROUND && PanicAlarm.standing(c)
-        return AlertSoundRule.out(tone, if (siren) AlertSoundRule.Tone.SIREN else playing(c, gone), PanicTrackStore.id(c) != null, audible(c), busy)
-    }
+    /** Le pregunta a la dueña cómo sale un aviso ahora. [gone]: los que se van a reemplazar. */
+    private fun out(c: Context, tone: AlertSoundRule.Tone, gone: Set<Int>, busy: AlertSoundRule.Busy) =
+        AlertSoundRule.out(tone, playing(c, gone), PanicTrackStore.id(c) != null, audible(c), busy, PanicAlarm.standing(c))
 
     /**
      * Pone el aviso en la barra como diga [out] y, si queda esperando, lo anota en él. Una roja que va a sonar sube antes
@@ -486,6 +489,12 @@ object AlertSound {
      */
     @Synchronized
     fun release(c: Context): Long? {
+        if (look != null) return releaseNow(c)
+        look = listed(c)
+        return try { releaseNow(c) } finally { look = null }
+    }
+
+    private fun releaseNow(c: Context): Long? {
         if (PanicAlarm.standing(c)) tune(c) // primero el volumen: la de respaldo se vuelve a poner cuando ya se puede oír
         PanicAlarm.look(c)
         val waits = releaseWaiting(c)
@@ -616,10 +625,14 @@ object AlertSound {
         }
     }
 
-    /** El mismo aviso, sin esas marcas. Se quitan antes: al rehacerlo, Android vuelve a poner los datos del original. */
+    /**
+     * El mismo aviso, sin esas marcas. Se quitan antes: al rehacerlo, Android vuelve a poner los datos del original. Sobre
+     * una copia: el original sigue siendo lo que Android lista en esta mirada.
+     */
     private fun rebuild(c: Context, sbn: InBar, vararg marks: String): Notification.Builder {
-        (marks.toList() + EXTRA_SHOWN).forEach { sbn.notification.extras.remove(it) }
-        return Notification.Builder.recoverBuilder(c, sbn.notification)
+        val n = sbn.notification.clone()
+        (marks.toList() + EXTRA_SHOWN).forEach { n.extras.remove(it) }
+        return Notification.Builder.recoverBuilder(c, n)
     }
 
     /** Lo que se ve mientras algo espera o el volumen está subido: Android obliga a mostrar el servicio que lo cuida. */
