@@ -1,12 +1,12 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 7, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Nada está programado.**
+Parte 2 de la comunicación madre. Versión 8, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Nada está programado.**
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 6 a la 7.** Las reglas son las mismas. Al leer la parte 1 ya publicada y las funciones de hoy aparecieron siete cosas que el diseño no decía:
+**Qué cambia de la versión 6 a la 8.** Las reglas son las mismas. Al leer la parte 1 ya publicada y las funciones de hoy aparecieron siete cosas que el diseño no decía:
 
-- **Y1.** `public.note_doubts` da por dudosa toda anotación que tenga renglón. Con la puerta lo tienen todas: hay que decir en el renglón si la hora se comprobó.
+- **Y1.** Lo que pasa por la puerta no puede compartir tabla con `private.note_receipts`: ahí cada renglón es una hora dudosa (`public.note_doubts`), y un cambio de puesto deja tres. **La puerta lleva su propia tabla, `private.note_inbox`, y la constancia de la parte 1 queda como está** (Z1).
 - **Y2.** Cinco funciones le preguntan la hora a `private.note_hour` antes de llamar a `private.note_take`: habrían decidido con otra hora. Nace `private.note_read`, que leen todas.
 - **Y3.** "Llegué" contesta que no **sin dar error** (`ok: false`, `need_key`), y necesita la llave del pánico para que después cuente el silencio de ese teléfono.
 - **Y4.** Faltaba la foto de "Llegué".
@@ -116,7 +116,7 @@ Una anotación por llamada. **Con la app abierta, entra con la sesión y sin lla
 2. **¿Qué clase es y ese rol puede?** `private.note_kinds`.
 3. **¿Hay lugar?** `private.note_turn`.
 4. **¿Ya estaba?** Mismo id y misma persona, con respuesta final (`aplicada`, `no_aplicada`, `por_revisar`): la misma respuesta, sin hacer nada. Una que quedó esperando o fallando **se intenta de nuevo** (T8).
-5. **La hora.** Llama a `private.note_take`, que deja el renglón en `private.note_receipts` antes de llamar a nadie, y dice en él si la hora se comprobó.
+5. **La hora.** Anota lo recibido en `private.note_inbox`, un renglón por anotación, y le pregunta la hora a `private.note_read`.
 6. **Con llave: ¿vale para esa hora?** `private.note_key_owner`, filas 4 a 7. Si le toca esperar, el renglón queda sin lo que decía. Con sesión no se pregunta: es lo de hoy.
 7. **Entra como esa persona** y llama a la función de siempre, por `private.note_do`, igual que `public.panic_answer`. Con llave, el teléfono que se le pasa es el de la llave, no el que digan los datos.
 8. **La respuesta.** `private.note_verdict` la traduce y la puerta la anota en ese renglón. Con sesión devuelve además lo que contestó la función, que la pantalla usa hoy. Con llave, no.
@@ -129,14 +129,36 @@ El paso 7 va en su propio bloque. Si la función da error se deshace solo lo suy
 
 ### Cómo llega el reloj a la función que lo necesita
 
-**Por el renglón, no por los parámetros.** Lo lee una sola función, `private.note_read`, que después le pregunta a `private.note_hour`. La usan `private.note_take`, que ya llaman 17 funciones desde la parte 1, y las cinco que hoy preguntan la hora por su cuenta antes de escribir: `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record` y `public.record_location_evidence`. El pánico, el latido y el recorrido le siguen preguntando directo a `private.note_hour`: no pasan por aquí.
+**Por el renglón, no por los parámetros.** Lo lee una sola función, `private.note_read`, que después le pregunta a `private.note_hour`. La usan `private.note_take`, que ya llaman 17 funciones desde la parte 1, y las cinco que hoy preguntan la hora por su cuenta antes de escribir: `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record` y `public.record_location_evidence`.
 
 - **La llamó un APK de hoy, sin puerta:** calcula con lo que la función recibió. Parte 1 tal cual.
 - **La llamó la puerta:** lee de su renglón la hora dicha, el reloj y el momento en que entró. Lo que la función haya recibido no cuenta, salvo el piso de "Llegué", que solo ella conoce.
 
-"La anotación en curso" es un valor de esa sola transacción (`set_config` local, lo mismo que ya usa `public.panic_answer`). Lo pone y lo quita solo la puerta, y `note_read` comprueba que el renglón exista y sea de esa misma persona. Dentro de una anotación en curso, `note_take` no hace otro renglón: le escribe a ese su referencia y su sitio.
+"La anotación en curso" es un valor de esa sola transacción (`set_config` local, lo mismo que ya usa `public.panic_answer`). **Empieza justo antes de llamar a la función del paso 7 y termina apenas vuelve, bien o con error.** Los avisos se abren después: `public.report_op_saved` también usa `note_take`, y no puede tomar la hora de la anotación. `note_read` comprueba que el renglón exista y sea de esa misma persona.
 
-**Una sola identidad del renglón (T8): el id de la anotación.** Sin puerta no hay id, y la base lo saca de persona, clase, referencia y hora dicha, como en la parte 1. Si después esa misma anotación llega por la puerta, toma el renglón que ya estaba y le pone su id. Nunca hay dos.
+**Dos tablas, dos preguntas, y ninguna repite a la otra:**
+
+| Tabla | Contesta | Renglones |
+|---|---|---|
+| `private.note_inbox`, nueva | Qué mandó el teléfono y qué se le contestó | Uno por anotación. Su identidad es el id que nace en el teléfono (T8) |
+| `private.note_receipts`, de la parte 1, sin cambios | De qué registro no se pudo comprobar la hora | Uno por registro dudoso. Un cambio de puesto deja tres, porque son tres registros que alguien mira por separado: entrega, recepción y bitácora |
+
+Por la puerta quedan las mismas constancias que por la función de siempre, con las mismas referencias. Si la misma anotación llega primero sin puerta y después con ella, la constancia no se repite: su identidad ya sale de persona, clase, referencia y hora dicha.
+
+**De qué reloj sale "el momento en que entró":** en el primer intento, del que cada función usa hoy (`clock_timestamp()` en "No puedo llegar" y "Voy tarde", `now()` en las demás): `note_read` recibe ese momento, como lo recibe `note_hour`. Desde el segundo intento, de cuando entró el primero, que está en el renglón.
+
+### Quién escribe y quién pregunta
+
+| Qué | Único que lo hace |
+|---|---|
+| Crear el renglón de `private.note_inbox`, con la ruta de su foto | `private.note_open` |
+| Ponerle respuesta, motivo, intentos, primer fallo y lo que decía | `public.note_send` |
+| Vaciar lo que decía y borrar los vencidos | `private.note_cleanup` |
+| Decir que su foto ya se borró | `public.photo_cleanup_done` |
+| Escribir en `private.note_receipts` | `private.note_take`, como hoy (R27 no se toca) |
+| Preguntarle la hora a `private.note_hour` | `private.note_read`; `public.note_key_issue`, por la hora de entrada; y las seis que no pasan por la puerta: `private.guard_beat_store`, `private.cover_beat_store`, `private.track_store`, `private.panic_create`, `private.panic_sms_note` y `private.panic_position_set` |
+
+R27 de `una_regla_un_dueno.sql` queda igual. Se le suma una regla nueva con estas dos listas: si otra función escribe en `private.note_inbox` o llama a `private.note_hour`, sale en rojo.
 
 **Si se repite,** la hora sale otra vez de los datos del primer envío: no cambia.
 
@@ -193,9 +215,8 @@ Recibe la misma sesión o llave, clase, id, datos, hora y reloj. Se los pasa a `
 | `private.on_account_deactivated` | Cierra sesiones y borra las llaves del pánico | Además cierra las del cuaderno |
 | `public.phone_decide` | Aprueba o quita un teléfono registrado | Al quitarlo, cierra las llaves del cuaderno de ese teléfono |
 | `public.phone_key_link` | Pasa los datos de un teléfono a su identidad estable | También las llaves del cuaderno, **las de todos los que entraron en ese teléfono** y son de esa empresa, no solo las de quien la llama. Es el mismo aparato: si se movieran solo las de Juan, la base no vería que entró donde estaba Beto |
-| `private.note_take` | Pregunta la hora y anota si no se comprobó | Se la pregunta a `private.note_read`; con puerta, usa el renglón que ya está |
+| `private.note_take` | Pregunta la hora y anota si no se comprobó | Se la pregunta a `private.note_read`. La constancia se escribe igual que hoy |
 | `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.record_location_evidence` | Le preguntan a `private.note_hour` para decidir | Le preguntan a `private.note_read`. Sin puerta contesta lo mismo |
-| `public.note_doubts` | Todo renglón es una duda | Solo los que dicen que la hora no se comprobó |
 | `public.photo_cleanup_batch` | Dice qué fotos viejas borrar | Suma las de lo `no_aplicada` a los 90 días, si ningún registro usa esa foto |
 | `public.photo_cleanup_done` | Marca las borradas | Marca también esas. Gana un parámetro: se borra la firma de antes y se crea la nueva |
 | `supabase/functions/photo-cleanup` | Borra de tres carpetas | Suma la de fotos de incidente, y pasa lo del cuaderno aparte |
@@ -205,15 +226,17 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 **Clases que acepta en esta parte** (`private.note_kinds`): las que hoy ya se guardan para después, y ninguna más. Inicio, recibir, entregar, cambio de puesto, ingreso, salida, novedad, incidente, ubicación de un registro, punto de ronda, "no puedo dejar el puesto", respuestas a alerta, falta, consecuencia y "¿Qué pasó?", salto de reloj, "Llegué", "No puedo llegar" y "Voy tarde"; ingreso y salida de la garita; y las fotos de documento, novedad, inicio, foto pedida, ronda y la de "Llegué". Cada clase dice rol, grupo de la tabla de arriba y si avisa. `private.note_do` tiene cada llamada escrita, sin armar nombres al vuelo. Una clase que no está: `no_aplicada`.
 
 - Nuevas: `public.note_send`, `public.note_photo_open`, `public.note_key_issue`, `private.note_open`, `private.note_read`, `private.note_key_close`, `private.note_do`, `private.note_cleanup`, la tabla `private.note_keys` y la función de servidor `supabase/functions/note-photo`.
-- `private.note_receipts`: gana si la hora se comprobó (los renglones de hoy quedan en "no", que es lo que son), respuesta, motivo, intentos, primer fallo, con qué llave, quién la entregó, la foto y lo que decía.
-- `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los recibos aplicados y con hora segura a los 90, y las llaves 30 días después de cerradas o vencidas.
-- Un recibo se puede borrar sin riesgo: si la misma anotación llegara después, el hecho lleva el mismo id y la función de siempre contesta "ya estaba".
-- `supabase/tests/una_regla_un_dueno.sql`: entran las cinco dueñas.
-- `registro-datos-legal`: recibos, lo que decían y llaves.
+- `private.note_inbox`, tabla nueva sin acceso desde la app: persona, empresa, clase, hora dicha, reloj, cuándo entró, si la hora se comprobó, respuesta, motivo, intentos, primer fallo, con qué llave, quién la entregó, la foto y lo que decía. `private.note_receipts` y `public.note_doubts` no cambian.
+- `public.fault_reply` y `public.case_consequence_answer` las toca también el PR 313, abierto: la migración parte del texto que esté publicado ese día.
+- `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90, y las llaves 30 días después de cerradas o vencidas.
+- Un renglón aplicado se puede borrar sin riesgo: si la misma anotación llegara después, el hecho lleva el mismo id y la función de siempre contesta "ya estaba".
+- `supabase/tests/una_regla_un_dueno.sql`: entran las cinco dueñas y la regla de quién escribe y quién pregunta.
+- `registro-datos-legal`: lo recibido, lo que decían y llaves.
 
 ## Qué se borra
 
-- En la base, nada: hoy no existe esta puerta. Las dos listas de códigos del teléfono se borran en la parte 3, cuando el cuaderno empieza a usarla. Hasta entonces nadie las repite, porque nadie llama a la puerta.
+- La firma de hoy de `public.photo_cleanup_done`, de tres listas: queda una sola, de cuatro. De reglas repetidas no se borra nada en la base, porque hoy no existe esta puerta.
+- En la parte 3, no en este PR: las dos listas de códigos del teléfono, cuando el cuaderno empiece a usar la puerta. Hasta entonces nadie las repite, porque nadie la llama.
 
 ## Mensajes
 
@@ -245,8 +268,8 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 | C1 | Cada clase entra por la puerta y deja lo mismo que por su función de siempre. La lista y `private.note_do` tienen las mismas | `supabase/tests/puerta_clases.sql` |
 | C2 | Novedad, ingreso y punto de ronda de hace 10 h con contador: hora del toque, segura. Sin la puerta: lo de la parte 1 | `supabase/tests/puerta_hora.sql` |
 | C3 | Respuesta a alerta, a falta y a consecuencia: por la puerta, la hora del toque; sin ella, ahora | `supabase/tests/puerta_hora.sql` |
-| C4 | Un cambio de puesto, que son tres escrituras: una sola hora y un solo renglón | `supabase/tests/puerta_hora.sql` |
-| C5 | La misma anotación primero sin puerta y después con ella: un renglón. El segundo envío con otra hora: vale la del primero | `supabase/tests/puerta_hora.sql` |
+| C4 | Un cambio de puesto, que son tres escrituras: una sola hora. Sin comprobar, por la puerta quedan las mismas tres constancias que sin ella, con sus referencias; y un renglón en lo recibido | `supabase/tests/puerta_hora.sql` |
+| C5 | La misma anotación primero sin puerta y después con ella: una constancia y un registro. El segundo envío con otra hora: vale la del primero | `supabase/tests/puerta_hora.sql` |
 | C6 | "Llegué" por la puerta respeta el piso de cuando lo mandaron | `supabase/tests/puerta_hora.sql` |
 | C7 | **Cada código, en cada grupo, da lo mismo que hoy hace el teléfono,** leyendo la misma lista de ejemplos que una prueba le pasa al código de hoy | `supabase/tests/puerta_respuestas.sql`, `test/respuestas_de_hoy_test.dart` |
 | C8 | 42501 y P0001 del guarda: esperan, no abren ninguna alerta, y entran al asignarlo | `supabase/tests/puerta_respuestas.sql` |
@@ -268,19 +291,20 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 | C24 | A los 90 días se borra lo que decía una no aplicada y su foto, salvo que un registro la use; lo por revisar se queda; las llaves, a los 30 | `supabase/tests/puerta_respuestas.sql` |
 | C26 | Un teléfono pasa a su identidad estable cuando la app la usa Juan, con la llave de Beto viva: se mueven las dos, y la de Beto queda cerrada desde que entró Juan | `supabase/tests/puerta_llave.sql` |
 | C27 | Administración cierra el turno de Beto (R15): lo anotado antes entra; un relevo de después, no | `supabase/tests/puerta_llave.sql` |
-| C25 | En la base no está la llave, solo su huella. Solo `private.note_key_owner` lee la tabla para decidir y solo `private.note_key_close` la cierra | `supabase/tests/una_regla_un_dueno.sql` |
+| C25 | En la base no está la llave, solo su huella. Solo `private.note_key_owner` lee la tabla para decidir y solo `private.note_key_close` la cierra. Nadie más escribe en lo recibido ni le pregunta a `private.note_hour` | `supabase/tests/una_regla_un_dueno.sql` |
 
 | C28 | "Llegué" por la puerta: entra, entra tarde, está lejos, y sin llave del pánico espera. Esa llave no queda escrita en ninguna parte | `supabase/tests/puerta_respuestas.sql` |
-| C29 | Una anotación con hora comprobada tiene renglón y **no** sale como dudosa; una sin comprobar, sí | `supabase/tests/puerta_hora.sql` |
+| C29 | Una anotación con hora comprobada **no** sale como dudosa; una sin comprobar, sí. El aviso "Se guardó" lleva su propia hora y no cambia nada de la anotación | `supabase/tests/puerta_hora.sql` |
 | C30 | La garita entra con su sesión, no puede pedir llave, y un "no" suyo no abre alerta | `supabase/tests/puerta_clases.sql` |
 | C31 | Permiso de foto: gasta tope, no se da para el id de algo que hizo otro, y la foto pedida que ya no está pendiente va aparte | `supabase/tests/puerta_llave_solo_entrega.sql` |
-| C32 | Las cinco que preguntan la hora antes de escribir deciden con la del renglón, también en el segundo intento | `supabase/tests/puerta_hora.sql` |
+| C32 | Las cinco que preguntan la hora antes de escribir deciden con la del renglón, también en el segundo intento. En el primero, "No puedo llegar" y "Voy tarde" siguen con `clock_timestamp()` | `supabase/tests/puerta_hora.sql` |
+| C33 | Publicar con gente adentro: un "No puedo llegar" y un "no puedo dejar el puesto" con hora sin comprobar, a medias con el texto de antes, dejan su alerta y su constancia como en calma | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 
-Todos salen en rojo hoy, porque la puerta no existe, salvo dos partes que cuidan lo que no puede cambiar: el pánico de C16 y el teléfono de hoy de C7.
+Todos salen en rojo hoy, porque la puerta no existe, salvo las que cuidan lo que no puede cambiar: el pánico de C16, el teléfono de hoy de C7 y C33.
 
 ## Publicar
 
-Una migración: agrega tablas, columnas y funciones, y cambia las que están en la tabla de arriba. Nadie llama a la puerta hasta la parte 3. **Lo que ya empezó no se daña:** una acción a medias termina con el texto de antes, y ese texto sigue sirviendo, porque la columna nueva nace en "no se comprobó", que es lo que el texto viejo quiere decir al escribir un renglón. El pánico no toca ninguna de estas tablas ni funciones. La función de servidor sale después, por el CI. Volver atrás: otra migración con el texto anterior.
+Una migración: agrega tablas, columnas y funciones, y cambia las que están en la tabla de arriba. Nadie llama a la puerta hasta la parte 3. **Lo que ya empezó no se daña:** una acción a medias termina con el texto de antes, que pregunta a `private.note_hour` y escribe la constancia en la misma tabla. Las dos siguen igual, así que queda lo mismo que en calma (C33). Entre la migración y la función de servidor, `photo-cleanup` publicada sigue sirviendo: `public.photo_cleanup_done` tiene un parámetro más, con valor de fábrica, y la llamada de antes la encuentra. Tampoco recibe nada nuevo que borrar: lo del cuaderno empieza a los 90 días. El pánico no toca ninguna de estas tablas ni funciones. La función de servidor sale después, por el CI. Volver atrás: otra migración con el texto anterior.
 
 ## Decidido por Claude
 
@@ -316,7 +340,9 @@ La primera se le muestra a Isaac. Las demás: `no cambia quién puede, a quién 
 | W6 | El permiso nunca reemplaza. C23 |
 | X1 | Es la fila 3 de la dueña, con una sola respuesta. La puerta ya no exige nada. C12 |
 | X2 | Se mueven las de todos. C26 |
-| Y1 a Y7 | Las siete de la versión 7: C29, C32, C28, C28, C30, C31 y C24 |
+| Y1 a Y7 | C4 y C29, C32, C28, C28, C30, C31 y C24 |
+| Z1 | Dos tablas. Las constancias quedan como hoy, y "en curso" termina antes de avisar. C4, C5, C29 |
+| Z2 | "Quién escribe y quién pregunta". C25 |
 
 ## Qué no se comprobó
 
