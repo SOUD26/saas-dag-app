@@ -12,7 +12,7 @@
 -- barrera: quita líneas de private.shift_apply: su copia de "una hora del futuro no existe"; quien la llama ya trae la hora de private.note_hour
 -- barrera: quita líneas de private.panic_create: las tres llamadas a private.device_time; la hora sale una sola vez de private.note_hour
 -- barrera: quita líneas de public.shift_cover_arrive: la llamada a private.entry_at; pregunta a private.note_hour con el mismo piso, guardado antes en v_sent
--- barrera: quita líneas de public.cover_delay: la llamada a private.entry_at y su propio "si no trae hora, ahora"; las dos cosas las contesta private.note_hour
+-- barrera: quita líneas de public.cover_delay: la llamada a private.entry_at y su propio "si no trae hora, ahora"; las dos cosas las contesta private.note_hour, con la misma hora de verdad (clock_timestamp)
 -- barrera: quita líneas de public.report_op_saved: nada, el mismo update quedó unos renglones más abajo; antes busca la alerta para saber su sitio
 
 -- ───────────────────────── 1. La dueña ─────────────────────────
@@ -68,7 +68,7 @@ revoke all on private.note_receipts from public, anon, authenticated;
 comment on table private.note_receipts is 'Un renglón por cada hora de teléfono que no se pudo comprobar, con las dos horas. No guarda lo que decía la anotación. Solo escribe private.note_take.';
 comment on column private.note_receipts.person_id is 'Quien lo mandó. Sin llave a profiles: una garita es un aparato, no una persona.';
 
-create function private.note_take(p_kind text, p_ref uuid, p_site uuid, p_said timestamptz, p_clock jsonb default null, p_floor timestamptz default null,
+create function private.note_take(p_kind text, p_ref uuid, p_site uuid, p_said timestamptz, p_clock jsonb default null, p_floor timestamptz default null, p_now timestamptz default now(),
   out at timestamptz, out decides_at timestamptz, out sure boolean, out said timestamptz, out late boolean)
 language plpgsql security definer set search_path = ''
 as $$
@@ -77,7 +77,7 @@ declare
   v_site uuid;
   v_company uuid;
 begin
-  select h.at, h.decides_at, h.sure, h.said, h.late into at, decides_at, sure, said, late from private.note_hour(p_said, p_clock, p_floor) h;
+  select h.at, h.decides_at, h.sure, h.said, h.late into at, decides_at, sure, said, late from private.note_hour(p_said, p_clock, p_floor, p_now) h;
   if sure then return; end if;
   select s.id, s.company_id into v_site, v_company from public.sites s where s.id = p_site;
   -- El mismo envío otra vez no hace otro renglón.
@@ -97,7 +97,7 @@ as $$
   select r.ref_id, r.kind, r.said_at, r.arrived_at from r join s on s.site_id = r.site_id
 $$;
 comment on function public.note_doubts is 'De los registros que se están mirando, cuáles tienen la hora sin comprobar, con las dos horas. Solo supervisor del sitio, administración y monitoreo.';
-revoke all on function private.note_hour(timestamptz, jsonb, timestamptz, timestamptz), private.note_take(text, uuid, uuid, timestamptz, jsonb, timestamptz),
+revoke all on function private.note_hour(timestamptz, jsonb, timestamptz, timestamptz), private.note_take(text, uuid, uuid, timestamptz, jsonb, timestamptz, timestamptz),
   public.note_doubts(uuid[]) from public, anon, authenticated;
 grant execute on function public.note_doubts(uuid[]) to authenticated;
 
@@ -558,9 +558,10 @@ declare
   v_site public.sites%rowtype;
   v_text text;
   v_at timestamptz;
+  v_now constant timestamptz := clock_timestamp();  -- la hora de verdad: a quien mandaron se le anota con ella
   v_tap timestamptz;       -- la hora del toque
 begin
-  select t.decides_at into v_tap from private.note_hour(p_happened_at, p_clock) t;
+  select t.decides_at into v_tap from private.note_hour(p_happened_at, p_clock, null, v_now) t;
   e := private.cover_at_tap(v_uid, p_shift, v_tap);
   if e.id is null then
     raise exception 'Usted no va en camino a cubrir este turno.' using errcode = '42501';
@@ -588,7 +589,7 @@ begin
   if not private.cover_stand_down(e.id, v_text, 'app', v_at, v_uid, v_name, v_role) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
-  perform private.note_take('cover_cant', p_shift, e.site_id, p_happened_at, p_clock);
+  perform private.note_take('cover_cant', p_shift, e.site_id, p_happened_at, p_clock, null, v_now);
   -- A quién le suena y si sube lo decide la dueña del compromiso; el motivo queda en el caso.
   perform private.alert_commit('no_puede', p_event => e.id, p_note => v_why, p_by => v_uid);
   -- Si otra persona ya llegó y el caso está "Cubierto, por decidir", no suena nada, pero el aviso queda escrito en el caso:
@@ -624,13 +625,14 @@ declare
   t record;
   v_note text := left(btrim(coalesce(p_note, '')), 200);
   v_mins int;
+  v_now constant timestamptz := clock_timestamp();  -- la hora de verdad: a quien mandaron se le anota con ella
   v_tap timestamptz;
   v_till timestamptz;
   v_ans text;
   v_who text := private.cover_off_who(v_uid);
   v_next text;
 begin
-  select x.decides_at into v_tap from private.note_hour(p_happened_at, p_clock) x;
+  select x.decides_at into v_tap from private.note_hour(p_happened_at, p_clock, null, v_now) x;
   -- El mismo envío del que habla el aviso, con la misma regla de "No puedo llegar".
   e := private.cover_at_tap(v_uid, p_shift, v_tap);
   if e.id is null then
@@ -660,7 +662,7 @@ begin
   end if;
   v_ans := private.cover_link(e.id, e.shift_id, p_eta, v_note, e.id);
   update public.shift_cover_eta set delay_ids = delay_ids || p_id where event_id = e.id;
-  perform private.note_take('cover_delay', p_shift, e.site_id, p_happened_at, p_clock);
+  perform private.note_take('cover_delay', p_shift, e.site_id, p_happened_at, p_clock, null, v_now);
   v_next := private.cover_decides(e.id);
   return jsonb_build_object('ok', true, 'answer', v_ans, 'until', case when v_ans = 'callada' then p_eta else v_till end,
     'message', case v_ans

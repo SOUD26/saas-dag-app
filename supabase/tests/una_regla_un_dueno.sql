@@ -1403,7 +1403,7 @@ begin
     select * into x from jsonb_to_record(p) as y(id uuid, visto timestamptz); if x.visto > now() then return 1; end if; return 0; end $f$;
   create function private.zz_reloj_propio(p_at timestamptz, p_now timestamptz default now()) returns timestamptz language sql as $f$ select least(p_at, p_now) $f$;
   v := array_to_string(pg_temp.comparan_hora(), ', ');
-  r := pg_temp.t(r, 'S26 C15 detecta a quien compara la hora por su cuenta: directo, por una variable en un procedimiento, desde una lista, o con el reloj de parámetro  [' || v || ']',
+  r := pg_temp.t(r, 'S27 C15 detecta a quien compara la hora por su cuenta: directo, por una variable en un procedimiento, desde una lista, o con el reloj de parámetro  [' || v || ']',
     v = replace(w, 'private.shift_cover_do, ', 'private.shift_cover_do, private.zz_lecturas, private.zz_recorta, private.zz_reloj_propio, private.zz_tarde, '));
   drop function private.zz_tarde(timestamptz); drop procedure private.zz_recorta(jsonb); drop function private.zz_lecturas(jsonb); drop function private.zz_reloj_propio(timestamptz, timestamptz);
 
