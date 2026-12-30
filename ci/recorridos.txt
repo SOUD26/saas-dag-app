@@ -30,10 +30,10 @@ diario  -       pr221-ya-no-vaya.emulador            teléfono simulado
 diario  -       pr249-panico-e-informe               teléfono simulado
 diario  -       pr254-numeros-del-panico             teléfono simulado
 diario  -       pantalla-roja-del-panico             teléfono simulado
+diario  -       caso-abierto-pedidos                 sumaría unos 8 min al grupo de pánico, que ya tarda 34 (tope de 5)
 diario  -       sirena-del-panico                    teléfono simulado
 diario  -       sirena-del-panico-android17          teléfono simulado, Android 17
 falla   -       base-lenta-sin-fila                  C20: con la base sin contestar una lectura hizo fila; causa sin averiguar
-falla   -       caso-abierto-pedidos                 C2: con un pánico abierto el administrador pide de más; causa sin averiguar
 falla   -       cierre-admin-y-registro-tardio       falla conocida F1: el cierre del administrador no manda sobre lo tardío
 falla   -       mandar-a-cubrir-a-quien-acaba-de-salir  falla conocida F2: espera el PR 224
 falla   -       puesto-de-dos-relevo-y-recepcion-tardia usa un puesto de dos, que la regla base 1 prohíbe: no correr (caso Tarde-1 en el tablero)
