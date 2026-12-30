@@ -62,7 +62,7 @@ begin
     if p_pareja ~ '(cambia_sitio|cruza)' then
       c.s2 := gen_random_uuid(); c.sh2 := gen_random_uuid(); v_q := gen_random_uuid();
       insert into public.sites (id, company_id, name, lat, lng, radius_m) values (c.s2, v_co, 'Norte ' || k, 14.7, -90.6, 100);
-      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Caseta', 2);
+      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Caseta', 1);
       insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (c.sup, c.s2, v_co), (c.sup2, c.s2, v_co);
       insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
       values (c.sh2, v_co, c.s2, v_q, cruces.persona(v_co, 'guard', 'Luis'), now() - interval '1 hour', now() + interval '7 hours');
@@ -71,6 +71,10 @@ begin
              (v_co, c.s, c.p2, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
       if p_pareja ~ 'cruza' then
         v_sh := gen_random_uuid();
+        v_q := gen_random_uuid();  -- Eva es de otro puesto de Norte: un puesto no tiene dos turnos a la vez
+        insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Patio', 1);
+        insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
+        values (v_co, c.s2, v_q, null, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
         insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
         values (v_sh, v_co, c.s2, v_q, cruces.persona(v_co, 'guard', 'Eva'), now() - interval '1 hour', now() + interval '7 hours');
         perform cruces.soy(c.sup2);
@@ -171,6 +175,7 @@ begin
       perform public.shift_cover(c.sh, c.sup2, null, 'voy', now() + interval '10 minutes', true);
     end if;
     if p_pareja ~ '(^|:)marca(:|$)' then  -- Nuevo entra a Fase 1 y no ha llegado: su aviso está abierto, y Ana sigue en el puesto
+      update public.shifts set ends_at = now() - interval '25 minutes' where id = c.sh_ana;  -- el turno de Ana termina cuando empieza el de Nuevo
       insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
       values (cruces.tarde(c), v_co, c.s, c.p2, c.nuevo, now() - interval '25 minutes', now() + interval '7 hours');
       insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)

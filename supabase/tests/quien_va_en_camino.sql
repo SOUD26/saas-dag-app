@@ -120,9 +120,11 @@ create function pg_temp.limpia(co uuid) returns void language plpgsql as $f$
 begin
   update public.shifts set cancelled = true where company_id = co and notes like 'Cobertura:%' and not cancelled;
 end $f$;
--- Pasan p_min minutos también para los turnos del sitio (menos el de quien ya se fue): así un turno llega a su fin.
+-- Pasan p_min minutos también para los turnos del sitio (del de quien ya se fue solo se corre su salida, para que no se encime): así un turno llega a su fin.
 create function pg_temp.adelanta(p_site uuid, p_min int) returns void language plpgsql as $f$
 begin
+  update public.shifts set ends_at = ends_at - make_interval(mins => p_min)
+   where site_id = p_site and ends_at <= now() - interval '10 minutes' and ends_at - starts_at > make_interval(mins => p_min);
   update public.shifts set starts_at = starts_at - make_interval(mins => p_min), ends_at = ends_at - make_interval(mins => p_min)
    where site_id = p_site and ends_at > now() - interval '10 minutes';
   perform pg_temp.pasan(p_site, p_min);
@@ -145,8 +147,15 @@ create function pg_temp.relevo(co uuid, p_site uuid, p_post uuid, p_nombre text,
 declare b uuid := gen_random_uuid(); t uuid;
 begin
   perform pg_temp.persona(b, co, 'guard', p_nombre);
-  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (co, p_site, p_post, b, now() - make_interval(mins => p_hace), now() + make_interval(mins => p_quedan)) returning id into t;
+  -- Un puesto no tiene dos turnos a la vez (regla base 1): el de antes termina cuando empieza el del relevo. En los casos de varios
+  -- lugares, el segundo y el tercero se nombran con un turno cancelado: llegan a recibir sin tener uno vigente en ese puesto.
+  update public.shifts sh set ends_at = now() - make_interval(mins => p_hace)
+   where sh.post_id = p_post and not sh.cancelled and coalesce(sh.notes, '') not like 'Cobertura:%'
+     and sh.starts_at < now() - make_interval(mins => p_hace) and sh.ends_at > now() - make_interval(mins => p_hace) and sh.ends_at <= now();
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at, cancelled)
+  select co, p_site, p_post, b, h.de, h.a, exists (select 1 from public.shifts sh where sh.post_id = p_post and not sh.cancelled
+                                                      and coalesce(sh.notes, '') not like 'Cobertura:%' and sh.starts_at < h.a and sh.ends_at > h.de)
+    from (select now() - make_interval(mins => p_hace) as de, now() + make_interval(mins => p_quedan) as a) h returning id into t;
   perform private.shift_rules_tick(); perform private.start_tick();
   return t;
 end $f$;
@@ -842,9 +851,9 @@ begin
   x := pg_temp.vacio(co, sup, sup2);
   t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C25', 60, 5);
   v := pg_temp.manda_turno(sup, t1, x.pedro);
+  perform pg_temp.adelanta(x.s, 6);
   update public.site_posts set cover_from = ((now() + interval '3 hours') at time zone private.photo_tz())::time,
                                cover_to = ((now() + interval '4 hours') at time zone private.photo_tz())::time where id = x.garita;
-  perform pg_temp.adelanta(x.s, 6);
   select * into al from public.alerts a where a.site_id = x.s and a.cover_by = x.pedro and a.resolved_at is null;
   n := pg_temp.suena(al.id, adm) + pg_temp.suena(al.id, mon) + pg_temp.suena(al.id, sup) + pg_temp.suena(al.id, sup2);
   perform pg_temp.relojes();
@@ -917,9 +926,9 @@ begin
   perform pg_temp.persona(c, co, 'guard', 'Guarda C');
   insert into public.guard_sites (guard_id, site_id, company_id) values (c, x.s, co);
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (co, x.s, x.garita, c, now() - interval '100 minutes', now() + interval '300 minutes');
+  values (co, x.s, x.garita, c, now() - interval '20 minutes', now() + interval '300 minutes');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
-  values (co, x.s, x.garita, 'reception', c, now() - interval '95 minutes', now() - interval '95 minutes');
+  values (co, x.s, x.garita, 'reception', c, now() - interval '15 minutes', now() - interval '15 minutes');
   insert into public.guard_presence (guard_id, site_id, company_id, last_beat_at, happened_at, inside_site)
   values (c, x.s, co, now(), now(), true);
   update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
@@ -940,7 +949,8 @@ begin
   -- Y de punta a punta (caso 3 del revisor): puesto de dos, A en su turno, el segundo no llegó, Pedro iba y avisa que no puede.
   t1 := pg_temp.relevo(co, x.s, x.garita, 'Relevo C27', 35, 300);
   perform private.relief_tick(); perform private.post_short_tick();
-  v := pg_temp.manda_turno(sup, t1, x.pedro);
+  v := pg_temp.manda(sup, x.s, x.garita, x.pedro);
+  select o.shift_id into t1 from private.post_on_way(x.s, x.garita) o where o.user_id = x.pedro;
   create temp table c27 on commit drop as select o.id from public.push_outbox o;
   j := pg_temp.no_llego(x.pedro, t1, 'averia');
   select count(distinct o.user_id), min(o.body) into n, v from (select 1) z
