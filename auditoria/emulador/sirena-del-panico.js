@@ -73,6 +73,10 @@ module.exports = async (aud) => {
     return veces;
   }
   const app = () => alarmas().filter((a) => a.app), aviso = () => alarmas().filter((a) => !a.app);
+  // El número del que suena, si suena uno solo. Con UNA lectura: preguntar "¿hay uno?" y después "¿cuál?" son dos, y en estos
+  // pasos el sonido se corta justo en medio.
+  const cual = (quien) => { const s = quien(); return s.length === 1 ? s[0].id : null; };
+  const otro = (quien, era) => () => { const id = cual(quien); return id !== null && id !== era; };
   const volumen = () => t.sh('cmd media_session volume --stream 4 --get').match(/volume is (\d+) in range \[(\d+)\.\.(\d+)\]/).slice(1).map(Number);
   const pon = (v) => t.sh(`cmd media_session volume --stream 4 --set ${v}`);
   async function hasta(que, f, s = 8) {
@@ -114,10 +118,11 @@ module.exports = async (aud) => {
   });
   await paso('C2 Se cae el audio de Android con la sirena sonando: se rehace sola', [], async () => {
     await suena(); await hasta('suena la app', () => app().length === 1 && alMaximo());
-    await sinHuecos(app, 2); const era = app()[0].id;
-    t.sh('pkill mediaserver'); const ms = await hasta('otro reproductor', () => app().length === 1 && app()[0].id !== era);
+    await sinHuecos(app, 2); const era = cual(app);
+    t.sh('pkill mediaserver'); const ms = await hasta('otro reproductor', otro(app, era));
     await dormir(3000);
-    if (app().length !== 1 || aviso().length || !alMaximo()) throw new Error(`quedó ${JSON.stringify(alarmas())}, ${volumen()}`);
+    const a = alarmas();
+    if (a.length !== 1 || !a[0].app || !alMaximo()) throw new Error(`quedó ${JSON.stringify(a)}, ${volumen()}`);
     t.tocar('ATENDER'); await como(3); await cierra();
     return `${ms} ms sin sonar`;
   });
@@ -137,19 +142,20 @@ module.exports = async (aud) => {
     await hasta('suena el aviso', () => aviso().length === 1 && alMaximo()); t.foto('c1-respaldo');
     await sinHuecos(aviso, 12); // más que los 2 s para empezar y los 5 entre intentos: si Android contestara mal, aquí se vería
     const puesto = t.sh('logcat -d -v time -s PanicAlarm').split('\n').filter((l) => /respaldo/.test(l));
-    const c = canal();
-    if (c.join() !== 'panic_alarm_fallback_v2' || app().length || aviso().length !== 1) throw new Error(`canales ${c}; ${JSON.stringify(alarmas())}`);
+    const c = canal(), a = alarmas();
+    if (c.join() !== 'panic_alarm_fallback_v2' || a.length !== 1 || a[0].app) throw new Error(`canales ${c}; ${JSON.stringify(a)}`);
     if (puesto.length !== 1) throw new Error(`se puso ${puesto.length} veces:\n${puesto.join('\n')}`);
     // Cuánto tardó Android en tocarlo: la hora de nuestro renglón contra la de su registro de sonidos.
     const seg = (h) => h.split(/[:.]/).reduce((a, x, i) => a + Number(x) * [3600, 60, 1, 0.001][i], 0);
     const mio = seg(puesto[0].match(/\d\d:\d\d:\d\d\.\d{3}/)[0]);
-    const suyo = t.sh('dumpsys audio').split('\n').filter((l) => l.includes(`piid:${aviso()[0].id} `) && /started/.test(l)).map((l) => (l.match(/\d\d:\d\d:\d\d[:.]\d{3}/) || [])[0]).filter(Boolean)[0];
+    const toca = cual(aviso);
+    const suyo = t.sh('dumpsys audio').split('\n').filter((l) => l.includes(`piid:${toca} `) && /started/.test(l)).map((l) => (l.match(/\d\d:\d\d:\d\d[:.]\d{3}/) || [])[0]).filter(Boolean)[0];
     return suyo ? `Android tardó ${Math.round((seg(suyo) - mio) * 1000)} ms en tocarlo` : 'sin la hora de Android';
   });
   await paso('C23 Despliegan la barra: Android corta el aviso y vuelve a sonar', [], async () => {
-    await sinHuecos(aviso, 2); const era = aviso()[0].id;
+    await sinHuecos(aviso, 2); const era = cual(aviso);
     t.sh('cmd statusbar expand-notifications');
-    const ms = await hasta('suena otra vez', () => aviso().length === 1 && aviso()[0].id !== era);
+    const ms = await hasta('suena otra vez', otro(aviso, era));
     t.foto('c23-barra'); t.sh('cmd statusbar collapse'); await dormir(3000);
     if (aviso().length !== 1 || !alMaximo()) throw new Error(`quedó ${JSON.stringify(alarmas())}`);
     return `${ms} ms`;
