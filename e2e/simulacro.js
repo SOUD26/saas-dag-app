@@ -248,10 +248,10 @@ async function escribir(p, textoNota) {
     await ui.see(sup, /¿En cuántos minutos llega al sitio\?/);
     await escribir(sup, 'Simulacro automatico: el guarda no llego, voy yo');
     await ui.tap(sup, 'Guardar', { wait: 4000 });
-    await ui.see(sup, /En camino/);
-    // La conversación de la alerta debe seguir abierta y decirlo, nazca del reloj que nazca (C28 de docs/disenos/quien-esta-en-el-puesto.md).
-    conversacionSigueAbierta = await ui.see(sup, /va en camino a cubrir el puesto · llega a las/, { timeout: 8000 }).then(() => true, () => false);
-    if (!conversacionSigueAbierta) throw new Error('La conversación de la alerta no dice "va en camino a cubrir el puesto · llega a las"');
+    // La conversación de la alerta sigue abierta y lo dice, nazca del reloj que nazca (C28 de docs/disenos/quien-esta-en-el-puesto.md):
+    // el mensaje abajo, y arriba la etiqueta "En camino".
+    await verEnConversacion(sup, /va en camino a cubrir el puesto · llega a las [^.]*\. Motivo: Simulacro automatico/, /En camino/, { timeout: 30000 });
+    conversacionSigueAbierta = true;
     // En la web no hay botón: la llegada se marca sola, y si el GPS falla se marca desde la app.
     await ui.see(sup, /La llegada se marca sola al entrar al sitio/);
     const a = await alertaAbierta();
