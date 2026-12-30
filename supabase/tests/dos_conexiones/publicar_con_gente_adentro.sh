@@ -148,6 +148,7 @@ fi
 # C24 de docs/disenos/quien-decide-la-falta.md (regla base 36): el supervisor cierra con falta mientras se publica quién la decide. En cada una de las
 # dos migraciones, uno empezó antes y espera a que suelten esa alerta, y otro empieza con la migración hecha y sin guardar. Cada cierre queda entero:
 # la falta puesta por el supervisor, como antes, o reportada y por decidir, como después. Decir "Caso cerrado" en una que quedó por decidir es FALLA.
+# Al guarda le llega un solo aviso, y se mira cuál: "Se registró una falta" si quedó como antes; el de dar su versión, por su llave, si quedó como después.
 FALTA="$(ls supabase/migrations/*_quien_decide_la_falta_[12].sql 2>/dev/null)"
 if [ -n "$FALTA" ]; then
   cierra_con_falta() { haz "sup: select public.case_close(prueba.u(''falta$1''), ''fault'', ''round_missed'', ''No hizo la ronda'')"; }
@@ -166,11 +167,11 @@ if [ -n "$FALTA" ]; then
   done
   cierra_con_falta 5
   sale="$(b -c "select string_agg(case
-      when a.case_state = 'closed' and a.case_outcome = 'fault' and a.closed_by = prueba.u('sup') and not a.review_pending and e.k = 'closed' and m.k like 'Caso cerrado%' and w.n = 1 then 'antes'
-      when a.case_state = 'open' and a.case_outcome is null and a.closed_by is null and a.reviewed_at is null and a.review_pending and a.resolved_by = prueba.u('sup') and e.k = 'reported' and m.k like 'Reportó%' and w.n = 0 then 'después'
-      else 'a medias: ' || a.case_state || ' ' || coalesce(e.k, '-') || ' ' || coalesce(m.k, '-') || ' avisos ' || w.n end, ', ' order by a.title)
+      when a.case_state = 'closed' and a.case_outcome = 'fault' and a.closed_by = prueba.u('sup') and not a.review_pending and e.k = 'closed' and m.k like 'Caso cerrado%' and w.k = 'Se registró una falta en tu historial' then 'antes'
+      when a.case_state = 'open' and a.case_outcome is null and a.closed_by is null and a.reviewed_at is null and a.review_pending and a.resolved_by = prueba.u('sup') and e.k = 'reported' and m.k like 'Reportó%' and w.llaves = 'fault_pending:' || a.id || ':0' then 'después'
+      else 'a medias: ' || a.case_state || ' ' || coalesce(e.k, '-') || ' ' || coalesce(m.k, '-') || ' avisos: ' || coalesce(w.k, 'ninguno') end, ', ' order by a.title)
     from public.alerts a, lateral (select string_agg(kind, '+') as k from public.alert_case_events where alert_id = a.id) e, lateral (select string_agg(body, '+' order by created_at) as k from public.alert_messages where alert_id = a.id) m,
-         lateral (select count(*) as n from public.push_outbox where user_id = prueba.u('g1') and data ->> 'alert_id' = a.id::text) w where a.title like 'Ronda _'")"
+         lateral (select string_agg(title, '+' order by created_at) as k, string_agg(dedupe_key, '+' order by created_at) as llaves from public.push_outbox where user_id = prueba.u('g1') and data ->> 'alert_id' = a.id::text) w where a.title like 'Ronda _'")"
   t "C24 (regla base 36) el supervisor cierra con falta mientras se publica: cada cierre queda entero, como antes o como después ($sale)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^(antes|después)(,\ (antes|después)){3},\ después$ ]] && echo 1)"
 fi
