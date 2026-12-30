@@ -11,6 +11,7 @@ const _owners = <String, String>{
   'AlertSound.kt': 'la dueña',
   'PanicAlarm.kt': 'la sirena',
   'PanicAlarmService.kt': 'la sirena',
+  'PanicNotice.kt': 'el aviso de la sirena: cuándo asoma y cuándo se queda en la barra',
   'RoundAlarm.kt': 'el despertador de la ronda',
 };
 
@@ -64,11 +65,11 @@ void main() {
     final code = {for (final f in files) f.uri.pathSegments.last: f.readAsStringSync()};
     final guess = [
       for (final e in code.entries)
-        if (!e.key.startsWith('PanicAlarm'))
+        if (!e.key.startsWith('PanicAlarm') && e.key != 'PanicNotice.kt') // el aviso es parte de la sirena
           for (final m in _siren.allMatches(e.value)) '${e.key} mira ${m[0]}',
     ];
     expect(guess, isEmpty, reason: '${guess.join('\n')}\nPregúntele a PanicAlarm.sounding.');
-    expect([for (final e in code.entries) if (e.value.contains('PanicAlarm.sounding(')) e.key], ['AlertSound.kt']);
+    expect([for (final e in code.entries) if (e.value.contains('PanicAlarm.sounding(')) e.key]..sort(), ['AlertSound.kt', 'PanicAlarmActivity.kt']);
     expect(_siren.hasMatch('sbn.notification.channelId == PanicAlarm.CHANNEL'), isTrue);
     expect(_siren.hasMatch('PanicAlarmService.sounding'), isTrue);
   });

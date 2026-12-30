@@ -71,7 +71,8 @@ object DutyNotice {
             .build()
     }
 
-    private fun hour(context: Context, at: Long): String =
+    /** La hora como la muestra este teléfono: 24 horas o 12. */
+    fun hour(context: Context, at: Long): String =
         SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", Locale.getDefault())
             .format(Date(at))
 }

@@ -578,7 +578,7 @@ class AlertVolumeTest {
             enciendeLaSirena(app)
             assertEquals("y la sirena sí", Tone.SIREN, AlertSound.playing(app))
             PanicAlarm.stopAll(app)
-            nm.notify(9, PanicAlarm.buildNotification(app, mapOf("event_id" to "p"), "panic_alarm_fallback_v2"))
+            nm.notify(9, PanicNotice.build(app, mapOf("event_id" to "p"), "panic_alarm_fallback_v2"))
             assertEquals("también la de respaldo", Tone.SIREN, AlertSound.playing(app))
             PanicAlarm.stopAll(app)
             assertFalse(PanicAlarm.sounding(app))
