@@ -4,6 +4,7 @@
 --   C: un caso cerrado por cualquier camino queda completo (el guarda no lo ve como nuevo).
 --   V: versión del guarda con tope de 3 por falta.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();

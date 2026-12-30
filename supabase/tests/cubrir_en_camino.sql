@@ -1,6 +1,7 @@
 -- Prueba: cubrir turno "en camino" -> "Llegué al sitio" con GPS, avisos, alerta si no llega, turno de cobertura
 -- para un sitio sin turnos, y un solo caso de "Supervisor sin actividad". Corre como cada rol y se deshace al final.
 -- Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
 do $$
 declare

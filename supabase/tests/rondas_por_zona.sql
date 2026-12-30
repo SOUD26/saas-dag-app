@@ -3,6 +3,7 @@
 -- relevo que hereda la ronda (+10 min), rotación, puesto sin guarda, alerta con zona y responsable,
 -- supervisor que cubre, quitar un puesto, pantallas viejas que no borran zonas.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$

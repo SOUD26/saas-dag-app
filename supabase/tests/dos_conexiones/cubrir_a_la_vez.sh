@@ -224,7 +224,7 @@ for i in $(seq 1 20); do
   B="$(q -c "select guard_id from public.shifts where id = '$TURNO'")"
   a="$(como "$SUP" 0 "select public.shift_cover('$TURNO', null, null, 'Voy yo', now() + interval '10 minutes')")"
   q -c "set session_replication_role = replica" -c "update public.site_posts set active = false where site_id = '$S'" \
-    -c "update public.shifts set post_id = null where site_id = '$S'" -c "delete from public.post_handovers where site_id = '$S'" \
+    -c "update public.shifts set post_id = null where site_id = '$S'" -c "delete from public.post_handovers where site_id = '$S'" -c "delete from public.post_stays where site_id = '$S'" \
     -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$B', '$S', '$CO') on conflict do nothing" >/dev/null
   como "$B" "0.1$((RANDOM % 5))" "select count(*) from public.record_verification(gen_random_uuid(), '$S', null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, null, null, now())" > "$TMP/a" &
   como "$SUP" "0.1$((RANDOM % 5))" "select public.shift_cover_arrive('$TURNO', 14.6, -90.5)" > "$TMP/b"
