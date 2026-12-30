@@ -187,8 +187,10 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 
 ## Cómo se publica, con gente adentro (contrato y revisión, §10)
 Dos migraciones seguidas en el mismo PR.
-1. **Agrega:** las cinco dueñas, `private.fault_report`, la clase `reported` y el texto nuevo de las funciones que leen. Primero las que leen, luego el candado y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo y nadie pueda cerrarlo por otro lado. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
-2. **Borra** esas dos, después de esperar a que termine lo que ya había empezado.
+1. **Agrega:** las cinco dueñas, `private.fault_report`, la clase `reported`, el texto nuevo de las funciones que leen y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
+2. **Exige y borra**, después de esperar a que termine lo que ya había empezado: pone el candado en `private.alert_case_sync` y borra esas dos.
+
+El candado no va en la primera. Un cierre que ya empezó sigue con su texto viejo y no pregunta: con el candado puesto, la alerta quedaba por decidir y ese texto anotaba igual "Caso cerrado · Falta del guarda" y le avisaba al guarda. Lo mostró C24. Entre una y otra, el cierre ya pregunta quién decide y las demás pantallas terminan una alerta como hoy; si la segunda no entra, así se queda.
 
 No se reescriben alertas viejas. Las que una persona cerró por otra pantalla en los 30 minutos anteriores no tienen `resolved_by`: si su problema sigue, pueden volver a sonar antes de su plazo, una sola vez. En "Puesto sin turno programado" ese plazo es de 24 horas.
 
