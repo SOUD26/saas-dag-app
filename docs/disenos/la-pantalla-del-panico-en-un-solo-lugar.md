@@ -56,7 +56,7 @@ El naranja lleva letra oscura para que se distinga del rojo a primera vista y ta
 |---|---|---|---|---|---|
 | Suena, avisando, no se pudo avisar | rojo | PÁNICO | PÁNICO | PÁNICO DE UN COMPAÑERO | lo que diga su envío (`PanicProgress`, como hoy) |
 | Volvió a sonar: quien iba no marcó llegada | rojo | PÁNICO | PÁNICO | PÁNICO DE UN COMPAÑERO | SU PÁNICO VUELVE A SONAR |
-| Quien va, y Beto no recibe noticias hace 45 s | rojo | | | | NO SE SABE SI SIGUEN EN CAMINO |
+| Alguien iba o lo atendía, y Beto no recibe noticias hace 45 s | rojo | | | | SIN NOTICIAS DESDE LAS 12:07 |
 | Alguien va | naranja | AYUDA EN CAMINO | | AYUDA EN CAMINO | AYUDA EN CAMINO |
 | Lo atienden a distancia | naranja | | LO ATIENDE USTED | | YA LO ATIENDEN |
 | La ayuda llegó | naranja | LA AYUDA LLEGÓ | | | LA AYUDA LLEGÓ |
@@ -72,6 +72,7 @@ El naranja lleva letra oscura para que se distinga del rojo a primera vista y ta
 |---|---|---|---|
 | Suena, avisando, no se pudo avisar, volvió a sonar | ninguno: "SOLO CALLAR ESTE TELÉFONO" | ninguno: "SOLO CALLAR…" | "Cerrar", como hoy |
 | Alguien va, lo atienden a distancia | ENTENDIDO | OCULTAR: deja la pastilla | "Cerrar" |
+| Beto no recibe noticias hace 45 s | no existe | no existe | "Cerrar" |
 | La ayuda llegó | no existe | OCULTAR: la quita | "Cerrar" |
 | Lo tomó otra persona, ya no es suyo, cerrado | ENTENDIDO | ENTENDIDO | ENTENDIDO (solo cerrado) |
 | Prueba de sonidos, ya contestada | ENTENDIDO | no existe | |
@@ -85,7 +86,7 @@ Ana ve dos botones distintos con la misma respuesta porque hacen cosas distintas
 - **La pastilla de arriba de la app** usa los mismos colores.
 - **Beto, cerrado:** solo dos botones de llamar, su supervisor y la policía. Si el teléfono no tiene el número del supervisor (o quien pidió auxilio es supervisor o administrador), solo la policía. Mientras siga abierto, la lista completa se queda.
 - **Beto sin poder leer la fila, pero el envío ya sabe quién lo atiende:** pasa a naranja, "YA LO ATIENDEN". No se afirma que alguien va, porque ese camino no trae el rol.
-- **Beto sin noticias.** `Ritmo` ya dice hace cuánto no contesta la lectura. A los 45 segundos (lo mismo que espera la página de alarmas para avisar), si lo último que supo es que alguien va o lo atiende a distancia, pasa a rojo, dice la hora de esa última noticia y le pide llamar. Es rojo porque le toca actuar. Si nadie lo atendía, ya está en rojo y se agrega la frase. Si ya llegó la ayuda o se cerró, no cambia. Al volver la señal, pasa a lo que de verdad hay.
+- **Beto sin noticias.** `Ritmo` ya dice hace cuánto no contesta la lectura. A los 45 segundos (lo mismo que espera la página de alarmas para avisar), si lo último que supo es que alguien va o lo atiende a distancia, pasa a rojo, dice la hora de esa última noticia y le pide llamar. El título es el mismo en los tres casos y no afirma que alguien fuera; quién iba o atendía lo dice el texto. Los 45 segundos salen de un solo lugar, el mismo que usa la página de alarmas. Es rojo porque le toca actuar. Si nadie lo atendía, ya está en rojo y se agrega la frase. Si ya llegó la ayuda o se cerró, no cambia. Al volver la señal, pasa a lo que de verdad hay.
 - **Beto, cerrado después de que Ana llegó:** no lee "Ya nadie va hacia usted", porque Ana está con él.
 - **Pedro, cerrado:** se quita "VER UBICACIÓN". Contradice "Ya no tiene que ir".
 
@@ -108,7 +109,7 @@ Lo que se dice en su lugar es lo que sí pasó: desde qué hora va, `attended_at
 
 ## Qué más cambia
 
-- Una migración que borra `public.attend_panic` y la crea sin `p_eta` (el aviso, el renglón del caso, y no escribir la hora en la alerta), y reescribe `private.panic_help_tick` (dos frases). Mismos permisos y mismos plazos. Las apps instaladas llaman solo con el pánico y siguen sirviendo; `public.panic_answer` también la llama así y no se toca.
+- Una migración que borra `public.attend_panic` y la crea sin `p_eta` (el aviso, el renglón del caso, y no escribir la hora en la alerta), y reescribe `private.panic_help_tick` (dos frases). Las dos cosas van en una sola transacción: ningún "voy" encuentra la base sin la función. Mismos permisos y mismos plazos. Las apps instaladas llaman solo con el pánico y siguen sirviendo; `public.panic_answer` también la llama así y no se toca.
 - Las pruebas que usaban `p_eta` para no esperar mueven `help_eta`: `supabase/tests/la_alarma_se_repite.sql`, `supabase/tests/panico_companeros.sql`, `supabase/tests/presencia_gps_y_panico_cerrado.sql`, `supabase/tests/ningun_aviso_colgado.sql` y `e2e/simulacro.js`, que en su base local lo mueve y en staging, de noche, espera los 10 minutos. Ese guion también busca las palabras viejas de la franja ("SIN ATENDER", "ATENDIDO (…)") y se ajusta.
 - `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAnswerService.kt` y `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAlarm.kt`: la notificación usa el título y el texto de la tabla. Hoy el título fijo es "Pánico".
 - `lib/panic/panic_open_banner.dart` y `lib/screens/sites/site_alerts_card.dart`: toman la frase corta de la tabla.
@@ -129,7 +130,9 @@ Lo que se dice en su lugar es lo que sí pasó: desde qué hora va, `attended_at
 | Beto | Aviso en su teléfono, Ana va | "🚨 Ayuda en camino": el mismo texto |
 | Beto | Carlos lo atiende, pantalla y aviso "🚨 Ya lo atienden" | "Carlos atiende su pánico a distancia, desde monitoreo. Póngase a salvo y llame si puede." Es la del aviso de hoy; la pantalla decía otra |
 | Beto | Lo atienden y no consta quién va | "Carlos está atendiendo su pánico. Póngase a salvo y llame si puede." (como hoy) |
-| Beto | Alguien iba y no recibe noticias hace 45 s | "A las 12:07 Ana iba hacia usted. Desde entonces este teléfono no recibe noticias. Llame ahora para saber si siguen en camino." Con Carlos: "A las 12:07 Carlos atendía su pánico…" |
+| Beto | Alguien iba y no recibe noticias hace 45 s | "A las 12:07 Ana iba hacia usted. Desde entonces este teléfono no recibe noticias. Llame ahora para saber si siguen en camino."|
+| Beto | Carlos lo atendía a distancia y no recibe noticias hace 45 s | "A las 12:07 Carlos atendía su pánico a distancia, desde monitoreo. Desde entonces este teléfono no recibe noticias. Llame ahora para saber si alguien va." |
+| Beto | Lo atendían, no consta quién va, y no recibe noticias hace 45 s | "A las 12:07 Carlos estaba atendiendo su pánico. Desde entonces este teléfono no recibe noticias. Llame ahora para saber si alguien va." |
 | Beto | Recibido, sin nadie, y no recibe noticias hace 45 s | Se agrega: "Este teléfono no recibe noticias desde las 12:07: puede que ya lo atiendan. Llame ahora." |
 | Beto | Ana llegó | "Ana ya llegó." (como hoy) |
 | Beto | Nadie marcó la llegada en 10 minutos | "Nadie ha marcado que llegó con usted. Se está avisando otra vez. Póngase a salvo y llame si puede." |
@@ -162,7 +165,7 @@ En un SOS por la persona, el botón se llama "Llegué", como hoy.
 
 ## Casos
 
-Son nuevos `test/pantallas_del_panico_test.dart`, `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreensTest.kt` y `supabase/tests/panico_sin_hora_inventada.sql`. C1, C2, C3, C9, C14, C15, C16, C27, C28 y C29 fallan con el código de hoy.
+Son nuevos `test/pantallas_del_panico_test.dart`, `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreensTest.kt` y `supabase/tests/panico_sin_hora_inventada.sql`. C1, C2, C3, C9, C14, C15, C16, C27, C28, C29 y C30 fallan con el código de hoy.
 
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
@@ -181,7 +184,8 @@ Son nuevos `test/pantallas_del_panico_test.dart`, `android/app/src/test/kotlin/c
 | C13 | SOS por la persona: "Llegué" y no "Llegué al sitio"; los títulos "SOS DEL SUPERVISOR" y "PIDIÓ AYUDA" siguen en rojo | `supabase/tests/panico_sin_hora_inventada.sql` y `test/pantallas_del_panico_test.dart` |
 | C14 | La fila trae `help_eta` y la alerta de un pánico viejo trae `attend_eta`: ninguna pantalla los enseña | `test/pantallas_del_panico_test.dart` |
 | C15 | Volvió a sonar: Beto pasa de naranja a rojo y lee que nadie marcó la llegada. Si alguien más lo toma, vuelve a naranja | `test/pantallas_del_panico_test.dart` |
-| C16 | Beto en naranja y se va el internet: a los 45 s pasa a rojo, "NO SE SABE SI SIGUEN EN CAMINO", con la hora de la última noticia y que llame. Un corte más corto no cambia nada. Al volver la señal, pasa a lo que hay: sigue en camino, volvió a sonar o cerrado con su hora | `test/pantallas_del_panico_test.dart` |
+| C16 | Beto en naranja y se va el internet: a los 45 s pasa a rojo, "SIN NOTICIAS DESDE LAS 12:07", con lo último que se supo y que llame. Un corte más corto no cambia nada. Al volver la señal, pasa a lo que hay: sigue en camino, volvió a sonar o cerrado con su hora | `test/pantallas_del_panico_test.dart` |
+| C30 | Lo mismo cuando lo atendía Carlos a distancia, y cuando no consta quién va: ni el título ni el texto dicen que alguien iba en camino | `test/pantallas_del_panico_test.dart` |
 | C25 | Sin internet y nadie lo atendía: sigue rojo y agrega la frase. Con la ayuda ya llegada o cerrado, no cambia | `test/pantallas_del_panico_test.dart` |
 | C26 | El envío supo del cierre y la lectura no: azul, sin hora | `test/pantallas_del_panico_test.dart` |
 | C17 | Beto no pudo leer la fila y el envío ya sabe quién atiende: naranja, y no dice que alguien va | `test/pantallas_del_panico_test.dart` |
@@ -190,7 +194,7 @@ Son nuevos `test/pantallas_del_panico_test.dart`, `android/app/src/test/kotlin/c
 | C20 | Teléfono guardado: la notificación trae el título y el texto de la tabla, una sola y sin sonido, como hoy | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreensTest.kt` |
 | C21 | Los títulos nuevos caben enteros a 360 × 800, acostado (800 × 360) y con letra grande (1.5), en las tres pantallas; en 1280 × 800, la web | `test/pantallas_del_panico_test.dart` y `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicScreensTest.kt` |
 | C22 | Pastilla de la app: roja si volvió a sonar, naranja si Ana va, azul si se cerró | `test/pantallas_del_panico_test.dart` |
-| C24 | La frase y el título del aviso a Beto en la última versión de `public.attend_panic` son los de la tabla, letra por letra | `test/pantallas_del_panico_test.dart` |
+| C24 | La frase y el título del aviso a Beto en la última versión de `public.attend_panic` son los de la tabla, letra por letra, en sus dos avisos: "Ayuda en camino" y "Ya lo atienden" | `test/pantallas_del_panico_test.dart` |
 | C27 | La franja, el renglón de las listas y la tarjeta dicen la misma frase corta en cada estado | `test/pantallas_del_panico_test.dart` |
 | C28 | Se cierra después de "LA AYUDA LLEGÓ": Beto no lee "Ya nadie va hacia usted" | `test/pantallas_del_panico_test.dart` |
 | C29 | `public.attend_panic` existe una sola vez, sin hora, con los permisos de antes | `supabase/tests/panico_sin_hora_inventada.sql` |
