@@ -58,6 +58,9 @@ begin
       raise exception 'Ese puesto está apagado. Enciéndalo en la ficha del sitio o escoja otro.' using errcode = '22023';
     end if;
   end if;
+  if new.ends_at <= new.starts_at then
+    raise exception 'La salida tiene que ser después de la entrada. Revise el día y la hora de salida.' using errcode = '22023';
+  end if;
   if not v_cover and (v_new or new.starts_at <> old.starts_at or new.ends_at <> old.ends_at)
      and new.ends_at - new.starts_at not between interval '1 hour' and interval '31 days' then
     raise exception 'Un turno dura de 1 hora a 31 días. Este dura %. Revise el día y la hora de salida.',

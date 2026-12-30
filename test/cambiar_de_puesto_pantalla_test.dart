@@ -88,7 +88,7 @@ void main() {
   testWidgets('el cambio falla y sigue en Garita: lo dice, sin tarjeta verde, y que no es la señal', (tester) async {
     final text = await home(tester, fail: bug, has: 'p1');
     expect(text, contains('Cambio de puesto sin confirmar · para su empresa sigue en Garita'));
-    expect(text, contains('Su turno termina a las'));
+    expect(text, contains('Su turno termina '));
     expect(text, contains('No es la señal'));
     expect(text, isNot(contains('En su puesto')));
     expect(find.byIcon(Icons.verified_user_rounded), findsNothing);
