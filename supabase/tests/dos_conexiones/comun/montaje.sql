@@ -133,14 +133,14 @@ begin
       if p_pareja ~ 'libera' then  -- Ana se fue hace horas sin entregar: el reloj le libera el puesto
         update public.shifts set starts_at = now() - interval '40 hours', ends_at = now() - interval '30 hours' where id = c.sh_ana;
         update public.post_handovers set created_at = now() - interval '40 hours', happened_at = now() - interval '40 hours' where actor_id = c.ana;
-        perform hechos.recarga();
+        perform hechos.recarga(v_co);
         insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m, outside_since)
         values (c.ana, v_co, c.s, now() - interval '3 hours', now() - interval '3 hours', 14.6, -90.5, false, 400, now() - interval '5 hours')
         on conflict (guard_id) do update set site_id = excluded.site_id, last_beat_at = excluded.last_beat_at, outside_since = excluded.outside_since, inside_site = false;
       else  -- el turno de Ana terminó hace 20 minutos y su relevo no llega
         update public.shifts set starts_at = now() - interval '8 hours', ends_at = now() - interval '20 minutes' where id = c.sh_ana;
         update public.post_handovers set created_at = now() - interval '7 hours', happened_at = now() - interval '7 hours' where actor_id = c.ana;
-        perform hechos.recarga();
+        perform hechos.recarga(v_co);
         insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
         values (v_co, c.s, c.p2, c.nuevo, now() - interval '20 minutes', now() + interval '8 hours');
       end if;
