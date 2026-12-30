@@ -46,13 +46,14 @@ relojes() { local x; for x in panic_finish_tick alert_number_tick alert_old_sett
   [ -n "$(b -c "select to_regproc('private.$x')")" ] && b -c "select private.$x()" > /dev/null; done; }
 # Todo lo que quedó: cada alerta con todos sus datos menos códigos, horas y detalle, si tiene número, y a quién se le avisó qué. Cada renglón
 # empieza con la alerta de la que habla: así se ve si una quedó mitad de una manera y mitad de la otra.
+# Una hora de otro día se escribe con su fecha (26/12 23:51): cerca de medianoche, una copia la lleva y la otra no, y es la misma hora.
 quedo() { relojes; b -c "select k || '¦' || x from (
-    select a.title || coalesce(' en ' || o.name, '') as k, 'alerta: ' || (select string_agg(j.k || ' ' || regexp_replace(j.v, '\d+:\d+', 'N:N', 'g'), ', ' order by j.k collate \"C\") from jsonb_each_text(to_jsonb(a) - '{title,detail,case_no}'::text[]) j(k, v)
+    select a.title || coalesce(' en ' || o.name, '') as k, 'alerta: ' || (select string_agg(j.k || ' ' || regexp_replace(j.v, '(\d\d/\d\d )?\d+:\d+', 'N:N', 'g'), ', ' order by j.k collate \"C\") from jsonb_each_text(to_jsonb(a) - '{title,detail,case_no}'::text[]) j(k, v)
                                                 where v is not null and v not in ('false', '0') and v !~ '^[0-9a-f]{8}-[0-9a-f]{4}-' and v !~ '^\d{4}-\d\d-\d\dT')
            || ' · número ' || (a.case_no is not null) as x from public.alerts a left join public.site_posts o on o.id = a.post_id
-    union all select coalesce(a.title || coalesce(' en ' || o.name, ''), p.title), 'aviso a ' || n.nombre || ': ' || p.kind || case when p.data ? 'ring' then ' que suena' else '' end || ' · ' || regexp_replace(p.title, '\d+(:\d+)?', 'N', 'g') from public.push_outbox p left join prueba.nombres n on n.id = p.user_id
+    union all select coalesce(a.title || coalesce(' en ' || o.name, ''), p.title), 'aviso a ' || n.nombre || ': ' || p.kind || case when p.data ? 'ring' then ' que suena' else '' end || ' · ' || regexp_replace(p.title, '(\d\d/\d\d )?\d+(:\d+)?', 'N', 'g') from public.push_outbox p left join prueba.nombres n on n.id = p.user_id
       left join public.alerts a on a.id::text = p.data ->> 'alert_id' left join public.site_posts o on o.id = a.post_id
-    union all select a.title || coalesce(' en ' || o.name, ''), 'mensaje de ' || m.author_name || ': ' || regexp_replace(m.body, '\d+', 'N', 'g') from public.alert_messages m join public.alerts a on a.id = m.alert_id left join public.site_posts o on o.id = a.post_id
+    union all select a.title || coalesce(' en ' || o.name, ''), 'mensaje de ' || m.author_name || ': ' || regexp_replace(m.body, '(\d\d/\d\d )?\d+', 'N', 'g') from public.alert_messages m join public.alerts a on a.id = m.alert_id left join public.site_posts o on o.id = a.post_id
     union all select 'falla', 'falla anotada: ' || e.area || ' ' || e.message from public.app_errors e) y order by k || '¦' || x collate \"C\""; }
 # Lo mismo que en calma, alerta por alerta: entera como con todo publicado, o entera como antes de la migración ($1, si se pasa). Escribe lo que no.
 igual() {  # archivo de lo hecho en calma antes de esa migración
