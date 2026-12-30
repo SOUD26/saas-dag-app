@@ -211,7 +211,7 @@ class SirenaTerminadaTest {
     fun c8LaSirenaDeRespaldoCuentaMientrasSuAvisoSigaAhi() {
         val quitarla = listOf<() -> Unit>({ PanicAlarm.stopAll(app) }, { nm.cancel(PanicAlarm.idFor("p")) })
         for ((i, quitar) in quitarla.withIndex()) {
-            nm.notify(PanicAlarm.idFor("p"), PanicAlarm.buildNotification(app, mapOf("event_id" to "p"), respaldo))
+            nm.notify(PanicAlarm.idFor("p"), PanicNotice.build(app, mapOf("event_id" to "p"), respaldo))
             alerta("a$i", "red")
             assertEquals(callada, canal("a$i"))
             quitar()
@@ -225,13 +225,13 @@ class SirenaTerminadaTest {
     // C8
     @Test
     fun c8CalladaLaDeRespaldoNoCuentaAunqueAndroidTardeEnQuitarla() {
-        nm.notify(PanicAlarm.idFor("p"), PanicAlarm.buildNotification(app, mapOf("event_id" to "p"), respaldo))
+        nm.notify(PanicAlarm.idFor("p"), PanicNotice.build(app, mapOf("event_id" to "p"), respaldo))
         ListaAtrasada.parar(nm)
         PanicAlarm.stopAll(app)
         assertFalse(suena())
         ListaAtrasada.alDia()
         // Otro pánico enseguida, en el mismo instante: este sí suena.
-        nm.notify(PanicAlarm.idFor("q"), PanicAlarm.buildNotification(app, mapOf("event_id" to "q"), respaldo))
+        nm.notify(PanicAlarm.idFor("q"), PanicNotice.build(app, mapOf("event_id" to "q"), respaldo))
         assertTrue(suena())
     }
 
@@ -255,7 +255,7 @@ class SirenaTerminadaTest {
     @Test
     fun c10LaAppMuereYElSegundoAvisoNoCallaANadie() {
         // Lo que queda de la app muerta: el aviso que salió al colgar. Su servicio y su anotación murieron con ella.
-        nm.notify(PanicAlarm.idFor("p") + 2, PanicAlarm.buildNotification(app, mapOf("event_id" to "p")))
+        nm.notify(PanicAlarm.idFor("p") + 2, PanicNotice.build(app, mapOf("event_id" to "p"), PanicAlarm.CHANNEL))
         alerta("a", "red")
         assertEquals(roja, canal("a"))
         val s = suenaPanico(null) // Android revive la sirena
@@ -274,7 +274,7 @@ class SirenaTerminadaTest {
         sirenas += s
         am.mode = AudioManager.MODE_NORMAL
         pasan(1)
-        assertEquals("el suyo y el de después de la llamada", 2, panicos().size)
+        assertEquals("al colgar asoma uno nuevo y se quita el anterior", listOf(PanicAlarm.idFor(null) + 2), panicos())
         alerta("a", "red")
         assertEquals(callada, canal("a"))
         callan(s)

@@ -9,6 +9,7 @@
 // Cada aviso se "reclama" antes de enviarse: dos llamadas a la vez no lo mandan dos veces.
 // Secreto: FCM_SERVICE_ACCOUNT (el mismo del pánico). Sin él, no hace nada.
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
+import { type Fila, mensaje } from "./mensaje.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -59,13 +60,7 @@ async function accessToken(sa: { client_email: string; private_key: string }): P
   return j.access_token as string;
 }
 
-// Tipos de la cola que el teléfono trata como pánico (ver PanicMessagingService.kt).
-const PANIC_KINDS = new Set(["panic", "panic_attended", "panic_closed"]);
-
-type Row = {
-  id: string; user_id: string; kind: string; title: string; body: string;
-  data: Record<string, unknown>; dedupe_key: string; tries: number; expires_at: string;
-};
+type Row = Fila & { id: string; user_id: string; tries: number; expires_at: string };
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "método no permitido" }, 405);
@@ -107,7 +102,7 @@ Deno.serve(async (req: Request) => {
       .update({ claimed_at: nowIso, tries: c.tries + 1 })
       .eq("id", c.id).is("sent_at", null).eq("tries", c.tries)
       .or(`claimed_at.is.null,claimed_at.lt.${staleIso}`)
-      .select("id, user_id, kind, title, body, data, dedupe_key, tries, expires_at")
+      .select("id, user_id, kind, title, body, data, dedupe_key, created_at, tries, expires_at")
       .maybeSingle();
     if (data) claimed.push(data as Row);
   }
@@ -143,20 +138,7 @@ Deno.serve(async (req: Request) => {
       continue;
     }
     const ttl = Math.max(60, Math.floor((new Date(r.expires_at).getTime() - Date.now()) / 1000));
-    // kind "wake" = despertar al guarda: mensaje de datos sin pantalla; la app solo manda un latido (no hay notificación).
-    // Pánico: el `type` es el propio kind (sirena / atendido / cerrado). Lo demás es un aviso normal.
-    // `notice_key`: los avisos repetidos de una misma alerta reemplazan al anterior en el teléfono en vez de apilarse.
-    const noticeKey = typeof r.data?.notice_key === "string" && r.data.notice_key ? r.data.notice_key : r.dedupe_key;
-    const data: Record<string, string> = {
-      type: PANIC_KINDS.has(r.kind) ? r.kind : r.kind === "wake" ? "wake" : "notice",
-      kind: r.kind,
-      key: noticeKey,
-      title: r.title,
-      body: r.body,
-    };
-    for (const [k, v] of Object.entries(r.data ?? {})) {
-      if (v !== null && v !== undefined && !(k in data)) data[k] = String(v);
-    }
+    const data = mensaje(r);
     let ok = 0;
     let lastErr = "";
     await Promise.all(mine.map(async (t) => {

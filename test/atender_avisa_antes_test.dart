@@ -158,9 +158,7 @@ void main() {
     await settle(t);
     expect(hushed, greaterThan(0));
     expect(button('VOY EN CAMINO'), findsNothing);
-    await t.pump(const Duration(seconds: 4));
-    await settle(t);
-    expect(find.text('Ya lo atiende otra persona. La sirena se calló aquí.'), findsWidgets);
+    expect(find.text('Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.'), findsOneWidget);
     await t.pump(const Duration(seconds: 30));
     await finish(t);
   });
@@ -232,8 +230,9 @@ void main() {
   testWidgets('C38: ver el caso y falsa alarma callan, no atienden, y la pantalla lo dice', (t) async {
     server(falseAlarm: true);
     await open(t, AppRole.supervisor);
-    expect(find.text(PanicAnswer.hushes), findsNWidgets(2));
-    expect(PanicAnswer.hushes, 'Calla la sirena en este teléfono, no atiende. Si nadie atiende, vuelve a sonar.');
+    expect(find.text(PanicAnswer.hushes()), findsNWidgets(3), reason: 'falsa alarma, solo callar y ver el caso');
+    expect(PanicAnswer.hushes(),
+        'Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar.');
     await t.tap(button('VER CASO Y MÁS OPCIONES'));
     await settle(t);
     expect(hushed, 1);
@@ -299,10 +298,12 @@ void main() {
     for (final row in File('test/fixtures/panico_respuesta_frases.txt').readAsLinesSync()) {
       final p = row.split('|');
       if (p.first == 'texto') {
-        final s = steps[p[1]]!;
+        final s = steps[p[1].replaceFirst('ahora_', '').replaceFirst('_sin_hora', '')];
+        if (s == null) continue; // "sin llave" y la prueba de sonidos solo existen en la pantalla roja del teléfono
         // Que quedó lo dice la pantalla "AYUDA EN CAMINO"; el "Voy" del compañero tiene la suya.
         if (s == PanicStep.done || p[2] == 'companero') continue;
-        expect(PanicAnswer.text(s, remote: p[2] == 'atiende', site: p[3] == 'sitio', name: 'Carlos'), p[4], reason: row);
+        if (p[1] == 'ahora_otro' && p[2] == 'atiende') continue; // aquí ya está dentro de la app: panico_pantalla_roja_test.dart, C32
+        expect(PanicAnswer.text(s, remote: p[2] == 'atiende', site: p[3] == 'sitio', name: 'Carlos', at: p[1] == 'cerrado' ? '12:19' : '', was: p[1] == 'ahora_otro'), p[4], reason: row);
         texts++;
       } else if (p.first == 'respuesta' && !p[2].contains('"result"')) {
         // Por la misma librería que usa la app: es ella la que arma el error.
@@ -318,7 +319,7 @@ void main() {
         replies++;
       }
     }
-    expect((texts, replies), (14, 9));
+    expect((texts, replies), (18, 9));
     for (final s in PanicStep.values) {
       expect(PanicAnswer.text(s, remote: false, site: false), isNot(contains('llame al sitio')));
     }
