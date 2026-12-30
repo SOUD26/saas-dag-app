@@ -1,7 +1,8 @@
 name: noche
 
-# Único horario de las pruebas del STAGING (simulacro, maestro-guarda y matriz-roles). Despierta cada hora y ci/noche.sh mira el
-# reloj: entre las 11 p.m. y las 5 a.m. de Guatemala lanza lo que falte esa noche; de día no lanza nada.
+# Único horario del repositorio: las pruebas del STAGING (simulacro, maestro-guarda y matriz-roles) y los recorridos diarios
+# (auditoria-local y auditoria-emulador, con base propia). Despierta cada hora y ci/noche.sh decide: el staging solo entre las
+# 11 p.m. y las 5 a.m. de Guatemala; los diarios, una vez al día a cualquier hora.
 # Verde aquí = el horario trabajó, NO que las pruebas pasaron: eso lo dice la corrida de cada una.
 # Rojo = una prueba no corrió anoche (se avisa una sola vez, al primer despertar del día que pudo preguntar) o GitHub no respondió.
 # OJO: GitHub solo dispara `schedule` si este archivo está en la rama por defecto del repo.
@@ -34,3 +35,10 @@ jobs:
         env:
           FALTAN: ${{ steps.noche.outputs.faltan }}
         run: bash ci/noche.sh avisar "$FALTAN"
+      - name: La diaria anterior salió en rojo
+        if: ${{ !cancelled() && steps.noche.outputs.rojas != '' }}
+        env:
+          ROJAS: ${{ steps.noche.outputs.rojas }}
+        run: |
+          echo "::error::La última corrida diaria salió en rojo: $ROJAS. No se fusiona nada de ese tema hasta mirarla."
+          exit 1

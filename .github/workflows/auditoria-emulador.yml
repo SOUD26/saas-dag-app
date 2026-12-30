@@ -1,4 +1,6 @@
 name: auditoria-emulador
+# La diaria (la lanza ci/noche.sh) se llama "… (diaria)": por ese nombre se revisa si la última salió en rojo.
+run-name: "auditoria-emulador${{ inputs.diaria && ' (diaria)' || '' }}"
 
 # Como auditoria-local (base Supabase nueva por guion, sin staging ni fila), y además el APK de esta rama en un emulador
 # Android que habla con esa misma base. Cada guion de auditoria/emulador/ maneja el teléfono (auditoria/telefono.js): GPS,
@@ -9,6 +11,11 @@ on:
     branches: ['claude/**']
     paths: ['auditoria/emulador/**', 'auditoria/telefono.js', '.github/workflows/auditoria-emulador.yml']
   workflow_dispatch:
+    inputs:
+      diaria:
+        description: Sin los recorridos que ci/recorridos.txt marca "falla"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +31,11 @@ jobs:
           fetch-depth: 2
       # Al subir, solo los guiones que cambió el último commit (cada uno tarda más de una hora); si no cambió ninguno, no corre nada. A mano, todos.
       - id: l
+        env:
+          DIARIA: ${{ inputs.diaria }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js'); else G=$(ls auditoria/emulador/*.js); fi
+          [ "$DIARIA" != true ] || G=$(bash ci/recorridos-diarios.sh emulador)
           echo "guiones=$(echo "$G" | xargs -r -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
 
   guion:
@@ -33,6 +43,8 @@ jobs:
     if: needs.lista.outputs.guiones != '[]'
     strategy:
       fail-fast: false
+      # La diaria corre de a 2: GitHub da 20 trabajos a la vez y no debe frenar los chequeos de los PR.
+      max-parallel: ${{ inputs.diaria && 2 || 20 }}
       matrix:
         guion: ${{ fromJson(needs.lista.outputs.guiones) }}
     name: guion ${{ matrix.guion }} # con una palabra fija: así nunca sale igual a un chequeo obligatorio

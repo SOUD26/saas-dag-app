@@ -37,6 +37,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -52,6 +53,7 @@ class TrackLaneServiceTest {
 
     private class Call(val name: String, val body: JSONObject, val up: Long)
     private val calls = CopyOnWriteArrayList<Call>()
+    private val beats = AtomicInteger()
     private lateinit var server: ServerSocket
 
     /** Qué contesta la base al recorrido. null = recibe y no contesta nunca. */
@@ -133,6 +135,9 @@ class TrackLaneServiceTest {
         while (n < length) { val k = input.read(sent, n, length - n); if (k < 0) return; n += k }
         val o = JSONObject(String(sent))
         calls.add(Call(name, o, SystemClock.elapsedRealtime()))
+        // El latido 11 (el que sale cuando la media hora ya se midió) tarda en recibir respuesta, como en un equipo ocupado: sigue a
+        // medias al apagar el servicio y no puede estorbar a la media hora siguiente.
+        if (name == "guard_beat_ticket" && beats.incrementAndGet() % 11 == 0) Thread.sleep(2_000)
         val body = when (name) {
             "guard_beat_ticket" -> """{"stored":true,"on_post":true}"""
             "guard_track_send" -> (track ?: { _ -> null })(o) ?: return // sin contestar: la conexión queda abierta
@@ -147,7 +152,15 @@ class TrackLaneServiceTest {
     private fun start() {
         service = Robolectric.buildService(DutyService::class.java, Intent()).create().startCommand(0, 1).get()
     }
-    private fun stop() { service?.onDestroy(); service = null }
+    /** Apaga el servicio y espera a su hilo: un latido a medias tiene ocupado el envío (es uno para todo el proceso) y el servicio
+     *  siguiente se quedaría sin mandar el suyo, con el reloj de la prueba detenido. */
+    private fun stop() {
+        // Se toma antes de apagar, porque al apagar el servicio lo suelta.
+        val hilo = service?.let { ReflectionHelpers.getField<HandlerThread?>(it, "thread") }
+        service?.onDestroy()
+        service = null
+        hilo?.join(30_000)
+    }
 
     private fun reloj() = ReflectionHelpers.getField<HandlerThread>(service, "thread")
 

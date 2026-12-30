@@ -12,6 +12,8 @@ f=$(sed -nE 's#.*/workflows/([a-z-]+)\.yml/.*#\1#p' <<< "$*")
 filtro="${@: -1}"
 case "$*" in
   *dispatches*) echo "$f" >> "$T/lanzadas"; [ -n "${INVISIBLE:-}" ] || echo "$(( $(wc -l < "$T/corridas") + 100 )) $f $AHORA $GITHUB_REF_NAME null no" >> "$T/corridas" ;;
+  *status=completed*) awk -v f="$f" '$2==f && $5!="null" {print $3, $5}' "$T/corridas" | sort -rn \
+      | jq -R 'split(" ") | {display_title: "x (diaria)", conclusion: .[1]}' | jq -s '{workflow_runs: .}' | jq -r "$filtro" ;;
   *created=*) r=$(sed -nE 's/.*created=([^ ]+) .*/\1/p' <<< "$*"); rama=$(sed -nE 's/.*branch=([^ ]+) .*/\1/p' <<< "$*")
     awk -v f="$f" -v a="$(date -d "${r%..*}" +%s)" -v b="$(date -d "${r#*..}" +%s)" -v r="$rama" \
       '$2==f && $3>=a && $3<=b && (r=="" || $4==r) {print "{\"id\":" $1 ",\"conclusion\":" ($5=="null" ? "null" : "\"" $5 "\"") "}"}' "$T/corridas" \
@@ -28,6 +30,8 @@ fallas=0
 gt() { date -u -d "2026-12-$1 $2:00 UTC + 6 hours" +%s; }   # día y hora de Guatemala
 dice() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FALLA: $1 -> [$2], se esperaba [$3]"; fallas=1; fi; }
 limpio() { : > "$T/corridas"; : > "$T/lanzadas"; }
+D="auditoria-local auditoria-emulador"   # los diarios con base propia: a cualquier hora, una vez al día
+diarios() { local f; for f in $D; do hubo $f "$1" "$2"; done; }
 hubo() { echo "$(( $(wc -l < "$T/corridas") + 100 )) $1 $(gt "$2" "$3") ${4:-app-login} ${5:-success} no" >> "$T/corridas"; }   # flujo día hora [rama] [resultado]
 # Un despertar entero, como en noche.yml: queda anotado como corrida, lanza y, si quedó revisada, corre el paso que avisa.
 despierta() {
@@ -39,7 +43,7 @@ despierta() {
     paso=si; bash "$AQUI/noche.sh" avisar "$(sed -n 's/^faltan=//p' "$T/salida")" >> "$T/sale" 2>&1 || r=1
   fi
   sed -i "s/^$id .*/$id noche $(gt "$1" "$2") app-login $([ $r = 0 ] && echo success || echo failure) $paso/" "$T/corridas"
-  echo "$r $(paste -sd' ' "$T/lanzadas")"
+  echo "$r $(grep -v '^auditoria-' "$T/lanzadas" | paste -sd' ')"   # los diarios se miran aparte
 }
 cabe() { AHORA=$(gt 26 "$2") bash "$AQUI/noche.sh" cabe "$1" > "$T/sale" 2>&1 && echo si || echo no; }
 
@@ -56,7 +60,7 @@ limpio; dice "a las 02:10 caben las dos primeras" "$(despierta 26 02:10)" "0 sim
 limpio; dice "a las 04:20 solo la corta" "$(despierta 26 04:20)" "0 matriz-roles"
 
 limpio; dice "de día no lanza y avisa que anoche no corrió nada" "$(despierta 27 07:50)" "1 "
-dice "nombra las tres" "$(grep -c 'NO corrió anoche' "$T/sale")" 3
+dice "nombra las tres de staging" "$(grep -c 'NO corrió anoche' "$T/sale")" 3
 dice "el aviso sale una sola vez" "$(despierta 27 08:50)" "0 "
 limpio; for f in simulacro maestro-guarda matriz-roles; do hubo $f 26 23:23; done
 dice "si corrieron todas, de día verde" "$(despierta 27 05:10)" "0 "
@@ -65,6 +69,16 @@ dice "si faltó una, rojo" "$(despierta 27 05:10)" "1 "
 limpio; for f in simulacro maestro-guarda; do hubo $f 27 01:23; done; hubo matriz-roles 27 02:00 app-login cancelled
 dice "una cancelada no cuenta como corrida" "$(despierta 27 05:10)" "1 "
 limpio; dice "el día antes de la primera noche no acusa" "$(despierta 25 10:23)" "0 "
+
+# Los diarios: a cualquier hora, una vez al día, y un rojo de la anterior se avisa.
+lanzados() { grep '^auditoria-' "$T/lanzadas" | paste -sd' '; }
+limpio; despierta 27 14:00 > /dev/null; dice "de día también lanza los diarios" "$(lanzados)" "$D"
+despierta 27 18:00 > /dev/null; dice "no los repite el mismo día" "$(lanzados)" ""
+despierta 28 11:00 > /dev/null; dice "al día siguiente los vuelve a lanzar" "$(lanzados)" "$D"
+dice "sin rojo anterior no avisa" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
+limpio; hubo auditoria-local 26 10:00 app-login failure; hubo auditoria-emulador 26 10:00
+despierta 27 14:00 > /dev/null; dice "avisa la diaria que salió en rojo" "$(grep -x 'rojas=.*' "$T/salida")" "rojas=auditoria-local"
+despierta 27 18:00 > /dev/null; dice "y la avisa una sola vez" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
 
 # GitHub no contesta: nunca verde, y ese despertar no cuenta como revisión.
 limpio; dice "GitHub caído de noche no pasa por bueno" "$(CAIDO=. despierta 27 00:23)" "1 "
@@ -90,7 +104,7 @@ limpio; hubo noche 26 20:23
 dice "dos noches sin despertar: avisa, no dice que no existía" "$(despierta 28 06:23)" "1 "
 
 # Recién lanzada, GitHub tarda en mostrarla.
-limpio; dice "si la corrida no llega a verse, no se da por lanzada" "$(INVISIBLE=1 despierta 26 23:23)" "1 simulacro"
+limpio; diarios 26 23:00; dice "si la corrida no llega a verse, no se da por lanzada" "$(INVISIBLE=1 despierta 26 23:23)" "1 simulacro"
 
 fila() { AHORA=$(gt 26 "$1") SOLO_DE_NOCHE="$2" bash "$AQUI/fila-e2e.sh" > "$T/sale" 2>&1 && echo pasa || echo frena; }
 dice "la fila frena de día a la nocturna" "$(fila 08:27 simulacro)" frena
@@ -104,5 +118,7 @@ for f in $(sed -nE 's/^PRUEBAS="(.*)"/\1/p' "$AQUI/noche.sh" | tr ' ' '\n' | sed
 done
 # El paso que da la noche por revisada se busca por su nombre: tiene que ser el mismo en los dos archivos.
 dice "noche.yml tiene el paso que busca noche.sh" "$(grep -cxF "      - name: $(sed -nE 's/^REVISION="(.*)".*/\1/p' "$AQUI/noche.sh")" "$F/noche.yml")" 1
+dice "noche.yml sale en rojo con lo que noche.sh anota" "$(grep -c "steps.noche.outputs.rojas != ''" "$F/noche.yml")" 1
+for f in $D; do dice "$f se llama (diaria) cuando lo lanza noche.sh" "$(grep -c "inputs.diaria && ' (diaria)'" "$F/$f.yml")" 1; done
 dice "solo noche.yml tiene horario" "$(grep -lE '^\s+- cron:' "$F"/*.yml | xargs -n1 basename | paste -sd' ')" "noche.yml"
 exit $fallas
