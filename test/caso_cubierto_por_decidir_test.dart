@@ -23,7 +23,8 @@ void main() {
         {
           'id': 'a1', 'alert_view_role': 'admin', 'guard_id': 'g1', 'source': 'relief', 'title': 'Puesto sin guarda', 'created_at': at, 'case_no': 7,
           'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': at, 'reopen_count': 0, 'alert_admin_only': false,
-          'review_pending': true, 'suggested_fault': 'off_site', 'attend_state': cover, 'alert_card': {'passed': passed},
+          'attend_state': cover,
+          'alert_card': {'passed': passed, 'fault': {'decides': true, 'clears': true, 'pending': cover == 'cumplido', 'looks': 'off_site', 'reports': cover == null ? null : const []}},
         },
       ],
     });
@@ -42,7 +43,7 @@ void main() {
     await FakeSupabase.closeScreen(t);
   }
 
-  final hint = find.textContaining('Posible falta: Fuera del sitio');
+  final hint = find.textContaining('Posible falta: fuera del sitio');
 
   testWidgets('subido y cubierto: ofrece la falta sugerida', (t) async {
     await open(t, 'cumplido');

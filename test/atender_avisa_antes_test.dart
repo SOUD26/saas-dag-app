@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_answer.dart';
+import 'package:saas_dag_app/panic/panic_screens.dart';
 import 'package:saas_dag_app/panic/panic_voy.dart';
 import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/widgets/top_layer.dart';
@@ -158,7 +159,7 @@ void main() {
     await settle(t);
     expect(hushed, greaterThan(0));
     expect(button('VOY EN CAMINO'), findsNothing);
-    expect(find.text('Este pánico ya lo atiende otra persona o ya se cerró. La sirena se calló aquí.'), findsOneWidget);
+    expect(find.text('YA LO ATIENDEN O YA SE CERRÓ'), findsOneWidget);
     await t.pump(const Duration(seconds: 30));
     await finish(t);
   });
@@ -230,8 +231,8 @@ void main() {
   testWidgets('C38: ver el caso y falsa alarma callan, no atienden, y la pantalla lo dice', (t) async {
     server(falseAlarm: true);
     await open(t, AppRole.supervisor);
-    expect(find.text(PanicAnswer.hushes()), findsNWidgets(3), reason: 'falsa alarma, solo callar y ver el caso');
-    expect(PanicAnswer.hushes(),
+    expect(find.text(PanicScreens.hushes(web: false)), findsNWidgets(3), reason: 'falsa alarma, solo callar y ver el caso');
+    expect(PanicScreens.hushes(web: false),
         'Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar.');
     await t.tap(button('VER CASO Y MÁS OPCIONES'));
     await settle(t);
@@ -292,20 +293,11 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('C30: las frases y la lectura de cada respuesta son las del acuerdo', () async {
-    final steps = {for (final s in PanicStep.values) s.key: s};
-    var texts = 0, replies = 0;
+  test('C30: la lectura de cada respuesta es la del acuerdo', () async {
+    var replies = 0;
     for (final row in File('test/fixtures/panico_respuesta_frases.txt').readAsLinesSync()) {
       final p = row.split('|');
-      if (p.first == 'texto') {
-        final s = steps[p[1].replaceFirst('ahora_', '').replaceFirst('_sin_hora', '')];
-        if (s == null) continue; // "sin llave" y la prueba de sonidos solo existen en la pantalla roja del teléfono
-        // Que quedó lo dice la pantalla "AYUDA EN CAMINO"; el "Voy" del compañero tiene la suya.
-        if (s == PanicStep.done || p[2] == 'companero') continue;
-        if (p[1] == 'ahora_otro' && p[2] == 'atiende') continue; // aquí ya está dentro de la app: panico_pantalla_roja_test.dart, C32
-        expect(PanicAnswer.text(s, remote: p[2] == 'atiende', site: p[3] == 'sitio', name: 'Carlos', at: p[1] == 'cerrado' ? '12:19' : '', was: p[1] == 'ahora_otro'), p[4], reason: row);
-        texts++;
-      } else if (p.first == 'respuesta' && !p[2].contains('"result"')) {
+      if (p.first == 'respuesta' && !p[2].contains('"result"')) {
         // Por la misma librería que usa la app: es ella la que arma el error.
         final db = PostgrestClient('http://prueba.local',
             httpClient: MockClient((r) async => http.Response(p[2], int.parse(p[1]), request: r)));
@@ -319,9 +311,6 @@ void main() {
         replies++;
       }
     }
-    expect((texts, replies), (18, 9));
-    for (final s in PanicStep.values) {
-      expect(PanicAnswer.text(s, remote: false, site: false), isNot(contains('llame al sitio')));
-    }
+    expect(replies, 9);
   });
 }

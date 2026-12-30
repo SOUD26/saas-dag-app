@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/profile.dart';
+import '../screens/sites/post_state.dart';
 import '../screens/supervisor/site_board.dart' show PunctualityLine, SiteLevel;
 import '../util/clock.dart';
 import '../widgets/load_state.dart';
@@ -197,7 +198,7 @@ class FichaSitio extends StatelessWidget {
         const SizedBox(height: 4),
         if (s.direccion != null) Text(s.direccion!, style: kApagadoEstilo),
         const SizedBox(height: 8),
-        Text(s.puestos == 0 && s.guardas.isEmpty ? 'Sin puestos' : '${s.cuantos} puestos con guarda', style: kFuerte.copyWith(height: 1.45)),
+        Text(s.puestos == 0 ? s.cuantos : '${s.cuantos} puestos con guarda', style: kFuerte.copyWith(height: 1.45)),
         if (proximo != null) Text(proximo, style: kApagadoEstilo),
         for (final g in s.guardas)
           if (s.muestraDe(g)?.aviso case final a?)
@@ -220,11 +221,8 @@ class FichaSitio extends StatelessWidget {
             alTocar: () => e.elegirGuarda(g.id),
           ),
         for (final nota in _dondeSeDibujan(e, s)) Padding(padding: const EdgeInsets.only(top: 6), child: Text(nota, style: kChico)),
-        if (s.cubre != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text('Cubre ${s.cubre}${s.cubreDesde == null ? '' : ' desde ${fmtWhen(s.cubreDesde!)}'}', style: kFuerte),
-          ),
+        if (s.estados == null) const Padding(padding: EdgeInsets.only(top: 8), child: Text(kPostsUnread, style: kFuerte)),
+        for (final p in s.porDecir) Padding(padding: const EdgeInsets.only(top: 8), child: Text(p.text(), style: kFuerte)),
         if (s.llegada != null) Padding(padding: const EdgeInsets.only(top: 8), child: PunctualityLine(p: s.llegada!)),
         if (e.ficha.enCamino.isNotEmpty)
           Parte('En camino', [

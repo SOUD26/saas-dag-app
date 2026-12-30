@@ -62,7 +62,7 @@ begin
   r := pg_temp.t(r, 'J3 dentro de los 30 min no vuelve', (select count(*) = 1 from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda fuera del puesto'));
 
   -- J4 pasan 31 min: vence y reaparece UNA alerta nueva enlazada
-  update public.alerts set closed_at = now() - interval '50 minutes', created_at = now() - interval '110 minutes' where id = a1;
+  update public.alerts set closed_at = now() - interval '50 minutes', resolved_at = now() - interval '50 minutes', created_at = now() - interval '110 minutes' where id = a1;
   delete from public.push_outbox where company_id = co;
   perform private.presence_tick();
   select id into a2 from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda fuera del puesto' and id <> a1;
@@ -80,7 +80,7 @@ begin
   perform pg_temp.as_user(sup);
   perform public.case_close(a2, 'justified', null, 'Sigue en la ronda');
   reset role;
-  update public.alerts set closed_at = now() - interval '40 minutes', created_at = now() - interval '90 minutes' where id = a2;
+  update public.alerts set closed_at = now() - interval '40 minutes', resolved_at = now() - interval '40 minutes', created_at = now() - interval '90 minutes' where id = a2;
   perform private.presence_tick();
   select id into a3 from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda fuera del puesto' and id not in (a1, a2);
   r := pg_temp.t(r, 'J5 tercera alerta tras segundo vencimiento', a3 is not null);
@@ -89,7 +89,7 @@ begin
   perform public.case_close(a3, 'justified', null, 'Tercera vez');
   reset role;
   r := pg_temp.t(r, 'J5c con 3 todavía no', not exists (select 1 from public.alerts where title = 'Justificaciones repetidas' and company_id = co));
-  update public.alerts set closed_at = now() - interval '35 minutes', created_at = now() - interval '70 minutes' where id = a3;
+  update public.alerts set closed_at = now() - interval '35 minutes', resolved_at = now() - interval '35 minutes', created_at = now() - interval '70 minutes' where id = a3;
   perform private.presence_tick();
   select id into a1 from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda fuera del puesto' and case_state <> 'closed';
   perform pg_temp.as_user(sup);

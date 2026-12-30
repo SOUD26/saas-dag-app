@@ -44,6 +44,13 @@ const guarda = (id, name, post, mas) => ({
   guard_id: id, name, post, since: en(-3),
   duty: { shift: { starts_at: en(-3), ends_at: en(9) }, relief: { name: 'Relevo', starts_at: en(9) }, covering: null }, ...mas,
 });
+/** Cómo está cada puesto, como lo contesta `private.post_state`: con guarda donde hay alguien; los demás, solos y en naranja. */
+const estados = ({ posts, on_duty: gente }) => {
+  const fila = (post, post_id, mas) => ({ post_id, post, state: 'empty', level: 'orange', since: null, red_at: null, no_shift: false, people: null, coming: null, ...mas });
+  const con = [...new Map(gente.map((g) => [g.post, g.post_id])).entries()].map(([post, id]) => fila(post, id, { state: 'occupied', level: 'ok',
+    people: gente.filter((g) => g.post === post).map((g) => ({ guard_id: g.guard_id, name: g.name, since: g.since, cover: false, away: null })) }));
+  return [...con, ...Array.from({ length: Math.max(0, posts - con.length) }, (_, i) => fila(`Puesto ${con.length + i + 1}`, `p${i}`))];
+};
 const sitio = (id, name, mas) => ({
   id, name, address: 'Zona 1', posts: 1, on_duty: [], punctuality: null, pending_alerts: 0, pending_red: 0, unanswered: 0,
   unanswered_min: 0, missing_emergency: null, next_shift: null, ...mas,
@@ -67,7 +74,7 @@ async function baseFalsa(ctx, que) {
       };
       case 'auth/user': return user;
       case 'profiles': return [{ role: que.rol ?? 'company_admin', full_name: 'Persona', active: true, company_id: empresa().id, companies: { ...empresa(), time_format: '12h', active: true } }];
-      case 'rpc/supervisor_overview': return que.rol === 'monitoreo' ? que.sitios.map((s) => ({ ...s, mine: false })) : que.sitios; // ninguno es suyo
+      case 'rpc/supervisor_overview': return que.sitios.map((s) => ({ ...s, post_states: estados(s), ...(que.rol === 'monitoreo' && { mine: false }) })); // de monitoreo no es ninguno
       case 'sites': {
         const fila = (s) => ({ id: s.id, company_id: empresa().id, radius_m: 100, updated_at: '2027-01-01', ...LUGAR, ...que.lugares?.[s.id] });
         const pide = u.searchParams.get('id') ?? '', conModelo = u.searchParams.get('select')?.includes('modelo:');

@@ -1,4 +1,5 @@
 import '../util/clock.dart';
+import 'alert_fault.dart';
 
 /// Lo que el servidor dice de una alerta para pintar su fila (`public.alert_card`): en qué grupo va, de qué color y de qué
 /// puesto habla. Es la única respuesta a "¿todavía urge?" para administrador, supervisor y monitoreo: las pantallas la leen,
@@ -8,7 +9,6 @@ import '../util/clock.dart';
 enum AlertGroup { actNow, today, toDecide, inProgress, backAlone, whenPossible }
 
 const kDecideTitle = 'Por decidir falta';
-const kDecideHint = 'El guarda ya llegó. Decida si fue falta o justifíquela.';
 const kInProgressTitle = 'En curso';
 const kInProgressHint =
     'Alguien ya la atiende, va en camino o está en el sitio. No cuentan como por atender hasta que vuelvan a rojo.';
@@ -61,7 +61,7 @@ class AlertCard {
   const AlertCard({
     this.serverGroup, this.serverLevel, this.post, this.rings = false, this.kind, this.needsCover, this.phoneGrant,
     this.who, this.unattended, this.step, this.next, this.adminOnly, this.closeWarning, this.callMax, this.canWait = false, this.decides, this.passed,
-    this.since, this.offHours = false,
+    this.since, this.offHours = false, this.fault = const AlertFault(),
   });
 
   factory AlertCard.parse(Object? json) {
@@ -86,6 +86,7 @@ class AlertCard {
       passed: json['passed'] as String?,
       since: AlertWho._at(json['since']),
       offHours: json['off_hours'] == true,
+      fault: AlertFault.parse(json['fault']) ?? const AlertFault(),
     );
   }
 
@@ -136,6 +137,9 @@ class AlertCard {
 
   /// No le suena a nadie porque a esta hora el puesto no pide guarda (`private.alert_off_hours`).
   final bool offHours;
+
+  /// La falta: quién la decide, si está por decidir y quién la reportó (`private.alert_card_fault`).
+  final AlertFault fault;
 
   /// Por qué la ve y no la oye. Vacío = suena como siempre.
   String? get quiet => offHours ? 'No suena: a esta hora el puesto no pide guarda.' : null;

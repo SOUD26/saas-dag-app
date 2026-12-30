@@ -134,7 +134,7 @@ class _SupervisorsStatusCardState extends State<SupervisorsStatusCard> with Auto
             const SizedBox(width: 6),
             Pill('$un sin responder', kOrange),
           ],
-          if (!idle && un == 0 && _state.good && LoadScope.of(context)) Pill(onDuty > 0 ? 'Activo' : 'Sin guardas de turno', kOk),
+          if (!idle && un == 0 && _state.good && LoadScope.of(context)) Pill(onDuty > 0 ? 'Activo' : 'Sin turnos cargados ahora', kOk),
         ]),
         Text(
             'Última actividad: ${_ago(min)}'

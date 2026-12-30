@@ -16,9 +16,12 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import 'alert_attend.dart';
 import 'alert_chat.dart';
 import 'alert_cover.dart';
+import '../supervisor/site_board.dart' show SiteLevel;
 import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'alert_history.dart';
-import 'case_panel.dart' show alertRole, faultLabel;
+import '../../alerts/alert_fault.dart';
+import 'case_panel.dart' show alertRole;
+import 'post_state.dart';
 import 'site_data.dart' show sevColor;
 import '../../util/clock.dart';
 import '../../util/ritmo.dart';
@@ -45,16 +48,21 @@ const _respLabel = {
 };
 
 /// Texto cuando no hay nada "por atender". "Todo atendido" solo si de verdad no queda nada abierto:
-/// lo que está en manos del administrador o por decidir sigue abierto y se dice.
-String emptyPendingText({required int held, required int decide, int back = 0, int going = 0, int ringing = 0}) {
+/// lo que está en manos del administrador o por decidir sigue abierto y se dice. Tampoco si un puesto sigue solo (alguien cerró su
+/// alerta), o si no se sabe cómo están ([posts] nulo).
+String emptyPendingText(
+    {required int held, required int decide, int back = 0, int going = 0, int ringing = 0, required List<PostState>? posts, bool manySites = false}) {
   if (ringing > 0) return ringing == 1 ? 'Hay 1 roja que nadie atiende todavía.' : 'Hay $ringing rojas que nadie atiende todavía.';
   final open = held + decide + back + going;
-  if (open == 0) return 'Todo atendido.';
+  if (open == 0) {
+    return posts == null ? 'No hay alertas abiertas. $kPostsUnread' : noAlertsButAlone(posts, manySites: manySites) ?? kAllAttended;
+  }
   return open == 1
       ? 'Nada por atender por usted, pero 1 sigue abierta.'
       : 'Nada por atender por usted, pero $open siguen abiertas.';
 }
 
+const kAllAttended = 'Todo atendido.';
 const kRingingTitle = 'Sin atender, también la tiene el administrador';
 const kRingingHint = 'Nadie la atiende y la alarma sigue sonando. Si está cerca, puede atenderla usted.';
 
@@ -72,6 +80,8 @@ class SiteAlertsCard extends StatefulWidget {
     this.onOpenSite,
     this.onChanged,
     this.includeEscalated = false,
+    this.posts,
+    this.postsWaiting = false,
     @visibleForTesting this.testRows,
   });
 
@@ -81,6 +91,12 @@ class SiteAlertsCard extends StatefulWidget {
   /// Administrador: lo que le pasaron cuenta como suyo (pendiente). Supervisor y monitoreo lo ven aparte,
   /// como "En manos del administrador", y no lo cuentan como por atender.
   final bool includeEscalated;
+
+  /// Cómo están los puestos de los mismos sitios, de la pantalla que la muestra. Nulo: no se sabe, y no se dice "Todo atendido".
+  final List<PostState>? posts;
+
+  /// Los puestos todavía no llegan por primera vez.
+  final bool postsWaiting;
   final String? siteId;
   final String title;
   final void Function(String siteId)? onOpenSite;
@@ -183,9 +199,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
     if (a['severity'] == 'yellow' && state != 'closed' && state != 'escalated' && attendSummary(a) == null) {
       return _Part.maybe;
     }
+    if (_card(a).fault.pending) return _Part.decide;
     if (state == 'escalated') return _Part.pending;
-    // La app cerró sola el aviso (el guarda llegó) y falta decidir si fue falta o justificarla.
-    if (a['review_pending'] == true && a['resolved_at'] != null && state == 'open') return _Part.decide;
     // Alerta de una persona (un guarda, o el SOS de quien sea): solo el cierre con resultado la saca de aquí; las respuestas rápidas la dejan en atención.
     if (_aboutPerson(a)) return state == 'closed' ? _Part.done : _Part.pending;
     // Le sigue sonando a alguien: "Entendido" solo calla el teléfono de quien lo toca.
@@ -246,7 +261,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
         .select(
             'id, site_id, post_id, guard_id, source, severity, title, detail, created_at, response_kind, response_name, '
             'response_note, response_at, guard_reply_at, resolved_at, resolved_name, resolved_note, reviewed_at, review_note, '
-            'case_state, case_outcome, fault_type, review_pending, suggested_fault, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
+            'case_state, case_outcome, fault_type, escalated_auto, escalated_at, closed_name, closed_role, cover_shift, $attendColumns, sites(name), alert_card, alert_view_role'
             '${engine ? ', alert_motor_estado, alert_return_card' : ''}');
     // Motor nuevo: lo abierto cuenta hasta cerrarse (sin ventana de 7 días; contrato v2 §9).
     q = engine
@@ -544,10 +559,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                                   ? '$sub · ${ret == null || ret.spanShort.isEmpty ? 'volvió sola' : ret.spanShort}'
                               : take != null
                                   ? '$sub · $take${sender == null ? '' : ' · lo mandó $sender'}'
+                              : _card(a).fault.pending
+                                  ? '$sub · Por revisar: ${faultLabel(_card(a).fault.looks)}'
                               : a['case_state'] == 'escalated'
                                   ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Con el administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
-                                  : a['review_pending'] == true
-                                      ? '$sub · Por revisar: ${faultLabel(a['suggested_fault'] as String?)}'
                               : done && resp != null
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done
@@ -628,6 +643,10 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
     List<Map<String, dynamic>> of(_Part p) => [for (final a in _rows) if (_part(a) == p) a];
     final pending = of(_Part.pending), ringing = of(_Part.ringing), held = of(_Part.held), decide = of(_Part.decide), maybe = of(_Part.maybe);
     final going = of(_Part.going), back = of(_Part.back), done = of(_Part.done);
+    final empty = emptyPendingText(
+        held: held.length, decide: decide.length, back: back.length, going: going.length, ringing: ringing.length,
+        posts: widget.posts, manySites: widget.siteId == null);
+    final nothingOpen = ringing.isEmpty && held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Panel(
@@ -658,7 +677,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
               StaleStrip.card(since: _load.at, onRetry: reload),
               const SizedBox(height: 8),
             ],
-            if (_load.waiting)
+            if (_load.waiting || pending.isEmpty && nothingOpen && _load.good && widget.postsWaiting)
               const LinearProgressIndicator()
             else if (pending.isEmpty) ...[
               // Sin una carga buena no se dice "nada por atender": no se sabe.
@@ -667,21 +686,21 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                 child: Row(children: [
                   // Nunca "todo atendido" si queda algo abierto, aunque ya esté en manos del administrador.
                   Icon(
-                      ringing.isEmpty && held.isEmpty && decide.isEmpty && back.isEmpty && going.isEmpty
+                      empty == kAllAttended
                           ? Icons.verified_rounded
                           : Icons.info_outline_rounded,
                       color: ringing.isNotEmpty
                           ? AppColors.danger
                           : decide.isNotEmpty
                           ? _color(decide.first)
-                          : held.any((a) => !_notMine(a))
+                          : held.any((a) => !_notMine(a)) || nothingOpen && worstOf(widget.posts ?? const []) == SiteLevel.red
                               ? AppColors.danger
-                              : held.isEmpty && back.isEmpty && going.isEmpty
+                              : empty == kAllAttended
                                   ? kOk
                                   : AppColors.muted),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text(emptyPendingText(held: held.length, decide: decide.length, back: back.length, going: going.length, ringing: ringing.length),
+                      child: Text(empty,
                           style: const TextStyle(fontWeight: FontWeight.w600))),
                 ]),
               ),
@@ -723,8 +742,8 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
               Text('$kDecideTitle (${decide.length})',
                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.muted)),
               const SizedBox(height: 2),
-              const Text(kDecideHint,
-                  style: TextStyle(color: AppColors.muted, fontSize: 12.5)),
+              Text(_card(decide.first).fault.hint,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
               const SizedBox(height: 6),
               for (final a in decide) _tile(a, done: false),
             ],

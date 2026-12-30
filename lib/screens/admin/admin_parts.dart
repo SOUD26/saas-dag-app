@@ -12,11 +12,12 @@ import 'admin_data.dart';
 // (docs/disenos/el-panel-pide-solo-lo-que-cambio.md). Cómo se trae cada una está en `admin_data.dart`; cada cuánto, en `ritmo.dart`.
 
 /// Con un aviso en vivo.
-const kNoticeParts = {AdminPart.alerts, AdminPart.board};
+const kNoticeParts = {AdminPart.alerts, AdminPart.posts, AdminPart.board};
 
 /// Con la vuelta de cada minuto: todo lo que un guardado puede mover por dentro, por disparadores de la base.
 const kMinuteParts = {
   AdminPart.alerts,
+  AdminPart.posts,
   AdminPart.shifts,
   AdminPart.verifs,
   AdminPart.sites,
@@ -107,13 +108,14 @@ const kSaves = <String, Set<AdminPart>>{
   'set_company_alert_engine': _all,
 };
 
-/// Lo que una pestaña pide por su cuenta con cada parte que se vuelve a pedir. El minuto lo dice [kMinuteParts].
+/// Lo que se vuelve a pedir junto con cada parte: el estado de los puestos y lo que una pestaña pide por su cuenta. El minuto lo dice
+/// [kMinuteParts].
 const _withPart = <AdminPart, Set<AdminPart>>{
   AdminPart.staff: {AdminPart.gaps},
   AdminPart.verifs: {AdminPart.justifications},
   AdminPart.alerts: {AdminPart.board},
-  AdminPart.shifts: {AdminPart.board, AdminPart.history},
-  AdminPart.sites: {AdminPart.board, AdminPart.regions},
+  AdminPart.shifts: {AdminPart.posts, AdminPart.board, AdminPart.history},
+  AdminPart.sites: {AdminPart.posts, AdminPart.board, AdminPart.regions},
 };
 
 Set<AdminPart> _withTabs(Set<AdminPart> parts) => {...parts, for (final p in parts) ...?_withPart[p]};

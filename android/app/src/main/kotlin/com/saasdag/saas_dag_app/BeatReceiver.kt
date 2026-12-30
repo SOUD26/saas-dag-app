@@ -17,6 +17,8 @@ class BeatReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val c = context.applicationContext
         val action = intent?.action
+        // El teléfono se apagó, o la app se actualizó, con «Alarma» subida por una sirena o una roja: se devuelve aquí.
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) AlertSound.release(c)
         val panic = PanicLaneStore.hasWork(c)
         val duty = BeatStore.active(c) &&
             action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, ACTION_WATCHDOG)

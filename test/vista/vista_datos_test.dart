@@ -77,7 +77,7 @@ void main() {
     expect({for (final v in e.ficha.enCamino) v.nombre: v.tarde}, {'Uno': true, 'Dos': false});
     expect(e.ficha.enCamino.map((v) => v.puesto).toSet(), {'Garita'});
     expect(e.sitio!.guardas, isEmpty);
-    expect(e.sitio!.cubre, isNull);
+    expect(e.sitio!.cubiertos, 0);
   });
 
   test('C13 a quien le dijeron "Ya no vaya" no aparece', () async {
@@ -88,16 +88,17 @@ void main() {
     final e = await entrar();
     await e.elegir('s');
     expect(e.ficha.enCamino.map((v) => v.nombre), ['Tres']);
-    expect([e.sitio!.cubre, e.sitio!.detalle, e.sitio!.llegada, datosDelMapa(e)].join(), isNot(contains('Dos')));
+    expect([e.sitio!.sinNadie, e.sitio!.detalle, e.sitio!.llegada, datosDelMapa(e)].join(), isNot(contains('Dos')));
   });
 
   test('C14 sin nombre del servidor no se inventa uno; monitoreo ni lo pide', () async {
-    final sitio = Respuesta.sitio('s', 'Sitio', llegada: Respuesta.llegada('covered_way', 'Titular', tres));
+    final sitio = Respuesta.sitio('s', 'Sitio',
+        estados: [Respuesta.estado('Garita', 'coming', 'yellow', viene: (null, tres, false))], llegada: Respuesta.llegada('covered_way', 'Titular', tres));
     contestar(sitios: [sitio]);
     var e = await entrar();
     await e.elegir('s');
     expect(e.ficha.enCamino, isEmpty);
-    expect(e.sitio!.detalle, contains('Alguien va en camino a cubrir'));
+    expect(e.sitio!.detalle, contains('Alguien va en camino a Garita'));
     expect(Nube.veces('rpc/relief_status'), 1);
 
     await e.salir();
@@ -105,7 +106,7 @@ void main() {
     contestar(rol: 'monitoreo', sitios: [sitio]);
     await e.entrar('monitoreo@prueba.local', 'x');
     await e.elegir('s');
-    expect(e.sitio!.detalle, contains('Alguien va en camino a cubrir'));
+    expect(e.sitio!.detalle, contains('Alguien va en camino a Garita'));
     expect(Nube.pedidas, contains('rpc/site_guard_presence'));
     expect(Nube.veces('rpc/relief_status'), 0);
   });
@@ -113,10 +114,12 @@ void main() {
   test('C15 quien cubre y ya llegó: su nombre y desde cuándo', () async {
     contestar(sitios: [
       Respuesta.sitio('s', 'Sitio',
-          deTurno: [guarda('a', 'Ana', 'Garita')], llegada: Respuesta.llegada('covered', 'Titular', tres, cubre: 'Ana', cubreDesde: tres)),
+          deTurno: [guarda('a', 'Ana', 'Garita')],
+          estados: [Respuesta.estado('Garita', 'occupied', 'ok', gente: [{'guard_id': 'a', 'name': 'Ana', 'since': tres.toUtc().toIso8601String(), 'cover': true}])],
+          llegada: Respuesta.llegada('covered', 'Titular', tres, cubre: 'Ana', cubreDesde: tres)),
     ]);
     final s = (await entrar()).sitios.single;
-    expect('Cubre ${s.cubre} desde ${fmtWhen(s.cubreDesde!)}', 'Cubre Ana desde 3:05 PM');
+    expect(s.porDecir.single.text(), 'Garita: Ana cubre, desde las 3:05 PM.');
     expect(s.detalle, isNot(contains('en camino')));
   });
 
@@ -351,7 +354,7 @@ void main() {
       Respuesta.sitio('s', 'Sitio', puestos: 2, deTurno: [guarda('a', 'Ana', 'Garita')]),
     ], lugares: [lugarDemo], modelos: {'s': modeloInventado()});
     await e.cargar();
-    expect((deLaEscena(e)['estado'], '${datosDelMapa(e)}'.contains('de muestra')), ('1 de 2', false));
+    expect((deLaEscena(e)['estado'], e.sitios.single.cuantos, '${datosDelMapa(e)}'.contains('de muestra')), ('Revisar hoy', '1 de 2', false));
   });
 
   test('M1 un sitio apagado no sale en la lista ni en la escena', () async {
@@ -398,7 +401,7 @@ void main() {
     final e = await entrar();
     final m = {for (final s in (datosDelMapa(e)['sitios'] as List).cast<Map>()) s['id']: s};
     expect(m['dos']!['estado'], '1 de 1');
-    expect(m['uno']!['estado'], '1 de 3');
+    expect((m['uno']!['estado'], e.sitios.singleWhere((s) => s.id == 'uno').cuantos), ('Revisar hoy', '1 de 3'), reason: 'dos puestos solos no son un sitio en orden');
     expect(m['rojo']!['estado'], '2 alertas');
     expect(m['vacio']!['estado'], SiteLevels.word(e.sitios.singleWhere((s) => s.id == 'vacio').nivel));
     expect([m['rojo']!['tono'], m['rojo']!['tinta']], ['#e0222d', '#ffffff']);

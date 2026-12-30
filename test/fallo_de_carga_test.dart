@@ -62,7 +62,7 @@ void main() {
 
   testWidgets('Alertas: con datos buenos lo dice, si luego falla lo retira con la hora, y Reintentar lo recupera', (t) async {
     final card = GlobalKey<SiteAlertsCardState>();
-    await show(t, SiteAlertsCard(key: card), page: false);
+    await show(t, SiteAlertsCard(key: card, posts: const []), page: false);
     expect(find.text('Todo atendido.'), findsOneWidget);
     expect(find.textContaining(notUpdated), findsNothing);
 
@@ -88,7 +88,7 @@ void main() {
       },
     ];
     final card = GlobalKey<SiteAlertsCardState>();
-    await show(t, SiteAlertsCard(key: card), page: false);
+    await show(t, SiteAlertsCard(key: card, posts: const []), page: false);
     expect(find.text('1 por atender'), findsOneWidget);
     serverDown();
     card.currentState!.reload();

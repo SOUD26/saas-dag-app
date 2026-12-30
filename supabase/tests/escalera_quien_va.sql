@@ -111,7 +111,7 @@ begin
       v := pg_temp.otra_hora(q, 40); w := pg_temp.minutos(0); x := pg_temp.al(a);
       r := pg_temp.t(r, 'C76 la segunda hora la pide ' || q || ': suena de una vez, no a la hora prometida, vuelve a su color y sube un paso', w = '0 mon sup sup2' and x.step = 2 and x.severity = 'red' and private.alert_unattended(x), v || w || x.step);
       select o.body into v from public.push_outbox o where o.user_id = prueba.u('mon') and o.data ? 'ring' order by o.created_at desc, o.id limit 1;
-      r := pg_temp.t(r, 'C76 ... y el aviso le pide decidir', v ~ 'Guarda Dos iba a llegar a las \d\d:\d\d y ahora dice que a las \d\d:\d\d\. Motivo: .*\. Decida: esperar a Guarda Dos o mandar a otra persona\.', v);
+      r := pg_temp.t(r, 'C76 ... y el aviso le pide decidir', v ~ 'Guarda Dos iba a llegar a las (\d\d/\d\d )?\d\d:\d\d y ahora dice que a las (\d\d/\d\d )?\d\d:\d\d\. Motivo: .*\. Decida: esperar a Guarda Dos o mandar a otra persona\.', v);
       v := pg_temp.otra_hora('g2', 42) || pg_temp.otra_hora('sup', 43); w := pg_temp.minutos(0); x := pg_temp.al(a);
       r := pg_temp.t(r, 'C76 ... quien va y el supervisor no pueden decidir esperarlo, y pedirlo otra vez no sube otro paso', w = 'nadie' and x.step = 2 and private.alert_unattended(x) and v ~ 'Le van a decir si lo esperan o si va otra persona', v || w || x.step);
       v := pg_temp.otra_hora(case when q in ('g2', 'mon') then 'mon' else 'adm' end, 40); w := pg_temp.minutos(39); x := pg_temp.al(a);
@@ -233,7 +233,7 @@ begin
       a := pg_temp.vacia(); perform pg_temp.manda('sup', 'g2', 20); perform pg_temp.atrasa('g2', 25); perform pg_temp.minutos(5); v := pg_temp.manda('sup', 'g3', 35); w := pg_temp.minutos(0); x := pg_temp.al(a);
       r := pg_temp.t(r, 'C85 con la vez usada lo cambian por alguien que llega más tarde: va el nuevo, al otro "Ya no vaya", sube un paso y suena', w = '0 mon sup sup2' and x.step = 2 and pg_temp.ya_no('g2') = 1 and x.attend_by = prueba.u('g3'), v || w || x.step || pg_temp.ya_no('g2'));
       select o.body into v from public.push_outbox o where o.user_id = prueba.u('mon') and o.data ? 'ring' order by o.created_at desc, o.id limit 1;
-      r := pg_temp.t(r, 'C85 ... y el aviso nombra a los dos', v ~ 'Guarda Tres va a Garita en lugar de Guarda Dos y llega a las \d\d:\d\d, más tarde que lo prometido \(\d\d:\d\d\)\. La mandó Supervisor Uno\. Motivo: .*\. Decida: esperar a Guarda Tres o mandar a otra persona\.', v);
+      r := pg_temp.t(r, 'C85 ... y el aviso nombra a los dos', v ~ 'Guarda Tres va a Garita en lugar de Guarda Dos y llega a las (\d\d/\d\d )?\d\d:\d\d, más tarde que lo prometido \((\d\d/\d\d )?\d\d:\d\d\)\. La mandó Supervisor Uno\. Motivo: .*\. Decida: esperar a Guarda Tres o mandar a otra persona\.', v);
       if q = 'esperan' then
         v := pg_temp.otra_hora('mon', 35, 'g3'); w := pg_temp.minutos(34); r := pg_temp.t(r, 'C85 ... deciden esperarlo: calla hasta su hora', v !~ 'ERROR' and w = 'nadie', v || w);
       elsif q = 'llega' then

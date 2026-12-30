@@ -254,7 +254,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'F1 sin atender, la sirena pendiente del supervisor sí tiene a qué teléfono ir', n >= 1);
   perform pg_temp.as_user(sup, ses_sup);
-  perform public.attend_panic(p1, now() + interval '8 minutes');
+  perform public.attend_panic(p1);
   reset role;
   set local role service_role;
   select count(*) into n from public.push_outbox_tokens(array(select o.id from public.push_outbox o where o.subject_id = p1 and o.kind = 'panic'));

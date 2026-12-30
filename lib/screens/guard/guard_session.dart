@@ -236,6 +236,8 @@ class GuardSession extends ChangeNotifier {
   /// Historial de faltas del guarda (solo lectura): vigentes, anuladas y en revisión.
   List<Map<String, dynamic>> faults = [];
   int get toSign => faults.where((f) => f['consequence'] is Map && (f['consequence'] as Map)['state'] == 'notified').length;
+  /// Las que le reportaron y la administración todavía no decide.
+  int get pendingFaults => faults.where((f) => f['pending'] == true).length;
   int get activeFaults => faults.where((f) => f['status'] == 'active').length;
 
   /// Solo las conversaciones (ligero): lo usa el chat abierto para ver mensajes nuevos sin bajar todo el contexto.

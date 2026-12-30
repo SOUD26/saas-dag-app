@@ -121,7 +121,7 @@ String _queTocar(SitioVista s, Iterable<MarcaEditada> marcas) {
     if (marcas.any((q) => q.esCamara)) 'una cámara',
     if (marcas.any((q) => !q.esCamara)) 'una entrada',
   ];
-  if (hay.isEmpty) return 'Nadie de turno';
+  if (hay.isEmpty) return s.sinNadie;
   final ultimo = hay.removeLast();
   return 'Toque ${hay.isEmpty ? '' : '${hay.join(', ')} o '}$ultimo';
 }
