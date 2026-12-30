@@ -11,6 +11,8 @@ import '../../widgets/load_state.dart' show loadPart;
 import '../../widgets/phone.dart';
 import '../sites/alert_attend.dart' show AlertTake;
 import '../sites/alert_cover.dart' show alertCoverSender;
+import '../sites/post_state.dart';
+import '../supervisor/site_board.dart' show SiteLevel;
 import 'shift_day.dart';
 import 'staff_file.dart';
 import '../../util/clock.dart';
@@ -409,6 +411,7 @@ enum AdminPart {
   supervisors('supervisores de cada sitio'),
   repeats('guardas reincidentes'),
   docs('documentos'),
+  posts('estado de los puestos'),
 
   // Lo que cada pestaña pide por su cuenta, solo con ella a la vista.
   gaps.ofTab('perfiles por completar'),
@@ -430,6 +433,7 @@ enum AdminPart {
 /// Lo que le falta a un sitio: sale contado en el Panel y, al tocar la tarjeta, Sitios muestra solo esos.
 enum SiteGap {
   guards('sin guardas'),
+  alone('con un puesto sin guarda'),
   supervisor('sin supervisor'),
   check('ningún guarda verificó en turnos de hoy');
 
@@ -461,7 +465,11 @@ class AdminData {
     this.alerts = const [],
     this.supAssign = const {},
     this.repeatReviews = const {},
+    this.posts = const [],
   });
+
+  /// Cómo está cada puesto de sus sitios activos.
+  final List<PostState> posts;
 
   /// Sitios que ve cada supervisor (tabla `supervisor_sites`): supervisorId -> siteIds.
   final Map<String, Set<String>> supAssign;
@@ -643,6 +651,9 @@ class AdminData {
     switch (gap) {
       case SiteGap.guards:
         return (sites: live.where((s) => guardsAt(s.id).isEmpty).toList(), known: true);
+      case SiteGap.alone:
+        final ids = {for (final p in alonePosts) p.siteId};
+        return (sites: live.where((s) => ids.contains(s.id)).toList(), known: ids.isNotEmpty || postsKnown);
       case SiteGap.supervisor:
         final covered = {for (final v in supAssign.values) ...v};
         final seen = partAt(AdminPart.supervisors) != null;
@@ -652,6 +663,13 @@ class AdminData {
         return (sites: checksKnown ? sitesWithoutCheck(ShiftDay.today()) : const [], known: checksKnown);
     }
   }
+
+  /// Los puestos que piden guarda y no lo tienen, el peor primero. Lo contesta la base (`post_states`).
+  List<PostState> get alonePosts =>
+      [for (final p in posts) if (p.alone) p]..sort((a, b) => b.level.index.compareTo(a.level.index));
+
+  /// Sin esto, "ninguno está solo" no se puede afirmar.
+  bool get postsKnown => fresh(AdminPart.posts) && posts.every((p) => p.level != SiteLevel.unknown);
 
   /// Sin los turnos no se sabe quién sigue desde anoche: "nadie verificó" sería falso.
   bool get checksKnown => fresh(AdminPart.shifts);
@@ -770,6 +788,7 @@ Future<Map<AdminPart, PartAnswer>> askAdminParts(
             .select('guard_id, note, reviewed_at, reviewer:profiles!guard_repeat_reviews_reviewed_by_fkey(full_name)')
             .primeroLoMasNuevo('reviewed_at')
             .limit(500),
+        AdminPart.posts => supabase.rpc('post_states').then((r) => r as List),
         // `document_alerts` no está en `kReads`: se pide fuera de las lecturas que esta carga puede cancelar.
         AdminPart.docs => known().then(
             (w) => w.cid == null ? const <DocAlert>[] : ReadScope.shared(() => loadDocAlerts(w.cid!))),
@@ -1039,6 +1058,10 @@ class AdminRows {
           ),
       ],
       assign: assign,
+      posts: [
+        for (final r in _kept[AdminPart.posts]?.value as List? ?? const [])
+          if (siteIds.contains((r as Map)['site_id'])) PostState(r),
+      ],
       stale: {for (final p in _failed) p: at(p)},
       at: {for (final e in _kept.entries) e.key: e.value.at},
       came: _came,

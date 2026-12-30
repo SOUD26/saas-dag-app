@@ -78,7 +78,7 @@ module.exports = async (aud) => {
       return base;
     });
     if (!S) throw new Error('sin el sitio no se puede seguir');
-    await paso('C320 "De turno ahora": el nombre de quien está en Garita 1 y "Sin guarda" en Garita 2, sin contar cupo', [adm, sup], async () => {
+    await paso('C320 "De turno ahora": el nombre de quien está en Garita 1 y "Garita 2 sin guarda", sin contar cupo', [adm, sup], async () => {
       await admin.rpc('set_site_guards', { p_site: S.id, p_items: [{ guard_id: ga.id, post_id: S.posts[0].id }] });
       await admin.rpc('set_site_supervisors', { p_site: S.id, p_supervisor_ids: [yoSup.id] });
       // El supervisor ve un solo sitio: así "Abrir el sitio" en su Inicio abre este.
@@ -86,7 +86,7 @@ module.exports = async (aud) => {
       await ga.iniciar(S.id); await ga.puesto(S.posts[0].id); await ga.conSenal();
       await pantalla(adm, /^Sitios/); await ui.tapText(adm, new RegExp(SITIO), { wait: 5000 });
       await ui.recargar(sup); await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 6000 });
-      for (const p of [adm, sup]) { await lee(p, 'Sin guarda'); await lee(p, ga.nombre); await noLee(p, /nadie · 0 de|\b\d de 1\b/); }
+      for (const p of [adm, sup]) { await lee(p, 'Garita 2 sin guarda'); await lee(p, ga.nombre); await noLee(p, /nadie · 0 de|\b\d de 1\b/); }
     });
     await paso('C303 Un APK viejo que manda 2 guardas a la vez lee qué pasó y qué hacer, y no se guarda nada', [], async () => {
       const antes = sql(`select string_agg(name || guards_on_duty, ',' order by sort_order) from public.site_posts where site_id = '${S.id}'`);

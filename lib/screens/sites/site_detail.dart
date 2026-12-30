@@ -20,7 +20,8 @@ import '../admin/admin_ui.dart' show Panel, Pill, toast, kOk;
 import '../admin/staff_file.dart' show fmtDate;
 import '../condo/residents_page.dart' show openResidents;
 import '../supervisor/shift_cover.dart' show SiteCoverButton;
-import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels, loadSiteBoard, markUnsure;
+import '../supervisor/site_board.dart' show PunctualityLine, SiteLevel, SiteLevels, kNoLongerHere, loadSiteBoard, markUnsure;
+import 'post_state.dart';
 import 'emergency_card.dart';
 import 'gate_card.dart';
 import 'guard_assign.dart';
@@ -976,9 +977,12 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       for (final p in s.posts)
         if (p.guards.length < p.guardsRequired) p,
     ];
-    final noDuty = _ov != null && _duty.isEmpty && s.posts.isNotEmpty;
+    final alone = [
+      for (final p in _states ?? const <PostState>[])
+        if (p.alone) p,
+    ];
     return [
-      if (short.isNotEmpty || noDuty)
+      if (short.isNotEmpty || alone.isNotEmpty)
         _card('Qué falta', [
           for (final p in short)
             Text('${p.name}: ${_missingGuards(p)} por asignar.',
@@ -987,8 +991,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             Text(widget.asAdmin
                 ? 'Toque «Asignar», aquí abajo, y elija el guarda y su puesto.'
                 : 'Pídale al administrador que lo asigne.'),
-          if (noDuty)
-            const Text('Ahora nadie está de turno: el guarda asignado debe iniciar turno desde su teléfono.'),
+          if (alone.isNotEmpty) const SizedBox(height: 4),
+          for (final p in alone) PostStateLine(p),
         ]),
       if (short.isNotEmpty && widget.asAdmin && s.id != null && s.companyId != null)
         SiteGuardsCard(siteId: s.id!, companyId: s.companyId!),
@@ -1131,6 +1135,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     );
   }
 
+  /// Cómo está cada puesto, según la base. Nulo si no se pudo leer.
+  List<PostState>? get _states => _ov == null ? null : postsOf(_ov!);
+
   List<Map<String, dynamic>> get _duty => [
         for (final x in (_ov?['on_duty'] as List? ?? const []))
           Map<String, dynamic>.from(x as Map),
@@ -1165,9 +1172,11 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 15.5)),
+                // Una etiqueta larga (varios puestos por su nombre) baja al renglón siguiente en vez de salirse.
+                child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15.5)),
+                  if (tag != null && level != null) Pill(tag, SiteLevels.colors(level).$1),
+                ]),
               ),
               if (small != null && tag == null)
                 Flexible(
@@ -1177,8 +1186,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                       style: const TextStyle(
                           color: AppColors.muted, fontSize: 13.5)),
                 ),
-              if (tag != null && level != null)
-                Pill(tag, SiteLevels.colors(level).$1),
               const SizedBox(width: 6),
               const Icon(Icons.chevron_right_rounded,
                   size: 20, color: Color(0xFF9AA0AB)),
@@ -1217,7 +1224,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     final o = _ov;
     final level = o == null ? SiteLevel.unknown : SiteLevels.of(o);
     final lc = SiteLevels.colors(level);
-    final noDuty = o != null && _duty.isEmpty && s.posts.isNotEmpty;
+    final states = _states ?? const <PostState>[];
+    final worst = worstOf(states);
     final short = s.posts.fold<int>(
         0,
         (n, p) =>
@@ -1232,13 +1240,13 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     // Filas de "Revisar" y su nivel (cada fila con problema cuenta uno en su color).
     SiteLevel? postsLevel;
     String? postsTag;
-    // Son dos cosas distintas: faltan guardas por asignar, o los asignados no han iniciado turno.
-    if (short > 0) {
-      postsLevel = noDuty ? SiteLevel.orange : SiteLevel.yellow;
-      postsTag = short == 1 ? 'Falta asignar 1 guarda' : 'Faltan asignar $short guardas';
-    } else if (noDuty) {
-      postsLevel = SiteLevel.orange;
-      postsTag = 'Nadie de turno ahora';
+    // Son dos cosas distintas: faltan guardas por asignar, o el puesto está solo ahora.
+    if (short > 0 || worst.index > SiteLevel.unknown.index) {
+      postsLevel = worst.index > SiteLevel.yellow.index ? worst : SiteLevel.yellow;
+      postsTag = [
+        if (aloneShort(states) case final a?) a,
+        if (short > 0) short == 1 ? 'Falta asignar 1 guarda' : 'Faltan asignar $short guardas',
+      ].join(' · ');
     }
     final photoLevel = missed > 0 ? SiteLevel.yellow : null;
     final peopleRows = <Widget>[
@@ -1417,8 +1425,6 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       missingEmergency != null ? SiteLevel.yellow : null,
     ];
 
-    final pst = o?['punctuality'] is Map ? (o!['punctuality'] as Map)['status'] : null;
-    final covering = pst == 'covered_way' || pst == 'covered';
     return [
       // Quien cubre un puesto (supervisor o administrador) ve aquí la ronda QR de ese puesto; si no cubre nada, no se ve.
       if (s.id != null && AppModules.on('rondas')) CoverPatrolCard(siteId: s.id!),
@@ -1485,12 +1491,12 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           onDuty: _duty),
       const SizedBox(height: 2),
       _caption('Ahora'),
-      if (s.approved && s.id != null && (!covering || AppModules.on('fotos')))
+      if (s.approved && s.id != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
-            if (!covering)
-              SiteCoverButton(siteId: s.id!, tick: _ov),
+            // Si hay algo que cubrir lo contesta la base: el botón le pregunta y se esconde solo.
+            SiteCoverButton(siteId: s.id!, tick: _ov),
             if (AppModules.on('fotos'))
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -1500,22 +1506,18 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               ),
           ]),
         ),
-      if (o != null && _duty.isNotEmpty)
+      if (o != null && s.posts.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Panel(
             padding: EdgeInsets.zero,
-            child: Column(children: _dutyByPost(s)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _dutyByPost()),
           ),
-        )
-      else if (o != null && s.posts.isNotEmpty && !covering)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 14),
-          child: Panel(
-              child: NoneText('Nadie de turno en este momento.')),
         ),
       if (s.id != null) ReliefSiteCard(siteId: s.id!),
-      if (s.id != null) SiteAlertsCard(siteId: s.id!, includeEscalated: widget.asAdmin),
+      if (s.id != null)
+        SiteAlertsCard(
+            siteId: s.id!, includeEscalated: widget.asAdmin, posts: _state.good ? _states : null, postsWaiting: _state.waiting),
       ] else if (_tab == 1)
         _group(peopleRows)
       else if (_tab == 2)
@@ -1554,32 +1556,22 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         ]),
       );
 
-  /// De turno ahora. Con un solo puesto, la lista simple de siempre; con varios, agrupada por puesto,
-  /// con "Sin guarda" en el que no tiene a nadie.
-  List<Widget> _dutyByPost(SiteFull s) {
-    final duty = _duty;
+  /// Cada puesto con su estado (el de la base) y, debajo, a quién se puede llamar en él.
+  List<Widget> _dutyByPost() {
+    const pad = EdgeInsets.fromLTRB(14, 12, 14, 8);
+    final states = _states, sure = _state.good, duty = _duty;
     final rows = <Widget>[];
     void add(Widget w) {
       if (rows.isNotEmpty) rows.add(const Divider(height: 1, thickness: 1, color: AppColors.line));
       rows.add(w);
     }
 
-    final grouped = s.posts.length > 1;
-    if (!grouped) {
-      for (final g in duty) {
-        add(_dutyRow(g, false));
-      }
-      return rows;
-    }
+    if (states == null || !sure) add(const Padding(padding: pad, child: PostsUnread()));
     final shown = <Map<String, dynamic>>{};
-    for (final p in s.posts) {
-      final here = [
-        for (final g in duty)
-          if (g['post_id'] != null ? g['post_id'] == p.id : g['post'] == p.name) g,
-      ];
-      shown.addAll(here);
-      add(DutyPostHeader(name: p.name, empty: here.isEmpty));
-      for (final g in here) {
+    for (final p in states ?? const <PostState>[]) {
+      add(PostStateLine(p, confirmed: sure, padding: pad));
+      for (final g in duty.where((g) => g['post_id'] == p.id)) {
+        shown.add(g);
         rows.add(_dutyRow(g, false));
       }
     }
@@ -1598,7 +1590,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(children: [
         RingAvatar(
-            name: name, color: SiteLevels.colors(SiteLevel.ok).$1, size: 44),
+            name: name, color: SiteLevels.colors(g['counts'] == false || !_state.good ? SiteLevel.unknown : SiteLevel.ok).$1, size: 44),
         const SizedBox(width: 12),
         Expanded(
           child:
@@ -1606,13 +1598,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             Text(name,
                 style: const TextStyle(
                     fontWeight: FontWeight.w600, fontSize: 15.5)),
-            Text(
-              [
-                if (showPost && g['post'] != null) '${g['post']}',
-                if (since != null) 'desde ${_hm(since)}'
-              ].join(' · '),
-              style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
-            ),
+            // Desde cuándo tiene el puesto ya lo dice la línea del puesto, arriba.
+            if (showPost || g['counts'] == false)
+              Text(
+                [
+                  if (showPost && g['post'] != null) '${g['post']}',
+                  if (g['counts'] == false) kNoLongerHere else if (since != null) 'desde ${_hm(since)}'
+                ].join(' · '),
+                style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
+              ),
             // Se fue sin entregar el puesto: solo el administrador (el servidor lo exige).
             if (widget.asAdmin && g['guard_id'] != null)
               TextButton(
@@ -1858,27 +1852,3 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
   }
 }
 
-/// Encabezado de un puesto en "De turno ahora": su nombre, y "Sin guarda" si no hay nadie.
-class DutyPostHeader extends StatelessWidget {
-  const DutyPostHeader({super.key, required this.name, required this.empty});
-  final String name;
-  final bool empty;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-        child: Row(children: [
-          Expanded(
-            child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-          ),
-          if (empty) ...[
-            const SizedBox(width: 8),
-            const Flexible(
-              child: Text('Sin guarda',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: kOrange)),
-            ),
-          ],
-        ]),
-      );
-}

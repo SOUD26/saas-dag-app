@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/screens/monitor/monitor_home.dart';
-import 'package:saas_dag_app/screens/supervisor/site_board.dart';
 import 'package:saas_dag_app/screens/supervisor/supervisor_home.dart';
 import 'package:saas_dag_app/util/clock.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -64,15 +63,6 @@ void main() {
     await settle(t);
     expect(Supabase.instance.client.auth.currentSession, isNotNull);
     await FakeSupabase.closeScreen(t);
-  });
-
-  test('sitio sin nadie en turno: siempre dice qué pasa y qué hacer según el caso', () {
-    String line(String? status) => SiteLevels.emptyPost({'pending_red': 1, 'punctuality': {'status': status}});
-    expect(line(null), contains('sin guarda'));
-    expect(line('missing'), contains('llame a quien debía estar'));
-    expect(line('covered_way'), allOf(contains('sin guarda'), contains('ya va en camino')));
-    expect(line('covered'), contains('cubierto'));
-    expect(SiteLevels.emptyPost({'sin_confirmar': true}), contains('No se pudo confirmar'));
   });
 
   test('"desde" lleva "las" hoy y el día si no es de hoy', () {

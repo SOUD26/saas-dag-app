@@ -86,7 +86,7 @@ class PartesRecorridos extends PartesPanel {
   static String _texto(EdicionRecorridos x, SitioVista s) => textoRecorrido(s, [for (final p in x.recorrido) puntoDe(p)]);
   static String _deQuien(EdicionRecorridos x, SitioVista s) => switch (x.deQuien) {
         null => 'Todo el sitio',
-        (:final id, :final nombre) => switch (s.enPuesto(id)) { null => '$nombre, hoy sin guarda', final guarda => '$nombre, hoy con $guarda' },
+        (:final id, :final nombre) => s.comoEsta(id, nombre),
       };
 
   static Widget _vacio(EdicionRecorridos x) => LoadScope(
