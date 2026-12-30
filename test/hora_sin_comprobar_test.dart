@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/screens/sites/novelties.dart';
-import 'package:saas_dag_app/screens/sites/patrol.dart';
 import 'package:saas_dag_app/screens/sites/photo_reports.dart';
 import 'package:saas_dag_app/screens/sites/site_detail.dart';
 import 'package:saas_dag_app/screens/sites/visit_history.dart';
@@ -58,6 +57,9 @@ void main() {
         '29/12 8:05 AM según su teléfono. Llegó al sistema a las 6:10 PM. No se pudo comprobar la hora');
     expect(dice(DateTime(2026, 12, 28, 8, 5), DateTime(2026, 12, 29, 18, 10)),
         '28/12 8:05 AM según su teléfono. Llegó al sistema el 29/12 6:10 PM. No se pudo comprobar la hora');
+    // Un teléfono con la fecha un año atrás: sin el año se leería como de hoy.
+    expect(dice(DateTime(2025, 12, 30, 8, 5), DateTime(2026, 12, 30, 18, 10)),
+        '30/12/2025 8:05 AM según su teléfono. Llegó al sistema a las 6:10 PM. No se pudo comprobar la hora');
   });
 
   testWidgets('C17 una lista vacía, o sin nada "sin señal", no pregunta nada', (t) async {
@@ -138,26 +140,6 @@ void main() {
     expect(find.text('Entrada: $dosHoras'), findsOneWidget);
     expect((FakeSupabase.sent['rpc/note_doubts'] as Map)['p_refs'], ['mal', 'bien']);
     expect(veces(), 1);
-    await FakeSupabase.closeScreen(t);
-  });
-
-  testWidgets('C17 los puntos de una ronda', (t) async {
-    FakeSupabase.answers['patrol_settings'] = [
-      {'enabled': true, 'every_minutes': 120, 'window_minutes': 30, 'method': 'qr'},
-    ];
-    FakeSupabase.answers['patrol_rounds'] = [
-      {'id': 'r1', 'due_at': dijo, 'expires_at': llego, 'status': 'missed', 'points_total': 2},
-    ];
-    // La lista de rondas cuenta los puntos que sí valieron (ninguno); el detalle trae también los que no.
-    FakeSupabase.answers['patrol_scans'] = (Uri u) => [
-      if (u.queryParameters.containsKey('or')) for (final id in ['mal', 'bien']) {'id': id, 'point_id': id, 'scanned_at': dijo, 'method': 'qr', 'round_id': null, 'offline': true},
-    ];
-    FakeSupabase.answers['rpc/note_doubts'] = [duda('mal', 'scan')];
-    await show(t, const PatrolPage(siteId: 's1', siteName: 'S', asAdmin: true), size: wide);
-    await t.tap(find.textContaining(' de 2').last);
-    await settle(t);
-    expect(find.textContaining('enviado sin señal'), findsNWidgets(2));
-    expect(find.text(dosHoras), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });
 

@@ -50,14 +50,13 @@ comment on function private.note_hour is 'Única que decide a qué hora pasó al
 create table private.note_receipts (
   id uuid primary key,
   person_id uuid,
-  company_id uuid not null references public.companies(id) on delete cascade,
-  site_id uuid references public.sites(id) on delete cascade,
+  company_id uuid not null,  -- sus llaves a empresas y sitios se ponen al final (sección 7)
+  site_id uuid,
   kind text not null,
   ref_id uuid,
   said_at timestamptz not null,
   clock jsonb,
-  arrived_at timestamptz not null default now(),
-  at timestamptz not null
+  arrived_at timestamptz not null default now()
 );
 create index note_receipts_ref_idx on private.note_receipts (ref_id);
 create index note_receipts_company_idx on private.note_receipts (company_id);
@@ -80,12 +79,12 @@ begin
   if sure then return; end if;
   select s.id, s.company_id into v_site, v_company from public.sites s where s.id = p_site;
   -- El mismo envío otra vez no hace otro renglón.
-  insert into private.note_receipts (id, person_id, company_id, site_id, kind, ref_id, said_at, clock, at)
+  insert into private.note_receipts (id, person_id, company_id, site_id, kind, ref_id, said_at, clock)
   values (md5(concat_ws('|', 'note', v_uid, p_kind, p_ref, extract(epoch from p_said)))::uuid, v_uid, coalesce(v_company, private.user_company()),
-          v_site, p_kind, p_ref, p_said, p_clock, note_take.at)
+          v_site, p_kind, p_ref, p_said, p_clock)
   on conflict (id) do nothing;
 end $$;
-comment on function private.note_take is 'Le pregunta la hora a private.note_hour y, si no se pudo comprobar, deja constancia. Única que escribe en private.note_receipts.';
+comment on function private.note_take is 'Le pregunta la hora a private.note_hour y, si no se pudo comprobar, deja constancia. Única que escribe en private.note_receipts. Se llama al escribir el hecho: un envío repetido no la llama.';
 
 create function public.note_doubts(p_refs uuid[])
 returns table(ref_id uuid, kind text, said_at timestamptz, arrived_at timestamptz)
@@ -394,6 +393,7 @@ declare
   v_tap timestamptz := (p_entry ->> 'at')::timestamptz;
   v_at timestamptz;
   v_sure boolean;          -- ¿esa hora es de fiar? (private.note_hour)
+  v_sent timestamptz;      -- cuándo lo mandaron: antes de eso no pudo llegar
   v_eid uuid := coalesce((p_entry ->> 'id')::uuid, gen_random_uuid());
   v_photo text;
   v_scanned boolean;       -- marcó en la entrada (con el QR o con "No puedo leer el QR"): ese hecho se guarda aunque ya no cuente
@@ -428,8 +428,8 @@ begin
   if p_ticket is not null and not v_app and private.cover_arrival_due(v_uid, p_shift) then
     return jsonb_build_object('ok', false, 'need_key', true, 'message', v_key_msg);
   end if;
-  select t.decides_at, t.sure into v_at, v_sure
-    from private.note_take('cover_arrive', p_shift, v_site.id, v_tap, p_clock, (select max(e.happened_at) from public.shift_events e where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = v_uid)) t;
+  select max(e.happened_at) into v_sent from public.shift_events e where e.event = 'covered' and e.shift_id = p_shift and e.covered_by = v_uid;
+  select t.decides_at, t.sure into v_at, v_sure from private.note_hour(v_tap, p_clock, v_sent) t;
   v_scanned := p_entry is not null and not v_ask and not coalesce(p_is_mocked, false) and not coalesce((p_entry ->> 'mocked')::boolean, false)
                and private.entry_mode(v_site.id, p_entry, v_at) in ('qr', 'no_qr');
   v_photo := case when coalesce((p_entry ->> 'photo')::boolean, false) then v_site.company_id::text || '/' || v_site.id::text || '/' || v_eid::text || '.jpg' end;
@@ -454,6 +454,8 @@ begin
     -- El GPS lo marcó antes de que entrara el escaneo: la hora en que escaneó también se guarda.
     if v_scanned then
       perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, v_tap, v_sure);
+      -- Aquí solo se escribe el escaneo: la duda es de él y no de la llegada, que ya tenía su hora.
+      perform private.note_take('cover_scan', v_eid, v_site.id, v_tap, p_clock, v_sent);
     end if;
     return jsonb_build_object('ok', true, 'already', true, 'photo_path', case when v_scanned then v_photo end);
   elsif sh.cancelled then
@@ -468,6 +470,7 @@ begin
   if v_late is not null then
     select full_name into v_name from public.profiles where id = v_uid;
     perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', private.entry_mode(v_site.id, p_entry, v_at), v_at, v_photo, p_entry, v_tap, v_sure, v_late);
+    perform private.note_take('cover_scan', v_eid, v_site.id, v_tap, p_clock, v_sent);
     insert into public.alert_messages (company_id, alert_id, site_id, author_name, author_role, kind, body)
     select a.company_id, a.id, a.site_id, 'Sistema', 'system', 'timeline',
            coalesce(v_name, 'Quien cubría') || ' marcó su llegada en la entrada a las ' || private.hora(v_site.company_id, v_at)
@@ -529,6 +532,7 @@ begin
                                  case when p_entry ? 'at' then greatest(v_at, cov.happened_at) else now() end, v_entry) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
+  perform private.note_take('cover_arrive', p_shift, v_site.id, v_tap, p_clock, v_sent);
   if v_entry is not null then
     perform private.entry_scan_add(v_eid, v_uid, v_site.id, p_shift, 'cover', v_entry, greatest(v_at, cov.happened_at), v_photo, p_entry, v_tap, v_sure);
   end if;
@@ -554,8 +558,7 @@ declare
   v_at timestamptz;
   v_tap timestamptz;       -- la hora del toque
 begin
-  select t.decides_at into v_tap
-    from private.note_take('cover_cant', p_shift, (select s.site_id from public.shifts s where s.id = p_shift), p_happened_at, p_clock) t;
+  select t.decides_at into v_tap from private.note_hour(p_happened_at, p_clock) t;
   e := private.cover_at_tap(v_uid, p_shift, v_tap);
   if e.id is null then
     raise exception 'Usted no va en camino a cubrir este turno.' using errcode = '42501';
@@ -583,6 +586,7 @@ begin
   if not private.cover_stand_down(e.id, v_text, 'app', v_at, v_uid, v_name, v_role) then
     return jsonb_build_object('ok', true, 'already', true);
   end if;
+  perform private.note_take('cover_cant', p_shift, e.site_id, p_happened_at, p_clock);
   -- A quién le suena y si sube lo decide la dueña del compromiso; el motivo queda en el caso.
   perform private.alert_commit('no_puede', p_event => e.id, p_note => v_why, p_by => v_uid);
   -- Si otra persona ya llegó y el caso está "Cubierto, por decidir", no suena nada, pero el aviso queda escrito en el caso:
@@ -624,8 +628,7 @@ declare
   v_who text := private.cover_off_who(v_uid);
   v_next text;
 begin
-  select x.decides_at into v_tap
-    from private.note_take('cover_delay', p_shift, (select s.site_id from public.shifts s where s.id = p_shift), p_happened_at, p_clock) x;
+  select x.decides_at into v_tap from private.note_hour(p_happened_at, p_clock) x;
   -- El mismo envío del que habla el aviso, con la misma regla de "No puedo llegar".
   e := private.cover_at_tap(v_uid, p_shift, v_tap);
   if e.id is null then
@@ -655,6 +658,7 @@ begin
   end if;
   v_ans := private.cover_link(e.id, e.shift_id, p_eta, v_note, e.id);
   update public.shift_cover_eta set delay_ids = delay_ids || p_id where event_id = e.id;
+  perform private.note_take('cover_delay', p_shift, e.site_id, p_happened_at, p_clock);
   v_next := private.cover_decides(e.id);
   return jsonb_build_object('ok', true, 'answer', v_ans, 'until', case when v_ans = 'callada' then p_eta else v_till end,
     'message', case v_ans
@@ -720,7 +724,7 @@ begin
   -- Se descuenta la precisión del GPS (hasta 50 m): solo cuenta como "fuera" lo que de verdad está fuera.
   v_outside := v_ref is not null and v_ref - least(coalesce(p_accuracy_m, 0), 50) > v_limit;
   v_reject := v_outside and v_validate;
-  select t.at, t.late, t.late and not t.sure into v_at, v_late, v_stale from private.note_take('scan', p_id, pp.site_id, p_happened_at) t;
+  select t.at, t.late, t.late and not t.sure into v_at, v_late, v_stale from private.note_hour(p_happened_at) t;
   v_hm := private.hora(v_site.company_id, v_at);
 
   -- Hora vieja sin comprobar o ubicación falsa: se guarda, pero no cuenta para ninguna ronda.
@@ -742,6 +746,7 @@ begin
   if v_n = 0 then
     return jsonb_build_object('status', 'duplicate');
   end if;
+  perform private.note_take('scan', p_id, pp.site_id, p_happened_at);
 
   if v_mocked then
     perform private.alert_open(
@@ -752,7 +757,7 @@ begin
     perform private.alert_open(
       p_kind => 'ronda_hora_por_revisar', p_company_id => pp.company_id, p_site_id => pp.site_id, p_guard_id => v_uid,
       p_source => 'round', p_source_id => p_id, p_severity => 'orange', p_title => 'Escaneo de ronda con hora por revisar',
-      p_detail => pp.name || ' · el teléfono dice que fue a las ' || private.hora(v_site.company_id, p_happened_at) || ' y no se pudo comprobar · no cuenta para la ronda hasta que alguien lo revise');
+      p_detail => pp.name || ' · hora del teléfono: ' || private.hora(v_site.company_id, p_happened_at) || ', sin comprobar · no cuenta para la ronda hasta que alguien lo revise');
   elsif v_outside and v_validate then
     -- H3: UNA alerta por ronda (o por escaneo si no hubo ronda), con todos los puntos fuera.
     select count(*), string_agg(p.name || ' (' || round(coalesce(x.point_distance_m, x.distance_m))::int || ' m)', ', '
@@ -1382,7 +1387,7 @@ begin
                        (select a.site_id from public.alerts a where a.id = p_ref_id and a.company_id = v_company),
                        (select pe.site_id from public.panic_events pe where pe.id = p_ref_id and pe.company_id = v_company));
   end if;
-  select t.at into v_at from private.note_take('evidence', p_id, v_site, p_happened_at) t;
+  select t.at into v_at from private.note_hour(p_happened_at) t;
   insert into public.location_evidence (id, company_id, site_id, user_id, kind, ref_id, lat, lng, accuracy_m, is_mocked, happened_at)
   values (p_id, v_company, v_site, v_uid,
           case when p_kind in ('entry', 'exit', 'panic', 'photo', 'arrival', 'verification', 'log', 'incident', 'report', 'handover') then p_kind else 'other' end,
@@ -1390,6 +1395,7 @@ begin
   on conflict (id) do nothing;
   get diagnostics v_n = row_count;
   if v_n = 0 then return false; end if;
+  perform private.note_take('evidence', p_id, v_site, p_happened_at);
   perform private.location_flag(v_company, v_site, v_uid, v_role, p_kind, p_accuracy_m, p_is_mocked, v_at);
   return true;
 end $function$;
@@ -1976,8 +1982,6 @@ revoke all on function private.cover_auto_arrive(uuid, timestamptz, double preci
   private.beat_settle(uuid, boolean, boolean) from public, anon, authenticated;
 
 -- ───────────────────────── 6. Lo que entró último, arriba ─────────────────────────
-create index site_log_entered_idx on public.site_log (site_id, created_at desc);
-
 CREATE OR REPLACE FUNCTION public.site_novelties(p_site uuid, p_limit integer DEFAULT 50)
  RETURNS TABLE(id uuid, body text, happened_at timestamp with time zone, created_at timestamp with time zone, author_name text, client_visible boolean, converted_at timestamp with time zone, case_no bigint, is_new boolean)
  LANGUAGE plpgsql
@@ -2004,3 +2008,39 @@ begin
    limit greatest(1, least(coalesce(p_limit, 50), 200));
 end $function$;
 
+-- Una hora de hace más de medio año lleva también el año: sin él, la de un teléfono con la fecha un año atrás se lee como de hoy.
+create or replace function private.hora(p_company uuid, p_at timestamptz)
+returns text language sql stable security definer set search_path = '' as $$
+  with l as (
+    select (p_at at time zone private.photo_tz()) t, (now() at time zone private.photo_tz())::date hoy
+  )
+  select case when l.t::date = l.hoy then '' when abs(l.t::date - l.hoy) < 180 then to_char(l.t, 'DD/MM ') else to_char(l.t, 'DD/MM/YYYY ') end
+         || to_char(l.t, private.hora_formato(p_company))
+    from l
+$$;
+
+-- ───────────────────────── 7. Lo que ocupa tablas de todos, al final ─────────────────────────
+-- Un pánico nuevo escribe en la bitácora (private.panic_log): si esto se forma sin límite detrás de otra acción, el pánico se forma detrás. Se
+-- espera 2 segundos por la bitácora y las otras dos se toman solo si están libres; si no, se suelta todo, se deja pasar a los demás y se intenta otra vez.
+do $$
+declare
+  v_antes text := current_setting('lock_timeout');
+begin
+  for i in 1..10 loop
+    begin
+      perform set_config('lock_timeout', '2s', true);
+      lock table public.site_log in share mode;
+      lock table public.companies, public.sites in share row exclusive mode nowait;
+      perform set_config('lock_timeout', v_antes, true);
+      return;
+    exception when lock_not_available then
+      raise notice 'La bitácora, las empresas o los sitios estaban ocupados: intento % de 10', i;
+    end;
+    if i < 10 then perform pg_sleep(3); end if;
+  end loop;
+  raise exception 'La bitácora, las empresas o los sitios siguieron ocupados: no se cambió nada. Vuelva a publicar.' using errcode = '55P03';
+end $$;
+
+alter table private.note_receipts add foreign key (company_id) references public.companies(id) on delete cascade,
+  add foreign key (site_id) references public.sites(id) on delete cascade;
+create index site_log_entered_idx on public.site_log (site_id, created_at desc);

@@ -72,7 +72,7 @@ do $$
 declare
   c latido.caso; h latido.caso; r text := ''; j jsonb; e text; v public.shift_verifications;
   k uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid; pt uuid; al uuid; otra uuid; adm uuid; cli uuid; sup2 uuid; u uuid; n int; m int;
-  h10 constant timestamptz := now() - interval '10 hours'; ano constant timestamptz := now() - interval '1 year'; x record; q text;
+  h10 constant timestamptz := now() - interval '10 hours'; ano constant timestamptz := now() - interval '1 year'; x latido.caso; q text;
 begin
   -- ── C1: lo de hace 10 horas, solo con la hora del teléfono (así manda el APK de hoy) ──
   c := latido.caso(); adm := pg_temp.persona(c.co, 'company_admin', 'Josselyn'); update public.sites set visitor_control = true where id = c.s;
@@ -121,6 +121,40 @@ begin
     execute 'select private.note_take(''log'', $1, $2, $3)' using k, c.s, h10; execute 'select private.note_take(''log'', $1, $2, $3)' using k, c.s, h10;
   exception when undefined_function then n := -1; end;
   r := pg_temp.t(r, 'C13 el mismo envío otra vez: una sola constancia', n = 1 and pg_temp.constancias(k) = 1);
+
+  -- El mismo envío entra comprobado, se pierde la respuesta y el teléfono lo repite horas después, cuando su hora ya no se puede comprobar.
+  k3 := gen_random_uuid(); k4 := gen_random_uuid(); pt := gen_random_uuid();
+  insert into public.patrol_points (id, company_id, site_id, name, code) values (pt, c.co, c.s, 'Portón', 'HORADELTOQUE' || upper(left(replace(pt::text, '-', ''), 6)));
+  perform pg_temp.como(c.g);
+  foreach n in array array[1, 5] loop
+    perform public.record_location_evidence(k3, 'log', k, c.s, 14.6, -90.5, 10, false, now() - make_interval(hours => n));
+    j := public.patrol_scan(k4, 'HORADELTOQUE' || upper(left(replace(pt::text, '-', ''), 6)), 14.6, -90.5, now() - make_interval(hours => n));
+  end loop;
+  execute 'reset role';
+  r := pg_temp.t(r, 'C13 ubicación repetida horas después: ninguna constancia', (select happened_at = now() - interval '1 hour' from public.location_evidence where id = k3) and pg_temp.constancias(k3) = 0);
+  r := pg_temp.t(r, 'C13 punto de ronda repetido horas después: ninguna constancia', j ->> 'status' = 'duplicate' and (select not time_review from public.patrol_scans where id = k4) and pg_temp.constancias(k4) = 0);
+  foreach q in array array['demora', 'no_puedo', 'llegue'] loop
+    x := latido.caso(); h := latido.va_en_camino(x); k3 := gen_random_uuid(); e := '';
+    foreach n in array array[0, 5] loop
+      perform pg_temp.como(h.g);
+      begin
+        case q when 'demora' then perform public.cover_delay(k3, x.sh, now() + interval '25 minutes', 'Tráfico', now() - make_interval(hours => n));
+          when 'no_puedo' then perform public.cover_cant_arrive(x.sh, 'averia', null, now() - make_interval(hours => n));
+          else perform public.shift_cover_arrive(x.sh, 14.6, -90.5, 10, false, h.tk, jsonb_build_object('id', k3, 'at', now() - make_interval(hours => n))); end case;
+        e := e || 'entra ';
+      exception when others then e := e || sqlerrm; end;
+      execute 'reset role';
+    end loop;
+    r := pg_temp.t(r, 'C13 ' || q || ' repetido horas después: ninguna constancia (' || e || ')', e like 'entra %' and pg_temp.constancias(x.sh) = 0);
+  end loop;
+  r := pg_temp.t(r, 'C13 ... la llegada queda con su hora, y la duda es solo del escaneo que se sumó después',
+    (select happened_at = now() from public.shift_events where shift_id = x.sh and event = 'cover_arrived') and pg_temp.constancias(k3) = (select count(*) from private.site_entry_scans where id = k3 and clock_bad));
+  -- Un "Llegué" que no se acepta (lejos) no deja constancia: no hay hecho.
+  x := latido.caso(); h := latido.va_en_camino(x);
+  perform pg_temp.como(h.g);
+  j := public.shift_cover_arrive(x.sh, 14.7, -90.5, 10, false, h.tk, jsonb_build_object('id', gen_random_uuid(), 'at', now() - interval '5 hours'));
+  execute 'reset role';
+  r := pg_temp.t(r, 'C13 un "Llegué" que no se acepta: ninguna constancia', j ->> 'ok' = 'false' and pg_temp.constancias(x.sh) = 0);
 
   -- ── C14: quién ve las dos horas ──
   otra := gen_random_uuid(); insert into public.companies (id, name) values (otra, 'Otra Empresa');
@@ -222,7 +256,7 @@ begin
   r := pg_temp.t(r, 'C7 punto de hace 3 h: se guarda, no se une a la ronda y queda por revisar', (select time_review and offline and round_id is null and attempt_round_id is null from public.patrol_scans where id = k) and j ->> 'review' = 'true');
   r := pg_temp.t(r, 'C7 ... con su hora y su constancia', (select scanned_at = now() - interval '3 hours' from public.patrol_scans where id = k) and pg_temp.constancias(k) = 1);
   r := pg_temp.t(r, 'C7 ... la alerta de la ronda sigue abierta y la del punto dice qué hora marcaba', (select resolved_at is null and reviewed_at is null from public.alerts where source_id = k2)
-    and (select detail like '%el teléfono dice que fue a las ' || private.hora(c.co, now() - interval '3 hours') || ' y no se pudo comprobar%' from public.alerts where source_id = k and kind = 'ronda_hora_por_revisar'));
+    and (select detail like '%hora del teléfono: ' || private.hora(c.co, now() - interval '3 hours') || ', sin comprobar%' from public.alerts where source_id = k and kind = 'ronda_hora_por_revisar'));
 
   -- ── C8: la foto y su alerta ──
   k := pg_temp.foto(c, interval '100 minutes'); k2 := pg_temp.foto(c, interval '30 minutes');

@@ -14,7 +14,6 @@ import '../guard/patrol_code.dart';
 import 'patrol_print.dart';
 import 'site_data.dart' show kOrange;
 import '../../util/clock.dart';
-import '../../util/hora_sin_comprobar.dart';
 
 // Rondas. Diseño: `plan-rondas-qr-y-sin-senal`, `rondas-por-zona` (2026-12-15) y contrato de rondas v1.2 (2026-12-18):
 // método por sitio (foto o QR), horario fijo o aleatorio con garantía, "Validar GPS" medido al punto marcado,
@@ -1065,7 +1064,7 @@ class _PatrolPageState extends State<PatrolPage> {
           .or('round_id.eq.${r['id']},attempt_round_id.eq.${r['id']}')
           .primeroLoMasViejo('scanned_at', desempate: 'id')
           .limit(200);
-      scans = await withHourDoubts([for (final x in rows) Map<String, dynamic>.from(x)]);
+      scans = [for (final x in rows) Map<String, dynamic>.from(x)];
     } catch (_) {
       if (mounted) toast(context, 'No se pudo cargar la ronda. Revise la señal.');
       return;
@@ -1107,7 +1106,6 @@ class _PatrolPageState extends State<PatrolPage> {
                           ].join(' · '),
                           style: TextStyle(color: x['round_id'] == null ? AppColors.danger : AppColors.muted),
                         ),
-                        HourDoubt(x),
                         if (x['photo_path'] != null && x['photo_deleted_at'] == null && urls[x['id']] == null)
                           const Text('Foto: $kNoData', style: TextStyle(color: AppColors.muted)),
                         if (urls[x['id']] != null)
