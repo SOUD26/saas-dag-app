@@ -60,17 +60,47 @@ module.exports = async (aud) => {
       if (/^Cerrar turno$/m.test(await ui.text(adm))) throw Object.assign(new Error('el detalle todavía ofrece "Cerrar turno" y el guarda ya no tiene el puesto'), { screen: t });
       return t.match(/Cerrado por admin[^\n]*/)[0];
     });
-    await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm, sup], async () => {
+    // Recibir otra vez tiene dos finales (`private.fault_to_decide`), según si el reloj del minuto ya había pasado la roja a
+    // administración. En los dos el puesto tiene guarda, deja de sonar y la falta queda por decidir. El 194-8 comprueba el que salga
+    // y el 194-8b provoca el otro.
+    const delPuesto = () => alertas(admin, S, '&case_state=neq.closed&source=eq.relief');
+    const recibir = async () => {
       await ga.iniciar(S.id); await ga.puesto(garita);
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
-      const abiertas = await alertas(admin, S, '&case_state=neq.closed&source=eq.relief');
-      if (abiertas.length !== 1 || !abiertas[0].review_pending || !abiertas[0].resolved_at) throw new Error(`se esperaba un solo caso, resuelto y con la falta por decidir; hay ${abiertas.length}: ${JSON.stringify(abiertas.map((x) => ({ id: x.id.slice(0, 8), title: x.title, review_pending: x.review_pending, resolved_at: x.resolved_at, cover_state: x.cover_state, created_at: x.created_at })))}`);
-      // El puesto ya tiene guarda: en ninguna pantalla sigue como urgente, solo falta decidir la falta.
+    };
+    let pasada;
+    const comprobarFinal = async () => {
+      const c = await delPuesto(), x = c[0];
+      const bien = c.length === 1 && x.review_pending && (pasada ? x.case_state === 'escalated' && !x.resolved_at && x.cover_state === 'cubierto' : x.case_state === 'open' && !!x.resolved_at);
+      if (!bien) throw new Error(`se esperaba un solo caso, ${pasada ? 'en administración y cubierto' : 'resuelto'}, con la falta por decidir; hay ${c.length}: ${JSON.stringify(c.map((y) => ({ id: y.id.slice(0, 8), title: y.title, case_state: y.case_state, review_pending: y.review_pending, resolved_at: y.resolved_at, cover_state: y.cover_state, created_at: y.created_at })))}`);
+      // El puesto ya tiene guarda: en ninguna pantalla sigue como urgente.
       await pantalla(adm, /Alertas/);
       const t = await ui.see(adm, /Por decidir falta \(1\)/);
-      if (/Urgente · actuar ya/.test(t)) throw new Error('el administrador la sigue viendo en "Urgente · actuar ya"');
-      await pantalla(sup, /Alertas/); await ui.see(sup, /Por decidir falta \(1\)/);
-      return abiertas.map((a) => `${a.title} (${a.color}, ${a.cover_state})`).join('; ');
+      if (/Urgente · actuar ya/.test(t)) throw Object.assign(new Error('el administrador la sigue viendo en "Urgente · actuar ya"'), { screen: t });
+      await pantalla(sup, /Alertas/);
+      // La del supervisor se pone al día con el aviso en vivo: se espera a que cambie antes de mirar lo que no debe decir.
+      const s = await ui.see(sup, pasada ? /En manos del administrador \(1\)/ : /Por decidir falta \(1\)/, { timeout: 30000 });
+      if (/Nadie la atiende|nadie atiende|Sin atender, también/.test(s)) throw Object.assign(new Error('el supervisor sigue leyendo que nadie la atiende, con el puesto ya recibido'), { screen: s });
+      return `${pasada ? 'ya la tenía administración' : 'aún no había pasado'}: ${x.title} (${x.color}, ${x.cover_state})`;
+    };
+    await paso('194-8 El guarda recibe otra vez: la roja deja de urgir y la falta sigue por decidir', [adm, sup], async () => {
+      await recibir();
+      pasada = (await delPuesto())[0]?.case_state === 'escalated';
+      return comprobarFinal();
+    });
+    await paso('194-8b Lo mismo por el otro final: la roja que ya pasó a administración, o la que todavía no', [adm, sup], async () => {
+      if (pasada === undefined) throw new Error('el 194-8 no llegó a recibir: no se sabe cuál es el otro final');
+      for (const c of await delPuesto()) await admin.rpc('case_close', { p_alert_id: c.id, p_outcome: 'justified', p_note: 'Prueba de Claude' });
+      pasada = !pasada;
+      // Para que no haya pasado: se cierra y se recibe lejos del cambio de minuto, que es cuando corre el reloj.
+      if (!pasada) await esperar('lejos del cambio de minuto', async () => { const s = new Date().getSeconds(); return s >= 5 && s <= 40; }, { max: 40, cada: 1 });
+      await cerrarApi(ga);
+      if (pasada) {
+        const [c] = await delPuesto();
+        if (c && c.case_state !== 'escalated') await supervisor.rpc('case_escalate', { p_alert_id: c.id, p_note: 'Prueba de Claude' });
+      }
+      await recibir();
+      return comprobarFinal();
     });
     await paso('194-9 Otro guarda recibe el mismo puesto: al primero le dice quién lo recibió', [], async () => {
       await gb.iniciar(S.id); await gb.puesto(garita);

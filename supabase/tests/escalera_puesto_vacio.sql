@@ -21,7 +21,9 @@ begin
   begin
     a := pg_temp.vacia(); v := pg_temp.cierra('sup', a); w := pg_temp.minutos(29); q := pg_temp.minutos(1); x := pg_temp.ultima();
     r := pg_temp.t(r, 'C89 cerrada y sin nadie en camino: vuelve a los 30 minutos, ni antes ni después, en el paso siguiente', w = 'nadie' and q = '1 mon sup sup2' and x.id <> a and x.step = 2 and x.related_alert_id = a, v || w || ' / ' || q || ' ' || x.step);
-    r := pg_temp.t(r, 'C89 ... y dice qué pasa, quién la cerró y qué toca', x.detail ~ '^Garita sigue sin guarda y nadie va en camino\. Supervisor Uno cerró esta alerta a las (\d\d/\d\d )?\d\d:\d\d\. Mande a alguien\.$', x.detail);
+    r := pg_temp.t(r, 'C89 ... y dice qué pasa, quién la cerró y qué toca', x.detail = 'Garita sigue sin guarda y nadie va en camino. Supervisor Uno cerró esta alerta a las ' || private.hora(x.company_id, (select o.closed_at from public.alerts o where o.id = a)) || '. Mande a alguien.'
+      -- Si la cerraron antes de la medianoche de Guatemala, la hora va con su fecha.
+      and x.detail ~ ' a las ([0-9]{2}/[0-9]{2} )?[0-9]{2}:[0-9]{2}\. ', x.detail);
     v := pg_temp.cierra('sup', x.id); w := pg_temp.minutos(30); x := pg_temp.ultima();
     r := pg_temp.t(r, 'C44 la segunda vez que la cierran, le suena a administración', w = '30 adm mon sup sup2' and x.step = 3, v || w || ' ' || x.step);
     raise exception using errcode = 'P0F02';
