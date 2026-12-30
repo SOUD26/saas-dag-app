@@ -18,6 +18,31 @@ async function launch() {
 }
 async function close() { if (browser) await browser.close(); }
 
+// Escribe en una casilla como una persona: la toca, espera a que Flutter la esté escuchando y teclea. Con fill() el texto llegaba
+// antes de eso y la app lo perdía ("Escriba su correo"). La señal es del motor web de Flutter: mientras edita una casilla de un
+// AutofillGroup le pone el atributo `form`, en el mismo momento en que empieza a oírla.
+async function escribir(page, nombre, texto) {
+  const casilla = page.getByRole('textbox', { name: nombre });
+  await casilla.click();
+  const oye = await casilla.evaluate((e) => new Promise((listo) => {
+    const fin = performance.now() + 15000;
+    const mirar = () => {
+      if (e.getRootNode().activeElement === e && e.hasAttribute('form')) listo(true);
+      else if (performance.now() > fin) listo(false);
+      else requestAnimationFrame(mirar);
+    };
+    mirar();
+  }));
+  if (!oye) throw new Error(`La casilla "${nombre}" no quedó lista para escribir en 15 s`);
+  await page.keyboard.type(texto, { delay: 12 });
+}
+// La pantalla de entrada, en un solo lugar: la usan todas las pruebas que entran con correo y contraseña en la web.
+async function llenarEntrada(page, correo) {
+  await escribir(page, 'Correo electrónico', correo);
+  await escribir(page, 'Contraseña', password());
+  await page.getByRole('button', { name: 'Ingresar' }).click();
+}
+
 // Una "persona" = un navegador con su propia sesión y, si hace falta, un GPS falso.
 async function person(role, opts = {}) {
   let last;
@@ -50,11 +75,7 @@ async function personOnce(role, { geo, email } = {}) {
   await page.waitForTimeout(1500);
   await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click());
   await page.waitForTimeout(1000);
-  await page.getByRole('textbox', { name: 'Correo electrónico' }).fill(email || EMAILS[role]);
-  await page.getByRole('textbox', { name: 'Contraseña' }).click();
-  await page.waitForTimeout(700);
-  await page.keyboard.type(password(), { delay: 12 });
-  await page.getByRole('button', { name: 'Ingresar' }).click();
+  await llenarEntrada(page, email || EMAILS[role]);
   // El texto debe ser EXACTAMENTE el de la pantalla de entrada (lib/screens/login_screen.dart). Del 16 al 19 de
   // diciembre decía "Ingresa" y la pantalla "Ingrese": la espera pasaba siempre y una entrada fallida seguía
   // el simulacro con esa persona en la pantalla de entrada (9 pasos en rojo en cadena).
@@ -154,7 +175,9 @@ async function tap(p, name, opts = {}) {
       return i;
     }, { src: re.source, flags: re.flags });
     if (idx >= 0) {
-      await p.page.locator('flt-semantics[aria-label], flt-semantics[role=button]').nth(idx).click({ timeout: 5000 });
+      // El toque tiene lo que queda del límite de tap, el mismo que en tapText, y nunca menos de 5 s. Con 5 s fijos, un toque que ya había
+      // entrado salía como falla: Playwright espera a que la página conteste, y sin tarjeta gráfica se congela al dibujar lo que se abrió.
+      await p.page.locator('flt-semantics[aria-label], flt-semantics[role=button]').nth(idx).click({ timeout: Math.max(5000, end - Date.now()) });
       await p.page.waitForTimeout(opts.wait ?? 1200);
       return;
     }
@@ -175,4 +198,4 @@ async function tapText(p, re, opts = {}) {
   else await tap(p, re, { timeout: opts.timeout || 15000, wait: 0 });
   await p.page.waitForTimeout(opts.wait ?? 1200);
 }
-module.exports = { colgadas, recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, OUT };
+module.exports = { colgadas, recargar, sinTooltip, launch, close, person, text, screenshot, see, tap, tapText, llenarEntrada, OUT };

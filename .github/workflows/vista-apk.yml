@@ -31,14 +31,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
       - name: Compilar la página, los dos APK y bajar el real
         run: |
-          flutter pub get
           ./ci/vista.sh
           VISTA_URL=http://localhost:8787/ ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-prueba.apk
           ./ci/vista-apk.sh && mv build/vista-de-prueba.apk /tmp/de-verdad.apk

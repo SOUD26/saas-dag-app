@@ -82,16 +82,11 @@ jobs:
         if: ${{ steps.ya.outputs.paso != 'true' }}
         run: node e2e/uniones.js
 
-      - uses: subosito/flutter-action@v2
+      - uses: ./.github/actions/flutter
         if: ${{ steps.ya.outputs.paso != 'true' }}
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
       - name: Compilar la web apuntando a la base local
         if: ${{ steps.ya.outputs.paso != 'true' }}
         run: |
-          flutter pub get
           flutter build web --release --pwa-strategy=none \
             --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
 
@@ -102,10 +97,10 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
 
-      - name: La medición de consultas en espera cuenta bien
+      - name: La medición de consultas en espera y el toque de botones hacen lo que dicen
         if: ${{ steps.ya.outputs.paso != 'true' }}
         working-directory: e2e
-        run: node --test en-vuelo.test.js
+        run: node --test en-vuelo.test.js ui.test.js
 
       # La empresa se siembra justo antes de probar: los relojes (pg_cron) ya corren y miran el estado de las cuentas.
       - name: Dejar lista la empresa de prueba
