@@ -148,7 +148,7 @@ begin
 
   -- Atender sigue siendo de supervisor/administración y no depende del compañero
   perform pg_temp.as_user(sup);
-  ok := public.attend_panic(e1, null);
+  ok := public.attend_panic(e1);
   reset role;
   r := r || E'\nA1 el supervisor atiende aunque un compañero dijo Voy: ' || case when ok then 'ok' else 'FALLA' end;
 

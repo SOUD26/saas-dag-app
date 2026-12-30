@@ -15,6 +15,7 @@ import 'panic_lane.dart';
 import 'panic_outbox.dart';
 import 'panic_page.dart';
 import 'panic_route_view.dart';
+import 'panic_screens.dart';
 import 'panic_track.dart';
 
 import '../alerts/web_alarm.dart';
@@ -36,8 +37,7 @@ import '../theme.dart';
 import '../widgets/line_icons.dart';
 import '../util/clock.dart';
 
-const _red = Color(0xFFC62828);
-const _darkRed = Color(0xFF8E0000);
+final _red = PanicTone.red.fill;
 
 /// Enlace entre el botón y la pantalla del guarda: el guarda envía por su propia cola (funciona sin señal).
 class PanicContext {
@@ -319,9 +319,9 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const LineIcon(LineIcons.sos, size: 25, color: _red),
+                  LineIcon(LineIcons.sos, size: 25, color: _red),
                   const SizedBox(height: 4),
-                  const Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
+                  Text('SOS', maxLines: 1, style: TextStyle(fontSize: 12, height: 1.25, fontWeight: FontWeight.w700, color: _red)),
                   // Si no cabe en el ancho de la opción, se encoge en vez de partirse en dos líneas.
                   FittedBox(
                     fit: BoxFit.scaleDown,
@@ -933,9 +933,24 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     }
   }
 
-  String _words(_LeftPanic x) => PanicAnswer.text(x.step!,
-      remote: _remote, site: x.row['site_id'] != null, name: x.row['attended_name'] as String? ?? '', at: x.closedAt, was: x.was,
-      arrived: x.row['help_arrived_at'] != null && x.row['attended_by'] == _me, sure: x.row['attended_at'] != null);
+  PanicEye get _eye => _remote ? PanicEye.remote : PanicEye.goes;
+
+  /// La fila de la tabla de lo que ya no es suyo: se cerró, o lo tiene otro.
+  PanicScreen _leftRow(_LeftPanic x) => PanicScreens.of(
+      x.step == PanicStep.closed
+          ? (x.row['help_arrived_at'] != null && x.row['attended_by'] == _me && !_remote ? 'cerrado_llego' : PanicStep.closed.key)
+          : !x.sure
+              ? 'no_se_sabe'
+              : x.was
+                  ? 'ahora_otro'
+                  : PanicStep.other.key,
+      _eye,
+      name: x.row['attended_name'] as String? ?? '',
+      at: x.closedAt);
+
+  /// La de un pánico que sigue abierto: suena, o esta persona lo atiende.
+  PanicScreen _openRow(Map<String, dynamic> e, bool mine) =>
+      PanicScreens.of(!mine ? 'suena' : (_arrived.contains(e['id']) ? 'llego' : PanicStep.done.key), _eye);
 
   /// Pánicos abiertos que este usuario puede ver (los permisos de la base deciden cuáles), atendidos o no y sin
   /// tope de horas: mientras el caso siga abierto, la franja sigue arriba.
@@ -1211,7 +1226,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   Future<void> _attend(Map<String, dynamic> e) async {
     final id = e['id'] as String;
     if (_answers[id] == PanicStep.sending) return;
-    String words(PanicStep s, [String name = '']) => PanicAnswer.text(s, remote: _remote, site: e['site_id'] != null, name: name);
+    String words(PanicStep s) => PanicScreens.of(s.key, _eye, site: e['site_id'] != null).text;
     setState(() {
       _answers[id] = PanicStep.sending;
       _notice = (id: id, text: words(PanicStep.sending));
@@ -1316,7 +1331,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         if (current != null)
           Positioned.fill(
             child: Material(
-              color: current.left != null ? AppColors.navy : (current.mine ? Colors.orange.shade900 : _red),
+              color: (current.left != null ? _leftRow(current.left!) : _openRow(current.e, current.mine)).tone.fill,
               child: SafeArea(child: current.left != null ? _leftView(current.left!) : _alertView(current.e, current.mine)),
             ),
           ),
@@ -1325,22 +1340,22 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         // Una sola pastilla arriba, al centro (no tapa los botones de las esquinas). Primero el pánico reducido, que sigue sin
         // atender; después lo que falta por leer; después "ayuda en camino" oculta. Al tocarla vuelve, o se da por leída.
         if (current == null && reduced.isNotEmpty)
-          _pill(pillTop, _red, Icons.warning_rounded, 'PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
+          _pill(pillTop, PanicTone.red, Icons.warning_rounded, 'PÁNICO ACTIVO${reduced.length > 1 ? ' (${reduced.length})' : ''} · VOLVER',
               () => _restore(reduced.first['id'] as String))
         else if (current == null && toRead.isNotEmpty)
-          _pill(pillTop, AppColors.navy, Icons.info_rounded, _pillWords(toRead.first), () => _understood(toRead.first))
+          _pill(pillTop, _leftRow(toRead.first).tone, Icons.info_rounded, _pillWords(toRead.first), () => _understood(toRead.first))
         else if (current == null && mineHidden.isNotEmpty)
           _pill(
               pillTop,
-              Colors.orange.shade900,
+              _openRow(mineHidden.first, true).tone,
               _remote ? Icons.support_agent_rounded : Icons.directions_run_rounded,
-              _remote ? 'PÁNICO · LO ATIENDE USTED · VER' : 'AYUDA EN CAMINO · MARCAR LLEGADA',
+              _remote ? 'PÁNICO · ${_openRow(mineHidden.first, true).title} · VER' : '${_openRow(mineHidden.first, true).title} · MARCAR LLEGADA',
               () => setState(() => _mineHidden.remove(mineHidden.first['id']))),
       ],
     );
   }
 
-  Widget _pill(double top, Color color, IconData icon, String text, VoidCallback onTap) => Positioned(
+  Widget _pill(double top, PanicTone tone, IconData icon, String text, VoidCallback onTap) => Positioned(
         top: 0,
         left: 0,
         right: 0,
@@ -1350,7 +1365,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             child: Padding(
               padding: EdgeInsets.only(top: top),
               child: Material(
-                color: color,
+                color: tone.fill,
                 elevation: 6,
                 borderRadius: BorderRadius.circular(22),
                 child: InkWell(
@@ -1359,9 +1374,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(icon, color: Colors.white, size: 20),
+                      Icon(icon, color: tone.letter, size: 20),
                       const SizedBox(width: 6),
-                      Flexible(child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
+                      Flexible(child: Text(text, style: TextStyle(color: tone.letter, fontWeight: FontWeight.w700, fontSize: 14))),
                     ]),
                   ),
                 ),
@@ -1376,22 +1391,25 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     _whatHappened();
   }
 
-  String _pillWords(_LeftPanic x) =>
-      '${x.step == PanicStep.closed ? PanicAnswer.closedAt(x.closedAt) : _words(x)} · ${x.whoWhere} · ENTENDIDO';
+  /// Si lo tiene otro, el texto: trae quién y qué le toca hacer a quien iba.
+  String _pillWords(_LeftPanic x) {
+    final row = _leftRow(x);
+    return '${x.step == PanicStep.other && x.sure ? row.text : row.title} · ${x.whoWhere} · ${row.app.label}';
+  }
 
-  static Widget _big(String t, double s, {FontWeight w = FontWeight.w700}) =>
-      Text(t, textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: s, fontWeight: w));
+  static Widget _big(String t, double s, Color ink, {FontWeight w = FontWeight.w700}) =>
+      Text(t, textAlign: TextAlign.center, style: TextStyle(color: ink, fontSize: s, fontWeight: w));
 
   /// [onTap] nulo solo mientras se avisa: arriba se lee por qué.
-  Widget _btn(String label, VoidCallback? onTap, {bool solid = true}) {
+  Widget _btn(PanicTone tone, String label, VoidCallback? onTap, {bool solid = true}) {
     final wide = PanicPage.wide(context);
     return Padding(
       padding: EdgeInsets.only(top: wide ? 8 : 12),
       child: FilledButton(
         style: FilledButton.styleFrom(
-          backgroundColor: solid ? Colors.white : _darkRed,
-          foregroundColor: solid ? _red : Colors.white,
-          disabledBackgroundColor: _darkRed,
+          backgroundColor: solid ? Colors.white : tone.onSoft,
+          foregroundColor: solid ? tone.onWhite : Colors.white,
+          disabledBackgroundColor: tone.onSoft,
           disabledForegroundColor: Colors.white70,
           minimumSize: Size.fromHeight(wide ? 52 : 66),
         ),
@@ -1402,10 +1420,21 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   }
 
   /// Se cerró, o ahora lo atiende otro: queda hasta que la persona diga que lo leyó.
-  Widget _leftView(_LeftPanic x) => PanicPage(
-        told: [_big(_words(x), 26), const SizedBox(height: 14), _big(x.whoWhere, 22)],
-        buttons: [const SizedBox(height: 10), _btn('ENTENDIDO', () => _understood(x))],
-      );
+  Widget _leftView(_LeftPanic x) {
+    final row = _leftRow(x);
+    final ink = row.tone.letter;
+    final wide = PanicPage.wide(context);
+    return PanicPage(
+      tone: row.tone,
+      told: [
+        _big(row.title, wide ? 26 : 34, ink),
+        const SizedBox(height: 10),
+        _big(x.whoWhere, 22, ink),
+        if (row.text.isNotEmpty) ...[const SizedBox(height: 14), _big(row.text, wide ? 18 : 22, ink)],
+      ],
+      buttons: [const SizedBox(height: 10), _btn(row.tone, row.app.label, () => _understood(x))],
+    );
+  }
 
   Widget _alertView(Map<String, dynamic> e, bool mine) {
     // Por sitio (guarda) o por la persona (SOS en ruta): qué dice y adónde se va lo decide PanicRouteView.
@@ -1417,18 +1446,21 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     final at = DateTime.tryParse(e['happened_at'] as String? ?? '');
     final more = _open.length > 1 ? _open.length - 1 : 0;
     final wide = PanicPage.wide(context);
-    const big = _big;
-    final btn = _btn;
+    final row = _openRow(e, mine);
+    final ink = row.tone.letter;
+    Widget big(String t, double s, {FontWeight w = FontWeight.w700}) => _big(t, s, ink, w: w);
+    Widget btn(String label, VoidCallback? onTap, {bool solid = true}) => _btn(row.tone, label, onTap, solid: solid);
     final step = _answers[e['id']];
     // Un botón que calla lleva debajo qué hace y qué no hace.
     List<Widget> hush(String label, VoidCallback onTap) => [
           btn(label, onTap, solid: false),
-          Padding(padding: const EdgeInsets.only(top: 4), child: big(PanicAnswer.hushes(), wide ? 13 : 15, w: FontWeight.w600)),
+          Padding(padding: const EdgeInsets.only(top: 4), child: big(PanicScreens.hushes(web: kIsWeb), wide ? 13 : 15, w: FontWeight.w600)),
         ];
     return PanicPage(
+      tone: row.tone,
       told: [
-        if (!wide) const Icon(Icons.warning_rounded, color: Colors.white, size: 60),
-        big(mine ? (_arrived.contains(e['id']) ? 'LA AYUDA LLEGÓ' : (_remote ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO')) : view.heading,
+        if (!wide) Icon(Icons.warning_rounded, color: ink, size: 60),
+        big(mine ? row.title : view.heading,
             wide ? 26 : (view.route && !mine ? 32 : 40)),
         if (!wide) const SizedBox(height: 10),
         big(name, wide ? 22 : 30),
@@ -1480,7 +1512,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         if (!mine && step != PanicStep.sending)
           Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: big(PanicAnswer.ringing(remote: _remote), wide ? 14 : 16, w: FontWeight.w600)),
+              child: big(PanicScreens.ringing(_eye, web: kIsWeb), wide ? 14 : 16, w: FontWeight.w600)),
       ],
       buttons: [
         // Si quien lo envió marcó "fue un error": primero confirmar llamándolo y cerrar como falsa alarma.
@@ -1496,7 +1528,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             solid: e['guard_cancel_at'] == null,
           ),
         // No atiende ni cierra: vuelve a los 2 minutos si nadie atiende.
-        if (!mine) ...hush(PanicAnswer.hush(), () => _minimize(e)),
+        if (!mine) ...hush(PanicScreens.hush(web: kIsWeb), () => _minimize(e)),
         if (mine && !_arrived.contains(e['id']) && !_remote)
           btn(_arriving ? 'LEYENDO GPS…' : view.arriveButton, () {
             if (!_arriving) _arrive(e);
@@ -1508,13 +1540,13 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         ],
         if (target != null) ...[
           const SizedBox(height: 6),
-          LocationButton(lat: target.lat, lng: target.lng, big: true, light: true),
+          LocationButton(lat: target.lat, lng: target.lng, big: true, onTone: row.tone.onWhite),
         ],
         for (final n in _siteNums[e['site_id']] ?? const <EmergencyNumber>[]) btn('${n.label.toUpperCase()} · ${n.phone}', () => callNumber(n.phone), solid: false),
         if (!mine) ...hush('VER CASO Y MÁS OPCIONES', () => _openCase(e)), // no cierra ni atiende nada
         // No cierra el caso. Sin llegada marcada queda como pastilla naranja (no se pierde el "Llegué al sitio").
         if (mine)
-          btn('OCULTAR', () => setState(() {
+          btn(row.app.label, () => setState(() {
                 final id = e['id'] as String;
                 if (_arrived.contains(id)) {
                   _mine.remove(id);
@@ -1543,6 +1575,9 @@ class _LeftPanic {
 
   /// Hay algo que leer.
   bool get speaks => step == PanicStep.other || step == PanicStep.closed;
+
+  /// Se leyó quién lo tiene. El servidor, a quien toca atender tarde, solo le contesta que ya no es suyo.
+  bool get sure => row['attended_at'] != null;
   String get closedAt {
     final at = DateTime.tryParse('${row['closed_at'] ?? ''}');
     return at == null ? '' : _hhmm(at);

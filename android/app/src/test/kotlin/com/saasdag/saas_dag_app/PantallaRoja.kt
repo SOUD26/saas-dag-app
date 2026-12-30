@@ -184,6 +184,8 @@ abstract class PantallaRoja {
     protected fun notice(): Notification? = nm.activeNotifications.firstOrNull { it.id == PanicAlarm.idFor(event) + 3 }?.notification
     protected fun noticeText() = notice()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
+    protected fun noticeTitle() = notice()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+
     /** El botón de encender: la pantalla roja deja de verse. */
     protected fun apaga() { screen!!.pause().stop(); idle() }
 

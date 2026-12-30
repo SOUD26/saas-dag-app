@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../../alerts/alert_card.dart';
+import '../../panic/panic_page.dart' show PanicToneColors;
+import '../../panic/panic_screens.dart' show PanicCase;
 import '../../place.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -17,7 +19,7 @@ import '../../util/clock.dart';
 // se dice en palabras, igual en la fila, la hoja, la conversación y la ficha del administrador. El pánico tiene su propio motor y sigue
 // leyendo sus columnas `attend_*`.
 
-const attendColumns = 'attend_state, attend_name, attend_eta, attend_by, attend_arrived_at';
+const attendColumns = 'attend_state, attend_name, attend_by, attend_arrived_at';
 
 /// Filtro para las listas: lo rojo y lo naranja, y lo que se mira cuando se pueda.
 const attendOrFilter = 'severity.in.(red,orange,yellow)';
@@ -157,12 +159,6 @@ class AlertTake {
   }
 }
 
-String attendHm(String? iso) {
-  final d = DateTime.tryParse(iso ?? '')?.toLocal();
-  if (d == null) return '';
-  return timeOf(d);
-}
-
 /// ¿Se resuelve yendo al lugar? (igual que private.attend_needs_presence en el servidor)
 bool alertNeedsPresence(Map<String, dynamic>? a) =>
     a != null &&
@@ -172,17 +168,18 @@ bool alertNeedsPresence(Map<String, dynamic>? a) =>
 /// Texto corto del estado para las filas de las listas (null si nadie se ha comprometido).
 String? attendSummary(Map<String, dynamic> a) {
   if (a['source'] != 'panic') return AlertTake.of(a)?.line;
-  final name = (a['attend_name'] as String?) ?? 'Alguien';
-  final eta = attendHm(a['attend_eta'] as String?);
-  return switch (a['attend_state']) {
-    'a_distancia' => 'Lo atiende a distancia: $name',
-    'en_camino' => 'En camino: $name${eta.isEmpty ? '' : ' · llega $eta'}',
-    'tomada' => 'Tomada por $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}',
-    'en_sitio' => 'En el sitio: $name${eta.isEmpty ? '' : ' · resolver antes de $eta'}',
-    'tarde' => 'Volvió a sonar: nadie marcó la llegada',
-    _ => null,
-  };
+  return panicCase(a)?.line('${a['attend_name'] ?? ''}');
 }
+
+/// Cómo va el pánico de esta alerta, según lo que escribe la base. Nulo: nadie lo ha tomado.
+PanicCase? panicCase(Map<String, dynamic> a) => switch (a['attend_state']) {
+      null => null,
+      'a_distancia' => PanicCase.remote,
+      'en_camino' => PanicCase.going,
+      'en_sitio' => PanicCase.arrived,
+      'tarde' => PanicCase.again,
+      _ => PanicCase.someone,
+    };
 
 /// Pregunta en cuántos minutos llega. Devuelve la hora estimada, o null si cancela.
 Future<DateTime?> askArrivalEta(BuildContext context) async {
@@ -303,19 +300,18 @@ Widget _arriveButton(VoidCallback onArrive, bool busy) => FilledButton.icon(
 
 /// El pánico: su motor escribe las columnas `attend_*` y tiene sus propios plazos.
 Widget _panicCard(Map<String, dynamic> a, {VoidCallback? onArrive, bool busy = false}) {
-  final st = a['attend_state'] as String?;
-  if (st == null || a['resolved_at'] != null || a['case_state'] == 'closed') return const SizedBox.shrink();
-  final name = (a['attend_name'] as String?) ?? 'Alguien';
-  final eta = attendHm(a['attend_eta'] as String?);
-  final (IconData, Color, String) v = switch (st) {
-    // Monitoreo no se mueve de su puesto: sin hora ni llegada suya.
-    'a_distancia' => (Icons.support_agent_rounded, kYellow, '$name lo atiende a distancia, desde monitoreo: nadie va en camino todavía. A los 10 min vuelve a sonar y ahí el supervisor puede tocar "VOY EN CAMINO".'),
-    'en_camino' => (Icons.directions_walk_rounded, kYellow, '$name va en camino${eta.isEmpty ? '' : ' · llega a las $eta'}. Debe marcar "Llegué al sitio".'),
-    'en_sitio' => (Icons.place_rounded, kYellow, '$name ya está en el sitio${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
-    'tarde' => (Icons.warning_amber_rounded, AppColors.danger, 'El pánico volvió a sonar: nadie marcó "Llegué al sitio" a tiempo.'),
-    _ => (Icons.visibility_rounded, kYellow, '$name la tomó${eta.isEmpty ? '' : ' · debe resolverla antes de las $eta'}.'),
+  final how = panicCase(a);
+  if (how == null || a['resolved_at'] != null || a['case_state'] == 'closed') return const SizedBox.shrink();
+  final icon = switch (how) {
+    PanicCase.remote => Icons.support_agent_rounded,
+    PanicCase.going => Icons.directions_walk_rounded,
+    PanicCase.arrived => Icons.place_rounded,
+    PanicCase.again => Icons.warning_amber_rounded,
+    _ => Icons.visibility_rounded,
   };
-  return _box(v.$1, v.$2, v.$3, actions: [if (onArrive != null && st != 'en_sitio') _arriveButton(onArrive, busy)]);
+  final below = how.below(site: a['site_id'] != null);
+  return _box(icon, how.tone.fill, '${how.line('${a['attend_name'] ?? ''}')}.',
+      lines: [if (below.isNotEmpty) below], actions: [if (onArrive != null && how != PanicCase.arrived) _arriveButton(onArrive, busy)]);
 }
 
 Widget _box(IconData icon, Color color, String title, {List<String> lines = const [], List<Widget> actions = const []}) => Container(

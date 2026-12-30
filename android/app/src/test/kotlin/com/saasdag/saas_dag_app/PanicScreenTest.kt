@@ -59,9 +59,9 @@ class PanicScreenTest : PantallaRoja() {
         anaVa()
         assertTrue(sees("USTED VA"))
         cierran()
-        assertTrue(read().toString(), sees("$cerrado. Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración."))
+        assertTrue(read().toString(), sees(cerrado) && sees("Ya no tiene que ir. Si tiene dudas, llame a la central o a la administración."))
         assertFalse(sees("USTED VA"))
-        assertNotNull(button("QUITAR ESTA PANTALLA"))
+        assertNotNull(button("ENTENDIDO"))
         assertTrue("se lee en la pantalla y no dos veces", deEstePanico().isEmpty())
     }
 
@@ -72,7 +72,7 @@ class PanicScreenTest : PantallaRoja() {
         apaga()
         cierran()
         assertEquals(1, deEstePanico().size)
-        assertTrue(noticeText()!!.startsWith(cerrado))
+        assertEquals(cerrado, noticeTitle())
         assertEquals("sin sonido", android.app.NotificationManager.IMPORTANCE_LOW, nm.getNotificationChannel(notice()!!.channelId).importance)
         screen!!.restart().start().resume()
         idle()
@@ -88,14 +88,14 @@ class PanicScreenTest : PantallaRoja() {
         assertFalse(suena())
         assertTrue(sees(cerrado))
         assertNull(button("ATENDER: VOY EN CAMINO"))
-        assertNull(button(PanicAnswer.HUSH))
+        assertNull(button(PanicScreens.HUSH))
     }
 
     // C4
     @Test
     fun c4SiYaNoTeniaNadaALaVistaElCierreNoPoneNada() {
         suenaLaAlarma()
-        tap(PanicAnswer.HUSH)
+        tap(PanicScreens.HUSH)
         apaga()
         screen!!.destroy()
         screen = null
@@ -124,8 +124,8 @@ class PanicScreenTest : PantallaRoja() {
         muereLaApp()
         cierran()
         assertEquals(1, deEstePanico().size)
-        assertTrue(noticeText(), noticeText()!!.startsWith(cerrado))
-        assertTrue("sigue sabiendo que ella iba", noticeText()!!.contains("Ya no tiene que ir"))
+        assertEquals(cerrado, noticeTitle())
+        assertTrue("sigue sabiendo que ella iba", noticeText()!!.startsWith("Ya no tiene que ir"))
     }
 
     @Test
@@ -272,7 +272,7 @@ class PanicScreenTest : PantallaRoja() {
         says = { null }
         cadaEstado { caso ->
             val v = all()
-            val title = v.filterIsInstance<TextView>().first { it.text.startsWith("PÁNICO") }
+            val title = v.filterIsInstance<TextView>().first() // va arriba de todo; cuál es, en PanicScreensTest.kt
             val who = v.filterIsInstance<TextView>().first { it.text.contains("José Alejandro") }
             assertTrue("$caso: el título", cabe(title))
             assertTrue("$caso: quién y dónde", cabe(who))
@@ -342,7 +342,7 @@ class PanicScreenTest : PantallaRoja() {
         suenaLaAlarma()
         assertTrue(sees("La sirena sigue hasta que quede registrado que usted va o toque SOLO CALLAR ESTE TELÉFONO."))
         val words = read()
-        assertEquals("debajo del botón", PanicAnswer.HUSHES, words[words.indexOf("SOLO CALLAR ESTE TELÉFONO") + 1])
+        assertEquals("debajo del botón", PanicScreens.HUSHES, words[words.indexOf("SOLO CALLAR ESTE TELÉFONO") + 1])
         tap("SOLO CALLAR ESTE TELÉFONO")
         assertFalse(suena())
         assertTrue(closed())

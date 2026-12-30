@@ -73,11 +73,11 @@ module.exports = async (aud) => {
       p1 = await esperar('el pánico del supervisor llega al servidor', () => panicoDe(yoSup.id), { max: 40, cada: 2 });
       if (p1.site_id) throw new Error('quedó amarrado a un sitio');
       await dormir(7000); // pasa la ventana de "fue un error"
-      const t0 = await ui.see(sup, /PÁNICO · SIN ATENDER/, { timeout: 45000 });
+      const t0 = await ui.see(sup, /PÁNICO · Sin atender/, { timeout: 45000 });
       await dormir(60000);
       const t = await ui.text(sup);
       if (/VOY EN CAMINO|VER CASO Y MÁS OPCIONES/.test(t)) throw mal('al minuto le sale su propia alarma con botón para atenderla', t);
-      return `${toque ? 'apretado con el botón' : 'enviado por API'} · ${(t0.match(/PÁNICO · SIN ATENDER[^\n]*/) || [''])[0].slice(0, 80)}`;
+      return `${toque ? 'apretado con el botón' : 'enviado por API'} · ${(t0.match(/PÁNICO · Sin atender[^\n]*/) || [''])[0].slice(0, 80)}`;
     });
     await paso('212-2 Administrador y monitoreo: suena "SOS DEL SUPERVISOR", el nombre, "En ruta" y la ubicación con precisión', [adm, mon], async () => {
       await ui.see(adm, new RegExp(`SOS DEL SUPERVISOR[\\s\\S]*${yoSup.nombre}[\\s\\S]*En ruta[\\s\\S]*VOY EN CAMINO`), { timeout: 45000 });

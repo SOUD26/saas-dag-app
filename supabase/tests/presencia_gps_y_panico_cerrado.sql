@@ -179,7 +179,7 @@ begin
   reset role;
   perform set_config('request.jwt.claims', json_build_object('sub', sup, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform public.attend_panic(pe, now() + interval '5 minutes');
+  perform public.attend_panic(pe);
   reset role;
   update public.panic_events set help_eta = now() - interval '1 minute' where id = pe;
   n := private.panic_help_tick();
