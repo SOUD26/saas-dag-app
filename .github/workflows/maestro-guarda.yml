@@ -65,18 +65,13 @@ jobs:
           java-version: 21
           cache: gradle # evita bajar todo de internet cada vez (Maven a veces responde 429)
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
 
       - name: Preparar Android y compilar el APK para emulador
         run: |
           # Sin ANDROID_KEYSTORE_* el build firma con la llave de depuración que Android crea sola en la corrida (solo para el
           # emulador; no es la de firma real ni usa sus secretos). El archivo ci/debug.keystore se quitó en el PR 108.
           python3 ci/patch_android.py
-          flutter pub get
           flutter build apk --release --target-platform android-x64 --dart-define=APP_BUILD=maestro \
             --dart-define=SUPABASE_URL=$E2E_SUPABASE_URL --dart-define=SUPABASE_KEY=$E2E_SUPABASE_KEY
           ls -la build/app/outputs/flutter-apk/

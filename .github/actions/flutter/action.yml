@@ -1,0 +1,14 @@
+name: Flutter
+description: >-
+  Instala Flutter y las librerías de la app. Único lugar donde se escribe la versión de Flutter. Las librerías son las de
+  pubspec.lock, ni una más nueva; si no coincide con pubspec.yaml, se detiene. Cómo se suben: docs/ci-y-entorno.md.
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        flutter-version: 3.50.4
+        cache: true
+    - shell: bash
+      run: flutter pub get --enforce-lockfile

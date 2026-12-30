@@ -39,14 +39,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
       - name: Instalar Playwright y dependencias
         run: |
-          flutter pub get
           cd e2e && npm install --no-audit --no-fund && npx playwright install --with-deps chromium
       - name: Correr los recorridos del grupo
         run: bash ci/recorridos-correr.sh "${{ matrix.grupo }}"
