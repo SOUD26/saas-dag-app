@@ -182,7 +182,7 @@ Lo único que el APK de hoy dice de más es "Registrada", debajo de "En revisió
 **App (web y APK)**
 - `lib/alerts/alert_card.dart`: lee lo nuevo de la tarjeta.
 - `lib/screens/sites/case_panel.dart`: el cuadro de cerrar y los botones según quién decide, y la clase `reported` en el registro. "Cambiar el resultado" lee de la tarjeta de esa alerta quién decide, también desde `lib/screens/admin/justifications_view.dart`.
-- `lib/screens/guard/guard_faults_page.dart`, `lib/screens/guard/guard_home.dart`, `lib/screens/guard/guard_session.dart`: "Por decidir" en "Mis faltas". El botón de Inicio lo cuenta.
+- `lib/screens/guard/guard_faults_page.dart`, `lib/screens/guard/guard_home.dart`, `lib/screens/guard/guard_session.dart`: "Por decidir" en "Mis faltas". El botón de Inicio lo cuenta, y el aviso abre esa pantalla.
 - `lib/screens/sites/alert_chat.dart`, `lib/screens/sites/alert_history.dart`, `lib/screens/sites/site_alerts_card.dart`: "Por decidir" lo dice la base; dejan de deducirlo.
 - `lib/screens/admin/admin_shifts.dart`: el aviso al cerrar una ausencia dice lo que de verdad quedó.
 
@@ -220,7 +220,7 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 | Supervisor, monitoreo | Intenta cambiar el resultado (app vieja) | "El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar." |
 | Supervisor, monitoreo, administrador | Abre la foto o resuelve el relevo de una alerta con posible falta | En el caso: "Sahir vio la foto a las 10:52 PM. Falta que la administración decida." Al administrador: "Falta que usted decida." |
 | Guarda | La administración decide que sí | Lo de hoy: "Se registró una falta en tu historial" |
-| Guarda | Lo reportan (aviso) | "Le reportaron algo por revisar": "Ronda no hecha · Casa. Todavía no es una falta: la administración decide. Dé su versión en Mis faltas." |
+| Guarda | Lo reportan (aviso) | "Le reportaron algo por revisar": "Ronda no hecha · Casa. «No pasó por la bodega». Todavía no es una falta: toque para dar su versión antes de que la administración decida." Al tocarlo se abre "Mis faltas" en esa alerta, con el botón "Dar mi versión". El APK de hoy abre la app, y ahí está "Mis faltas" |
 | Guarda | "Mis faltas", por decidir | "Por decidir. Supervisión reportó a las 10:40 PM: foto no tomada", la nota, y "Todavía no es una falta. Cuente qué pasó: la administración lo lee antes de decidir." Botón: "Dar mi versión" |
 | Guarda | Ya dio su versión | "La administración ya tiene su versión. Aquí verá lo que decida." |
 | Guarda | Inicio, con algo por decidir | "Mis faltas (0) · 1 por decidir" |
@@ -321,7 +321,7 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 ## Decidido por Claude
 - "Para mí no fue falta" se guarda como opinión de quien reporta, a la vista del administrador.
 - Al supervisor no le suena nada cuando la administración decide: lo ve en el caso.
-- Al guarda le llega un aviso sin sirena cuando lo reportan, la administración puede decidir sin su versión y él no ve el nombre de quien lo reportó. No se programa sin el sí de Isaac a las tres; su respuesta va enlazada en la descripción del PR.
+- Al guarda le llega un aviso sin sirena cuando lo reportan, la administración puede decidir sin su versión y él no ve el nombre de quien lo reportó. Isaac dijo que sí a las tres el 30 dic (regla base 36).
 - Tres versiones antes de decidir y tres después, en vez de tres en total.
 - La versión no le avisa al teléfono de la administración mientras falta decidir.
 - Lo que el sistema averigua después de un reporte se suma al caso y no lo cierra, aunque favorezca al guarda.
