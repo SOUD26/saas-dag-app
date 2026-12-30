@@ -55,6 +55,7 @@ Fallas que salen de ahí y se ven hoy:
 - Quién está en este puesto: `private.post_people`
 - Dónde está quien ya llegó a cubrir, sitio y puesto: `private.cover_place`
 - Quién fue el último que estuvo y por qué salió: `private.post_last_out`
+- Anotar a quien ya había llegado cuando le asignan el puesto: `private.post_stay_place`
 
 ## Cómo decide
 
@@ -68,7 +69,11 @@ Fallas que salen de ahí y se ven hoy:
 
 `outside` ya existe y no cambia: es verdad solo si el teléfono reportó afuera, no si calló.
 
-`private.cover_place` contesta sitio y puesto juntos: si ya llegó, donde llegó, que quedó guardado; si va en camino, los que dice el turno. Después de llegar **nunca** se le vuelve a preguntar al turno. Si al llegar el turno no decía cuál puesto (sitio de dos), contesta el sitio y ningún puesto: es la diferencia D2 de la parte 1. `private.cover_at_post` es la misma respuesta en forma de pregunta ("¿esta cobertura es de este puesto?") y no decide nada.
+`private.cover_place` contesta sitio y puesto juntos: si ya llegó, donde llegó, que quedó guardado; si va en camino, los que dice el turno. Después de llegar **nunca** se le vuelve a preguntar al turno. Si al llegar el turno no decía cuál puesto (sitio de dos), contesta el sitio y ningún puesto, y nadie se lo inventa. **Cuando se lo asignan, cuenta ahí desde que llegó, sin que él haga nada** (reglas base 3 y 4): `private.post_stay_place` abre su estancia con la misma función que escribe todas (`private.post_stay_open`). Vale por las tres formas en que hoy se asigna: al turno, en la ficha del guarda, o porque en el sitio queda un solo puesto. Cierra la diferencia D2 de la parte 1.
+
+La corre `private.cover_arrival_tick`, el reloj de cada minuto que ya mira las llegadas. No la corre quien asigna: ahí la fila del turno o de la ficha ya está tomada, y el candado de la persona tiene que ir primero (`supabase/tests/dos_conexiones/orden_de_candados.sh` lo rechazó al probarlo). Por eso tarda hasta un minuto, y toma a una persona por pasada: si el mismo minuto hay dos así, la segunda entra en la siguiente. Sin ese candado, si Juan recibe otro puesto en el mismo segundo, queda en los dos.
+
+ `private.cover_at_post` es la misma respuesta en forma de pregunta ("¿esta cobertura es de este puesto?") y no decide nada.
 
 `private.post_last_out` contesta quién fue el último y por qué salió. La usan la alarma de puesto vacío y la ronda de todo el sitio, con el mismo orden y las mismas condiciones; la ronda solo mira a los que lo tenían con acta, como hoy.
 
@@ -90,7 +95,7 @@ La recepción vencida a las 14 horas se decide adentro, con la misma cuenta de h
 
 | Clase | Funciones |
 |---|---|
-| Va en camino, o en el momento de llegar | `private.alert_commit`, `private.alert_ladder_tick`, `private.alert_who_goes`, `private.cover_arrival_tick`, `private.cover_arrive_do`, `private.cover_arrive_lock`, `private.cover_decides`, `private.cover_failed_open`, `private.cover_keep`, `private.cover_link`, `private.cover_moved`, `private.cover_next`, `private.cover_on_way`, `private.cover_temp_assign`, `private.cover_was_first`, `private.post_broken`, `private.post_on_way`, `private.post_stay_open`, `private.shift_cover_do`, `public.cover_cant_arrive`, `public.cover_delay`, `public.my_cover_pending`, `public.my_entry_qr`, `public.shift_cover_arrive` |
+| Va en camino, en el momento de llegar, o ya llegó y nadie le había asignado puesto (`private.post_stay_place`) | `private.alert_commit`, `private.alert_ladder_tick`, `private.alert_who_goes`, `private.cover_arrival_tick`, `private.cover_arrive_do`, `private.cover_arrive_lock`, `private.cover_decides`, `private.cover_failed_open`, `private.cover_keep`, `private.cover_link`, `private.cover_moved`, `private.cover_next`, `private.cover_on_way`, `private.cover_temp_assign`, `private.cover_was_first`, `private.post_broken`, `private.post_on_way`, `private.post_stay_open`, `private.shift_cover_do`, `public.cover_cant_arrive`, `public.cover_delay`, `public.my_cover_pending`, `public.my_entry_qr`, `public.shift_cover_arrive` |
 | Pregunta por el turno, no por una persona | `private.flag_clock_arrivals`, `private.panic_site_for` (su turno propio), `private.post_empty`, `private.post_no_shift`, `private.shift_apply`, `private.shift_at_post`, `private.shift_cover_refusal`, `private.shift_double`, `private.shift_facts`, `private.shift_for`, `private.start_tick`, `private.track_turn`, `private.guard_turn_site` (su turno propio), `public.alert_contacts`, `public.close_shift_absence`, `public.shift_clock_review`, `public.site_cover_shifts` |
 | Contesta a quien nunca mandaron | `private.cover_not_yours` |
 
@@ -110,6 +115,7 @@ Preguntan a la dueña en vez de a las borradas, y hacen lo mismo con la respuest
 - Cubrir: `private.cover_allowed`, `private.cover_end_without_site`, `private.cover_excess`, `private.cover_leave`, `private.cover_left_check`, `private.cover_relieved_by`, `private.is_relief_for`, `public.my_cover_active`.
 - Alertas: `private.post_empty`, `private.post_manned_since`, `private.post_guard_back`, `private.handover_ends`, `private.relief_check`.
 - Dónde está quien cubre: las quince de la segunda tabla le preguntan a `private.cover_place` (`private.alert_who_goes`, por medio de `private.cover_at_post`). `private.cover_beat_store`, `public.my_cover_active`, `private.cover_leave` y `private.cover_arrive_lock` toman el sitio de `private.my_covers`: quedan bien sin cambiar esa parte.
+- El reloj de las llegadas, `private.cover_arrival_tick`: corre primero `private.post_stay_place`. Lo demás que hace queda igual.
 - Turno y cuenta: `private.duty_end`, `private.close_duty_on_deactivation`, `private.shift_double`, `public.guard_duty_for_admin`, `public.password_reset_effects`.
 - Rondas: `private.patrol_people`, solo la mitad de quien cubre, con la misma ventana de horas; y `private.patrol_tick`, para que la ronda de todo el sitio que ya empezó siga como hoy (ver abajo).
 - Recortes de la dueña: `private.post_guards`, `private.post_holders`, `private.photo_duty`, `private.guard_post_held`.
@@ -120,12 +126,12 @@ Pruebas: las que nombran lo borrado le preguntan a la dueña, sin quitar ningún
 
 **Velocidad.** La dueña guarda su plan en la conexión en vez de armarlo en cada pregunta. En la misma base local, con 60 relevos: la respuesta baja de 13,4 a 0,8 ms, y a quién le llega el SOS (`private.panic_peers`) queda igual (15,6 y 14,0 ms). Sin eso, el SOS subía a 30.
 
-La app no cambia: sin APK nuevo.
+En la app cambian solo dos textos de la franja de quien cubre ("Mensajes"). Un APK anterior funciona igual y sigue mostrando el texto viejo.
 
 ## Publicar, y volver atrás
 
 Dos migraciones en el mismo PR (`docs/contrato-y-revision.md` §10):
-1. **La primera** crea `private.post_people`, `private.cover_place`, `private.cover_at_post` y `private.post_last_out`, carga el pasado y cambia el texto de las demás. No borra nada, y ninguna función cambia sus parámetros ni sus columnas.
+1. **La primera** crea `private.post_people`, `private.cover_place`, `private.cover_at_post`, `private.post_last_out` y `private.post_stay_place`, carga el pasado y cambia el texto de las demás. No borra nada, y ninguna función cambia sus parámetros ni sus columnas.
 2. **La segunda** espera a que termine lo que ya había empezado (el bloque de `20261224213900_que_hecho_es_una_alerta.sql`) y borra las cinco. Si no entra, todo funciona igual sin ella.
 
 Por eso la dueña tiene nombre nuevo. Agregarle columnas a `private.post_guards` obliga a borrarla y crearla, y lo que iba a la mitad falla con "cache lookup failed": salió al ensayarlo.
@@ -154,7 +160,7 @@ El SOS sale igual en los dos casos: solo cambia si Ana aparece también en el si
 
 ## Qué cambia para la gente
 
-Cada cambio cumple una regla ya decidida (la tabla del final de esta sección). A Isaac solo se le pregunta el que ninguna regla cubre.
+Cada cambio cumple una regla ya decidida: ver "Regla por regla".
 
 | Situación | Hoy | Con esto |
 |---|---|---|
@@ -164,7 +170,7 @@ Cada cambio cumple una regla ya decidida (la tabla del final de esta sección). 
 | Juan, un guarda enviado, cubre Garita, en Casa; le cambian el **sitio** del turno a Norte y toca SOS | El pánico sale en Norte: les suena a los supervisores y a los guardas de Norte, donde él no está | Sale en Casa, donde está: les suena a los supervisores y a los guardas de Casa. Monitoreo y administración, igual que hoy. El de Sahir no cambia: va por la persona, sin sitio |
 | Con el turno ya cambiado, la administración quiere quitarle un sitio a Sahir | No le deja quitar el otro, donde no está; Casa sí | Al revés: Casa no, mientras cubre ahí; el otro sí |
 | A Sahir le mudan el turno a Bodega, en Norte, cuando iba en camino; llega allá y después Leo recibe Bodega | Sahir sigue contando y nadie le avisa | Queda libre y lee "Leo recibió Bodega", como en cualquier otro caso |
-| Sahir llegó a cubrir un turno que no decía cuál puesto (sitio de dos) y después le ponen uno | Empieza a contar en ese | No cuenta en ninguno hasta que él diga cuál. Su franja ya se lo pide hoy: "Toque «Me voy» y elija el puesto en «Cubrir turno»" |
+| Sahir llegó a cubrir un turno que no decía cuál puesto (sitio de dos) y después le asignan uno | Empieza a contar en ese, y nadie le dice cuál es | Igual, a más tardar un minuto después, y le llega "Su puesto es Portón". Mientras no se lo asignen, su franja le dice que llame, ya no que lo escoja |
 | Nadie recibió un puesto nuevo que tenía turno | "Puesto sin guarda", sin decir quién faltó | La misma alerta, a los mismos minutos y a los mismos, con el nombre del guarda del turno y su conversación |
 | Juan llegó, lo cambiaron por otro y ya había entregado (D6) | Cuenta cubriendo | No cuenta: entregó |
 | Ana recibe otro puesto sin señal, y el acta entra cuando la administración ya le cerró el turno en Garita | El motivo de la roja cambia a "Ana recibió otro puesto" | Sigue diciendo que la administración lo cerró |
@@ -187,19 +193,46 @@ La ronda del primer caso suena igual para supervisor, monitoreo y administració
 
 No cambia a qué rol le suena ninguna alerta, ni sus minutos, ni quién puede hacer algo. Sí cambia **a las personas de qué sitio** les suena el SOS de un guarda enviado cuando le cambiaron el sitio del turno: es la fila de Juan de la primera tabla (C50).
 
-**Qué regla cubre cada cambio:**
+## Regla por regla
 
-| Cambio | Regla |
-|---|---|
-| Ana recibe en otro sitio: cuenta solo en el nuevo, también para tarjeta, SOS, fotos, visitas y rondas | Contrato de turnos, P1 "una persona, un puesto" y R19 (aprobado el 23 dic, PR 216): el primero queda solo desde ese momento |
-| Cierre de turno o cuenta desactivada: ya no se le pide foto ni le llega "Marque la salida" | Contrato de turnos, P1: responde del puesto quien lo tiene; y la sección 1: alarma, tarjeta, SOS y fotos preguntan a la misma función |
-| Le cambian el turno a quien ya cubre: sigue contando donde está, y si se va suena la roja ahí | Regla base 5, "el puesto es de quien está ahí", y regla base 17 |
-| El SOS de un guarda enviado sale en el sitio donde está | Regla base 24, y contrato de turnos, R20: "Si llegó, su SOS es del sitio" |
-| No se le quita el sitio donde cubre; el otro sí | Contrato de turnos, R20 |
-| Leo recibe el puesto y Sahir queda libre, aunque el turno se haya mudado en camino | Regla base 28 y contrato de turnos, R17 |
-| Quien ya entregó no sigue cubriendo | Contrato de turnos, P1 |
-| La roja del puesto nuevo trae a su guarda | No cambia a quién le suena: regla base 11 |
-| **Llegó a cubrir un turno que no decía cuál puesto, y después le ponen uno** | **Ninguna lo dice.** Aquí: no cuenta hasta que él diga cuál, y la roja sigue. Pendiente de Isaac |
+Comparado con las 35 reglas base y el contrato de turnos completo, versión del 29 de diciembre. "Igual" quiere decir que hace lo mismo que hoy, cumpla o no la regla. En los archivos marcados con ★ el número de la regla va en el nombre de cada caso. Los archivos están en `supabase/tests/`.
+
+| Regla base | Qué hace este cambio con ella | Queda | Prueba |
+|---|---|---|---|
+| 1. Un puesto, un guarda por turno | Quien recibe otro puesto deja de contar en el anterior, para todos | La cumple en "quién está". **No cubierto aquí:** que un turno se pueda cargar sin decir su puesto (PR "El turno es del puesto", el siguiente), y el tope de 24 horas de un turno (paso "quién va a cubrir") | ★ C1 a C5, C12, C32 en `quien_esta_en_el_puesto.sql` |
+| 3. Nadie ocupa un puesto que no tiene asignado | Si no se sabe el puesto, el sistema no inventa uno. Quién puede recibir no se toca | Igual en recibir (paso 3) | ★ C48 en `quien_cubre_donde_llego.sql` |
+| 4. Sin puesto asignado, llama y se lo asignan | Quien ya llegó a cubrir cuenta en el puesto cuando se lo asignan (el reloj de cada minuto lo anota desde que llegó), y se le dice cuál. Su pantalla ya no le pide escogerlo | **La versión anterior de este diseño la contradecía; corregido.** Que el guarda sin turno no entre: igual, paso 3 | ★ C48 en `quien_cubre_donde_llego.sql`; `test/turno_doble_y_supervisor_cubre_test.dart` |
+| 5. El puesto es de quien está ahí | Editar el turno ya no saca a quien está cubriendo | La cumple. Que quien leyó "Ya no vaya" pueda recibir: igual, paso 3 | ★ C9 y C35 en `quien_esta_en_el_puesto.sql`; C40, C42, C44, C45, C49 en `quien_cubre_donde_llego.sql` |
+| 6. El horario del puesto decide si hay alerta | Nada; `private.post_needs_guard` no cambia | Igual, paso 3 | ★ C17 en `quien_esta_en_el_puesto.sql` |
+| 7 y 8. Rondas del puesto; las hace quien cubre | La ronda pregunta a la dueña | La cumple igual que hoy | C1 a C4 y ★ C8 en `quien_esta_en_el_puesto.sql` ("ronda" es una de las cinco respuestas); `rondas_contrato.sql` |
+| 9. Una ronda a medias siempre avisa | Cerrar el turno, desactivar o recibir en otro sitio no la cancela. Entregar sí, como hoy | Igual; lo de entregar, PR 277 | ★ C33 en `quien_esta_en_el_puesto.sql` |
+| 11, 12, 13, 15, 16, 18 y 19. Orden, minutos y quién calla una alerta | Nada: ninguna alerta cambia de color, minuto ni rol | Igual | `hecho_antes_y_despues.sql`, `escalera_de_alertas.sql`, `escalera_quien_va.sql` |
+| 17. Puesto vacío: roja a los 5 minutos | Nace a los mismos minutos. La del puesto nuevo trae ahora a su guarda: es el pendiente del PR 216 | La cumple cuando hay turno cargado. Sin turno cargado: igual, paso 3 | ★ C13, C16, C29 en `quien_esta_en_el_puesto.sql`; C41, C48 en `quien_cubre_donde_llego.sql`; C36 y C37 en `publicar_con_rojas_abiertas.sh`; `puesto_vacio_siempre_tiene_alerta.sql` |
+| 24. En un pánico manda el GPS | El SOS del guarda enviado sale en el sitio donde llegó, no en el que diga ahora el turno | Más cerca. **No cubierto aquí:** comparar el GPS con el sitio, y "no se acerque solo" (hilo de pánico) | ★ C50 en `quien_cubre_donde_llego.sql` |
+| 25. Mover a un guarda: el puesto nuevo sigue sin guarda hasta que recibe | Mover no es cubrir. Al guarda que se mueve lo cuenta su acta; al que mandan a cubrir, su llegada (contrato R17 y R19) | La cumple en "quién está". Los 30 minutos callados y aplazar: igual, sin PR | ★ C51 en `quien_cubre_donde_llego.sql`; C3 en `quien_esta_en_el_puesto.sql` |
+| 27. El turno termina cuando el relevo recibe | Nada: siguen las 14 horas de hoy | **Sigue sin cumplirse** (falla 70, paso "quién va a cubrir"). Las pruebas fijan lo de hoy, no la regla | C14, C30, C31 en `quien_esta_en_el_puesto.sql` |
+| 28. El supervisor queda libre cuando llega el relevo | También si le mudaron el turno | La cumple. La pregunta y el motivo al irse: igual, sin PR | ★ C10 en `quien_esta_en_el_puesto.sql`; C43 y C47 en `quien_cubre_donde_llego.sql` |
+| 32. Quién entró y qué puesto le toca, no qué teléfono | Nada | Igual (diseño de teléfonos) | `un_telefono_un_usuario.sql` |
+| 33. Trabaja sin servidor | Lo que entra tarde se cuenta por lo guardado, en cualquier orden | Igual | ★ C12 en `quien_esta_en_el_puesto.sql`; C23 en `estancias_en_cualquier_orden.sql` |
+| 35. El sistema sabe solo que el supervisor llegó | La llegada por GPS no cambia, y sigue valiendo aunque después editen el turno | La cumple en lo que toca. "Llegué" sin GPS (punto 19 de "Sin confirmar"): no se toca, paso "está en el lugar" | ★ C9 en `quien_esta_en_el_puesto.sql`; C40, C47 en `quien_cubre_donde_llego.sql`; la llegada sola, `turno_doble_y_supervisor_cubre.sql` |
+
+No las toca: 2, 10, 14, 20 a 23, 26, 29 a 31 y 34.
+
+| Contrato de turnos | Qué hace este cambio | Prueba |
+|---|---|---|
+| P1 y R7, una persona, un puesto; responde quien lo tiene | La cumple en alarma, tarjeta, SOS, fotos, visitas y rondas. Eva, con puesto propio y otro cubierto: igual, paso "quién va a cubrir" | C5, ★ C34, C11 en `quien_esta_en_el_puesto.sql` |
+| P5, responde hasta que otro lo reciba | Igual: salir o callar no le quita el puesto, solo deja de contar para la alarma | C29 y C30 en `quien_esta_en_el_puesto.sql` |
+| P7, R9 y R10, lo que entra tarde | Igual | C12; C23; `estancias_en_el_puesto.sql` |
+| R1, una sola fuente | La cumple: es el centro de este cambio | C21 en `una_regla_un_dueno.sql` |
+| R2, el teléfono dice lo que dice el servidor | Con el turno cerrado o en otro sitio ya no se cree en Garita | C32 en `quien_esta_en_el_puesto.sql` |
+| R15, cerrar turno desde la web | Quien quedó sin puesto ya no recibe fotos ni avisos de visitas | ★ C6, C7 en `quien_esta_en_el_puesto.sql` |
+| R16, turno doble | Igual | `turno_doble_y_supervisor_cubre.sql` |
+| R17, quien cubre cuenta desde que llega; si pasa a otro puesto deja el anterior | La cumple aunque editen el turno | ★ C8, C13 en `quien_esta_en_el_puesto.sql`; C40 a C48 en `quien_cubre_donde_llego.sql` |
+| R18, QR | Igual | `llegada_con_qr.sql` |
+| R19, un puesto vacío siempre tiene su roja; el enviado cuenta desde que llega | La cumple, con el guarda del turno en la del puesto nuevo | ★ C5, C16, C29; C37 |
+| R20, no se quita el sitio a quien tiene un puesto; "si llegó, su SOS es del sitio" | La cumple con el sitio donde está | ★ C46, C50 en `quien_cubre_donde_llego.sql`; `panico_sin_sitio_y_guarda_con_puesto.sql` |
+
+P2, P3, P4 (parte de entrar), P6, P8 sin turno, P9, R3 a R6, R8 y R11 a R14 no se tocan. Lo que dicen de quién puede entrar es el paso 3.
 
 ## Textos que se corrigen en el mismo PR
 
@@ -207,7 +240,15 @@ No cambia a qué rol le suena ninguna alerta, ni sus minutos, ni quién puede ha
 
 ## Mensajes
 
-Ninguno nuevo y ningún texto se reescribe. La roja del puesto nuevo dice lo mismo; ahora trae al guarda. Con el turno cambiado, estos nombran el lugar donde la persona está, no el que dice el turno:
+Uno nuevo y dos corregidos:
+
+| Quién | Cuándo | Qué lee |
+|---|---|---|
+| Supervisor, administrador o guarda enviado que ya llegó | Le asignan el puesto | Aviso normal: "📍 Su puesto es Portón. Está cubriendo Portón, Casa. Cuenta como el guarda del puesto hasta que llegue el relevo." |
+| Supervisor o administrador que llegó sin puesto asignado | En su franja | "Está en Casa, pero todavía no tiene un puesto asignado y no cuenta en ninguno. Llame a la administración para que se lo asignen." (antes: "Toque «Me voy» y elija el puesto") |
+| El mismo | Toca "Me voy" | "Todavía no tiene un puesto asignado. Si se va, usted queda libre." |
+
+La roja del puesto nuevo dice lo mismo; ahora trae al guarda. Con el turno cambiado, estos nombran el lugar donde la persona está, no el que dice el turno:
 
 | Quién | Qué lee |
 |---|---|
@@ -226,6 +267,8 @@ Ninguno nuevo y ningún texto se reescribe. La roja del puesto nuevo dice lo mis
 | El cupo de `private.handover_displace` y `private.submit_handover_do` | Es "¿cabe uno más?", no quién está. Un puesto ya lleva uno solo (PR 260); las líneas viejas salen con las demás que lo leen, en el paso 3 |
 | Qué teléfono es el del turno | Tiene su propia dueña y su propio diseño |
 | `private.patrol_round_for`, `private.track_turn`, `private.track_round` | Preguntan dónde estaba alguien a la hora en que **tocó** el punto; la estancia guarda la hora de entrada. Las lleva el PR 277 |
+| Le asignan a Sahir un puesto que otro ya recibió | Cuentan los dos, como hoy y como quien llega a cubrir con alguien ahí. Quién sobra es del paso "quién va a cubrir" |
+| Que un turno se pueda cargar sin decir su puesto, en un sitio de varios | Va en su propio PR, el siguiente: "El turno es del puesto". Rechazarlo aquí dejaría a Josselyn sin poder guardar, porque su pantalla no pregunta el puesto; y dejarlo escrito obliga a decidir qué pasa con los turnos ya cargados cuando cambian el puesto fijo del guarda. En la real no hay hoy ningún turno así por venir: los dos que faltan son de sitios de un solo puesto, y no hay sitio activo con dos. A los viejos no se les inventa puesto |
 | `private.patrol_tick`: 15 minutos después de un cambio de guarda | Es un plazo desde un acta, no quién está |
 | `private.guard_duty_lost`, `public.guard_duty_ended`, `public.my_cover_off`, `private.cover_was_first`, `private.shift_end_close`, y lo que leen de las actas `private.cover_release`, `private.cover_off_text`, `private.alert_who_goes` y `private.post_no_shift`; la última acta en `public.guard_context` | Cuentan qué pasó (quién lo relevó, a qué hora, qué dijo el acta), no quién está |
 | "¿Falta alguien?", el letrero "Sin guarda" del tablero y `private.post_short_tick` | Paso 3 |
@@ -279,7 +322,8 @@ Ninguno nuevo y ningún texto se reescribe. La roja del puesto nuevo dice lo mis
 | C45 | Igual: la roja del otro puesto no dice que Sahir la cubre | `supabase/tests/quien_cubre_donde_llego.sql` |
 | C46 | Igual, y le quitan un sitio: Norte se puede, Casa no mientras cubre ahí. Con Sahir ya lejos, quitarle Casa termina su cobertura | `supabase/tests/quien_cubre_donde_llego.sql` |
 | C47 | Le mudan el turno de sitio cuando va en camino: llega y cuenta allá, no en Garita. Cuando Leo recibe ese puesto, Sahir queda libre, lee ese puesto y el aviso de su teléfono lleva ese sitio | `supabase/tests/quien_cubre_donde_llego.sql` |
-| C48 | Llegó sin que el turno dijera cuál puesto y después lo dicen: no cuenta en ninguno, su franja se lo sigue pidiendo y "Me voy" lo deja libre | `supabase/tests/quien_cubre_donde_llego.sql` |
+| C48 | Sahir, o Juan, llegó sin que se supiera el puesto: no cuenta en ninguno. Se lo asignan al turno, en la ficha del guarda o porque queda uno solo: en la siguiente pasada del reloj cuenta ahí, no hay roja, y se le dice cuál es una sola vez. "Me voy" termina ese puesto. Si se había ido antes, no cuenta ni se le avisa. En el mismo segundo recibe otro puesto: queda solo en ese (`supabase/tests/dos_conexiones/estancias_a_la_vez.sh`) | `supabase/tests/quien_cubre_donde_llego.sql` |
+| C51 | Ana tiene Garita y la mueven a Portón: Portón sigue sin guarda hasta que ella recibe; entonces cuenta ahí y Garita queda sola | `supabase/tests/quien_cubre_donde_llego.sql` |
 | C49 | Juan cubre Garita y le mudan el turno a Norte: su teléfono sigue diciendo Casa y se mide contra Casa, y quien mira su ubicación lee que cubre en Casa | `supabase/tests/quien_cubre_donde_llego.sql` |
 | C50 | A Juan, que cubre Garita, le cambian el puesto o el sitio del turno y toca SOS: sale en Casa, donde está. El de Sahir sale por la persona, sin sitio | `supabase/tests/quien_cubre_donde_llego.sql` |
 | C36 | El último guarda entregó antes del 26 de diciembre: después de publicar, la roja dice "se entregó a las X y nadie lo ha recibido", con la misma llave | `supabase/tests/dos_conexiones/publicar_con_rojas_abiertas.sh` |
@@ -292,9 +336,11 @@ Ninguno nuevo y ningún texto se reescribe. La roja del puesto nuevo dice lo mis
 
 En una base local, con un prototipo (no está en el repositorio):
 - Los casos de `quien_esta_en_el_puesto.sql`: en rojo con lo de hoy C5, C6, C9, C12, C15, C16, C18, C19, C20, C32, C34 y C35; los demás ya están bien hoy y tienen que seguir así. Con el cambio, todos en verde.
-- C40 a C50, con el puesto y con el sitio del turno cambiados, y con los reportes entrando por la puerta de verdad del teléfono: todos en verde con el cambio. Con lo de hoy, en rojo los once.
+- C48, con la migración definitiva: las tres formas de asignar, para Sahir y para Juan; los cruces en el mismo segundo, sin errores ni nadie en dos puestos, y en rojo al quitarle el candado. El orden de candados, en verde.
+- C51 ya está bien hoy y sigue igual.
+- C40 a C47, C49 y C50, con el puesto y con el sitio del turno cambiados, y con los reportes entrando por la puerta de verdad del teléfono: todos en verde con el cambio. Con lo de hoy, en rojo los diez. C48 también, por el aviso.
 - C36 y C37: los diez motivos, con las estancias de hoy y sin ninguna. La alerta es la misma en las veinte corridas. Una salió distinta en el ensayo (quien cubría y pasaron 12 horas) y se corrigió.
 - C39: repuestos los textos de hoy, las funciones quedan idénticas.
 - 124 recorridos de turno completos en las dos versiones, comparando cada alerta, aviso, mensaje y pantalla. Cuatro ya no se pueden armar (piden dos guardas en un puesto). De los otros 120, cambian ocho: tres donde Ana deja el puesto sin entregar (otro sitio, cierre, cuenta desactivada), cuatro donde le cambian el turno a quien ya cubre, y el acta que entra tarde. Las ocho están en la tabla de arriba. Además, la roja del puesto nuevo trae a su guarda. No cuentan dos cosas que ya hoy salen en cualquier orden: el tablero del supervisor entre turnos que empiezan a la misma hora, y los puntos de una ronda sin lugar en la lista.
 - La copia de la real del 29 de diciembre: entran las 183 recepciones y las 2 coberturas, cada una con su estancia, y ninguna queda abierta. Ninguna alerta cambia. Con un turno puesto a esa hora en cada puesto activo (dentro de la copia, y deshecho después), los dos puestos de sitios activos que tienen historia dicen el mismo motivo, llave y texto antes y después.
-- Las pruebas SQL (unas 150) y siete de dos conexiones (`candado_del_puesto`, `cubrir_a_la_vez`, `estancias_a_la_vez`, `estancias_en_cualquier_orden`, `recibir_y_quitar_del_sitio`, `compromiso_a_la_vez`, `dos_envios_misma_persona`): en verde. Las de publicar se corren con el código. La única que marca diferencias es `hecho_antes_y_despues.sql`, porque la roja del puesto nuevo ahora trae a su guarda (C26).
+- Las pruebas SQL (unas 150) y siete de dos conexiones (`candado_del_puesto`, `cubrir_a_la_vez`, `estancias_a_la_vez`, `estancias_en_cualquier_orden`, `recibir_y_quitar_del_sitio`, `compromiso_a_la_vez`, `dos_envios_misma_persona`): en verde. `publicar_con_rojas_abiertas` (C36 a C39) pasó con la migración. Las demás de publicar se corren con el código. La única que marca diferencias es `hecho_antes_y_despues.sql`, porque la roja del puesto nuevo ahora trae a su guarda (C26).
