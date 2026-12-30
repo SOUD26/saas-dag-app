@@ -13,12 +13,16 @@ El estado que hace falta ya existe: "por decidir" (`review_pending` con `resolve
 
 Y otra más, que ya pasa hoy: el sistema deja una roja "falta decidir si fue falta", y al decidirla el administrador al día siguiente esa hora cuenta como si acabara de atender el puesto. Si el puesto quedó vacío dos minutos antes, su roja se atrasa 30 minutos.
 
+Y el guarda se entera cuando ya está decidida: `public.fault_reply` solo le acepta su versión sobre una falta puesta, así que la administración decide sin oírlo.
+
 ## Función dueña de la regla
 - Quién puede decidir la falta de esta alerta: `private.fault_decides`
 - Si una alerta está por decidir: `private.fault_undecided`
 - Cómo queda una alerta por decidir, la haya visto el sistema o una persona: `private.fault_left`
 - Que ninguna falta se termine sin decidirla, sea cual sea la pantalla: `private.alert_case_sync`
 - Desde cuándo una persona dio por terminada una alerta: `private.ended_by_person_at`
+- Si el guarda puede dar su versión de esta alerta: `private.fault_hears`
+- Qué se le reportó: `private.fault_reports`
 
 ## Cómo decide
 
@@ -110,6 +114,18 @@ Contesta `resolved_at` si `resolved_by` tiene a una persona; si no, nada. Hoy so
 
 Las que el sistema dejó abiertas en administración con `cumplido` no tienen `resolved_at`: al decidirlas, `case_close` pone la hora en que el puesto se cubrió (`attend_since`) y a nadie en `resolved_by`.
 
+### La versión del guarda: `private.fault_hears(a public.alerts)`
+Sí, desde que está por decidir (`private.fault_undecided`) y, como hoy, si ya tiene una falta. `public.fault_reply` le pregunta a ella y `public.guard_faults` muestra lo mismo que ella acepta.
+
+- **Dónde lo ve:** en "Mis faltas", como "Por decidir", con la alerta, el sitio, la hora y cada reporte con su nota. En un solo lugar: el mensaje del reporte pasa a ser de clase `reported` y `public.guard_alert_threads` no lo entrega nunca, ni antes ni después de decidir.
+- **Vale para toda falta por decidir con guarda conocido,** también la que dejó el sistema: ahí el reporte dice "Sistema" y lo que pasó.
+- **Quién lo reportó:** ve el rol ("Supervisión", "Monitoreo"), no el nombre. El nombre sigue en el caso para la administración.
+- **Se le avisa una vez,** cuando la alerta pasa a estar por decidir. Lo hace `private.alert_case_auto_event`, el disparador que ya corre después de cada cambio, así que sirve para cualquier camino. Es el aviso normal de siempre (`alert_response`), sin sirena. Un segundo reporte no avisa de nuevo. Si la alerta se reabre y vuelve a quedar por decidir, sí.
+- **La administración la lee en el caso,** junto a los reportes. No le llega aviso: decidir no suena ni urge. Le aparece como mensaje sin leer, como hoy.
+- **Puede decidir sin ella.** El caso y el cuadro de decidir dicen si el guarda ya la dio o no.
+- **Tres veces antes de decidir y tres después.** Hoy son tres en total: quien las use antes se quedaría sin poder responder a la consecuencia. `private.fault_replies_left` cuenta desde la última decisión.
+- **Si la administración decide mientras él escribe,** su versión se guarda igual en el caso.
+
 **El color, el orden y los tiempos no cambian.** Reportar calla igual que hoy calla cerrar, y si el problema sigue, vuelve a los mismos minutos. Lo único que cambia de hora es la falla de arriba: la roja de hoy ya no se atrasa por decidir la de ayer.
 
 **"Para mí no fue falta" no cuenta como justificación** para los plazos de "fuera del puesto" y presencia (`case_outcome = 'justified'`): nadie la ha justificado. Esas alertas nacen sin posible falta, así que la primera vez el supervisor las justifica como hoy. Solo se nota si ya había una falta reportada o el caso se reabrió: ahí vuelve a sonar al plazo de una falta, el más corto.
@@ -117,6 +133,7 @@ Las que el sistema dejó abiertas en administración con `cumplido` no tienen `r
 ## Qué se borra
 - `private.closed_by_person`
 - `private.fault_to_decide`
+- El rechazo de `public.fault_reply` a una falta que aún no se decide
 - La copia de "por decidir" en `private.alert_status`, `private.alert_is_case`, `private.alert_group` y `public.supervisor_overview`
 - La condición propia de quién puede en `public.case_consequence_set` (el supervisor pone la primera) y en `public.case_change`
 
@@ -138,11 +155,19 @@ Las que el sistema dejó abiertas en administración con `cumplido` no tienen `r
 **Dónde se ve**
 - `private.alert_card_fault`: nueva. Dice si quien mira decide la falta, si está por decidir y qué reportó cada persona. La pantalla no lo deduce.
 - `public.alert_card`: la suma a la tarjeta de toda alerta: también en un pánico (C16), en un caso cerrado (quién pone la consecuencia) y en un puesto que se quedó solo sin que se sepa de quién fue.
-- `public.guard_alert_threads`: mientras está por decidir no entrega al guarda la nota ni el mensaje del reporte.
+- `private.alert_card_fault`: lleva también lo que dijo el guarda. Los reportes los pide a `private.fault_reports`.
+- `public.guard_alert_threads`: no entrega el mensaje del reporte ni el nombre de quien lo hizo. Si está por decidir lo pregunta a la dueña, también para la hora de término.
+- `public.case_files`: entrega lo que contesta `private.fault_undecided`; Expedientes lo lee y deja de deducirlo. Conserva `review_pending` para la app vieja.
+
+**La versión del guarda**
+- `public.fault_reply`, `public.guard_faults`: preguntan a `private.fault_hears`. Lo que falta por decidir sale con el estado `review`, que la app vieja ya muestra como "En revisión de administración" y con su botón "Dar mi versión".
+- `private.fault_replies_left`: cuenta desde la última decisión. `public.guard_faults` entrega cuántas le quedan y la app deja de contarlas.
+- `private.alert_case_auto_event`: avisa al guarda cuando queda por decidir.
 
 **App (web y APK)**
 - `lib/alerts/alert_card.dart`: lee lo nuevo de la tarjeta.
-- `lib/screens/sites/case_panel.dart`: el cuadro de cerrar y los botones según quién decide, y la clase `reported` en el registro.
+- `lib/screens/sites/case_panel.dart`: el cuadro de cerrar y los botones según quién decide, y la clase `reported` en el registro. "Cambiar el resultado" lee de la tarjeta de esa alerta quién decide, también desde `lib/screens/admin/justifications_view.dart`.
+- `lib/screens/guard/guard_faults_page.dart`, `lib/screens/guard/guard_home.dart`, `lib/screens/guard/guard_session.dart`: "Por decidir" en "Mis faltas". El botón de Inicio lo cuenta.
 - `lib/screens/sites/alert_chat.dart`, `lib/screens/sites/alert_history.dart`, `lib/screens/sites/site_alerts_card.dart`: "Por decidir" lo dice la base; dejan de deducirlo.
 - `lib/screens/admin/admin_shifts.dart`: el aviso al cerrar una ausencia dice lo que de verdad quedó.
 
@@ -178,19 +203,28 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 | Supervisor, monitoreo | Intenta cambiar el resultado (app vieja) | "El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar." |
 | Supervisor, monitoreo, administrador | Abre la foto o resuelve el relevo de una alerta con posible falta | En el caso: "Sahir vio la foto a las 10:52 PM. Falta que la administración decida." Al administrador: "Falta que usted decida." |
 | Guarda | La administración decide que sí | Lo de hoy: "Se registró una falta en tu historial" |
-| Guarda | La administración decide que no | Nada: no queda en su historial |
+| Guarda | Lo reportan (aviso) | "Le reportaron algo por revisar": "Ronda no hecha · Casa. Todavía no es una falta: la administración decide. Dé su versión en Mis faltas." |
+| Guarda | "Mis faltas", por decidir | "Por decidir. Supervisión reportó a las 10:40 PM: foto no tomada", la nota, y "Todavía no es una falta. Cuente qué pasó: la administración lo lee antes de decidir." Botón: "Dar mi versión" |
+| Guarda | Ya dio su versión | "La administración ya tiene su versión. Aquí verá lo que decida." |
+| Guarda | Inicio, con algo por decidir | "Mis faltas (0) · 1 por decidir" |
+| Guarda | La administración decide que no | Sin aviso. Sale de "Mis faltas". Si hablaron por esa alerta, en la conversación lee "Caso cerrado · Justificada" y la nota, como hoy |
+| Administrador | El guarda dio su versión | "Beto dice (10:52 PM):" y su texto |
+| Administrador | Aún no la da | "Beto no ha dado su versión. Puede decidir igual o esperar." |
 
 ## Qué pasa si
 - **El supervisor no tiene señal:** igual que hoy al cerrar: no se guarda y la app lo dice.
 - **Sahir y monitoreo reportan los dos:** queda la hora del primero, y lo del segundo se suma al registro.
 - **El guarda no tiene culpa y el supervisor lo explica:** la administración lo justifica con un toque; la explicación ya está en el caso.
-- **La alerta no es de un guarda:** nadie puede ponerle falta, como hoy.
+- **La alerta no es de un guarda:** nadie puede ponerle falta, como hoy, y no se le avisa a nadie.
+- **El guarda no contesta:** la administración decide cuando quiera; el caso dice que no la dio.
+- **El guarda no tiene señal:** su versión sale por la cola al volver, una sola vez.
+- **Al guarda lo dieron de baja:** no recibe aviso, y la administración decide.
 - **No hay administrador activo:** queda por decidir. No suena ni se decide sola.
 - **La app vieja:** sigue llamando a la misma puerta y el servidor lo guarda como reporte. Su aviso dirá "Falta registrada" hasta que se actualice; al abrir el caso dice "Por revisar", y en el registro el reporte sale con el nombre y la nota, sin la palabra "reportó".
 
 ## Cómo se publica, con gente adentro (contrato y revisión, §10)
 Dos migraciones seguidas en el mismo PR.
-1. **Agrega:** las cinco dueñas, `private.fault_report`, la clase `reported`, el texto nuevo de las funciones que leen y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
+1. **Agrega:** las dueñas, `private.fault_report`, la clase `reported`, el texto nuevo de las funciones que leen y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
 2. **Exige y borra**, después de esperar a que termine lo que ya había empezado: pone el candado en `private.alert_case_sync` y borra esas dos.
 
 El candado no va en la primera. Un cierre que ya empezó sigue con su texto viejo y no pregunta: con el candado puesto, la alerta quedaba por decidir y ese texto anotaba igual "Caso cerrado · Falta del guarda" y le avisaba al guarda. Lo mostró C24. Entre una y otra, el cierre ya pregunta quién decide y las demás pantallas terminan una alerta como hoy; si la segunda no entra, así se queda.
@@ -208,7 +242,7 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C4 | El supervisor cierra sin falta una alerta que no tiene posible falta: se cierra como hoy | `supabase/tests/quien_decide_la_falta.sql` |
 | C5 | El administrador confirma lo reportado: falta en el historial del guarda, con aviso y con la hora del reporte intacta | `supabase/tests/quien_decide_la_falta.sql` |
 | C6 | El administrador lo justifica: no queda en el historial del guarda ni le llega aviso | `supabase/tests/quien_decide_la_falta.sql` |
-| C7 | Al reportar no sale ningún aviso a nadie, y al guarda no le llega ni la nota ni el mensaje | `supabase/tests/quien_decide_la_falta.sql` |
+| C7 | Al reportar solo le llega un aviso al guarda, normal y una sola vez, sin nombre; a nadie más. En "Mis faltas" ve la nota y el rol de quien reportó, no el nombre, y en su conversación no aparece el reporte | `supabase/tests/quien_decide_la_falta.sql` |
 | C8 | Supervisor y monitoreo intentan poner o cambiar una consecuencia: se rechaza; el administrador sí puede | `supabase/tests/consecuencias_de_casos.sql` |
 | C9 | Supervisor y monitoreo intentan cambiar el resultado de un caso cerrado: se rechaza | `supabase/tests/quien_decide_la_falta.sql` |
 | C10 | La alerta ya había subido sola y el supervisor reporta: deja de sonar y sigue en la lista por decidir de la administración | `supabase/tests/quien_decide_la_falta.sql` |
@@ -252,10 +286,24 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C48 | "Dijo que cubría y no ha llegado" y al fin llega, el guarda recibe el puesto o el sitio se apaga: se cierra sola, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
 | C49 | Llega quien cubría el puesto de Juan: la ausencia de Juan queda por decidir en administración, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
 
+| C50 | El guarda da su versión con la falta por decidir: la administración la ve en el caso, sin aviso al teléfono, y la falta sigue por decidir. Tiene que salir en rojo con el código de hoy | `supabase/tests/quien_decide_la_falta.sql` |
+| C51 | El guarda no contesta: la administración decide igual, y la tarjeta decía que no había versión | `supabase/tests/quien_decide_la_falta.sql` |
+| C52 | La administración decide mientras el guarda escribe: su versión queda en el caso | `supabase/tests/quien_decide_la_falta.sql` |
+| C53 | Tres versiones antes de decidir: después de decidida puede responder otra vez; la cuarta seguida se rechaza y dice por qué | `supabase/tests/quien_decide_la_falta.sql` |
+| C54 | La que dejó el sistema (inició 40 minutos tarde): el guarda la ve por decidir, con "Sistema", y puede dar su versión | `supabase/tests/quien_decide_la_falta.sql` |
+| C55 | Otro guarda no ve ni contesta una falta ajena, y una alerta sin posible falta no acepta versión | `supabase/tests/quien_decide_la_falta.sql` |
+| C56 | La misma versión enviada dos veces por la cola queda una vez | `supabase/tests/quien_decide_la_falta.sql` |
+| C57 | Alerta sin guarda o guarda dado de baja: no sale aviso | `supabase/tests/quien_decide_la_falta.sql` |
+| C58 | Reabierta y vuelta a reportar: avisa otra vez y muestra solo lo reportado desde que se reabrió | `supabase/tests/quien_decide_la_falta.sql` |
+| C59 | "Mis faltas" con algo por decidir, con versión y sin ella, y el botón de Inicio | `test/quien_decide_la_falta_test.dart` |
+| C60 | Solo `private.fault_hears` contesta si el guarda puede dar su versión | `supabase/tests/una_regla_un_dueno.sql` |
+
 ## Decidido por Claude
 - "Para mí no fue falta" se guarda como opinión de quien reporta, a la vista del administrador.
 - Al supervisor no le suena nada cuando la administración decide: lo ve en el caso.
-- El guarda se entera al decidirse, como hoy. Si se entera antes, para dar su versión, se resuelve en el diseño de la visita de supervisión.
+- Al guarda le llega un aviso sin sirena cuando lo reportan, la administración puede decidir sin su versión y él no ve el nombre de quien lo reportó. No se programa sin el sí de Isaac a las tres; su respuesta va enlazada en la descripción del PR.
+- Tres versiones antes de decidir y tres después, en vez de tres en total.
+- La versión no le avisa al teléfono de la administración mientras falta decidir.
 - Lo que el sistema averigua después de un reporte se suma al caso y no lo cierra, aunque favorezca al guarda.
 - Ver la foto o resolver el relevo no decide la falta, tampoco si lo hace el administrador: la decide al cerrar el caso con resultado.
 - Apagar un módulo no borra las faltas por decidir que ya tenía.
