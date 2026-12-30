@@ -35,11 +35,12 @@ Así, la que reportó monitoreo no la borra después el supervisor, ni la de un 
 `review_pending`, sin cerrar ni revisar, y con el problema terminado: `resolved_at` puesto, o alguien ya en el puesto (`attend_state = 'cumplido'`). Hoy esa condición está escrita en cuatro funciones, y no igual: `private.alert_status`, `private.alert_is_case`, `private.alert_group` y `public.supervisor_overview`. Todas pasan a preguntarle. Ya incluye la que había subido a administración, que hoy se perdería de la lista.
 
 ### Cómo se deja por decidir: `private.fault_left`
-Recibe la alerta, la nota y quién lo vio (nadie = el sistema), y contesta la alerta como debe quedar. Es la única que conoce esas columnas. La usan el candado de abajo y `private.fault_report`, que además escribe el registro y el mensaje, y reemplaza a `private.fault_to_decide` (hoy, solo para el sistema). No pone resultado, no avisa al guarda y no suena. El número de caso sale por el camino de siempre (regla 38).
+Recibe la alerta, la nota y quién lo vio (nadie = el sistema), y contesta la alerta como debe quedar. Es la única que decide eso; las demás funciones solo escriben hechos: el problema terminó (`resolved_at`), alguien llegó al puesto (`cumplido`) o qué falta parece (`suggested_fault`). La usan el candado de abajo y `private.fault_report`, que además escribe el registro y el mensaje, y reemplaza a `private.fault_to_decide` (hoy, solo para el sistema). No pone resultado, no avisa al guarda y no suena. El número de caso sale por el camino de siempre (regla 38).
 
 | Quién lo vio | La alerta no había subido | Ya la tenía administración |
 |---|---|---|
-| Sistema (llegó el relevo) | Terminada, como hoy | Como hoy: `cumplido`, y sigue abierta para que se le sume lo que pase en ese puesto |
+| Sistema: el guarda inició tarde (`resolved_at` ya viene puesto) | Terminada, como hoy | Terminada, como hoy: queda en administración con esa hora y sin `cumplido` |
+| Sistema: otro tiene el puesto (llegó el relevo) | Terminada, como hoy | Como hoy: `cumplido`, y sigue abierta para que se le sume lo que pase en ese puesto |
 | Una persona | Terminada, con su nombre y hora | Terminada, con su nombre y hora. No se pone `cumplido`: eso dice que alguien llegó al puesto, y nadie llegó |
 
 Si ya estaba por decidir, el segundo reporte solo se suma al registro: no cambia la hora ni el nombre del primero.
@@ -52,16 +53,31 @@ Es el disparador por donde pasa todo cambio de una alerta. Ahí se separan tres 
 
 - **Decidir:** cerrar con resultado y con nombre (`case_state`, `case_outcome` y `closed_by`). Solo lo escribe `public.case_close`, y el disparador le pregunta de nuevo a `private.fault_decides`.
 - **Darla por vista:** una persona pone `reviewed_by` desde otra pantalla (abrió la foto, resolvió el relevo). No eligió ningún resultado: eso no es decidir, **tampoco si es el administrador**.
-- **La termina el sistema:** nadie firma.
+- **La termina el sistema:** nadie firma. Son dos hechos distintos:
+  - **La da por revisada** (`reviewed_at`): un dato desmintió la alerta. La foto se tomó a tiempo y entró tarde.
+  - **Dice que el problema terminó** (`resolved_at`): ya no hay a qué ir, pero eso no dice si hubo falta. Juan inició turno 40 minutos tarde.
 
 | Qué llega | Sin falta de por medio | Con posible falta y todavía sonando | Ya por decidir |
 |---|---|---|---|
 | Decidir, y `fault_decides` dice que sí | Se cierra | Se cierra | Se cierra |
 | Decidir, y dice que no | No existe: sin falta siempre puede, y con resultado "falta" queda por decidir | Queda por decidir | Sigue igual |
 | Darla por vista | Se cierra, como hoy | **Deja de sonar y queda por decidir** | Sigue igual |
-| La termina el sistema | Se cierra, como hoy | Se cierra, como hoy: los hechos la desmintieron y nadie la reportó | Sigue igual |
+| El sistema la da por revisada | Se cierra, como hoy | Se cierra, como hoy: el dato la desmintió | Sigue igual |
+| El sistema dice que el problema terminó | Se cierra, como hoy | **Deja de sonar y queda por decidir, como hoy** | Sigue por decidir. Si no tenía hora de término, la toma, como hoy |
 
-"Con falta de por medio" es `suggested_fault`, la misma columna de `private.fault_decides`. En las casillas "queda por decidir" y "sigue igual" el dato se anota una vez en el caso, con el nombre de quien lo hizo. Borrarle la hora en que terminó a una por decidir también cuenta como terminarla. No lanza error: frenaría la foto, el relevo o el reloj que venía haciendo lo suyo.
+"Con falta de por medio" es `suggested_fault`, la misma columna de `private.fault_decides`. En las casillas "queda por decidir" y "sigue igual" el dato se anota una vez en el caso, con el nombre de quien lo hizo; si la función que lo trae ya lo escribe ahí, el candado no lo repite. Borrarle la hora en que terminó a una por decidir también cuenta como terminarla. No lanza error: frenaría la foto, el relevo o el reloj que venía haciendo lo suyo.
+
+Quién escribe hoy "el problema terminó", y en qué casilla cae:
+
+| Función | Alerta | Qué pasa |
+|---|---|---|
+| `private.late_start_close` | "No ha iniciado su turno" | Con posible falta (la tardanza), queda por decidir. Sin ella, se cierra |
+| `private.cover_arrive_do`, `private.cover_release`, `private.cover_end_without_site` | "Dijo que cubría y no ha llegado" | Nace sin posible falta (origen `other`): se cierra |
+| `public.report_phone_setup` | Teléfono sin permiso | Nunca lleva posible falta: se cierra |
+
+Ninguna cambia ni llama a `private.fault_report`: escriben el hecho, y el candado lleva a `private.fault_left` la que tenga posible falta. Hoy el candado lo limita a los orígenes `late_start` y `relief`. Esa condición se quita: los demás orígenes no llegan aquí con posible falta, salvo una reabierta, y a esa tampoco la debe justificar el sistema.
+
+`private.cover_arrived_apply` y `private.cover_release` hacen además otra cosa: a la alerta de turno o relevo del puesto cubierto le escriben "Posible falta: ausente" y la pasan a administración con `cumplido`. No la terminan, así que no pasan por el candado, y `private.fault_undecided` ya las lee como por decidir. Siguen igual; qué falta es y de quién es del PR 286.
 
 La escena que lo pide: Sahir le pide una foto a Beto, no responde y queda "Posible falta: foto no tomada". Beto la manda tarde y Sahir la abre. Hoy se cierra "Justificada · Sahir" con solo mirarla; aquí deja de sonar y la decide la administración. En el relevo es igual: `private.cover_release` puede dejarle "Posible falta: ausente" a una alerta abierta, y tocar "Sigue el mismo guarda" no la justifica.
 
@@ -131,7 +147,7 @@ Las que el sistema dejó abiertas en administración con `cumplido` no tienen `r
 
 **Documentos:** `docs/alertas-y-panico.md`, `docs/supervisor-y-monitoreo.md`, `docs/guarda-y-rondas.md`, `docs/mapa-de-pantallas.md`, y la línea "En la app" de la regla base 36.
 
-**No cambia:** `public.close_shift_absence` cierra por `public.case_close`, así que hereda la regla. `public.review_verification`, `public.relief_decide` y `private.photo_request_seen` siguen igual: el candado las cubre. Las faltas y consecuencias que ya puso un supervisor se quedan como están. El supervisor y monitoreo siguen cerrando lo que no es falta ni posible falta.
+**No cambia:** `public.close_shift_absence` cierra por `public.case_close`, así que hereda la regla. `public.review_verification`, `public.relief_decide`, `private.photo_request_seen`, `private.late_start_close`, `private.cover_arrive_do`, `private.cover_arrived_apply`, `private.cover_release`, `private.cover_end_without_site` y `public.report_phone_setup` siguen igual: el candado las cubre. Las faltas y consecuencias que ya puso un supervisor se quedan como están. El supervisor y monitoreo siguen cerrando lo que no es falta ni posible falta.
 
 ## Qué queda para el PR 286
 | Pregunta | Quién la contesta |
@@ -225,8 +241,11 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C42 | Igual que C40, con el administrador: verla no la decide; la decide al cerrarla con resultado | `supabase/tests/quien_decide_la_falta.sql` |
 | C43 | Relevo con "Posible falta: ausente" todavía sonando, y el supervisor toca "Sigue el mismo guarda" o "Cubro yo": el relevo queda decidido y la falta por decidir | `supabase/tests/quien_decide_la_falta.sql` |
 | C44 | Las mismas pantallas sobre una alerta sin posible falta: se cierra como hoy | `supabase/tests/quien_decide_la_falta.sql` |
-| C45 | Posible falta que nadie reportó y el sistema la desmiente (la foto se tomó a tiempo): se cierra sola, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
+| C45 | Posible falta que nadie reportó y el sistema la desmiente (la foto se tomó a tiempo, `reviewed_at` sin nombre): se cierra sola, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
 | C46 | La tabla del candado, casilla por casilla, y el dato queda anotado una sola vez | `supabase/tests/quien_decide_la_falta.sql` |
+| C47 | Juan inicia turno 40 minutos tarde: la alerta deja de sonar y queda por decidir, con su hora y sin nombre de persona, tanto si ya había subido a administración como si no. Tiene que salir igual con el código de hoy | `supabase/tests/quien_decide_la_falta.sql` |
+| C48 | "Dijo que cubría y no ha llegado" y al fin llega, el guarda recibe el puesto o el sitio se apaga: se cierra sola, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
+| C49 | Llega quien cubría el puesto de Juan: la ausencia de Juan queda por decidir en administración, como hoy | `supabase/tests/quien_decide_la_falta.sql` |
 
 ## Decidido por Claude
 - "Para mí no fue falta" se guarda como opinión de quien reporta, a la vista del administrador.
