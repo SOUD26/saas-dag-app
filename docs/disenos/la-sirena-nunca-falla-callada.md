@@ -99,9 +99,9 @@ Una sola respuesta para las tres puertas: **suena la de respaldo**, que ya exist
 
 La alarma de ronda y el respaldo son los dos avisos que suenan sin parar, y Android toca uno solo a la vez. `AlertSoundRule` ya dice que la sirena manda sobre la ronda; lo que falta es que la ronda pregunte.
 
-- **Llega una ronda con la sirena sonando:** se ve en la barra y no suena. Al callar la sirena, suena.
+- **Llega una ronda con una sirena puesta, se oiga o no en ese momento:** se ve en la barra y no suena. Al callar la sirena, suena. Puesta quiere decir `PanicAlarm.standing`: suena el reproductor, o está el aviso de respaldo y Android puede tocarlo. Vale también en el rato en que no se oye («Alarma» en cero, o el respaldo recién cortado), porque la ronda no termina sola y taparía cada intento de la sirena de volver. Si ni el reproductor ni el respaldo pueden sonar, no hay sirena puesta y la ronda suena.
 - **Suena una ronda y entra la sirena:** la ronda pasa a la barra sin sonido, y al callar la sirena vuelve a sonar.
-- **Quién la hace esperar y quién la suelta:** el mismo camino de las alertas que esperan. `AlertSoundRule.out` contesta hoy "callado" para la ronda con la sirena sonando; pasa a contestar "espera", con un motivo nuevo en `AlertSoundRule.Wait` (`SIREN`), y la suelta `AlertSound.release`, que `PanicAlarm.stopAll` ya llama al callar. `RoundAlarm` solo arma su aviso: no espera, no mira la sirena y no tiene reloj propio. Las rojas y naranjas que llegan con la sirena siguen como hoy, calladas y sin esperar.
+- **Quién la hace esperar y quién la suelta:** el mismo camino de las alertas que esperan. `AlertSoundRule.out` contesta hoy "callado" para la ronda con la sirena sonando; pasa a recibir si hay una sirena puesta y a contestar "espera". Lo decide ella: el paso de Android solo le lleva el dato. La espera lleva un motivo nuevo en `AlertSoundRule.Wait` (`SIREN`), y la suelta `AlertSound.release`, que `PanicAlarm.stopAll` ya llama al callar. `RoundAlarm` solo arma su aviso: no espera, no mira la sirena y no tiene reloj propio. Las rojas y naranjas que llegan con la sirena siguen como hoy, calladas y sin esperar.
 - **Con el respaldo, la ronda se calla antes de ponerlo.** Si fuera después, sería la ronda la que cortara a la sirena.
 - **Una ronda callada por la sirena no cuenta como sonando** en `AlertSound.playing`: lo dice su canal, no solo que esté en la barra.
 - La ronda conserva su tope de 30 minutos desde que llegó, y si el guarda la abre o la toca ya no vuelve. No cambia cuándo sale, a quién le suena ni su tono.
@@ -118,6 +118,7 @@ La alarma de ronda y el respaldo son los dos avisos que suenan sin parar, y Andr
 
 ## Qué más cambia
 
+- `AlertSound.release`, en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/AlertSound.kt`: le pide a Android la lista de avisos una sola vez por mirada, y todos los que preguntan en esa mirada (`PanicAlarm` también) usan esa.
 - `PanicNotice.place`, en `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicNotice.kt`: el dato nuevo de arriba.
 - `AlertSoundRule.waitText`: un texto más (abajo).
 - `AlertSoundService` mira también por la sirena de respaldo. `BeatReceiver` pide devolver el volumen al encender y al actualizar.
@@ -194,7 +195,7 @@ El compañero está en la tabla porque hoy la app le suena con sirena. El contra
 | C29 | La llamada: desde Android 12 al colgar se reacciona con el aviso de Android, sin esperar al reloj; en Android 11, en la siguiente mirada | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
 | C30 | Nadie atiende por 40 minutos: el teléfono sigue despierto, y si bajan el volumen vuelve a subir; al callarla, el permiso se suelta | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
 | C31 | El turno de audio se pide al sonar, se pide otra vez al colgar y se suelta al callar; negado o perdido, la sirena sigue | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
-| C32 | Llega una ronda con la sirena sonando, por el reproductor y por el respaldo: no suena ni corta; al callar la sirena, suena | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
+| C32 | Llega una ronda con la sirena sonando, por el reproductor y por el respaldo: no suena ni corta; al callar la sirena, suena. Lo mismo si la sirena está puesta y no se oye («Alarma» en cero); si no hay ninguna que pueda sonar, la ronda suena. La regla sola contesta igual | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
 | C33 | Suena una ronda y entra la sirena, por el reproductor y por el respaldo: la ronda se calla (con el respaldo, antes de ponerlo) y no cuenta; al callar la sirena vuelve, con su tope de 30 minutos de antes; si la abrieron, no vuelve | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
 | C34 | La vibración sale de un solo lugar, con `VibratorManager` desde Android 12; si la de una alerta reemplazó a la del pánico, la del pánico vuelve | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/SirenaSiempreSuenaTest.kt` |
 
@@ -214,13 +215,14 @@ El compañero está en la tabla porque hoy la app le suena con sirena. El contra
 - La sirena vuelve a subir si le bajan el volumen. Las notas del proyecto lo atribuyen a Isaac ("no se silencia con volumen, solo atendiendo") sin mensaje: se le muestra antes de fusionar. No cambia quién puede, a quién le suena ni quién responde.
 - La sirena pausa la música o el video de otra app mientras suena: no cambia quién puede, a quién le suena ni quién responde.
 - Los 2 segundos para que el respaldo empiece y los 5 entre intentos que no sonaron: no cambia quién puede, a quién le suena ni quién responde.
-- La ronda espera callada a que callen la sirena y después suena: no cambia quién puede, a quién le suena ni quién responde.
+- La ronda espera callada a que callen la sirena y después suena, también si la sirena está puesta y en ese momento no se oye: no cambia quién puede, a quién le suena ni quién responde.
 - Mientras la sirena no se oye, las rojas y naranjas suenan con lo suyo: no cambia quién puede, a quién le suena ni quién responde.
 - El intento del reproductor cada 5 segundos cuando tampoco puede sonar el respaldo: no cambia quién puede, a quién le suena ni quién responde.
 - Con audífonos la sirena sigue al máximo, como hoy: no cambia quién puede, a quién le suena ni quién responde.
 
 ## Aparte, no entra aquí
 
+- Android niega el servicio de la sirena y además el respaldo no puede sonar (sin permiso de avisos o con su canal apagado): nadie lo vuelve a intentar hasta que el pánico se repite. Queda el aviso o la pantalla roja, sin sonido. Con el servicio puesto sí se intenta cada 5 segundos.
 - El despertador de la ronda usa «Alarma» sin subirla (tablero). Con esto bastará con darle su renglón en la tabla de la regla 1.
 - A la ronda también la corta el sonido de otra app o desplegar la barra, y sigue contando como sonando mientras esté en la barra, hasta 30 minutos: en ese rato las rojas y naranjas de ese guarda salen calladas sin que nada suene. Ya pasa hoy. Cuando se arregle, usa la misma mirada del respaldo.
 - «No molestar» en silencio total: Android calla la sirena. Es la falla 78 del tablero.
