@@ -206,7 +206,7 @@ begin
 
   -- C19: la app vieja.
   perform est.mundo(); perform est.recibe('Ana', 'Portón'); perform est.va(20); perform pg_temp.late('Ana', 'Casa', null, 2);
-  v := est.ya('Josselyn', 'select string_agg(k, '','' order by k) from jsonb_object_keys(public.supervisor_overview() -> 0) k');
+  v := est.ya('Josselyn', 'select string_agg(k, '','' order by k collate "C") from jsonb_object_keys(public.supervisor_overview() -> 0) k');
   perform pg_temp.di('C19 el resumen trae los campos de siempre, más post_states', v = 'active,address,id,inside,mine,missing_emergency,name,next_shift,on_duty,pending_alerts,pending_red,photo_24h,post_states,posts,punctuality,review_note,status,visitor_control', v);
   perform pg_temp.di('C19 on_duty trae las mismas personas, en el mismo orden y con los mismos datos, más counts',
     (select jsonb_agg(d - 'counts' order by o) from jsonb_array_elements(private.site_on_duty(est.i('Casa'))) with ordinality z (d, o)) = est.antes_de_turno(est.i('Casa'))
