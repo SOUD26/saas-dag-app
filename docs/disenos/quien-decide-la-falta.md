@@ -136,7 +136,8 @@ Las que el sistema dejó abiertas en administración con `cumplido` no tienen `r
 - `private.closed_alert_note`, `private.post_return_text`: además dicen "la reportó como posible falta" si aún no se decide.
 
 **Dónde se ve**
-- `private.alert_card_who`: dice si quien mira decide la falta y el texto que le toca. La pantalla no lo deduce.
+- `private.alert_card_fault`: nueva. Dice si quien mira decide la falta, si está por decidir y qué reportó cada persona. La pantalla no lo deduce.
+- `public.alert_card`: la suma a la tarjeta de toda alerta de un guarda, también en un pánico (C16) y en un caso cerrado (quién pone la consecuencia).
 - `public.guard_alert_threads`: mientras está por decidir no entrega al guarda la nota ni el mensaje del reporte.
 
 **App (web y APK)**
@@ -164,6 +165,8 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 | Supervisor, monitoreo | Cierra otra alerta | "Sin falta: se cierra" o "Posible falta: la reporta y decide la administración" |
 | Supervisor, monitoreo | Reportó | "Reportado. La alerta ya no suena y la administración decide si fue falta." |
 | Supervisor, monitoreo | Vuelve a abrirla | "Reportada por Sahir a las 10:40 PM. Falta que la administración decida." |
+| Administrador | Título del grupo "Por decidir falta" | "Ya no suena. Decida si fue falta o justifíquela." (hoy dice "El guarda ya llegó", y en una reportada puede no haber llegado) |
+| Supervisor, monitoreo | Título del grupo "Por decidir falta" | "Ya no suena. La administración decide si fue falta." |
 | Supervisor | Ve una falta sin consecuencia | "La consecuencia la decide la administración." |
 | Administrador | Abre un caso reportado | "Sahir reportó a las 10:40 PM: posible falta, foto no tomada", su nota, y el botón "Confirmar falta o justificar" |
 | Administrador | El supervisor cree que no fue falta | "Sahir reportó a las 10:40 PM: cree que no fue falta", y su nota |
