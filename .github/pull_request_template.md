@@ -25,7 +25,7 @@
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
-     cubre, CON SU RUTA COMPLETA en el repositorio (p. ej. `supabase/tests/turnos.sql`). Tiene que ser un archivo de
+     cubre, CON SU RUTA COMPLETA en el repositorio (p. ej. `supabase/tests/una_regla_un_dueno.sql`). Tiene que ser un archivo de
      prueba que exista (no una carpeta, un documento ni un archivo de la app).
      Si el PR cambia una regla, un renglón dice cuál: "regla base 17" (o "Sin regla base: motivo"), con su prueba.
      Si no toca ninguna, la sección es solo: "No toca ninguna: motivo". -->
