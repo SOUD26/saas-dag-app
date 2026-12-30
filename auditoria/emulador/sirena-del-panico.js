@@ -8,26 +8,23 @@ module.exports = async (aud) => {
   const { GEO, uuid, dormir, persona, paso, guarda, sitio, resultados } = require('../pendientes')(aud);
   const t = require('../telefono')(aud);
   const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
-  const BUENO = 'build/app/outputs/flutter-apk/app-release.apk', ROTO = '/tmp/sirena-rota.apk';
+  const APK = 'build/app/outputs/flutter-apk/app-release.apk', BUENO = '/tmp/sirena-buena.apk', ROTO = '/tmp/sirena-rota.apk';
 
-  function compilaRoto() {
-    const f = 'android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAlarmService.kt';
-    const antes = fs.readFileSync(f, 'utf8');
-    if (antes.split('p.prepare()').length !== 2) throw new Error('cambió la línea del reproductor: ajustar este guion');
-    fs.copyFileSync(BUENO, '/tmp/sirena-buena.apk');
-    try {
-      fs.writeFileSync(f, antes.replace('p.prepare()', 'error("roto a propósito")'));
-      const { port } = new URL(process.env.E2E_API_URL);
-      execFileSync('flutter', ['build', 'apk', '--release', '--target-platform', 'android-x64', '--dart-define=APP_BUILD=emulador',
-        `--dart-define=SUPABASE_URL=http://10.0.2.2:${port}`, `--dart-define=SUPABASE_KEY=${process.env.E2E_SUPABASE_KEY}`], { stdio: ['ignore', 'ignore', 'inherit'] });
-      fs.copyFileSync(BUENO, ROTO);
-    } finally {
-      fs.writeFileSync(f, antes);
-      fs.copyFileSync('/tmp/sirena-buena.apk', BUENO);
-      try { execFileSync('bash', ['android/gradlew', '-p', 'android', '--stop'], { stdio: 'ignore' }); } catch { /* solo libera memoria */ }
-    }
-  }
-  compilaRoto();
+  // Los dos se compilan aquí: Android solo cambia uno por otro si los firmó la misma llave de prueba.
+  const compila = (a) => {
+    const { port } = new URL(process.env.E2E_API_URL);
+    execFileSync('flutter', ['build', 'apk', '--release', '--target-platform', 'android-x64', '--dart-define=APP_BUILD=emulador',
+      `--dart-define=SUPABASE_URL=http://10.0.2.2:${port}`, `--dart-define=SUPABASE_KEY=${process.env.E2E_SUPABASE_KEY}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+    fs.copyFileSync(APK, a);
+  };
+  const f = 'android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicAlarmService.kt', codigo = fs.readFileSync(f, 'utf8');
+  if (codigo.split('p.prepare()').length !== 2) throw new Error('cambió la línea del reproductor: ajustar este guion');
+  try {
+    fs.writeFileSync(f, codigo.replace('p.prepare()', 'error("roto a propósito")'));
+    compila(ROTO);
+  } finally { fs.writeFileSync(f, codigo); }
+  compila(BUENO);
+  execFileSync('bash', ['android/gradlew', '-p', 'android', '--stop'], { stdio: 'ignore' }); // libera memoria para el emulador
 
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   sql('update public.companies set phones_required = false');
@@ -78,16 +75,18 @@ module.exports = async (aud) => {
   aud.anota(`Android API ${version}`);
   uid = t.sh(`pm list packages -U ${t.APP}`).match(/uid:(\d+)/)[1];
   t.gps.en(GEO);
-  t.entrar(yoSup.email); t.ver('PRUEBA Pendientes', 60);
+  try { t.entrar(yoSup.email); t.ver('PRUEBA Pendientes', 60); } catch (e) { t.foto('no-entro'); aud.anota(`\n${e.screen}\n`); throw e; }
   sql(`insert into public.device_tokens (user_id, company_id, token, platform, session_id) select user_id, '${yoSup.company_id}', 'emulador-' || id, 'android', id from auth.sessions where user_id = '${yoSup.id}' order by created_at desc limit 1`);
 
   await paso('C6 y C7 «Alarma» en 3: suena al máximo, sube si la bajan con los botones, y al callarla vuelve a 3', [], async () => {
     pon(3); await suena();
-    await hasta('suena la app al máximo', () => app().length === 1 && alMaximo()); t.foto('c6-suena');
-    for (let i = 0; i < 4; i++) t.sh('input keyevent KEYCODE_VOLUME_DOWN');
+    await hasta('suena la app al máximo', () => app().length === 1 && alMaximo()); await dormir(3000); t.foto('c6-suena');
+    // Las teclas y la lectura en una sola orden: entre una y otra no alcanza a pasar el segundo en que vuelve a subir.
+    const bajo = t.sh('input keyevent KEYCODE_VOLUME_DOWN KEYCODE_VOLUME_DOWN KEYCODE_VOLUME_DOWN; cmd media_session volume --stream 4 --get').match(/volume is (\d+)/)[1];
     const ms = await hasta('vuelve a subir', alMaximo, 4);
+    pon(2); await hasta('vuelve a subir también si lo baja otra cosa', alMaximo, 4);
     t.tocar('SOLO CALLAR'); await como(3); await cierra();
-    return `subió otra vez en ${ms} ms`;
+    return `con los botones bajó a ${bajo} y subió otra vez en ${ms} ms`;
   });
   await paso('C2 Se cae el audio de Android con la sirena sonando: se rehace sola', [], async () => {
     await suena(); await hasta('suena la app', () => app().length === 1 && alMaximo());
