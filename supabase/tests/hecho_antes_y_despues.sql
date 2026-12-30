@@ -169,7 +169,9 @@ begin
       'alert_overdue', 'alert_owner', 'alert_unattended', 'alert_state', 'alert_status', 'alert_status_color', 'attend_needs_presence',
       'case_admin_only', 'case_needs_guard', 'case_post_empty', 'closed_by_person', 'entry_alert', 'relief_case_open'] loop
     begin
-      execute format('select to_jsonb(private.%I($1))', f) into v using a;
+      -- Esa pregunta la contesta ahora private.ended_by_person_at, con la hora. Aquí se compara lo que preguntaban antes: si fue una persona.
+      if f = 'closed_by_person' then v := to_jsonb(private.ended_by_person_at(a) is not null);
+      else execute format('select to_jsonb(private.%I($1))', f) into v using a; end if;
     exception when others then v := to_jsonb('ERROR ' || sqlstate || ' ' || sqlerrm); end;
     -- Los seis cruces del diseño: un caso de una procedencia que tomó el título de la otra. Con el dato va con la regla de lo que dice
     -- el título, y solo esa respuesta cambia; nadie la ve (la usa la tabla de comparación, que queda fuera). Vale una de las dos de
@@ -187,7 +189,7 @@ begin
     if v is not null and v <> 'false'::jsonb then o := o || jsonb_build_object(f, v); end if;
   end loop;
   begin
-    v := to_jsonb(public.alert_card(a)) - 'kind' - 'needs_cover' - 'phone_grant';  -- lo que la tarjeta gana en este PR, por nombre
+    v := to_jsonb(public.alert_card(a)) - 'kind' - 'needs_cover' - 'phone_grant' - 'fault';  -- lo que la tarjeta ha ganado desde entonces, por nombre
   exception when others then v := to_jsonb('ERROR ' || sqlstate || ' ' || sqlerrm); end;
   return (o || jsonb_build_object('tarjeta', v))::text;
 end $f$;

@@ -46,7 +46,9 @@ create function private.fault_undecided(a public.alerts) returns boolean languag
   -- ¿Está por decidir? Hay una posible falta, el problema ya terminó (o alguien ya tiene el puesto) y nadie la ha decidido.
   select a.review_pending and a.case_state <> 'closed' and a.reviewed_at is null and (a.resolved_at is not null or a.attend_state is not distinct from 'cumplido')
 $function$;
-revoke all on function private.fault_undecided(public.alerts) from public, anon, authenticated, service_role;
+-- alert_status la llama con los permisos de quien mira la pantalla: por eso authenticated la puede correr, como a ella.
+revoke all on function private.fault_undecided(public.alerts) from public, anon, service_role;
+grant execute on function private.fault_undecided(public.alerts) to authenticated;
 
 create function private.ended_by_person_at(a public.alerts) returns timestamptz language sql immutable set search_path to '' as $function$
   -- Desde cuándo una persona la dio por terminada: la cerró, la reportó o la dio por vista. Si la terminó el sistema, nada, aunque después la decida alguien.
@@ -68,7 +70,7 @@ begin
   if a.resolved_at is not null then
     null;  -- quien lo trae ya dijo cuándo terminó
   elsif p_by is null and a.case_state = 'escalated' then
-    a.attend_state := 'cumplido'; a.attend_since := now();  -- la tiene la administración: sigue abierta para lo que pase en ese puesto
+    null;  -- la tiene la administración y otro tiene el puesto: sigue abierta para lo que pase ahí. Que está cubierto lo anota private.alert_commit
   else
     a.resolved_at := now(); a.resolved_by := p_by; a.resolved_note := left(p_note, 300);
     a.resolved_name := case when p_by is null then 'Sistema' else (select p.full_name from public.profiles p where p.id = p_by) end;
@@ -94,7 +96,7 @@ begin
   x := private.fault_left(a, p_note, p_by);
   update public.alerts
      set suggested_fault = x.suggested_fault, review_pending = x.review_pending, resolved_at = x.resolved_at, resolved_by = x.resolved_by,
-         resolved_name = x.resolved_name, resolved_note = x.resolved_note, attend_state = x.attend_state, attend_since = x.attend_since
+         resolved_name = x.resolved_name, resolved_note = x.resolved_note
    where id = a.id;
   if p_by is null then
     if a.case_state = 'escalated' then perform private.alert_commit('cubierto', a.id, p_note => p_who); end if;

@@ -655,7 +655,7 @@ declare
     'private.supervisor_idle_tick', 'private.supervisor_sees_alert', 'private.timing_site_company', 'public.add_log_entry',
     'public.alert_arrive', 'public.alert_case_open', 'public.alert_catalog', 'public.alert_contact_guard',
     'public.alert_engine_on', 'public.alert_guard_name', 'public.alert_respond', 'public.attend_panic',
-    'public.case_consequence_set', 'public.case_escalate', 'public.case_files', 'public.client_novelties',
+    'public.case_escalate', 'public.case_files', 'public.client_novelties',
     'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member', 'public.gate_devices_list',
     'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates', 'public.guard_app_info',
     'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended', 'public.guard_log_detail',
