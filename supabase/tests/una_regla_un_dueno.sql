@@ -97,12 +97,15 @@
 --      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
 --   R25 "¿En qué reloj va cada tarea automática, y cómo queda anotada la que falla?" (docs/disenos/relojes-que-comparten-conexion.md, C11 y C18):
 --      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
---   R27 "¿Hasta cuándo tiene alguien el puesto?" (docs/disenos/ningun-reloj-saca-del-puesto.md, C18; reglas base 27 y 28): hasta que lo entrega, otro
+--   R29 "¿Hasta cuándo tiene alguien el puesto?" (docs/disenos/ningun-reloj-saca-del-puesto.md, C18; reglas base 27 y 28): hasta que lo entrega, otro
 --      lo recibe o administración cierra el turno. Si ya cumplió y no aparece lo dice private.post_people; cuándo suelta su teléfono, private.guard_duty_now.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
 --      private.fault_left; desde cuándo una persona la dio por terminada, private.ended_by_person_at.
+--   R27 "¿A qué hora pasó algo que mandó un teléfono, y llegó tarde?" (docs/disenos/la-hora-del-toque.md, C15): dueña private.note_hour. La
+--      constancia de lo que no se pudo comprobar la escribe solo private.note_take. Nadie más compara una hora que llega de fuera con la
+--      del servidor; las excepciones de la lista contestan otra cosa y el diseño dice cuál.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -515,6 +518,47 @@ create function pg_temp.latidos() returns text language sql as $f$
 -- R25: las tareas que están dos veces, las que nadie corre y las que apuntan a algo que no existe; quién arma la anotación de una falla y quién
 -- lee la tabla; y qué puede tocar de eso alguien de la app. Una tarea es una función private.…_tick sin datos. panic_escalate_tick (las llamadas
 -- de pánico, en pausa) y storage_orphans_tick están escritas y sin reloj a propósito.
+-- R27: funciones y procedimientos que comparan una hora que llega de fuera con la del servidor. De fuera es: un parámetro de hora, una hora sacada
+-- de lo que mandó el teléfono (json), la que trae una fila nueva, y toda variable que nazca de ellas. No la ve si pasa por otra función: a
+-- esa se la mira igual, porque la recibe como parámetro.
+create function pg_temp.comparan_hora() returns text[] language plpgsql as $f$
+declare f record; s text; de_fuera text[]; del_servidor text; pieza text; m text[]; v text[] := '{}'; antes int; nombres text; json text;
+begin
+  for f in select n.nspname || '.' || p.proname as fn, p.prosrc, p.proargnames, pg_get_function_arguments(p.oid) as firma,
+                  coalesce(p.proallargtypes, p.proargtypes::oid[]) as tipos, coalesce(p.proargmodes, array_fill('i'::"char", array[p.pronargs])) as modos
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname in ('public', 'private') and p.prokind in ('f', 'p') 
+              and p.prosrc || pg_get_function_arguments(p.oid) ~* '\m(now|clock_timestamp|statement_timestamp|transaction_timestamp)\(\)|\mcurrent_timestamp\M' loop
+    s := lower(regexp_replace(pg_temp.limpio(f.prosrc), '''(?:[^'']|'''')*''', '''x''', 'g'));
+    select coalesce(array_agg(lower(a.nombre)), '{}') into de_fuera
+      from unnest(f.proargnames, f.tipos, f.modos) a(nombre, tipo, modo) where a.tipo = 'timestamptz'::regtype and a.modo in ('i', 'b');
+    select coalesce(string_agg(lower(a.nombre), '|'), 'zz_ninguna') into json
+      from unnest(f.proargnames, f.tipos, f.modos) a(nombre, tipo, modo) where a.tipo in ('jsonb'::regtype, 'json'::regtype) and a.modo in ('i', 'b');
+    -- Las columnas de hora de lo que llega como json.
+    for m in select regexp_matches(s, '(?:\minto\s+(\w+)\s+from\s+)?\mjsonb_to_record(?:set)?\([^;]*?\)\s*(?:as\s+)?(\w+)\s*\(([^;]*?)\)', 'g') loop
+      select de_fuera || coalesce(array_agg(coalesce(m[1], m[2]) || '\.' || c[1]), '{}') into de_fuera from regexp_matches(m[3], '(\w+)\s+timestamptz', 'g') c;
+    end loop;
+    del_servidor := '(?:\m(?:now|clock_timestamp|statement_timestamp|transaction_timestamp)\(\)|\mcurrent_timestamp\M';
+    for m in select regexp_matches(s, '\m(\w+)(?:\s+(?:constant\s+)?timestamptz)?\s*:=\s*(?:now|clock_timestamp)\(\)\s*;', 'g') loop del_servidor := del_servidor || '|\m' || m[1] || '\M'; end loop;
+    for m in select regexp_matches(f.firma, '(\w+) timestamp with time zone DEFAULT (?:now|clock_timestamp)\(\)', 'g') loop
+      del_servidor := del_servidor || '|\m' || m[1] || '\M'; de_fuera := array_remove(de_fuera, lower(m[1]));
+    end loop;
+    del_servidor := del_servidor || ')';
+    -- Las variables que nacen de una de ellas, y las que nacen de esas. La que contesta una función no cuenta: esa función decide. Un parámetro que vale "ahora" si no se da, es la hora del servidor.
+    loop
+      antes := cardinality(de_fuera);
+      nombres := '\m(' || array_to_string(de_fuera || 'zz_ninguna'::text, '|') || ')\M|\m(' || json || ')\s*(->\s*''x''\s*)*->>\s*''x''\s*\)::timestamptz|\mnew\.(happened_at|at)\M';
+      for m in select regexp_matches(s, '\m(\w+)(?:\s+(?:constant\s+)?timestamptz)?\s*:=\s*([^;]*);', 'g') loop
+        if m[2] ~ nombres and m[2] !~ '\m(private|public)\.' and m[1] <> all (de_fuera) and s ~ ('\m' || m[1] || '\s+(constant\s+)?timestamptz') then de_fuera := de_fuera || m[1]; end if;
+      end loop;
+      exit when cardinality(de_fuera) = antes;
+    end loop;
+    foreach pieza in array regexp_split_to_array(s, ';|\m(?:and|or|when|then|else|where|loop)\M') loop
+      if pieza ~ nombres and pieza ~ del_servidor and pieza ~ '[<>]|\m(least|greatest|between|age)\M|\s-\s' then v := v || f.fn::text; exit; end if;
+    end loop;
+  end loop;
+  return (select array_agg(distinct x order by x) from unnest(v) x);
+end $f$;
 create function pg_temp.relojes() returns text language sql as $f$
   with r as (select 'private.' || step as f, clock as reloj from private.clock_steps
              union all select m[1], j.jobname from cron.job j, regexp_matches(j.command, '(private\.\w+)\s*\(') m),
@@ -532,7 +576,7 @@ create function pg_temp.relojes() returns text language sql as $f$
        select rol || ' ' || t as x from unnest(array['anon', 'authenticated']) rol, unnest(array['select', 'insert', 'update', 'delete']) t where has_table_privilege(rol, 'private.clock_steps', t)
        union all select rol || ' ' || p from unnest(array['anon', 'authenticated']) rol, unnest(array['private.clock_lap(text)', 'private.cron_note(text,text,text)']) p
         where has_function_privilege(rol, p::regprocedure, 'execute')) z)) $f$;
--- R27: ¿quién saca a alguien del puesto, o de cubrirlo, mirando cuántas horas pasaron? Funciones que terminan una estancia, un turno o una cobertura
+-- R29: ¿quién saca a alguien del puesto, o de cubrirlo, mirando cuántas horas pasaron? Funciones que terminan una estancia, un turno o una cobertura
 -- y restan o suman horas o días escritos a mano; y las dos que dicen quién está, si vuelven a tener un tope así.
 create function pg_temp.sacan_por_horas(permitidas text[]) returns text language sql as $f$
   select string_agg(q, ', ' order by q) from (
@@ -542,11 +586,11 @@ create function pg_temp.sacan_por_horas(permitidas text[]) returns text language
      and (c ~* '\mprivate\.(duty_end|cover_leave|cover_stand_down|post_stay_close)\s*\(|insert\s+into\s+(public\.)?post_holder_ends\M|\m(update|delete\s+from)\s+(public\.)?post_stays\M'
           or c ~* 'insert\s+into\s+(public\.)?shift_events[^;]*''cover_ended''' or q in ('private.post_people', 'private.post_stay_over'))
      and c ~* '[-+]\s*(interval\s+''\d+\s+(hour|day)s?''|make_interval\s*\(\s*(hours|days)\s*=>\s*\d)' $f$;
--- R27: ¿quién le dice al teléfono que suelte el turno?
+-- R29: ¿quién le dice al teléfono que suelte el turno?
 create function pg_temp.sueltan_telefono() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '''(let_go|stale)''\s*,|->\s*''let_go''' $f$;
--- R27: de qué sitio es un reporte lo dice primero la estancia, de quien recibió y de quien cubre, sin horas de por medio.
+-- R29: de qué sitio es un reporte lo dice primero la estancia, de quien recibió y de quien cubre, sin horas de por medio.
 create function pg_temp.reporte_con_horas(codigo text) returns boolean language sql as $f$
   select x !~ '\mpublic\.post_stays\M' or x ~ '\minterval\M|\mnow\s*\(|\mends_at\M' or x ~ '\mand\s+(s\.)?(reception_id|cover_event)\s+is\s'
     from (select split_part(lower(pg_temp.limpio(codigo)), 'public.shift', 1) as x) f $f$;
@@ -1336,12 +1380,12 @@ begin
   r := pg_temp.t(r, 'S20 C19 detecta a quien las escribe, las lee para decidir (también una vista) o pregunta por su cuenta  [' || v || ']',
     v like 'escribe: %, private.zz_termina; lee: %, private.zz_estan, private.zz_quien; pregunta si terminó: %, private.zz_termino');
   drop view private.zz_estan; drop function private.zz_termina(uuid); drop function private.zz_quien(uuid); drop function private.zz_termino(uuid);
-  -- R27 (C18 de docs/disenos/ningun-reloj-saca-del-puesto.md, reglas base 27 y 28): del puesto se sale entregando, porque otro lo recibe o porque
+  -- R29 (C18 de docs/disenos/ningun-reloj-saca-del-puesto.md, reglas base 27 y 28): del puesto se sale entregando, porque otro lo recibe o porque
   -- administración cierra el turno; de cubrir, yéndose o cuando lo relevan. Las dos de la lista miran horas solo de quien no ha llegado.
   v := pg_temp.sacan_por_horas(array['private.cover_end_without_site', 'private.cover_release']);
-  r := pg_temp.t(r, 'R27 C18 ningún reloj saca a nadie por las horas que lleva' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R29 C18 ningún reloj saca a nadie por las horas que lleva' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sueltan_telefono();
-  r := pg_temp.t(r, 'R27 C18 cuándo suelta el teléfono lo decide solo private.guard_duty_now, y public.guard_context lo repite (' || v || ')',
+  r := pg_temp.t(r, 'R29 C18 cuándo suelta el teléfono lo decide solo private.guard_duty_now, y public.guard_context lo repite (' || v || ')',
     v = 'private.guard_duty_now, public.guard_context');
   create function private.zz_saca(p uuid) returns void language sql as $f$
     insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
@@ -1350,12 +1394,12 @@ begin
     begin perform private.cover_leave(e.covered_by, p, 'Pasaron 12 horas.') from public.shift_events e where e.event = 'covered' and e.happened_at + make_interval(hours => 12) < now(); end $f$;
   create function private.zz_suelta(p uuid) returns jsonb language sql as $f$ select jsonb_build_object('stale', p is not null) $f$;
   v := pg_temp.sacan_por_horas(array['private.cover_end_without_site', 'private.cover_release']) || '; ' || pg_temp.sueltan_telefono();
-  r := pg_temp.t(r, 'S27 C18 detecta a quien saca por horas, del puesto o de cubrir, y a quien decide por su cuenta cuándo suelta el teléfono  [' || v || ']',
+  r := pg_temp.t(r, 'S29 C18 detecta a quien saca por horas, del puesto o de cubrir, y a quien decide por su cuenta cuándo suelta el teléfono  [' || v || ']',
     v = 'private.zz_echa, private.zz_saca; private.guard_duty_now, private.zz_suelta, public.guard_context');
   drop function private.zz_saca(uuid); drop function private.zz_echa(uuid); drop function private.zz_suelta(uuid);
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'guard_turn_site';
-  r := pg_temp.t(r, 'R27 C27 de qué sitio es un reporte lo contesta la estancia, de quien recibió y de quien cubre, sin horas', not pg_temp.reporte_con_horas(w));
-  r := pg_temp.t(r, 'S27 C27 detecta si vuelve a mirar solo a quien recibió, o a ponerle horas',
+  r := pg_temp.t(r, 'R29 C27 de qué sitio es un reporte lo contesta la estancia, de quien recibió y de quien cubre, sin horas', not pg_temp.reporte_con_horas(w));
+  r := pg_temp.t(r, 'S29 C27 detecta si vuelve a mirar solo a quien recibió, o a ponerle horas',
     pg_temp.reporte_con_horas(replace(w, 's.guard_id = p_guard and p_at', 's.guard_id = p_guard and s.reception_id is not null and p_at'))
     and pg_temp.reporte_con_horas(replace(w, 'p_at >= s.since', 'p_at >= s.since and p_at < now() + interval ''30 minutes''')));
   -- R22 (C25 de docs/disenos/el-caso-abierto-no-se-pide-solo.md): si cambió algo en un caso lo contesta public.alert_case_stamp.
@@ -1400,6 +1444,28 @@ begin
       || 'arma la anotación: private.zz_anota; usa la tabla: private.zz_nueva_tick; abierto: anon private.clock_lap(text), authenticated private.cron_note(text,text,text), authenticated select');
   revoke select on private.clock_steps from authenticated; revoke execute on procedure private.clock_lap(text) from anon; revoke execute on function private.cron_note(text, text, text) from authenticated;
   delete from private.clock_steps where step in ('panic_admin_tick', 'zz_nadie_tick', 'zz_anota'); drop function private.zz_nueva_tick(); drop function private.zz_anota();
+
+  -- R27 (C15 de docs/disenos/la-hora-del-toque.md): a qué hora pasó algo lo decide solo private.note_hour. Excepciones, por motivo:
+  -- una hora que elige una persona hacia adelante; un "desde cuándo buscar"; avisar que el reloj está mal; y quién está de turno sin horario.
+  v := array_to_string(pg_temp.comparan_hora(), ', ');
+  w := 'private.alert_commit, private.flag_clock_arrivals, private.guard_duty, private.note_hour, private.shift_cover_do, '
+    || 'public.alert_respond, public.case_files, public.entry_resident_reply, public.guard_clock_check, public.site_cover_open';
+  r := pg_temp.t(r, 'R27 C15 la hora del toque la decide una sola función' || case when v is distinct from w then ' (' || coalesce(v, 'nada') || ')' else '' end, v = w);
+  select string_agg(n.nspname || '.' || p.proname, ', ') into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and p.proname in ('device_time', 'device_time_stale', 'entry_at', 'is_offline');
+  r := pg_temp.t(r, 'R27 C15 las cuatro de antes ya no existen' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.usan('(?i)(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?private\."?note_receipts', array['private.note_take']);
+  r := pg_temp.t(r, 'R27 C15 la constancia la escribe solo private.note_take' || coalesce(' (' || v || ')', ''),
+    v is null and exists (select 1 from pg_proc where proname = 'note_take' and prosrc ~ 'insert into private.note_receipts'));
+  create function private.zz_tarde(p_at timestamptz) returns boolean language sql as $f$ select p_at < now() - interval '7 minutes' $f$;
+  create procedure private.zz_recorta(p jsonb) language plpgsql as $f$ declare v timestamptz := (p ->> 'at')::timestamptz; w timestamptz := v; begin perform greatest(w, now() - interval '3 hours'); end $f$;
+  create function private.zz_lecturas(p jsonb) returns int language plpgsql as $f$ declare x record; begin
+    select * into x from jsonb_to_record(p) as y(id uuid, visto timestamptz); if x.visto > now() then return 1; end if; return 0; end $f$;
+  create function private.zz_reloj_propio(p_at timestamptz, p_now timestamptz default now()) returns timestamptz language sql as $f$ select least(p_at, p_now) $f$;
+  v := array_to_string(pg_temp.comparan_hora(), ', ');
+  r := pg_temp.t(r, 'S27 C15 detecta a quien compara la hora por su cuenta: directo, por una variable en un procedimiento, desde una lista, o con el reloj de parámetro  [' || v || ']',
+    v = replace(w, 'private.shift_cover_do, ', 'private.shift_cover_do, private.zz_lecturas, private.zz_recorta, private.zz_reloj_propio, private.zz_tarde, '));
+  drop function private.zz_tarde(timestamptz); drop procedure private.zz_recorta(jsonb); drop function private.zz_lecturas(jsonb); drop function private.zz_reloj_propio(timestamptz, timestamptz);
 
   -- R23 (docs/disenos/atender-avisa-antes-de-callar.md): quién firma y quién usa la llave con que se contesta un pánico desde la pantalla
   -- bloqueada, y quién contesta si alguien tiene un teléfono con la sesión abierta.

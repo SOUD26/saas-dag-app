@@ -4,7 +4,7 @@ import 'push/native_alarm.dart';
 
 /// El reloj del teléfono puede estar mal al tocar un botón y ya corregido al enviar. Por eso, además de la hora, se guarda el
 /// contador interno de Android ("desde que encendió", que no cambia si se mueve la hora) y al enviar se dice cuánto pasó de verdad.
-/// La regla de qué hora vale es del servidor (`private.entry_at`).
+/// La regla de qué hora vale es del servidor (`private.note_hour`).
 class PhoneClock {
   PhoneClock._();
 

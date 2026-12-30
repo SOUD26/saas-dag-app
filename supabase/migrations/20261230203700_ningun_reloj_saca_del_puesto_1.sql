@@ -251,7 +251,7 @@ AS $function$
    limit 1
 $function$;
 
-CREATE OR REPLACE FUNCTION private.beat_settle(p_id uuid, p_live boolean)
+CREATE OR REPLACE FUNCTION private.beat_settle(p_id uuid, p_live boolean, p_late boolean DEFAULT true)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -277,7 +277,7 @@ begin
     end if;
     select * into gp from public.guard_presence where guard_id = b.guard_id and happened_at = b.happened_at;
     if found then  -- solo si sigue siendo el último: un latido atrasado no marca la llegada
-      perform private.cover_auto_arrive(b.guard_id, b.happened_at, gp.lat, gp.lng, b.accuracy_m, b.is_mocked, false);
+      perform private.cover_auto_arrive(b.guard_id, b.happened_at, gp.lat, gp.lng, b.accuracy_m, b.is_mocked, false, p_late);
     end if;
   end if;
   update public.guard_beats set settled = true where id = b.id and not settled;

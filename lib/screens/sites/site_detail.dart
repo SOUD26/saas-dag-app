@@ -10,6 +10,7 @@ import '../../supabase.dart';
 import '../../panic/emergency_calls.dart' show callNumber;
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
+import '../../util/hora_sin_comprobar.dart';
 import '../../util/ritmo.dart' show Marks;
 import '../../util/run_once.dart';
 import '../../util/saves.dart';
@@ -173,8 +174,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
     const none = <Map<String, dynamic>>[];
     // Si se acaba de encender el control de visitas, o de aprobar, lo que no se había pedido se pide ahora.
     final visits = asked.contains(SitePart.visits) || (site.visitorControl && !(before?.visitorControl ?? false));
-    Future<PartResult<List<Map<String, dynamic>>>> optional(bool wanted, Future<dynamic> Function() ask) =>
-        loadPart(wanted ? runOnce(ask()).then(rows) : Future.value(none));
+    Future<PartResult<List<Map<String, dynamic>>>> optional(bool wanted, Future<dynamic> Function() ask,
+            {List<String>? late}) =>
+        loadPart(!wanted ? Future.value(none) : runOnce(ask()).then((r) => late == null ? rows(r) : withHourDoubts(rows(r), late: late)));
     final typesF = asked.contains(SitePart.types) ? loadPart(loadImplTypes(companyId: site.companyId)) : null;
     final insideF = !visits
         ? null
@@ -187,10 +189,11 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
             () => supabase
                 .from('access_entries')
                 .select('id, kind, plate, person_name, doc_kind, doc_number, visitor_company_text, '
-                    'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, doc_photo_path')
+                    'visitor_companies(name), destination, status, entered_at, exited_at, entry_offline, exit_offline, doc_photo_path')
                 .eq('site_id', widget.siteId)
                 .primeroLoMasNuevo('entered_at')
-                .limit(30));
+                .limit(30),
+            late: const ['entry_offline', 'exit_offline']);
     final logF = !asked.contains(SitePart.log)
         ? null
         : optional(
@@ -202,8 +205,9 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                     // incidente): hay que decir cuál. Sin decirlo el servidor no entrega nada.
                     'author:profiles!site_log_author_id_fkey(full_name)')
                 .eq('site_id', widget.siteId)
-                .primeroLoMasNuevo('happened_at')
-                .limit(20));
+                .primeroLoMasNuevo('created_at') // lo que llega tarde se ve arriba, con la hora en que pasó
+                .limit(20),
+            late: const ['offline']);
     // El mismo estado que la tarjeta de la lista: resumen y avisos sin respuesta.
     final boardF = !asked.contains(SitePart.board)
         ? null
@@ -1306,7 +1310,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
         title: 'Bitácora',
         small: (_log ?? const []).isEmpty
             ? null
-            : 'última ${_hm(_log!.first['happened_at'] as String)}',
+            : 'última ${_hm(_lastLog(_log!))}',
         onTap: () => _sub('Bitácora', (s) => [_logCard()]),
       ),
       if (s.id != null && s.approved)
@@ -1692,12 +1696,15 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      '${title(e)}${company(e).isEmpty ? '' : ' · ${company(e)}'}\n'
-                      'Entró ${_hm(e['entered_at'] as String)}'
-                      '${e['exited_at'] != null ? ' · salió ${_hm(e['exited_at'] as String)}' : ' · dentro'}'
-                      '${e['entry_offline'] == true ? ' · registrado sin señal' : ''}',
-                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(
+                        '${title(e)}${company(e).isEmpty ? '' : ' · ${company(e)}'}\n'
+                        'Entró ${_hm(e['entered_at'] as String)}'
+                        '${e['exited_at'] != null ? ' · salió ${_hm(e['exited_at'] as String)}' : ' · dentro'}'
+                        '${e['entry_offline'] == true ? ' · registrado sin señal' : ''}',
+                      ),
+                      HourDoubt(e),
+                    ]),
                   ),
                   if (widget.asAdmin && e['doc_photo_path'] != null)
                     IconButton(
@@ -1743,6 +1750,10 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
           (_inside ?? const []).isEmpty ? AppColors.muted : AppColors.navy),
     );
   }
+
+  /// La hora de lo último que pasó: la lista va por llegada, y arriba puede haber algo de ayer que entró recién.
+  String _lastLog(List<Map<String, dynamic>> log) => [for (final l in log) l['happened_at'] as String]
+      .reduce((a, b) => DateTime.parse(a).isAfter(DateTime.parse(b)) ? a : b);
 
   String _author(Map<String, dynamic> l, AdminData? d) {
     // Atención de alerta: rol y nombre de quien escribió (guardado en la anotación).
@@ -1806,6 +1817,7 @@ class _SiteDetailPageState extends State<SiteDetailPage> {
                   ),
                   if (body.isNotEmpty)
                     Text(body, style: TextStyle(fontWeight: hot || resolved ? FontWeight.w700 : FontWeight.w400)),
+                  HourDoubt(l),
                 ]),
               ),
               const SizedBox(width: 8),

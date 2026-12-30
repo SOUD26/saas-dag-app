@@ -31,18 +31,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
       # La web del simulacro habla con el STAGING, no con la real.
       - name: Compilar la web (apuntando al staging)
         env:
           STG_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
         run: |
           [ -n "$STG_KEY" ] || { echo "::error::Falta el secreto STAGING_SUPABASE_ANON_KEY"; exit 1; }
-          flutter pub get
           flutter build web --release --pwa-strategy=none \
             --dart-define=SUPABASE_URL=https://vculwfdymwjfekrhwiwj.supabase.co --dart-define=SUPABASE_KEY=$STG_KEY
       - uses: actions/upload-artifact@v4

@@ -100,14 +100,9 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      - uses: ./.github/actions/flutter
       - name: Compilar la web apuntando a la base local
         run: |
-          flutter pub get
           flutter build web --release --pwa-strategy=none \
             --dart-define=SUPABASE_URL="$E2E_API_URL" --dart-define=SUPABASE_KEY="$E2E_SUPABASE_KEY"
 
