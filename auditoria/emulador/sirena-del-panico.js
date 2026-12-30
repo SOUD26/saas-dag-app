@@ -95,7 +95,7 @@ module.exports = async (aud) => {
   try { t.entrar(yoSup.email); } catch (e) {
     // Android 17: entró, pero le faltan los permisos de los ajustes. Se dan otra vez y se abre de nuevo, como haría la persona.
     if (+version < 37) throw e;
-    const tiene = () => t.sh(`appops get ${t.APP} USE_FULL_SCREEN_INTENT; appops get ${t.APP} SYSTEM_ALERT_WINDOW; dumpsys deviceidle whitelist | grep ${t.APP}; dumpsys notification | grep -m3 -i "policy access\\|approved.*${t.APP}"`).trim().replace(/\s*\n\s*/g, ' | ');
+    const tiene = () => t.sh(`appops get ${t.APP} USE_FULL_SCREEN_INTENT; appops get ${t.APP} SYSTEM_ALERT_WINDOW; dumpsys deviceidle whitelist | grep ${t.APP}; dumpsys notification | grep -m3 -i "policy access\\|approved.*${t.APP}"; true`).trim().replace(/\s*\n\s*/g, ' | ');
     aud.anota(`- permisos al entrar: ${tiene()}`);
     t.permisos(); for (const o of ['USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW']) t.sh(`appops set --uid ${t.APP} ${o} allow`);
     aud.anota(`- permisos después: ${tiene()}`);
