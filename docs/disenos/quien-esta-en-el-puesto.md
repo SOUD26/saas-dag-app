@@ -154,7 +154,7 @@ El SOS sale igual en los dos casos: solo cambia si Ana aparece también en el si
 
 ## Qué cambia para la gente
 
-Isaac lo ve antes de fusionar, porque cambia a quién se le pide algo y quién sale en el SOS.
+Cada cambio cumple una regla ya decidida (la tabla del final de esta sección). A Isaac solo se le pregunta el que ninguna regla cubre.
 
 | Situación | Hoy | Con esto |
 |---|---|---|
@@ -186,6 +186,20 @@ Isaac lo ve antes de fusionar, porque cambia a quién se le pide algo y quién s
 La ronda del primer caso suena igual para supervisor, monitoreo y administración. La alarma en el teléfono de Ana ya no le suena si está trabajando en otro sitio.
 
 No cambia a qué rol le suena ninguna alerta, ni sus minutos, ni quién puede hacer algo. Sí cambia **a las personas de qué sitio** les suena el SOS de un guarda enviado cuando le cambiaron el sitio del turno: es la fila de Juan de la primera tabla (C50).
+
+**Qué regla cubre cada cambio:**
+
+| Cambio | Regla |
+|---|---|
+| Ana recibe en otro sitio: cuenta solo en el nuevo, también para tarjeta, SOS, fotos, visitas y rondas | Contrato de turnos, P1 "una persona, un puesto" y R19 (aprobado el 23 dic, PR 216): el primero queda solo desde ese momento |
+| Cierre de turno o cuenta desactivada: ya no se le pide foto ni le llega "Marque la salida" | Contrato de turnos, P1: responde del puesto quien lo tiene; y la sección 1: alarma, tarjeta, SOS y fotos preguntan a la misma función |
+| Le cambian el turno a quien ya cubre: sigue contando donde está, y si se va suena la roja ahí | Regla base 5, "el puesto es de quien está ahí", y regla base 17 |
+| El SOS de un guarda enviado sale en el sitio donde está | Regla base 24, y contrato de turnos, R20: "Si llegó, su SOS es del sitio" |
+| No se le quita el sitio donde cubre; el otro sí | Contrato de turnos, R20 |
+| Leo recibe el puesto y Sahir queda libre, aunque el turno se haya mudado en camino | Regla base 28 y contrato de turnos, R17 |
+| Quien ya entregó no sigue cubriendo | Contrato de turnos, P1 |
+| La roja del puesto nuevo trae a su guarda | No cambia a quién le suena: regla base 11 |
+| **Llegó a cubrir un turno que no decía cuál puesto, y después le ponen uno** | **Ninguna lo dice.** Aquí: no cuenta hasta que él diga cuál, y la roja sigue. Pendiente de Isaac |
 
 ## Textos que se corrigen en el mismo PR
 
