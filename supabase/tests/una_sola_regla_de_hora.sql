@@ -19,6 +19,7 @@ begin
   r := pg_temp.t(r, 'A3 24 h', private.hora(c24, tarde) = '17:05' and private.hora(c24, manana) = '05:14');
   r := pg_temp.t(r, 'A4 otro día lleva fecha', private.hora(c12, ayer) = to_char(hoy - 6, 'DD/MM') || ' 9:42 AM'
                                               and private.hora(c24, ayer) = to_char(hoy - 6, 'DD/MM') || ' 09:42');
+  r := pg_temp.t(r, 'A4 de hace un año, también el año', private.hora(c12, ayer - interval '1 year') = to_char(ayer - interval '1 year', 'DD/MM/YYYY') || ' 9:42 AM');
   r := pg_temp.t(r, 'A5 sin momento no inventa', private.hora(c12, null::timestamptz) is null);
   r := pg_temp.t(r, 'A6 hora del día sin fecha', private.hora(c12, time '18:30') = '6:30 PM' and private.hora(c24, time '18:30') = '18:30');
   r := pg_temp.t(r, 'A7 empresa desconocida: 24 h', private.hora(gen_random_uuid(), tarde) = '17:05');

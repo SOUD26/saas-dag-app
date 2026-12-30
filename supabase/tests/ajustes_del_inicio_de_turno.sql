@@ -389,8 +389,8 @@ begin
   r := pg_temp.t(r, 'W12 el candado de teléfonos no se salta atrasando el reloj', pg_temp.rechaza(x.b,
     format('select * from public.record_handover(p_client_id => gen_random_uuid(), p_post_id => %L, p_kind => ''reception'', p_items => ''[]'', p_happened_at => now() - interval ''50 minutes'', p_phone_key => gen_random_uuid()%s)',
       x.porton, case when pg_temp.sabe('record_handover') then format(', p_clock => %L', '{"age_s":0}') else '' end), '%teléfono no registrado%'));
-  r := pg_temp.t(r, 'W13 la hora de un acta sale solo de private.entry_at', not exists (select 1 from pg_proc
-    where proname in ('record_handover', 'rotate_post', 'submit_handover', 'submit_handover_do') and prosrc ~ 'device_time'));
+  r := pg_temp.t(r, 'W13 la hora de un acta sale solo de private.note_hour', not exists (select 1 from pg_proc
+    where proname in ('record_handover', 'rotate_post', 'submit_handover', 'submit_handover_do') and prosrc ~ 'device_time|entry_at'));
 
   raise exception E'\nINFORME:%', r;
 end $$;

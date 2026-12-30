@@ -176,6 +176,28 @@ if [ -n "$FALTA" ]; then
   t "C24 (regla base 36) el supervisor cierra con falta mientras se publica: cada cierre queda entero, como antes o como después ($sale)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^(antes|después)(,\ (antes|después)){3},\ después$ ]] && echo 1)"
 fi
+# C16 de docs/disenos/la-hora-del-toque.md (regla base 33): se cambia quién decide a qué hora pasó algo mientras entran a la vez un pánico, un acta de
+# hace 30 h con su contador y una novedad de hace 10 h. Cada una queda una vez y con una hora entera: la de antes (recortada a 24 h y a 2 h) o la verdadera.
+HORA="$(ls supabase/migrations/*_la_hora_del_toque_[12].sql 2>/dev/null)"
+if [ -n "$HORA" ]; then
+  tarde() {
+    panico & haz "g3: select r_id from public.record_handover(prueba.n(''acta''), prueba.u(''porton''), ''reception'', ''[]''::jsonb, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - interval ''30 hours'', p_clock => ''{\"age_s\": 108000}'')" &
+    haz "g1: select public.add_log_entry(prueba.n(''tarde''), prueba.u(''garita-sitio''), prueba.u(''garita''), ''novedad'', ''nota'', now() - interval ''10 hours'')" &
+  }
+  horas() { b -c "select concat_ws(' ', (select count(*) from public.panic_events),
+    (select string_agg(round(extract(epoch from now() - happened_at) / 3600)::text, ',') from public.post_handovers where client_id = prueba.u('acta')),
+    (select string_agg(round(extract(epoch from now() - happened_at) / 3600)::text, ',') from public.site_log where id = prueba.u('tarde')))"; }
+  for m in $HORA; do
+    n="$(basename "$m" .sql)"; nueva $N; for x in $SIGUEN; do [ "$x" = "$m" ] && break; aplica "$x"; done
+    ( b -1 -f "$m" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+    tarde; wait; sale="$(horas)"
+    t "C16 $n: el pánico, el acta y la novedad entran una vez, cada una con la hora de antes entera o la nueva entera ($sale) $(errores)" \
+      "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [[ "$sale" =~ ^1\ (24|30)\ (2|10)$ ]] && echo 1)"
+  done
+  nueva $N; for x in $SIGUEN; do aplica "$x"; done; tarde; wait; sale="$(horas)"
+  t "C16 con todo publicado: el acta queda hace 30 h y la novedad hace 10 h ($sale) $(errores)" "$([ -z "$(errores)" ] && [ "$sale" = "1 30 10" ] && echo 1)"
+fi
 # C19 de docs/disenos/version-del-guarda-en-la-conversacion.md (regla base 36): el guarda no acepta la consecuencia mientras se publica quién lee su
 # versión. En cada una de las dos migraciones, uno empezó antes y espera a que suelten esa alerta, y otro empieza con la migración hecha y sin
 # guardar. Se mira lo que quedó escrito: con el texto de antes, en la consecuencia y en el historial; con el nuevo, solo en el historial. En los dos,

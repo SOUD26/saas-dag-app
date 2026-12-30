@@ -306,7 +306,7 @@ class FichaRonda extends StatelessWidget {
       null => null,
       PorQueNo.lejos => 'Lo leyó lejos de su lugar: no cuenta.',
       PorQueNo.ubicacionFalsa => 'Su teléfono dio una ubicación falsa: no cuenta. Hay una alerta.',
-      PorQueNo.horaVieja => 'Llegó una lectura con hora de hace más de 2 horas: no cuenta, y no se sabe de qué ronda es. Hay una alerta.',
+      PorQueNo.horaVieja => 'Llegó tarde una lectura y no se pudo comprobar su hora: no cuenta, y no se sabe de qué ronda es. Hay una alerta.',
       PorQueNo.otroPuesto => 'Lo leyó ${e.nombreDe(p.intentoDe) ?? 'otro guarda'}, que no tenía este puesto: no cuenta.',
     };
   }
