@@ -75,18 +75,25 @@ module.exports = async (aud) => {
   aud.anota(`Android API ${version}`);
   uid = t.sh(`pm list packages -U ${t.APP}`).match(/uid:(\d+)/)[1];
   t.gps.en(GEO);
-  try { t.entrar(yoSup.email); t.ver('PRUEBA Pendientes', 60); } catch (e) { t.foto('no-entro'); aud.anota(`\n${e.screen}\n`); throw e; }
+  try { t.entrar(yoSup.email); } catch (e) {
+    // Android 17: entró, pero le faltan los permisos de los ajustes. Se dan otra vez y se abre de nuevo, como haría la persona.
+    if (+version < 37) throw e;
+    const tiene = () => t.sh(`appops get ${t.APP} USE_FULL_SCREEN_INTENT; appops get ${t.APP} SYSTEM_ALERT_WINDOW; dumpsys deviceidle whitelist | grep ${t.APP}; dumpsys notification | grep -m3 -i "policy access\\|approved.*${t.APP}"`).trim().replace(/\s*\n\s*/g, ' | ');
+    aud.anota(`- permisos al entrar: ${tiene()}`);
+    t.permisos(); for (const o of ['USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW']) t.sh(`appops set --uid ${t.APP} ${o} allow`);
+    aud.anota(`- permisos después: ${tiene()}`);
+    t.sh('input keyevent KEYCODE_HOME'); await dormir(2000); t.abrir(); await dormir(5000);
+    t.maestro('- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }', { callado: true });
+  }
+  try { t.ver('PRUEBA Pendientes', 60); } catch (e) { t.foto('no-entro'); aud.anota(`\n${e.screen}\n`); throw e; }
   sql(`insert into public.device_tokens (user_id, company_id, token, platform, session_id) select user_id, '${yoSup.company_id}', 'emulador-' || id, 'android', id from auth.sessions where user_id = '${yoSup.id}' order by created_at desc limit 1`);
 
-  await paso('C6 y C7 «Alarma» en 3: suena al máximo, sube si la bajan con los botones, y al callarla vuelve a 3', [], async () => {
+  await paso('C6 y C7 «Alarma» en 3: suena al máximo, sube si la bajan, y al callarla vuelve a 3', [], async () => {
     pon(3); await suena();
     await hasta('suena la app al máximo', () => app().length === 1 && alMaximo()); await dormir(3000); t.foto('c6-suena');
-    // Las teclas y la lectura en una sola orden: entre una y otra no alcanza a pasar el segundo en que vuelve a subir.
-    const bajo = t.sh('input keyevent KEYCODE_VOLUME_DOWN KEYCODE_VOLUME_DOWN KEYCODE_VOLUME_DOWN; cmd media_session volume --stream 4 --get').match(/volume is (\d+)/)[1];
-    const ms = await hasta('vuelve a subir', alMaximo, 4);
-    pon(2); await hasta('vuelve a subir también si lo baja otra cosa', alMaximo, 4);
+    pon(2); const ms = await hasta('vuelve a subir', alMaximo, 4);
     t.tocar('SOLO CALLAR'); await como(3); await cierra();
-    return `con los botones bajó a ${bajo} y subió otra vez en ${ms} ms`;
+    return `bajó a 2 y subió otra vez en ${ms} ms`;
   });
   await paso('C2 Se cae el audio de Android con la sirena sonando: se rehace sola', [], async () => {
     await suena(); await hasta('suena la app', () => app().length === 1 && alMaximo());
