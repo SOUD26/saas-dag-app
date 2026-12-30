@@ -344,5 +344,31 @@ si "un archivo movido fuera de lib también cuenta en su lugar de origen" 'grep 
 ( cd "$T/pr" && bash "$TOC" base > "$T/tocados" )
 caso "PR que solo saca un archivo de lib hacia docs/: aplica y frena" 1 "Falta la sección" <<<"hola"
 
+echo "--- La regla base que toca (Isaac, 2026-12-29)"
+# regla <nombre> <número del PR> <salida esperada> <sección del contrato>
+regla() {
+  printf '%s\n%s\n%s\n%s\n%s\n%s' "## Reglas del contrato que toca y su prueba
+$4" "$S" "$O" "$C" "$D" "$B" > "$T/r.md"
+  python3 "$G" --descripcion "$T/r.md" --archivos "$T/tocados" --raiz "$T/repo" --numero "$2" > "$T/salida" 2>&1; local dio=$?
+  if [ "$dio" = "$3" ]; then si "$1" true; else si "$1 (salió $dio y se esperaba $3)" false; sed 's/^/       /' "$T/salida"; fi
+}
+P='`supabase/tests/turnos.sql`'
+toca lib/alerts/alert_engine.dart
+regla "cambia una regla y no dice cuál regla base: frena" 400 1 "- R16 turno doble: $P"
+regla "\"No toca ninguna\" no vale si cambia una regla: frena" 400 1 "No toca ninguna: solo se ordena el código."
+regla "con «regla base 17» y su prueba: pasa" 400 0 "- regla base 17: $P"
+regla "en tabla: pasa" 400 0 "| Regla | Prueba |
+|---|---|
+| **Regla base 17** | $P |"
+regla "«Sin regla base: motivo»: pasa" 400 0 "- Sin regla base: es un detalle técnico de la cola: $P"
+regla "«Sin regla base» sin motivo: frena" 400 1 "- Sin regla base: $P"
+regla "la regla base nombrada con una prueba que no existe: frena" 400 1 '- regla base 17: `supabase/tests/no_existe.sql`'
+regla "los PR ya abiertos (hasta el 308) quedan como estaban" 307 0 "- R16 turno doble: $P"
+toca lib/condominio/pases.dart
+regla "solo Condominios: no pide regla base de Seguridad" 400 0 "- R1 pases: $P"
+toca lib/condominio/pases.dart lib/alerts/alert_engine.dart
+regla "Condominios más Seguridad: la pide" 400 1 "- R1 pases: $P"
+si "el chequeo de GitHub le pasa el número del PR" 'grep -q -- "tocados.txt\" --numero \"\$NUMERO\"" "$(dirname "$PLANTILLA")/workflows/barrera.yml"'
+
 [ "$mal" = 0 ] && echo "Descripción del PR: los $n casos como se esperaba."
 exit "$mal"

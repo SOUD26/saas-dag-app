@@ -84,7 +84,7 @@ jobs:
         run: |
           bash ci/barrera/archivos_tocados.sh "origin/${{ github.base_ref }}" > "$RUNNER_TEMP/tocados.txt"
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMERO}" --jq '.body // ""' > "$RUNNER_TEMP/descripcion.md"
-          python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt"
+          python3 ci/barrera/descripcion_pr.py --descripcion "$RUNNER_TEMP/descripcion.md" --archivos "$RUNNER_TEMP/tocados.txt" --numero "$NUMERO"
 
       # El comentario de aprobación también es texto ajeno: lo lee el guion, no se pega en un comando.
       - name: Diseño aprobado antes de programar (si el PR toca la base, el servidor o la app)

@@ -27,6 +27,9 @@ o la app (`REGLAS`; de la app solo queda fuera el tema de colores, `ASPECTO`):
      cambia o borra una función, política, restricción o disparador.
   6. "Qué se borró": qué copias de la regla se quitaron, o "Nada: motivo".
 Además, ese PR agrega o cambia un archivo de prueba que exista, salvo que "Función dueña" diga "Ninguna: motivo".
+Y si cambia una regla (mismo caso) y su número es mayor que `ULTIMO_SIN_NUMERO`, un renglón de "Reglas del contrato"
+dice cuál regla base toca ("regla base N", con su prueba) o "Sin regla base: motivo". Ahí "No toca ninguna" no vale.
+Se libran los PR que solo tocan Condominios.
 
 LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
 NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde
@@ -92,6 +95,11 @@ FILA = re.compile(r"^\s*\|(.+)\|\s*$")
 CASILLA = re.compile(r"^\[[ xX]\]\s*")
 RUTA = re.compile(r"[\w.\-]+(?:/[\w.\-*]+)+")
 UN_PR = re.compile(r"\bpr\s*#?\d+|#\d+|/pull/\d+")
+# Los PR abiertos cuando se agregó la exigencia del número de regla base quedan como estaban.
+ULTIMO_SIN_NUMERO = 308
+REGLA_BASE = re.compile(r"\bregla base \d+")
+SIN_REGLA_BASE = re.compile(r"sin regla base\s*:(.*)")
+CONDOMINIO = re.compile(r"^(?:lib/condominio/|supabase/functions/condo|supabase/migrations/\d+_condo_)")
 
 
 def llano(texto):
@@ -347,6 +355,27 @@ def revisar_prueba_nueva(descripcion, tocados, raiz):
             "sale en rojo sin el arreglo); si es de turnos, alertas o pánico y es un recorrido, anótalo en ci/recorridos.txt."]
 
 
+def revisar_regla_base(descripcion, tocados, numero):
+    """Quien cambia una regla dice cuál regla base toca, o por qué ninguna. Que cada renglón nombre una prueba que
+    exista ya lo mira `revisar_contrato`; que la prueba sirva lo mira el revisor."""
+    if numero is None or numero <= ULTIMO_SIN_NUMERO:
+        return []
+    de_reglas = [t for t in tocados if toca_reglas([t])]
+    halladas = secciones(descripcion)
+    if all(CONDOMINIO.match(t) for t in de_reglas) or motivo_de_ninguna(halladas.get("duena") or []) is not None:
+        return []
+    renglones = halladas.get("contrato") or []
+    filas = [f.group(1) for f in map(FILA.match, renglones) if f]
+    lista, _ = renglones_de_lista([r for r in renglones if not FILA.match(r)])
+    for r in filas + lista:
+        t = llano(r.replace("*", "").replace("`", "").replace("|", " "))
+        sin = SIN_REGLA_BASE.search(t)
+        if REGLA_BASE.search(t) or (sin and palabras(RUTA.sub(" ", sin.group(1))) >= 3):
+            return []
+    return ['Reglas del contrato: este PR cambia una regla. Un renglón tiene que decir cuál ("regla base 17: '
+            '`supabase/tests/turnos.sql`") o, si ninguna de las reglas base la trata, "Sin regla base: motivo" con su prueba.']
+
+
 def revisar(descripcion, raiz=".", con_regla=False, regla_en_la_base=False):
     """Devuelve la lista de fallas (textos seguros de imprimir)."""
     fallas = []
@@ -376,6 +405,7 @@ def main():
     a.add_argument("--descripcion", required=True)
     a.add_argument("--archivos", required=True)
     a.add_argument("--raiz", default=".")
+    a.add_argument("--numero", type=int, help="número del PR; sin él no se exige la regla base")
     o = a.parse_args()
     tocados = [r.strip() for r in open(o.archivos, encoding="utf-8", errors="replace") if r.strip()]
     if not obliga(tocados):
@@ -386,6 +416,7 @@ def main():
     fallas = revisar(descripcion, o.raiz, con_regla, cambia_regla_en_la_base(tocados, o.raiz))
     if con_regla:
         fallas += revisar_prueba_nueva(descripcion, tocados, o.raiz)
+        fallas += revisar_regla_base(descripcion, tocados, o.numero)
     for f in fallas:
         print(f"::error::Descripción del PR: {f}")
     if fallas:
