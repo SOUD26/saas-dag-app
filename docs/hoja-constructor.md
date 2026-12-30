@@ -13,7 +13,7 @@ Construye Opus 5.6 y escribe en el mismo hilo la prueba de la falla que corrige.
 3. Si toca `supabase/`, `android/` o `lib/`: diseño en `docs/disenos/<tema>.md`, solo el diseño, y esperar su PASA (`contrato-y-revision.md` §9). Se libra el PR sin migración con dueña "Ninguna: motivo".
 4. Prueba de la falla en rojo sin el arreglo y en verde con él.
 5. Código en la función dueña. Borrar lo reemplazado.
-6. Pedir revisor al coordinador.
+6. Con la prueba de la falla en verde, subir el PR y pedir revisor al coordinador en ese momento, sin esperar los chequeos largos de GitHub: revisor y chequeos van a la vez (Isaac, 2026-12-30).
 
 ## Bloquea (detenerse y avisar)
 - Algo que las reglas y contratos no contestan y cambia quién puede, a quién le suena o quién responde. La pregunta dice qué reglas se revisaron.

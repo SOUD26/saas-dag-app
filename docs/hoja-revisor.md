@@ -9,6 +9,8 @@ Revisa Fable los PR de base, alertas, pánico, turnos y teléfono, en un hilo ap
 ## Leer antes de empezar
 Solo el PR (diff y descripción), `reglas-base.md` y el contrato completo del módulo. No la explicación del hilo que construyó.
 
+**Cuándo:** mientras corren los chequeos de GitHub, sin esperar a que terminen (Isaac, 2026-12-30). Si hay algo que no pasa, avisarlo apenas se encuentre. Se fusiona solo con el PASA y los chequeos obligatorios en verde sobre el commit final.
+
 ## Orden: punto por punto
 1. Limpio y con lo más reciente.
 2. No choca: quién más lee o escribe esas tablas y qué verá cada rol (admin, supervisor, guarda, monitoreo, cliente, condómino); datos viejos, interruptores apagados como en Seguridad Guatemala, empresa nueva.

@@ -10,7 +10,7 @@
 - Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar.
 
 ## 2. Revisor independiente (obligatorio)
-Quién revisa, qué lee, en qué orden, qué bloquea y qué entrega: `docs/hoja-revisor.md`. El hilo que construye lo pide al coordinador antes de pasar el PR de borrador a listo.
+Quién revisa, qué lee, en qué orden, qué bloquea y qué entrega: `docs/hoja-revisor.md`. El hilo que construye lo pide al coordinador al subir el PR, con la prueba de la falla en verde; revisor y chequeos van a la vez (Isaac, 2026-12-30).
 
 ## 3. Pruebas de coherencia
 - "Pruebas de coherencia" = pruebas que comparan lo que ve cada rol con la verdad de la base, con datos como los de Seguridad Guatemala (interruptores apagados, datos viejos). Se construyen en un hilo aparte.
