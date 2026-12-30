@@ -3,7 +3,7 @@
 // Se le pregunta a Android qué suena como alarma y en cuánto está «Alarma». Para ver el aviso de respaldo compila aparte un
 // APK con el reproductor roto a propósito: la línea se cambia solo en este equipo y ese APK no se publica.
 module.exports = async (aud) => {
-  const { execFileSync } = require('child_process');
+  const { execFileSync, spawn } = require('child_process');
   const fs = require('fs');
   const { GEO, uuid, dormir, persona, paso, guarda, sitio, resultados } = require('../pendientes')(aud);
   const t = require('../telefono')(aud);
@@ -55,21 +55,38 @@ module.exports = async (aud) => {
 
   // Lo que Android dice que está sonando como alarma: la app (el reproductor) u otro (el aviso, que lo toca Android).
   let uid;
-  const alarmas = () => t.sh('dumpsys audio').split('\n').filter((l) => /AudioPlaybackConfiguration/.test(l) && /state:started/.test(l) && /USAGE_ALARM/.test(l))
-    .map((l) => ({ id: (l.match(/piid:(\d+)/) || [])[1], app: (l.match(/u\/pid:(\d+)/) || [])[1] === uid }));
+  let crudo = '';
+  const alarmas = () => {
+    crudo = t.sh('dumpsys audio');
+    return crudo.split('\n').filter((l) => /AudioPlaybackConfiguration/.test(l) && /state:started/.test(l) && /USAGE_ALARM/.test(l))
+      .map((l) => ({ id: (l.match(/piid:(\d+)/) || [])[1], app: (l.match(/u\/pid:(\d+)/) || [])[1] === uid }));
+  };
+  // Lo que Android contestó, completo, para cuando algo no cuadra.
+  const loDeAndroid = () => { const a = `audio-${Date.now()}.txt`; fs.writeFileSync(`${process.env.E2E_OUT}/../${a}`, crudo); return `ver ${a}`; };
+  // Mira seguido durante `s` segundos: en ningún momento puede faltar.
+  async function sinHuecos(quien, s) {
+    let veces = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < s * 1000; veces++) {
+      if (quien().length !== 1) throw new Error(`a los ${Date.now() - t0} ms no había uno solo: ${JSON.stringify(alarmas())}\n${loDeAndroid()}`);
+      await dormir(150);
+    }
+    return veces;
+  }
   const app = () => alarmas().filter((a) => a.app), aviso = () => alarmas().filter((a) => !a.app);
   const volumen = () => t.sh('cmd media_session volume --stream 4 --get').match(/volume is (\d+) in range \[(\d+)\.\.(\d+)\]/).slice(1).map(Number);
   const pon = (v) => t.sh(`cmd media_session volume --stream 4 --set ${v}`);
   async function hasta(que, f, s = 8) {
     const t0 = Date.now();
     while (Date.now() - t0 < s * 1000) { if (f()) return Date.now() - t0; await dormir(200); }
-    throw new Error(`${que}: no pasó en ${s} s (suena ${JSON.stringify(alarmas())}, «Alarma» ${volumen().join('/')})`);
+    throw new Error(`${que}: no pasó en ${s} s (suena ${JSON.stringify(alarmas())}, «Alarma» ${volumen().join('/')})\n${loDeAndroid()}`);
   }
   const alMaximo = () => { const [v, , max] = volumen(); return v === max; };
   const como = (n) => hasta(`callada y «Alarma» en ${n}`, () => !alarmas().length && volumen()[0] === n, 12);
 
   await t.instalar(BUENO);
   t.adb('root'); await t.volvio();
+  // `adb root` corta el registro que dejó `instalar`: se abre otra vez.
+  spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', fs.openSync(`${process.env.E2E_OUT}/../logcat.txt`, 'a'), 'ignore'], detached: true }).unref();
   const version = t.sh('getprop ro.build.version.sdk').trim();
   if (+version >= 37) t.sh('cmd audio set-enable-hardening enable');
   aud.anota(`Android API ${version}`);
@@ -90,14 +107,14 @@ module.exports = async (aud) => {
 
   await paso('C6 y C7 «Alarma» en 3: suena al máximo, sube si la bajan, y al callarla vuelve a 3', [], async () => {
     pon(3); await suena();
-    await hasta('suena la app al máximo', () => app().length === 1 && alMaximo()); await dormir(3000); t.foto('c6-suena');
+    await hasta('suena la app al máximo', () => app().length === 1 && alMaximo()); await sinHuecos(app, 12); t.foto('c6-suena');
     pon(2); const ms = await hasta('vuelve a subir', alMaximo, 4);
     t.tocar('SOLO CALLAR'); await como(3); await cierra();
     return `bajó a 2 y subió otra vez en ${ms} ms`;
   });
   await paso('C2 Se cae el audio de Android con la sirena sonando: se rehace sola', [], async () => {
     await suena(); await hasta('suena la app', () => app().length === 1 && alMaximo());
-    const era = app()[0].id;
+    await sinHuecos(app, 2); const era = app()[0].id;
     t.sh('pkill mediaserver'); const ms = await hasta('otro reproductor', () => app().length === 1 && app()[0].id !== era);
     await dormir(3000);
     if (app().length !== 1 || aviso().length || !alMaximo()) throw new Error(`quedó ${JSON.stringify(alarmas())}, ${volumen()}`);
@@ -118,7 +135,7 @@ module.exports = async (aud) => {
   await paso('C1 El reproductor no arranca: suena el aviso de respaldo, al máximo y uno solo', [], async () => {
     t.sh('logcat -c'); await suena();
     await hasta('suena el aviso', () => aviso().length === 1 && alMaximo()); t.foto('c1-respaldo');
-    await dormir(12000); // más que los 2 s para empezar y los 5 entre intentos: si Android contestara mal, aquí se vería
+    await sinHuecos(aviso, 12); // más que los 2 s para empezar y los 5 entre intentos: si Android contestara mal, aquí se vería
     const puesto = t.sh('logcat -d -v time -s PanicAlarm').split('\n').filter((l) => /respaldo/.test(l));
     const c = canal();
     if (c.join() !== 'panic_alarm_fallback_v2' || app().length || aviso().length !== 1) throw new Error(`canales ${c}; ${JSON.stringify(alarmas())}`);
@@ -130,7 +147,7 @@ module.exports = async (aud) => {
     return suyo ? `Android tardó ${Math.round((seg(suyo) - mio) * 1000)} ms en tocarlo` : 'sin la hora de Android';
   });
   await paso('C23 Despliegan la barra: Android corta el aviso y vuelve a sonar', [], async () => {
-    const era = aviso()[0].id;
+    await sinHuecos(aviso, 2); const era = aviso()[0].id;
     t.sh('cmd statusbar expand-notifications');
     const ms = await hasta('suena otra vez', () => aviso().length === 1 && aviso()[0].id !== era);
     t.foto('c23-barra'); t.sh('cmd statusbar collapse'); await dormir(3000);
