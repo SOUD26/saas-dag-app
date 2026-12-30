@@ -64,14 +64,14 @@ revoke all on function private.fault_decides(public.alerts, text) from public, a
 
 create function private.alert_card_fault(a public.alerts) returns jsonb language sql stable security definer set search_path to '' as $function$
   -- Lo que la tarjeta dice de la falta: si quien mira la decide, si está por decidir y lo que reportó cada persona desde que se abrió.
-  select case when a.guard_id is null then '{}'::jsonb else jsonb_build_object('fault', jsonb_build_object(
+  select jsonb_build_object('fault', jsonb_build_object(
     'decides', private.fault_decides(a, 'fault'), 'clears', private.fault_decides(a, 'justified'), 'pending', private.fault_undecided(a), 'looks', a.suggested_fault,
     'reports', case when private.fault_undecided(a) then (
       select coalesce(jsonb_agg(jsonb_build_object('name', e.actor_name, 'at', private.hora(a.company_id, e.created_at), 'fault', e.fault_type, 'note', e.note)
                                 order by e.created_at, e.id), '[]'::jsonb)
         from public.alert_case_events e
        where e.alert_id = a.id and e.kind = 'reported'
-         and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')) end)) end
+         and e.created_at > coalesce((select max(o.created_at) from public.alert_case_events o where o.alert_id = a.id and o.kind = 'reopened'), '-infinity')) end))
 $function$;
 -- public.alert_card la llama con los permisos de quien mira la pantalla.
 revoke all on function private.alert_card_fault(public.alerts) from public, anon, service_role;

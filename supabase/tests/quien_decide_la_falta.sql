@@ -353,6 +353,21 @@ begin
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
 
+  -- El puesto que se queda solo sin que se sepa de quién fue: subió a la administración y después lo cubre otro.
+  begin
+    a := pg_temp.vacia(); update public.alerts set guard_id = null where id = a; perform pg_temp.minutos(19); w := (pg_temp.al(a)).case_state;
+    v := pg_temp.recibe('g2'); x := pg_temp.al(a);
+    r := pg_temp.t(r, 'C36 puesto sin guarda conocido, ya en administración y cubierto: queda por decidir', v !~ 'ERROR' and w = 'escalated' and x.guard_id is null and pg_temp.quedo(a) like 'por decidir%', v || w || ' ' || pg_temp.quedo(a));
+    foreach q in array array['adm', 'sup', 'mon'] loop
+      j := (pg_temp.haz(format('%s: select public.alert_card(x) as v from public.alerts x where x.id = %L', q, a))::jsonb -> 0 -> 'v' -> 'fault');
+      r := pg_temp.t(r, 'C36 ... la tarjeta de ' || q || ' dice que está por decidir, a quién le toca y no nombra a nadie',
+        (j ->> 'pending')::boolean and (j ->> 'decides')::boolean = (q = 'adm') and (j ->> 'clears')::boolean = (q = 'adm') and j -> 'reports' = '[]', coalesce(j::text, 'sin tarjeta'));
+    end loop;
+    v := pg_temp.resuelve('sup', a, 'justified', null, 'Ya hay guarda');
+    r := pg_temp.t(r, 'C36 ... el supervisor no la cierra: lo suyo queda como reporte', pg_temp.quedo(a) like 'por decidir%' and pg_temp.reportes(a) = 'Supervisor Uno no fue', v || pg_temp.quedo(a) || ' ' || pg_temp.reportes(a));
+    raise exception using errcode = 'P0F02';
+  exception when sqlstate 'P0F02' then null; end;
+
   foreach q in array array['antes de subir', 'ya en administración'] loop
     begin
       update public.site_posts set guards_on_duty = 1, guards_required = 1 where id = prueba.u('porton');

@@ -67,6 +67,7 @@
 - Llevar lo repetido a un caso: `alert_return_case` (abre) y `alert_return_join` (suma al que ya está abierto).
 - Tiempos, una función cada uno: `return_answer_minutes()` = 10, `return_repeat_count()` = 3, `return_repeat_days()` = 7.
 - Qué motivos del teléfono son "cortado a mano": `private.cut_by_hand` (apagado, modo avión, datos y Wi-Fi apagados). Si una alerta tuvo un corte a mano: `alert_cut_by_hand`.
+- Quién decide la falta (regla base 36): solo `private.fault_decides`. Quien no decide y cierra con falta la reporta: `private.fault_report` la deja por decidir (deja de sonar, con su nombre, hora y nota en el registro) y nada le llega al guarda. "¿Está por decidir?" lo contesta solo `private.fault_undecided`, y `private.fault_left` dice cómo queda la alerta. El disparador `private.alert_case_sync` le vuelve a preguntar a la dueña: ninguna otra función puede escribir el resultado. La pantalla lee `alert_card.fault` (`private.alert_card_fault`, en `lib/alerts/alert_fault.dart`) y no lo deduce del rol. Diseño: `docs/disenos/quien-decide-la-falta.md`.
 - Qué alerta SOLO cierra el administrador: `private.case_admin_only` (la que alguien le pasó a mano y todo corte a mano, también en pausa). La usan `case_close` y la pantalla (columna calculada `alert_admin_only`). **Prohibido** repetir esa regla en la pantalla.
 - Cada cuánto reporta el teléfono: `private.beat_seconds()` = 180. Los mínimos de tiempos salen de ahí (`presence_limits`).
 - La ubicación y el recorrido del guarda (`private.guard_track`, PR 265) no abren, no callan ni cambian ninguna alerta: ninguna función de aquí los lee. La frase que ayuda a decidir es de `private.place_advice`. Detalle en `docs/guarda-y-rondas.md`.
@@ -261,7 +262,7 @@ Diseño y casos: `docs/disenos/una-alerta-no-se-calla-gratis.md`. No aplica al p
 |---|---|---|---|---|---|
 | `actuar_ya` | nace roja sin tomar, vence un compromiso o la pasan al administrador | alguien la toma, se cubre el puesto o se cierra | rojo | Urgente · actuar ya | por atender (o "En manos del administrador") |
 | `hoy` | naranja sin tomar | la toman, sube o se cierra | naranja | Para hoy | por atender |
-| `por_decidir` | lo urgente terminó y falta decidir la falta, también si ya estaba con el administrador | una persona decide | naranja | Por decidir falta | Por decidir falta (o "En manos del administrador") |
+| `por_decidir` | lo urgente terminó y falta decidir la falta, también si ya estaba con el administrador | la administración decide (`private.fault_decides`) | naranja | Por decidir falta | Por decidir falta (o "En manos del administrador") |
 | `en_curso` | alguien va en camino o llegó | vence (vuelve a `actuar_ya`) o se cierra | amarillo | En curso | En curso |
 | `volvio_sola` | la señal volvió y se espera al guarda | contesta o vence el plazo | gris | Volvió sola | Volvió sola |
 | `cuando_se_pueda` | nace amarilla | se cierra | amarillo | Cuando puedas | Para revisar cuando pueda |

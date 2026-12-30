@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../alerts/alert_card.dart';
+import '../../alerts/alert_fault.dart';
 import '../../alerts/alert_return.dart';
 import '../../alerts/case_watch.dart';
 import '../../supabase.dart';
@@ -19,18 +20,6 @@ import '../../util/run_once.dart';
 /// le tocan a cada rol (cerrar con resultado, pasar al administrador, reabrir, cambiar resultado).
 /// Es la misma pieza en todas las entradas: la conversación del supervisor, de monitoreo y del
 /// administrador, y la hoja de la bandeja del administrador.
-
-const faultTypes = <String, String>{
-  'late': 'Llegada tarde',
-  'unauthorized_break': 'Descanso no autorizado',
-  'photo_missing': 'Foto no tomada',
-  'round_missed': 'Ronda no hecha',
-  'off_site': 'Fuera del sitio',
-  'absent': 'Ausencia (no llegó al puesto)',
-  'other': 'Otro',
-};
-
-String faultLabel(String? t) => faultTypes[t] ?? (t ?? '');
 
 /// Consecuencias de una falta cerrada. Solo son registro: los descuentos al salario son del futuro
 /// módulo de planilla.
@@ -111,89 +100,113 @@ class _CloseResult {
   final String note;
 }
 
-Future<_CloseResult?> _closeDialog(BuildContext context,
-    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? reasonLabel, String? initialOutcome, String? initialFault, String? warning}) {
+class _CloseDialog extends StatefulWidget {
+  const _CloseDialog({required this.hasGuard, required this.rule, this.suggest = false, this.title = 'Cerrar el caso', this.reasonLabel, this.initialOutcome, this.initialFault, this.warning});
+
+  final bool hasGuard;
+
+  /// Quién decide este resultado, según la base: quien no lo decide lo reporta.
+  final AlertFault rule;
+
+  /// Decir la falta que parece ([AlertFault.looks]) y dejarla elegida.
+  final bool suggest;
+  final String title;
+  final String? reasonLabel, initialOutcome, initialFault, warning;
+
+  @override
+  State<_CloseDialog> createState() => _CloseDialogState();
+}
+
+class _CloseDialogState extends State<_CloseDialog> {
   final note = TextEditingController();
-  String? outcome = initialOutcome ?? (suggested != null && hasGuard ? 'fault' : null);
-  String? fault = initialFault ?? suggested;
+  late final rule = widget.rule;
+  late final suggested = widget.suggest ? rule.looks : null;
+  // A quien solo reporta no se le deja nada marcado: elige lo que vio.
+  late String? outcome = widget.initialOutcome ?? (suggested != null && widget.hasGuard && rule.decides ? 'fault' : null);
+  late String? fault = widget.initialFault ?? suggested;
   String? error;
-  return showDialog<_CloseResult>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (warning != null)
-              Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
-                child: Text(warning, style: const TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            if (suggested != null && hasGuard)
-              Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(10)),
-                child: Text('Posible falta: ${faultLabel(suggested)}. Confírmela como falta o justifíquela.',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
-            RadioListTile<String>(
-              contentPadding: EdgeInsets.zero,
-              value: 'justified',
-              groupValue: outcome,
-              onChanged: (v) => setS(() => outcome = v),
-              title: const Text('Justificada', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('Había una razón válida o fue una falsa alarma.'),
+
+  @override
+  void dispose() {
+    note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (widget.warning != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+              child: Text(widget.warning!, style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
-            RadioListTile<String>(
-              contentPadding: EdgeInsets.zero,
-              value: 'fault',
-              groupValue: outcome,
-              onChanged: hasGuard ? (v) => setS(() => outcome = v) : null,
-              title: const Text('Falta del guarda', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(hasGuard
-                  ? 'Queda en el historial del guarda de turno.'
-                  : 'No disponible: esta alerta no es de un guarda.'),
+          if (suggested != null && widget.hasGuard)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: const Color(0xFFFFF3E0), borderRadius: BorderRadius.circular(10)),
+              child: Text('Posible falta: ${faultLabel(suggested).toLowerCase()}. ${rule.decides ? 'Confírmela como falta o justifíquela.' : 'Escriba lo que vio: la administración decide.'}',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
-            if (outcome == 'fault')
-              Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 4),
-                child: DropdownButtonFormField<String>(
-                  initialValue: fault,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Tipo de falta'),
-                  items: [for (final e in faultTypes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                  onChanged: (v) => setS(() => fault = v),
-                ),
-              ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: note,
-              maxLines: 3,
-              maxLength: 300,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(labelText: reasonLabel ?? 'Nota (obligatoria): qué pasó y por qué se cierra así'),
-            ),
-            if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () {
-              if (outcome == null) return setS(() => error = 'Elija un resultado.');
-              if (outcome == 'fault' && fault == null) return setS(() => error = 'Elija el tipo de falta.');
-              if (note.text.trim().length < 3) return setS(() => error = 'Escriba la nota.');
-              Navigator.pop(ctx, _CloseResult(outcome!, outcome == 'fault' ? fault : null, note.text.trim()));
-            },
-            child: const Text('Guardar'),
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            value: 'justified',
+            groupValue: outcome,
+            onChanged: (v) => setState(() => outcome = v),
+            title: Text(rule.decides ? 'Justificada' : 'Sin falta', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(rule.clears ? 'Había una razón válida o fue una falsa alarma. Se cierra.' : 'Usted cree que no fue falta. La administración decide.'),
           ),
-        ],
+          RadioListTile<String>(
+            contentPadding: EdgeInsets.zero,
+            value: 'fault',
+            groupValue: outcome,
+            onChanged: widget.hasGuard ? (v) => setState(() => outcome = v) : null,
+            title: Text(rule.decides ? 'Falta del guarda' : 'Posible falta', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(!widget.hasGuard
+                ? 'No disponible: esta alerta no es de un guarda.'
+                : rule.decides
+                    ? 'Queda en el historial del guarda de turno.'
+                    : 'La reporta usted y decide la administración.'),
+          ),
+          if (outcome == 'fault')
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: DropdownButtonFormField<String>(
+                initialValue: fault,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Tipo de falta'),
+                items: [for (final e in faultTypes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => setState(() => fault = v),
+              ),
+            ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: note,
+            maxLines: 3,
+            maxLength: 300,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(labelText: widget.reasonLabel ?? (rule.clears ? 'Nota (obligatoria): qué pasó y por qué se cierra así' : 'Nota (obligatoria): qué vio')),
+          ),
+          if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+        ]),
       ),
-    ),
-  ).whenComplete(note.dispose);
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(
+          onPressed: () {
+            if (outcome == null) return setState(() => error = 'Elija un resultado.');
+            if (outcome == 'fault' && fault == null) return setState(() => error = 'Elija el tipo de falta.');
+            if (note.text.trim().length < 3) return setState(() => error = 'Escriba la nota.');
+            Navigator.pop(context, _CloseResult(outcome!, outcome == 'fault' ? fault : null, note.text.trim()));
+          },
+          child: Text(outcome == null || rule.settles(outcome!) ? 'Guardar' : 'Reportar'),
+        ),
+      ],
+      );
 }
 
 Future<String?> _reasonDialog(BuildContext context, String title, String label) {
@@ -241,15 +254,19 @@ Future<bool> _call(BuildContext context, String fn, Map<String, dynamic> params,
   }
 }
 
-/// Cerrar el caso con resultado. Devuelve true si quedó cerrado.
+/// Cerrar el caso con resultado o, si quien mira no lo decide ([rule], lo que dice la base), reportar lo que vio.
+/// Devuelve true si se guardó.
 Future<bool> closeCaseFlow(BuildContext context, String alertId,
-    {required bool hasGuard, String? suggested, String title = 'Cerrar el caso', String? initialOutcome, String? reasonLabel, String? warning}) async {
-  final r = await _closeDialog(context,
-      hasGuard: hasGuard, suggested: suggested, title: title, initialOutcome: initialOutcome, reasonLabel: reasonLabel, warning: warning);
+    {required bool hasGuard, required AlertFault rule, bool suggest = false, String? title, String? initialOutcome, String? reasonLabel, String? warning}) async {
+  final r = await showDialog<_CloseResult>(
+      context: context,
+      builder: (_) => _CloseDialog(
+          hasGuard: hasGuard, rule: rule, suggest: suggest, title: title ?? (rule.clears ? 'Cerrar el caso' : 'Reportar lo que vi'),
+          initialOutcome: initialOutcome, reasonLabel: reasonLabel, warning: warning));
   if (r == null || !context.mounted) return false;
   return _call(context, 'case_close',
       {'p_alert_id': alertId, 'p_outcome': r.outcome, 'p_fault_type': r.fault, 'p_note': r.note},
-      r.outcome == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Caso cerrado como justificado.');
+      !rule.settles(r.outcome) ? rule.reported : r.outcome == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Caso cerrado como justificado.');
 }
 
 Future<bool> escalateCaseFlow(BuildContext context, String alertId) async {
@@ -265,12 +282,15 @@ Future<bool> reopenCaseFlow(BuildContext context, String alertId) async {
 }
 
 Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? outcome, String? fault}) async {
-  final r = await _closeDialog(context,
-      hasGuard: hasGuard,
-      title: 'Cambiar el resultado',
-      reasonLabel: 'Por qué lo cambia (obligatorio, queda registrado)',
-      initialOutcome: outcome,
-      initialFault: fault);
+  final r = await showDialog<_CloseResult>(
+      context: context,
+      builder: (_) => _CloseDialog(
+          hasGuard: hasGuard,
+          rule: const AlertFault(decides: true, clears: true), // este botón solo lo tiene la administración
+          title: 'Cambiar el resultado',
+          reasonLabel: 'Por qué lo cambia (obligatorio, queda registrado)',
+          initialOutcome: outcome,
+          initialFault: fault));
   if (r == null || !context.mounted) return false;
   return _call(
       context,
@@ -541,7 +561,7 @@ class _CasePanelState extends State<CasePanel> {
     final aF = runOnce(supabase
         .from('alerts')
         .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
-            'escalated_at, escalated_name, escalated_auto, suggested_fault, review_pending, attend_state, changed_at, changed_name, '
+            'escalated_at, escalated_name, escalated_auto, changed_at, changed_name, '
             'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
         .eq('id', widget.alertId)
         .maybeSingle());
@@ -609,6 +629,8 @@ class _CasePanelState extends State<CasePanel> {
       case 'closed':
         if (e['actor_role'] == 'system' && e['outcome'] != 'fault') return 'Sistema: se cerró sola$note';
         return '$who cerró: ${_outcomeText(e['outcome'] as String?, e['fault_type'] as String?)}$note';
+      case 'reported':
+        return '$who reportó: ${FaultReport.what(e['fault_type'] as String?)}$note';
       case 'escalated':
         return '$who lo pasó al administrador$note';
       case 'auto_escalated':
@@ -680,7 +702,7 @@ class _CasePanelState extends State<CasePanel> {
 
   Widget _consequence(Map<String, dynamic> a) {
     final c = _cons;
-    final isAdmin = _role == 'admin';
+    final decides = AlertCard.parse(a['alert_card']).fault.decides;
     final st = c?['state'] as String?;
     // Sin saber qué se decidió, no se dice "por decidir" ni se ofrece decidir otra vez.
     final sure = _consPart.state.good && _case.state.good;
@@ -695,10 +717,13 @@ class _CasePanelState extends State<CasePanel> {
         if (_consPart.state.failed)
           Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: _partStrip([_consPart], 'consecuencia')),
         if (c == null && sure)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Text('Falta decidir qué pasa con esta falta: llamada verbal, amonestación escrita, daño registrado u otra.',
-                style: TextStyle(fontSize: 13)),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                decides
+                    ? 'Falta decidir qué pasa con esta falta: llamada verbal, amonestación escrita, daño registrado u otra.'
+                    : 'La consecuencia la decide la administración.',
+                style: const TextStyle(fontSize: 13)),
           )
         else if (c != null) ...[
           const SizedBox(height: 4),
@@ -713,7 +738,7 @@ class _CasePanelState extends State<CasePanel> {
           if (st == 'disagreed')
             Text('Versión del guarda: "${c['guard_comment'] ?? ''}"', style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
         ],
-        if (sure && (c == null || isAdmin)) ...[
+        if (sure && decides) ...[
           const SizedBox(height: 8),
           FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: c == null ? kOrange : null),
@@ -759,10 +784,8 @@ class _CasePanelState extends State<CasePanel> {
     }
     final state = (a['case_state'] as String?) ?? 'open';
     final hasGuard = a['guard_id'] != null;
-    final suggested = a['suggested_fault'] as String?;
-    // Falta una decisión: abierto, o ya en manos del administrador y con el puesto cubierto (lo urgente terminó).
-    final pending = a['review_pending'] == true &&
-        (state == 'open' || (state == 'escalated' && a['attend_state'] == 'cumplido'));
+    final card = AlertCard.parse(a['alert_card']);
+    final rule = card.fault, pending = rule.pending;
     final isAdmin = _role == 'admin';
     final canAct = _role == 'admin' || _role == 'supervisor' || _role == 'monitor';
     final auto = a['escalated_auto'] == true;
@@ -773,20 +796,22 @@ class _CasePanelState extends State<CasePanel> {
 
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
+      _ when pending => ('Por revisar', kOrange, Icons.fact_check_rounded),
       'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
-      _ => (pending ? 'Por revisar' : 'Abierto', pending ? kOrange : AppColors.navy, pending ? Icons.fact_check_rounded : Icons.folder_open_rounded),
+      _ => ('Abierto', AppColors.navy, Icons.folder_open_rounded),
     };
 
     final waiting = canAct && state == 'open' && _return?.hold == true;
     final acts = !waiting || _actNow;
     // Qué queda solo para el administrador lo dice la base (private.case_admin_only), la misma regla con que rechaza el cierre.
-    final card = AlertCard.parse(a['alert_card']);
     final adminOnly = a['alert_admin_only'] == true;
     final byHand = _return?.byHand == true;
     // Quien envió el pánico no cierra su caso: lo dice la base (private.panic_own_alert), la misma regla con que lo rechaza.
     final ownPanic = a['alert_own_panic'] == true;
     final canClose = canAct && acts && state != 'closed' && (isAdmin || !adminOnly) && !ownPanic;
+    // La posible falta se dice a quien la decide cuando ya no hay algo más urgente, y a quien la reporta mientras pueda hacerlo.
+    final looks = hasGuard && rule.looks != null && (rule.clears ? pending || state == 'open' : canClose || pending);
     final canEscalate = acts && state == 'open' && (_role == 'supervisor' || _role == 'monitor');
 
     return Container(
@@ -813,10 +838,13 @@ class _CasePanelState extends State<CasePanel> {
           const SizedBox(height: 4),
           Text(card.quiet!, style: const TextStyle(fontWeight: FontWeight.w700)),
         ],
-        if (pending && suggested != null && hasGuard) ...[
+        for (final line in [
+          if (looks)
+            'Posible falta: ${faultLabel(rule.looks).toLowerCase()}. ${rule.clears ? 'Falta confirmarla o justificarla.' : pending ? '' : 'Escriba lo que vio: la alerta deja de sonar y la administración decide.'}'.trim(),
+          ...rule.status,
+        ]) ...[
           const SizedBox(height: 6),
-          Text('Posible falta: ${faultLabel(suggested)}. Falta confirmarla o justificarla.',
-              style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(line, style: const TextStyle(fontWeight: FontWeight.w700)),
         ],
         if (state == 'escalated') ...[
           const SizedBox(height: 4),
@@ -878,12 +906,12 @@ class _CasePanelState extends State<CasePanel> {
         if (canClose || canEscalate || (state == 'closed' && isAdmin)) const SizedBox(height: 8),
         if (canClose)
           FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: pending ? kOrange : null),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: looks ? kOrange : null),
             onPressed: _busy
                 ? null
-                : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, suggested: pending ? suggested : null, warning: card.closeWarning)),
+                : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, rule: rule, suggest: looks, warning: card.closeWarning)),
             icon: const Icon(Icons.task_alt_rounded),
-            label: Text(pending ? 'Confirmar falta o justificar' : 'Cerrar el caso con resultado'),
+            label: Text(!rule.clears ? 'Reportar lo que vi' : looks || pending ? 'Confirmar falta o justificar' : 'Cerrar el caso con resultado'),
           ),
         if (canEscalate) ...[
           const SizedBox(height: 6),

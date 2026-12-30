@@ -137,7 +137,7 @@ Las que el sistema dejó abiertas en administración con `cumplido` no tienen `r
 
 **Dónde se ve**
 - `private.alert_card_fault`: nueva. Dice si quien mira decide la falta, si está por decidir y qué reportó cada persona. La pantalla no lo deduce.
-- `public.alert_card`: la suma a la tarjeta de toda alerta de un guarda, también en un pánico (C16) y en un caso cerrado (quién pone la consecuencia).
+- `public.alert_card`: la suma a la tarjeta de toda alerta: también en un pánico (C16), en un caso cerrado (quién pone la consecuencia) y en un puesto que se quedó solo sin que se sepa de quién fue.
 - `public.guard_alert_threads`: mientras está por decidir no entrega al guarda la nota ni el mensaje del reporte.
 
 **App (web y APK)**
@@ -173,7 +173,7 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Desde aqu
 | Administrador | Dos reportes no coinciden | Los dos, con nombre y hora: "Monitoreo reportó a las 10:40 PM: posible falta, foto no tomada" y "Sahir reportó a las 10:52 PM: cree que no fue falta" |
 | Administrador | Entró un dato después del reporte | "La foto se tomó a tiempo y llegó tarde (sin señal). Falta que usted decida." |
 | Supervisor, monitoreo | Reporta una ya reportada | "Ya la había reportado Monitoreo a las 10:40 PM. Lo suyo se sumó al caso y la administración decide." |
-| Supervisor | Cierra una ausencia desde el turno | "Reportado. La administración decide si fue falta." |
+| Administrador | Cierra una ausencia desde el turno (el supervisor no tiene ese botón) | "Falta registrada en el historial del guarda." o "Justificada: no queda como falta del guarda." |
 | Supervisor, monitoreo | Intenta poner una consecuencia (app vieja) | "La consecuencia la decide la administración. Escriba lo que vio en el caso y ella la decide." |
 | Supervisor, monitoreo | Intenta cambiar el resultado (app vieja) | "El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar." |
 | Supervisor, monitoreo, administrador | Abre la foto o resuelve el relevo de una alerta con posible falta | En el caso: "Sahir vio la foto a las 10:52 PM. Falta que la administración decida." Al administrador: "Falta que usted decida." |

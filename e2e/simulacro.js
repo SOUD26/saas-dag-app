@@ -888,6 +888,54 @@ async function escribir(p, textoNota) {
     }
   });
 
+  // ---------- La falta la decide solo la administración (regla base 36; C26 de docs/disenos/quien-decide-la-falta.md) ----------
+  await paso('16. El supervisor reporta una posible falta; el administrador la ve por decidir, la confirma y queda en el historial del guarda', [sup, adm], async () => {
+    await setup.reset();
+    const { shiftId } = await setup.createShift();
+    correrPrimero();
+    const nacida = await esperarAPI('nace la alerta "Puesto sin guarda" del turno nuevo', alertaAbierta, { timeout: 420000 });
+    const leer = async () => (await api.rest('admin', `alerts?id=eq.${nacida.id}&select=case_state,case_outcome,review_pending,resolved_name,closed_name,alert_card`))[0];
+    const faltas = async () => ((await api.rpc('guard', 'guard_faults', {})) || []).filter((f) => JSON.stringify(f).includes(nacida.id)).length;
+    if (await faltas()) throw new Error(`La falta del turno ${shiftId} ya estaba en el historial del guarda antes de decidirse`);
+
+    await ui.recargar(sup);
+    await irAInicio(sup);
+    await ui.tap(sup, /^Alertas/, { wait: 3000 });
+    await verRefrescando(sup, reFila);
+    await abrirFila(sup);
+    await ui.tap(sup, /^(Reportar lo que vi|Cerrar el caso con resultado)/, { wait: 2500 });
+    // Quien no decide no puede escoger "Falta del guarda": lo suyo es un reporte.
+    const hoja = await ui.see(sup, /Posible falta[\s\S]*La reporta usted y decide la administración/);
+    if (/Falta del guarda/.test(hoja)) throw Object.assign(new Error('Al supervisor se le ofrece decidir "Falta del guarda"'), { screen: hoja });
+    await ui.tap(sup, /^Posible falta/, { wait: 1000 });
+    if (!/Ausencia \(no llegó al puesto\)/.test(await ui.text(sup))) {
+      await ui.tap(sup, /Tipo de falta/, { wait: 1000 });
+      await ui.tap(sup, /^Ausencia/, { wait: 1000 });
+    }
+    await escribir(sup, 'Simulacro automatico: no se presento');
+    await ui.screenshot(sup, '16a-reporta-supervisor');
+    await ui.tap(sup, /^Reportar$/, { wait: 3000 });
+    const r = await esperarAPI('el reporte queda por decidir', async () => { const x = await leer(); return x && x.review_pending ? x : null; }, { timeout: 30000, cada: 2000 });
+    if (r.case_state === 'closed' || r.case_outcome || r.closed_name) throw new Error(`El supervisor decidió la falta: ${JSON.stringify(r)}`);
+    if (!r.alert_card.fault.pending || !r.alert_card.fault.decides) throw new Error(`La tarjeta del administrador no dice que le toca decidir: ${JSON.stringify(r.alert_card.fault)}`);
+    if (await faltas()) throw new Error('El reporte del supervisor ya quedó como falta en el historial del guarda');
+
+    await ui.recargar(adm);
+    await irAInicio(adm);
+    await ui.tap(adm, /Alertas/, { wait: 3000 });
+    await verRefrescando(adm, /Por decidir falta \(\d+\)/);
+    await ui.screenshot(adm, '16b-por-decidir-admin');
+    await abrirFila(adm);
+    await ui.see(adm, /PRUEBA Supervisor reportó a las [^\n]*posible falta, ausencia/);
+    await ui.tap(adm, /^Confirmar falta o justificar/, { wait: 2500 });
+    await ui.see(adm, /Falta del guarda/);
+    await escribir(adm, 'Simulacro automatico: falta confirmada');
+    await ui.tap(adm, /^Guardar$/, { wait: 3000 });
+    const c = await esperarAPI('el administrador confirma la falta', async () => { const x = await leer(); return x && x.case_state === 'closed' ? x : null; }, { timeout: 30000, cada: 2000 });
+    if (c.case_outcome !== 'fault' || !/PRUEBA Supervisor/.test(c.resolved_name || '')) throw new Error(`Quedó ${JSON.stringify(c)}: debía ser falta, reportada por el supervisor y decidida por el administrador`);
+    if ((await faltas()) !== 1) throw new Error('La falta confirmada no quedó una vez en el historial del guarda');
+  });
+
   // ---------- Limpieza: nada queda colgado en la empresa de prueba ----------
   await paso('Limpieza: casos cerrados con nota y turnos cancelados', [], async () => {
     const r = await setup.reset();

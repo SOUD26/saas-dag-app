@@ -71,7 +71,7 @@
 
 ## Rondas no hechas: un caso por guarda y sitio; avisos al guarda (2026-12-18)
 - `private.patrol_missed_alert`: si el guarda ya tiene un caso de rondas abierto en el sitio (y zona), la ronda se suma (`patrol_rounds.alert_id`, título «Rondas no hechas (N)» / «Rondas seguidas sin hacer (N)», detalle con cada ronda, aviso al supervisor). «Dos seguidas» sube ese caso a rojo; ya no se crea la alerta roja aparte (`md5(ronda|red)`). Caso cerrado no se reabre: la siguiente abre otro.
-- Avisos al guarda: `case_close` solo le avisa con falta; `alert_respond`/`alert_arrive` solo si `private.guard_in_alert(a)` (pánico, incidente, foto no tomada, o él escribió en la alerta); un mensaje escrito (`text`) siempre. Pánico sin cambios. Prueba `supabase/tests/rondas_caso_unico_avisos.sql`.
+- Avisos al guarda: `case_close` solo le avisa cuando la administración decide que fue falta (un reporte del supervisor o de monitoreo no le llega); `alert_respond`/`alert_arrive` solo si `private.guard_in_alert(a)` (pánico, incidente, foto no tomada, o él escribió en la alerta); un mensaje escrito (`text`) siempre. Pánico sin cambios. Prueba `supabase/tests/rondas_caso_unico_avisos.sql`.
 
 ## El latido lo manda el servicio de turno (2026-12-21, PR 5 del plan de arreglos)
 - **Causa:** el latido lo mandaba la pantalla (`GuardBeat` + reloj de 45 s) con la sesión del guarda. Con el teléfono dormido el reloj se congelaba (llegaba cada 4-6 min), un envío sin límite de tiempo podía dejarlo "ocupado" para siempre, y si el teléfono cerraba la app no quedaba nadie que lo mandara ni que renovara la sesión.

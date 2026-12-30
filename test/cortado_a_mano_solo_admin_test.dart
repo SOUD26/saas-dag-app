@@ -24,7 +24,7 @@ void main() {
         {
           'id': 'a1', 'alert_view_role': 'supervisor', 'guard_id': 'g1', 'source': 'presence', 'title': 'Sin señales del guarda', 'created_at': at,
           'case_state': state, 'escalated_auto': state == 'escalated', 'escalated_at': at, 'case_no': 7, 'reopen_count': 0,
-          'alert_admin_only': adminOnly,
+          'alert_admin_only': adminOnly, 'alert_card': {'fault': {'clears': true}},
         },
       ],
       'rpc/alert_return_info': {
