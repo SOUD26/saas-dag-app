@@ -1,12 +1,23 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 9, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
+Parte 2 de la comunicación madre. Versión 10, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 8 a la 9.** Las dueñas, la llave, la tabla de respuestas y a quién le suena son los mismos. Al programarla y correrla salieron ocho cosas:
+**Qué cambia de la versión 9 a la 10.** Salió de la lectura previa del código. Las dueñas y a quién le suena son los mismos:
 
-- **V1. La foto pasa por la función `note-photo` y al teléfono no se le da ningún permiso de subida.** La versión 8 daba uno. Probado contra Storage de verdad: con ese mismo permiso, durante 2 horas, **también se puede leer el archivo**. Eso rompía la regla de que con la llave no se lee nada. Sin permiso no hay nada que robar, y el teléfono hace un envío y no dos.
+- **P1.** Lo de otra persona solo lo entrega quien usa la app para trabajar (un rol que esté en `private.note_kinds`), y hasta 1,000 por día. Antes bastaba con ser de la empresa: también un cliente o un condómino.
+- **P2. La foto pedida va siempre con el id de su anotación.** Hoy dos guardas que contestan el mismo pedido usan el mismo archivo: el segundo se quedaba sin lugar, o el pedido quedaba hecho por él con la foto del otro. `public.photo_submit` toma por la puerta el archivo de esa anotación, y quien la pidió la ve por la foto que quedó escrita en el pedido, no por el nombre del archivo.
+- **P3.** Dicho qué hace el teléfono cuando la foto no se acepta: manda igual la anotación, y ahí queda escrito y avisado.
+- **P4.** `note-photo` corta el envío mientras llega, diga lo que diga la cabecera.
+- **P5.** `private.note_turn` pide los lugares de uno en uno: una llamada nunca ocupa dos.
+- **P6.** R29 vigila también cuál es la anotación en curso (nace `private.note_current`, la única que lo lee), quién le pone la hora a un mensaje y quién decide que una foto no tiene dueño (nace `private.note_photo_used`).
+- **M1.** 50 llaves por persona en un día.
+- **M2.** También se borra a los 90 días la foto aplicada que ningún registro usa: pasa cuando otra persona ya había contestado ese pedido.
+
+**Qué cambió de la versión 8 a la 9.** Las dueñas, la llave, la tabla de respuestas y a quién le suena son los mismos. Al programarla y correrla salieron ocho cosas:
+
+- **V1. La foto pasa por la función `note-photo` y al teléfono no se le da ningún enlace de subida.** La versión 8 daba uno. Probado contra Storage de verdad: con ese mismo enlace, durante 2 horas, **también se puede leer el archivo**. Eso rompía la regla de que con la llave no se lee nada. Sin enlace no hay nada que robar, y el teléfono hace un envío y no dos.
 - **V2.** `note-photo` se publica sin la verificación de sesión de la entrada de Supabase, como `gate-link`: con la app cerrada no hay sesión. La identidad la comprueba la base, en `public.note_photo_open`.
 - **V3.** Un mensaje del guarda que llega tarde dice a qué hora lo escribió. Nace `private.note_said`, la única que lo agrega.
 - **V4.** `private.note_read` devuelve también la hora y el reloj tal como los dijo el teléfono: sin eso no había con qué escribir la constancia de las tres respuestas que hoy no reciben hora.
@@ -35,11 +46,11 @@ Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turno
 
 ## Causa raíz
 
-Nace en el permiso. Lo guardado sube con la sesión de quien lo anotó, y el teléfono tiene una sola. Con la app cerrada no hay quien la use, y cuando entra Juan la de Beto ya no está. Una sesión tampoco se puede prestar a una tarea de fondo: [se renueva con un código de un solo uso](https://supabase.com/docs/guides/auth/sessions), y dos renovándola a la vez pueden cerrarla en pleno turno.
+Lo guardado sube con la sesión de quien lo anotó, y el teléfono tiene una sola. Con la app cerrada no hay quien la use, y cuando entra Juan la de Beto ya no está. Una sesión tampoco se puede prestar a una tarea de fondo: [se renueva con un código de un solo uso](https://supabase.com/docs/guides/auth/sessions), y dos renovándola a la vez pueden cerrarla en pleno turno.
 
 | Regla | Hoy se decide en | Queda en |
 |---|---|---|
-| Con qué permiso sube lo de alguien que no tiene la sesión abierta | En ninguna parte: no sube | 1 |
+| Con qué identidad sube lo de alguien que no tiene la sesión abierta | En ninguna parte: no sube | 1 |
 | Si un "no" de la base es para siempre | 2 listas de códigos en el teléfono para lo que pasa por aquí: `guard_store.dart` y `entry_outbox.dart` | 1 en la base. Las 2 del teléfono se borran en la parte 3 |
 | Qué se puede guardar para después | Cada pantalla | 1. Las pantallas dejan de decidirlo en las partes 3 y 5 |
 | Cuántas anotaciones entran a la vez | En ninguna parte | 1 |
@@ -94,7 +105,7 @@ Es la única que lo contesta, en dos momentos. **Las filas 1 a 3 no dependen de 
 
 ### Lo que espera a su dueño y su dueño no vuelve
 
-Pasadas 48 horas desde el toque, quien esté usando ese teléfono lo entrega **con su propia sesión**, diciendo de quién es. Queda "por revisar", con los dos nombres. **Nunca se aplica solo,** porque así cualquiera escribiría por otro. Vale para la clave cambiada, la baja y la llave vencida, y así una cuenta de baja sigue sin ningún camino abierto (Isaac, 18 dic) y lo suyo no se pierde. Solo dentro de la misma empresa. Antes de las 48 horas la puerta contesta "espera a su dueño" y no escribe nada.
+Pasadas 48 horas desde el toque, quien esté usando ese teléfono lo entrega **con su propia sesión**, diciendo de quién es. Queda "por revisar", con los dos nombres. **Nunca se aplica solo,** porque así cualquiera escribiría por otro. Vale para la clave cambiada, la baja y la llave vencida, y así una cuenta de baja sigue sin ningún camino abierto (Isaac, 18 dic) y lo suyo no se pierde. Solo dentro de la misma empresa, solo alguien con un rol de `private.note_kinds` (guarda, supervisor o administrador; nunca un cliente ni un condómino) y hasta 1,000 por día. A quien no le toca se le contesta que espera y no se escribe nada. Antes de las 48 horas la puerta contesta "espera a su dueño" y no escribe nada.
 
 ### Dónde se guarda
 
@@ -136,7 +147,9 @@ Los pasos 1 a 6 son una sola función, `private.note_open`. La usan `public.note
 
 El paso 7 va en su propio bloque. Si la función da error se deshace solo lo suyo, también el "entra como": el renglón queda.
 
-**Tope de una llave:** 1,000 anotaciones en 24 horas. La siguiente espera, no se pierde.
+**Tope de una llave:** 1,000 anotaciones en 24 horas. La siguiente espera, no se pierde. El mismo tope vale para lo de otras personas que alguien entrega con su sesión.
+
+**Tope de llaves:** 50 por persona en 24 horas. El teléfono dice cuál es, y eso no se puede comprobar: quien mienta solo logra que lo pendiente de otro en ese teléfono quede por revisar. No se pierde ni se aplica a nombre de nadie más.
 
 ### Cómo llega el reloj a la función que lo necesita
 
@@ -144,6 +157,8 @@ El paso 7 va en su propio bloque. Si la función da error se deshace solo lo suy
 
 - **La llamó un APK de hoy, sin puerta:** calcula con lo que la función recibió. Parte 1 tal cual.
 - **La llamó la puerta:** lee de su renglón la hora dicha, el reloj y el momento en que entró. Lo que la función haya recibido no cuenta, salvo el piso de "Llegué", que solo ella conoce.
+- **Cuál es la anotación en curso lo lee una sola función, `private.note_current`,** y solo contesta si es de quien está adentro. Se la preguntan `note_read` y, por el archivo de su foto, `public.photo_submit`.
+- **La hora se pregunta dos veces y cada una decide lo suyo.** `private.note_open` pregunta si la hora dicha se comprobó, para saber si la llave vale: queda en el renglón. La función de siempre pregunta la hora de su registro, con el piso de "Llegué" si lo tiene. De qué registro hay duda lo dice siempre `private.note_receipts`.
 - **Además de la hora decidida, devuelve la hora y el reloj como los dijo el teléfono.** `note_take` escribe la constancia con esos.
 
 "La anotación en curso" es un valor de esa sola transacción (`set_config` local, lo mismo que ya usa `public.panic_answer`). **Empieza justo antes de llamar a la función del paso 7 y termina apenas vuelve, bien o con error.** Los avisos se abren después: `public.report_op_saved` también usa `note_take`, y no puede tomar la hora de la anotación. `note_read` comprueba que el renglón exista y sea de esa misma persona.
@@ -171,7 +186,7 @@ Por la puerta quedan las mismas constancias que por la función de siempre, con 
 | Escribir en `private.note_receipts` | `private.note_take`, como hoy (R27 no se toca) |
 | Preguntarle la hora a `private.note_hour` | `private.note_read`; `private.note_open`, para saber si la llave vale y si ya pasaron 48 horas; `public.note_key_issue`, por la hora de entrada; y las seis que no pasan por la puerta: `private.guard_beat_store`, `private.cover_beat_store`, `private.track_store`, `private.panic_create`, `private.panic_sms_note` y `private.panic_position_set` |
 
-R27 de `una_regla_un_dueno.sql` queda igual. Se suma R29, con estas dos listas: si otra función escribe en `private.note_inbox` o llama a `private.note_hour`, sale en rojo.
+R27 de `una_regla_un_dueno.sql` queda igual. Se suma R29, con estas listas: si otra función escribe en `private.note_inbox`, llama a `private.note_hour`, dice cuál es la anotación en curso, le pone la hora a un mensaje o decide que una foto no tiene dueño, sale en rojo.
 
 **Si se repite,** la hora sale otra vez de los datos del primer envío: no cambia.
 
@@ -211,6 +226,7 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 ### El freno: `private.note_turn`
 
 - Deja entrar 4 anotaciones a la vez en total y 2 por empresa. Si no hay lugar no hace fila: contesta en el acto `otra_vez`, con una espera de 5 a 20 segundos al azar. Eso no cuenta como falla.
+- Pide los lugares de uno en uno y sale en cuanto tiene el suyo: una llamada nunca ocupa dos.
 - Esperar un candado dura 1 segundo como mucho, y la llamada entera 8, el tope de `public.panic_answer`. Si el candado es el de su propio renglón, porque la misma anotación está entrando por otro lado, falla la llamada entera y el teléfono la conserva.
 - **El pánico no lo pregunta, porque no pasa por aquí.**
 - **Medida que aprueba esta parte, y sin ella no empieza la 3:** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. Primero en base local y después en staging, sola. Si no pasa, bajan el 4 y el 2.
@@ -218,7 +234,7 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 
 ### Las fotos: función `note-photo`
 
-Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clase, id, datos, hora y reloj. Le pasa la anotación a `public.note_photo_open`, con la identidad de quien llama. Esa hace los pasos 1 a 6, deja el renglón y contesta en qué archivo va. La función la guarda ahí **y no le da al teléfono ningún permiso.** La ruta sale de `private.note_photo_path`: las mismas de hoy, empresa, sitio e id. **Si ese id ya es de algo que hizo otra persona, no se guarda.** La foto pedida usa hoy el id del pedido, que no nace en el teléfono: si el pedido ya no está pendiente o es de otro guarda, va con el id de la anotación, y así se guarda sin ocupar el lugar de nadie. **Nunca reemplaza un archivo:** si ya hay uno, contesta que la foto ya está, que es lo que el teléfono entiende hoy. No hay archivos a medias que reparar: una subida cortada no llega entera a la función y no deja archivo.
+Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clase, id, datos, hora y reloj. Le pasa la anotación a `public.note_photo_open`, con la identidad de quien llama. Esa hace los pasos 1 a 6, deja el renglón y contesta en qué archivo va. La función la guarda ahí **y no le da al teléfono ningún enlace ni acceso.** El envío se corta al pasar de 4 MB mientras llega, diga lo que diga la cabecera; el tope de cada archivo lo pone su carpeta. La ruta sale de `private.note_photo_path`: las mismas de hoy, empresa, sitio e id. **Si ese id ya es de algo que hizo otra persona, no se guarda.** La foto pedida usa hoy el id del pedido, que no nace en el teléfono y lo pueden contestar dos guardas: por la puerta va siempre con el id de su anotación, y cada quien tiene su archivo. El pedido queda hecho con la foto del primero que llega completo; la del otro, que nadie usa, se borra a los 90 días. **Nunca reemplaza un archivo:** si ya hay uno, contesta que la foto ya está, que es lo que el teléfono entiende hoy. No hay archivos a medias que reparar: una subida cortada no llega entera a la función y no deja archivo.
 
 | Pasa | Contesta |
 |---|---|
@@ -226,6 +242,8 @@ Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clas
 | No le toca todavía, o no se acepta | Lo mismo que la puerta: `espera`, `otra_vez` o `no_aplicada`, con su motivo |
 | La base la rechaza, o el archivo es muy grande o no es una foto | El código de siempre (42501, 22023), y el teléfono hace lo de la tabla de arriba |
 | No llegó entera, o no se pudo guardar | Error 503. El teléfono la conserva |
+
+**La foto primero y la anotación después, siempre (parte 3).** Con `saved: true`, el teléfono manda la misma anotación, con el mismo id, por `public.note_send`: esa la aplica. **Si la foto no se acepta, la manda igual:** ahí queda escrito por qué no y sale la naranja de hoy, una sola vez. Con `espera`, `otra_vez` o 503 no manda la anotación: guarda las dos y vuelve a empezar por la foto.
 
 ## Qué más cambia
 
@@ -238,7 +256,9 @@ Recibe en un solo envío la foto y su anotación: la misma sesión o llave, clas
 | `public.phone_key_link` | Pasa los datos de un teléfono a su identidad estable | También las llaves del cuaderno, **las de todos los que entraron en ese teléfono** y son de esa empresa, no solo las de quien la llama. Es el mismo aparato: si se movieran solo las de Juan, la base no vería que entró donde estaba Beto |
 | `private.note_take` | Pregunta la hora y anota si no se comprobó | Se la pregunta a `private.note_read`. La constancia se escribe igual que hoy |
 | `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.record_location_evidence` | Le preguntan a `private.note_hour` para decidir | Le preguntan a `private.note_read`. Sin puerta contesta lo mismo |
-| `public.photo_cleanup_batch` | Dice qué fotos viejas borrar | Suma las de lo `no_aplicada` a los 90 días, si ningún registro usa esa foto |
+| `public.photo_submit` | Usa el archivo con el id del pedido | Por la puerta, el de esa anotación (`private.note_current`). Sin puerta, el de hoy |
+| `private.can_view_photo_report` | Quien pidió la foto la ve si el archivo se llama como su pedido | La ve si es la foto que quedó escrita en su pedido. **Ve lo mismo que hoy** |
+| `public.photo_cleanup_batch` | Dice qué fotos viejas borrar | Suma, a los 90 días, las que llegaron por la puerta y ningún registro usa (`private.note_photo_used`) |
 | `public.photo_cleanup_done` | Marca las borradas | Marca también esas. Gana un parámetro: se borra la firma de antes y se crea la nueva |
 | `supabase/functions/photo-cleanup` | Borra de tres carpetas | Suma la de fotos de incidente, y pasa lo del cuaderno aparte |
 | `ci/publicar-funciones.sh` y `ci/barrera/publicacion_prueba.sh` | Dos funciones se publican sin verificación de sesión en la entrada | Tres: se suma `note-photo` |
@@ -248,10 +268,10 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 
 **Clases que acepta en esta parte** (`private.note_kinds`): las que hoy ya se guardan para después, y ninguna más. Inicio, recibir, entregar, cambio de puesto, ingreso, salida, novedad, incidente, ubicación de un registro, punto de ronda, "no puedo dejar el puesto", respuestas a alerta, falta, consecuencia y "¿Qué pasó?", salto de reloj, "Llegué", "No puedo llegar" y "Voy tarde"; ingreso y salida de la garita; y las fotos de documento, novedad, inicio, foto pedida, ronda y la de "Llegué". Cada clase dice rol, grupo de la tabla de arriba y si avisa. `private.note_do` tiene cada llamada escrita, sin armar nombres al vuelo. Una clase que no está: `no_aplicada`.
 
-- Nuevas: `public.note_send`, `public.note_photo_open`, `public.note_key_issue`, `private.note_open`, `private.note_read`, `private.note_said`, `private.note_key_close`, `private.note_do`, `private.note_cleanup`, la tabla `private.note_keys` y la función de servidor `supabase/functions/note-photo`.
+- Nuevas: `public.note_send`, `public.note_photo_open`, `public.note_key_issue`, `private.note_open`, `private.note_read`, `private.note_said`, `private.note_current`, `private.note_photo_used`, `private.note_key_close`, `private.note_do`, `private.note_cleanup`, la tabla `private.note_keys` y la función de servidor `supabase/functions/note-photo`.
 - `private.note_inbox`, tabla nueva sin acceso desde la app: persona, empresa, clase, hora dicha, reloj, cuándo entró, si la hora se comprobó, respuesta, motivo, intentos, primer fallo, con qué llave, quién la entregó, la foto y lo que decía. `private.note_receipts` y `public.note_doubts` no cambian.
 - `public.fault_reply` y `public.case_consequence_answer` las toca también el PR 313, abierto: la migración parte del texto que esté publicado ese día.
-- `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90, y las llaves 30 días después de cerradas o vencidas.
+- `private.note_cleanup`, una vez al día: borra lo que decía una `no_aplicada` a los 90 días, los renglones aplicados y con hora segura a los 90 (si su foto no la usa nadie, después de borrarla), y las llaves 30 días después de cerradas o vencidas.
 - Un renglón aplicado se puede borrar sin riesgo: si la misma anotación llegara después, el hecho lleva el mismo id y la función de siempre contesta "ya estaba".
 - `supabase/tests/una_regla_un_dueno.sql`: entran las cinco dueñas y la regla de quién escribe y quién pregunta.
 - `registro-datos-legal`: lo recibido, lo que decían y llaves.
@@ -303,32 +323,32 @@ Si es de otro día, lleva el día, como toda hora del sistema. Al guarda nunca s
 | C3 | Respuesta a alerta, a falta y a consecuencia: por la puerta, la hora del toque, y el mensaje la dice; sin ella, ahora y sin agregar nada. Repetida, una sola constancia | `supabase/tests/puerta_hora.sql` |
 | C4 | Un cambio de puesto, que son tres escrituras: una sola hora. Sin comprobar, por la puerta quedan las mismas tres constancias que sin ella, con sus referencias; y un renglón en lo recibido | `supabase/tests/puerta_hora.sql` |
 | C5 | La misma anotación primero sin puerta y después con ella: una constancia y un registro. El segundo envío con otra hora: vale la del primero | `supabase/tests/puerta_hora.sql` |
-| C6 | "Llegué" por la puerta respeta el piso de cuando lo mandaron | `supabase/tests/puerta_hora.sql` |
+| C6 | "Llegué" por la puerta respeta el piso de cuando lo mandaron. Si por el piso queda duda, la dice la constancia, aunque la hora dicha esté comprobada | `supabase/tests/puerta_hora.sql` |
 | C7 | **Cada código, en cada grupo, da lo mismo que hoy hace el teléfono,** leyendo la misma lista de ejemplos que una prueba le pasa al código de hoy | `supabase/tests/puerta_respuestas.sql`, `test/respuestas_de_hoy_test.dart` |
 | C8 | 42501 y P0001 del guarda: esperan, no abren ninguna alerta, y entran al asignarlo | `supabase/tests/puerta_respuestas.sql` |
 | C9 | Un `otra_vez` o un `espera` se vuelve a intentar; una respuesta final no se repite | `supabase/tests/puerta_respuestas.sql` |
 | C10 | "No se guardó", "Todavía no se guarda" al primer intento pasados 10 minutos, y "Se guardó a las…": las mismas alertas, a los mismos, una vez. A los 9 minutos, ninguna | `supabase/tests/puerta_avisos.sql` |
-| C11 | Las siete filas de la llave, una por una, y sus dos bordes: el instante en que entró Juan y las 48 horas | `supabase/tests/puerta_llave.sql` |
+| C11 | El tope de 50 llaves por día. Las siete filas de la llave, una por una, y sus dos bordes: el instante en que entró Juan y las 48 horas | `supabase/tests/puerta_llave.sql` |
 | C12 | Con la llave: hora dicha anterior y contador que la desmiente, no vale. Reiniciado, con último contacto: vale. Sin contador ni contacto, espera **en los dos casos:** nadie más entró, y ya entró Juan | `supabase/tests/puerta_llave.sql` |
 | C13 | Un inicio, un relevo y un cambio de puesto "por revisar" no mueven ningún turno, puesto, ronda ni alerta | `supabase/tests/puerta_llave.sql` |
 | C14 | **Con la llave no se puede nada más:** se prueba contra todas las funciones y tablas abiertas a visitantes, y la respuesta de la puerta no trae datos | `supabase/tests/puerta_llave_solo_entrega.sql` |
 | C15 | Ni la llave del cuaderno sirve para el pánico, ni la del pánico para el cuaderno | `supabase/tests/puerta_llave_solo_entrega.sql` |
 | C16 | Clave cambiada, baja, teléfono quitado, llave vencida y llave inventada: no entra nada **y no queda escrito nada**: ni renglón, ni alerta, ni lugar gastado. Con clave cambiada, **el pánico entra** | `supabase/tests/puerta_llave.sql` |
-| C17 | A las 48 h, entregado por otro con su sesión: por revisar, con los dos nombres. Antes, o de otra empresa, no | `supabase/tests/puerta_llave.sql` |
+| C17 | A las 48 h, entregado por otro con su sesión: por revisar, con los dos nombres. Antes, de otra empresa, por un cliente o un condómino, o después de 1,000 en un día, no, y sin escribir nada | `supabase/tests/puerta_llave.sql` |
 | C18 | Otra empresa no puede entregar, cerrar ni ver nada de esta | `supabase/tests/puerta_llave.sql` |
 | C19 | La misma anotación dos veces, y dos a la vez, una con sesión y otra con llave: un registro, una respuesta | `supabase/tests/dos_conexiones/puerta_a_la_vez.sh` |
 | C20 | Juan entra a la vez que sube lo de Beto: todo queda aplicado o por revisar, nada perdido ni a nombre de otro | `supabase/tests/dos_conexiones/puerta_a_la_vez.sh` |
 | C21 | Con el freno lleno, una novedad recibe `otra_vez` y un pánico entra sin esperar | `supabase/tests/dos_conexiones/puerta_a_la_vez.sh` |
 | C22 | La medida del freno | `supabase/tests/dos_conexiones/vuelta_de_muchos.sh` |
-| C23 | La foto queda solo en su archivo; no se reemplaza, antes ni después de aplicada; una subida cortada no deja archivo; al teléfono no se le da ningún permiso y con la llave no se puede leer | `ci/matriz-roles/fotos-cuaderno.mjs` (contra Storage de verdad), `supabase/functions/note-photo/foto_test.ts` |
-| C24 | A los 90 días se borra lo que decía una no aplicada y su foto, salvo que un registro la use; lo por revisar se queda; las llaves, a los 30 | `supabase/tests/puerta_respuestas.sql` |
+| C23 | La foto queda solo en su archivo; no se reemplaza, antes ni después de aplicada; una subida cortada no deja archivo; un envío muy grande se corta aunque no diga cuánto pesa; al teléfono no se le da ningún enlace y con la llave no se puede leer | `ci/matriz-roles/fotos-cuaderno.mjs` (contra Storage de verdad), `supabase/functions/note-photo/foto_test.ts` |
+| C24 | A los 90 días se borra lo que decía una no aplicada, y toda foto que ningún registro use; lo por revisar se queda; las llaves, a los 30 | `supabase/tests/puerta_respuestas.sql` |
 | C26 | Un teléfono pasa a su identidad estable cuando la app la usa Juan, con la llave de Beto viva: se mueven las dos, y la de Beto queda cerrada desde que entró Juan | `supabase/tests/puerta_llave.sql` |
 | C27 | Administración cierra el turno de Beto (R15): lo anotado antes entra; una entrega de después contesta lo mismo que con su sesión | `supabase/tests/puerta_llave.sql` |
 | C25 | En la base no está la llave, solo su huella. Solo `private.note_key_owner` lee la tabla para decidir y solo `private.note_key_close` la cierra. Nadie más escribe en lo recibido ni le pregunta a `private.note_hour` | `supabase/tests/una_regla_un_dueno.sql` |
 | C28 | "Llegué" por la puerta: entra, entra tarde, está lejos, y sin llave del pánico espera. Esa llave no queda escrita en ninguna parte | `supabase/tests/puerta_respuestas.sql` |
 | C29 | Una anotación con hora comprobada **no** sale como dudosa; una sin comprobar, sí. El aviso "Se guardó" lleva su propia hora y no cambia nada de la anotación | `supabase/tests/puerta_hora.sql` |
 | C30 | La garita entra con su sesión, no puede pedir llave, y un "no" suyo no abre alerta | `supabase/tests/puerta_clases.sql` |
-| C31 | Guardar una foto: gasta tope, no se guarda en el id de algo que hizo otro, y la foto pedida que ya no está pendiente va aparte | `supabase/tests/puerta_llave_solo_entrega.sql` |
+| C31 | Guardar una foto: gasta tope, no se guarda en el id de algo que hizo otro. Dos contestan el mismo pedido: cada foto en su archivo, el pedido queda con la del que llegó completo, y quien la pidió ve solo esa. La que no se acepta: al mandar la anotación queda escrito por qué, con un solo aviso | `supabase/tests/puerta_llave_solo_entrega.sql` |
 | C32 | Las cinco que preguntan la hora antes de escribir deciden con la del renglón, también en el segundo intento. En el primero, "No puedo llegar" y "Voy tarde" siguen con `clock_timestamp()` | `supabase/tests/puerta_hora.sql` |
 | C33 | Publicar con gente adentro: un "No puedo llegar" y un "no puedo dejar el puesto" con hora sin comprobar, a medias con el texto de antes, dejan su alerta y su constancia como en calma | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 
@@ -340,14 +360,17 @@ Una migración: agrega tablas, columnas y funciones, y cambia las que están en 
 
 ## Decidido por Claude
 
-- **La llave aparte del cuaderno.** Para mostrarle a Isaac: "Cuando un guarda entra con internet, su teléfono recibe un permiso que solo sirve para entregar lo que él anotó ahí. Así lo de Beto sube aunque Juan ya haya entrado o la app esté cerrada. No abre la app, no deja ver nada y no toca el pánico. Si roban el teléfono, usted le cambia la clave a Beto y ese permiso muere."
+- **La llave aparte del cuaderno.** Para mostrarle a Isaac: "Cuando un guarda entra con internet, la app guarda sola una llave interna que solo sirve para entregar lo que él anotó ahí. Nadie la ve ni acepta nada. Así lo de Beto sube aunque Juan ya haya entrado o la app esté cerrada. No abre la app, no deja ver nada y no toca el pánico. Si roban el teléfono, usted le cambia la clave a Beto y esa llave muere." Ya se le mostró. **Ninguna pantalla le pide nada a nadie por esto, con señal ni sin ella.**
 - Lo que no se pueda comprobar con esa llave queda por revisar y no mueve turnos.
 - Lo de alguien que no vuelve lo entrega otro a las 48 horas, sin aplicarse.
 - Quitar un teléfono registrado cierra también sus llaves del cuaderno.
-- 30 días de vida, 1,000 anotaciones por día y por llave, 90 días lo no aplicado.
+- 30 días de vida, 1,000 anotaciones por día y por llave, 50 llaves por persona al día, 90 días lo no aplicado.
+- Lo de otra persona no lo entrega un cliente ni un condómino, y hasta 1,000 por día.
+- La foto pedida va con el id de su anotación.
+- La foto pasa por `note-photo` (V1), y el mensaje tardío dice a qué hora se escribió (V3).
 - El freno: 4 y 2, sujeto a la medida.
 
-La primera se le muestra a Isaac. Las demás: `no cambia quién puede, a quién le suena ni quién responde`.
+La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a quién le suena ni quién responde`.
 
 ## Lo que esta parte no trae
 
@@ -369,7 +392,10 @@ La primera se le muestra a Isaac. Las demás: `no cambia quién puede, a quién 
 | W3 | `public.phone_key_link`. C26 |
 | W4 | "Por revisar" es final. Dicho |
 | W5 | La baja solo en la fila 2; R15 no cierra la llave. C27 |
-| W6 | Ya no hay permiso de subida, y nunca se reemplaza. C23 |
+| P1 a P6, M1, M2 | Arriba. C17, C31, C23, C21, C25, C11 y C24 |
+| M3 | Dicho en "Cómo llega el reloj". C6 |
+| M4 | La foto primero, siempre. La parte 3 lo prueba |
+| W6 | Ya no hay enlace de subida, y nunca se reemplaza. C23 |
 | X1 | Es la fila 3 de la dueña, con una sola respuesta. La puerta ya no exige nada. C12 |
 | X2 | Se mueven las de todos. C26 |
 | Y1 a Y7 | C4 y C29, C32, C28, C28, C30, C31 y C24 |
