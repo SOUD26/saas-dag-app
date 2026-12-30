@@ -3,6 +3,7 @@
 -- aleatorio con garantía, validar o solo registrar GPS (medido al punto), vista del cliente resumen/detalle,
 -- fotos de ronda con conservación propia, rondas apagadas al crear un sitio.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$
@@ -47,7 +48,6 @@ begin
     (c, co, s2, 'Piscina', 'CONTRATOPUNTO0003', 1), (d, co, s2, 'Parqueo', 'CONTRATOPUNTO0004', 2);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po, 'reception', '[]'::jsonb);
-  perform public.record_handover(gen_random_uuid(), po2, 'reception', '[]'::jsonb);
   update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g;
 
   -- ===== R7: un sitio nuevo viene sin rondas =====
@@ -192,6 +192,11 @@ begin
                and detail like '%esperó%'));
 
   -- ===== Método foto =====
+  perform pg_temp.como(adm);
+  -- El guarda pasa al otro sitio: una persona tiene un solo puesto.
+  perform pg_temp.como(g);
+  perform public.record_handover(gen_random_uuid(), po2, 'reception', '[]'::jsonb);
+  update public.post_handovers set created_at = now() - interval '2 hours 30 minutes' where post_id = po2;
   perform pg_temp.como(adm);
   perform public.save_patrol_settings(s2, '{"enabled": true, "method": "photo", "every_minutes": 30, "window_minutes": 10, "client_view": "summary"}');
   update public.patrol_settings set enabled_at = now() - interval '2 hours' where site_id = s2;

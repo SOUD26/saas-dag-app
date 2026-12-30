@@ -12,7 +12,6 @@ import com.saasdag.saas_dag_app.AlertSoundRule.Tone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -51,11 +50,12 @@ class SirenaTerminadaTest {
     @Before
     fun telefono() {
         PanicTrackStore.clear(app)
-        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(60_000, 0) }
         ShadowMediaPlayer.setCreateListener { mp, _ -> reproductores += mp }
         am.ringerMode = AudioManager.RINGER_MODE_NORMAL
         am.mode = AudioManager.MODE_NORMAL
         am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 5, 0)
+        shadowOf(am).setStreamMaxVolume(10)
+        am.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0) // en cero no hay sirena que se oiga
         nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
     }
 
@@ -326,14 +326,16 @@ class SirenaTerminadaTest {
         assertFalse(seOye() || vib.isVibrating)
     }
 
-    // Si el reproductor falla al arrancar, la sirena sigue vibrando y con la pantalla roja, como hoy: cuenta y se calla igual.
+    // Si el reproductor falla al arrancar, suena el aviso de respaldo: cuenta, vibra y se calla igual.
     @Test
     fun siElReproductorFallaLaSirenaVibraCuentaYSeCalla() {
         SonidoDeLaSirena.falta = true
         val s = suenaPanico()
         assertFalse(seOye())
         assertTrue(vib.isVibrating)
-        assertNotNull(nm.activeNotifications.firstOrNull { it.id == PanicAlarm.idFor("p") })
+        val aviso = nm.activeNotifications.single { it.id in panicos() }.notification
+        assertEquals(respaldo, aviso.channelId)
+        assertTrue("suena sin parar", aviso.flags and Notification.FLAG_INSISTENT != 0)
         alerta("a", "red")
         assertEquals(callada, canal("a"))
         callan(s)

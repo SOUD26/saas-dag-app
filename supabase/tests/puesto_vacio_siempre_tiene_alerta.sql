@@ -3,6 +3,7 @@
 -- Se recorre cada forma de quedar vacío: sin entregar, liberado por el sistema, entregado sin relevo, se fue quien cubría, salida
 -- a mitad de turno y el puesto sin turno donde nunca ha entrado nadie. now() no avanza dentro de la prueba: "pasan N minutos" corre hacia atrás lo ya ocurrido.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -57,7 +58,7 @@ begin
     update public.post_handovers set created_at = created_at - d, happened_at = happened_at - d where site_id = p_site;
     update public.post_holder_ends set ended_at = ended_at - d where site_id = p_site;
     update public.guard_presence set happened_at = happened_at - d, last_beat_at = last_beat_at - d, outside_since = outside_since - d where site_id = p_site;
-    update public.shift_events set happened_at = happened_at - d, cover_from = cover_from - d where site_id = p_site;
+    update public.shift_events set happened_at = happened_at - d, created_at = created_at - d, cover_from = cover_from - d where site_id = p_site;
     update private.cover_presence set happened_at = happened_at - d, last_fix_at = last_fix_at - d, outside_since = outside_since - d where site_id = p_site;
   end if;
   set local session_replication_role = origin;
@@ -434,6 +435,7 @@ begin
     if v = 'supervisor' then
       insert into public.shift_events (company_id, site_id, shift_id, event, via, happened_at, actor_id, ref_id) values (co, x.s, c, 'cover_ended', 'app', now() - interval '21 hours', sup, u);
     end if;
+    update public.shift_events set created_at = happened_at where shift_id = c;  -- entraron ayer, no ahora
     perform pg_temp.vuelta(x.s);
     n := pg_temp.abiertas(x.p);
     perform pg_temp.cierra(adm, x.p); perform pg_temp.pasan(x.s, 5, false); perform pg_temp.vuelta(x.s);

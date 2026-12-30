@@ -184,6 +184,7 @@ object PanicAnswerRun {
         val event = s.event ?: return
         unnotice(c, event)
         PanicNotice.came(event)
+        AlertSound.release(c) // con la pantalla roja a la vista Android sí deja mover el volumen
         if (before != null && before != event) PanicNotice.left(before)
     }
 

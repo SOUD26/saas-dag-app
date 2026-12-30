@@ -37,7 +37,7 @@ import java.time.Duration
 
 /** Un teléfono que, como Android 17 con una app sin pantalla ni servicio, no hace caso al volumen y no dice nada. */
 @Implements(AudioManager::class)
-class SordoAudioManager : ShadowAudioManager() {
+open class SordoAudioManager : ShadowAudioManager() {
     @Implementation
     override fun setStreamVolume(streamType: Int, index: Int, flags: Int) {
         if (sordo && streamType == AudioManager.STREAM_ALARM) return
@@ -55,7 +55,8 @@ class SordoAudioManager : ShadowAudioManager() {
 
 /**
  * La roja se oye aunque «Alarma» esté baja, y después el volumen vuelve al de la persona. Casos C1 a C15, C26 a C31, C34 y
- * C35 de docs/disenos/la-roja-se-oye-con-la-alarma-baja.md. Si se oye de verdad se ve en el Redmi.
+ * C35 de docs/disenos/la-roja-se-oye-con-la-alarma-baja.md. Todas juntas son también el
+ * C18 de docs/disenos/la-sirena-nunca-falla-callada.md: la roja sola sigue igual. Si se oye de verdad se ve en el Redmi.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [SordoAudioManager::class, ServicioNegado::class, ListaAtrasada::class])

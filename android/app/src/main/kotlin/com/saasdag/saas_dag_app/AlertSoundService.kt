@@ -14,8 +14,8 @@ import android.os.PowerManager
 import android.util.Log
 
 /**
- * Lo que cuida una alerta mientras espera para sonar (a que se calle una roja o a que cuelguen) y el volumen que se subió
- * para una roja. No decide nada: le pregunta a AlertSound.release y vuelve a mirar cuando esta le diga. Es un servicio
+ * Lo que cuida una alerta mientras espera para sonar (a que se calle una roja o a que cuelguen), el volumen que se subió
+ * para una roja y la sirena de respaldo cuando Android no dejó arrancar la suya. No decide nada: le pregunta a AlertSound.release y vuelve a mirar cuando esta le diga. Es un servicio
  * porque con la pantalla apagada Android congela la app, y porque desde Android 17 solo un servicio a la vista puede mover
  * el volumen. No es de los cortos (shortService): Android los corta a los 3 minutos y una llamada dura más.
  */
@@ -80,6 +80,8 @@ class AlertSoundService : Service() {
         const val NOTICE_ID = 7304
 
         @Volatile private var running: AlertSoundService? = null
+
+        val alive: Boolean get() = running != null
 
         /** Que empiece a cuidar ya. false: Android no lo dejó arrancar. */
         fun start(c: Context): Boolean {

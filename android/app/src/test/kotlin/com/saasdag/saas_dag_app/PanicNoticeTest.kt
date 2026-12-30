@@ -220,7 +220,7 @@ class PanicNoticeTest : PantallaRoja() {
 
     @Test
     fun c17LaDeRespaldoVuelveYSuena() {
-        PanicNotice.fallback(app, alarma())
+        PanicAlarm.cannotRing(app, alarma(), "prueba")
         assertTrue(suena())
         desliza()
         val n = aviso().notification
@@ -230,6 +230,35 @@ class PanicNoticeTest : PantallaRoja() {
         // Y tocarla lleva a la misma pantalla, con sus datos.
         abre(shadowOf(n.contentIntent).savedIntent)
         assertTrue(sees("Beto · Casa"))
+    }
+
+    // C16 de la-sirena-nunca-falla-callada.md
+    @Test
+    fun c16LaDeRespaldoNoSeMueveConLaPantallaRojaYVuelveASonarSiLaDeslizan() {
+        val suena = listOf(
+            Cue.RINGS to Place.FLOAT, Cue.HUNG_UP to Place.FLOAT, Cue.SWIPED to Place.FLOAT,
+            Cue.SCREEN_CAME to Place.STAY, Cue.SCREEN_LEFT to Place.STAY,
+        )
+        assertEquals(Cue.entries.toSet(), suena.map { it.first }.toSet())
+        for ((cue, want) in suena) for (front in listOf(false, true)) for (lit in listOf(false, true)) {
+            assertEquals("$cue", want, PanicNotice.place(cue, front, lit, rings = true))
+        }
+        encendido(true)
+        SonidoDeLaSirena.falta = true
+        try {
+            entra()
+            val puesto = aviso()
+            assertEquals(PanicAlarm.FALLBACK_CHANNEL, puesto.notification.channelId)
+            PanicNotice.appOpen(true)
+            PanicNotice.appShows(event)
+            PanicNotice.appShows(null)
+            assertEquals("ni al aparecer la pantalla ni al irse", puesto.id, aviso().id)
+            desliza()
+            assertEquals(PanicAlarm.FALLBACK_CHANNEL, aviso().notification.channelId)
+            assertNotEquals("suena otra vez", 0, aviso().notification.flags and Notification.FLAG_INSISTENT)
+        } finally {
+            SonidoDeLaSirena.falta = false
+        }
     }
 
     // C18

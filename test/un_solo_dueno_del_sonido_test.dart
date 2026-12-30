@@ -48,13 +48,13 @@ void main() {
     expect(bad, isEmpty, reason: '${bad.join('\n')}\nPregúntele el sonido a AlertSoundRule.');
   });
 
-  test('C14: el volumen solo lo mueven la dueña del sonido y la sirena, y la categoría la pone la dueña', () {
+  test('C14: el volumen solo lo mueve la dueña del sonido, y la categoría la pone la dueña', () {
     final files = Directory(_dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.kt'));
     final move = [
       for (final f in files)
         if (RegExp(r'setStreamVolume|adjust\w*Volume').hasMatch(f.readAsStringSync())) f.uri.pathSegments.last,
     ]..sort();
-    expect(move, ['AlertSound.kt', 'PanicAlarmService.kt'], reason: 'el volumen lo mueven la dueña y la sirena');
+    expect(move, ['AlertSound.kt'], reason: 'el volumen de la roja y el de la sirena los mueve la misma');
     expect(chooses('GuardNotice.kt', 'am.setStreamVolume(AudioManager.STREAM_ALARM, 7, 0)'), isNotEmpty);
     expect(chooses('GuardNotice.kt', 'b.setCategory(Notification.CATEGORY_REMINDER)'), isNotEmpty);
     expect(chooses('PanicTrackService.kt', 'b.setCategory(Notification.CATEGORY_SERVICE)'), isEmpty);
@@ -72,6 +72,37 @@ void main() {
     expect([for (final e in code.entries) if (e.value.contains('PanicAlarm.sounding(')) e.key]..sort(), ['AlertSound.kt', 'PanicAlarmActivity.kt']);
     expect(_siren.hasMatch('sbn.notification.channelId == PanicAlarm.CHANNEL'), isTrue);
     expect(_siren.hasMatch('PanicAlarmService.sounding'), isTrue);
+  });
+
+  test('C17: la sirena y la ronda no deciden por su cuenta (la-sirena-nunca-falla-callada.md)', () {
+    final code = {
+      for (final f in Directory(_dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.kt')))
+        f.uri.pathSegments.last: f.readAsStringSync(),
+    };
+    List<String> having(RegExp what) => [for (final e in code.entries) if (what.hasMatch(e.value)) e.key]..sort();
+
+    // El respaldo: lo pone cannotRing, y a los dos que arman el aviso solo los llama ella.
+    expect(having(RegExp(r'PanicNotice\.alone\(|PanicAlarmService\.byNotice\(')), ['PanicAlarm.kt']);
+    final cannot = code['PanicAlarm.kt']!.split('fun cannotRing(').last.split('\n    }\n').first;
+    expect(RegExp(r'PanicNotice\.alone\(|PanicAlarmService\.byNotice\(').allMatches(code['PanicAlarm.kt']!).length, 2);
+    expect(RegExp(r'PanicNotice\.alone\(|PanicAlarmService\.byNotice\(').allMatches(cannot).length, 2, reason: 'las dos dentro de cannotRing');
+
+    // Una falla de la sirena siempre queda en el registro del teléfono.
+    for (final name in ['PanicAlarmService.kt', 'PanicAlarm.kt', 'PanicNotice.kt']) {
+      for (final m in RegExp(r'catch \((\w+): \w+\) \{([^}]*)').allMatches(code[name]!)) {
+        expect(m[1], isNot('_'), reason: '$name se traga un error');
+        expect(m[2], contains('Log.w('), reason: '$name se traga un error');
+      }
+    }
+
+    // La ronda: solo arma su aviso.
+    final round = code['RoundAlarm.kt']!;
+    expect(RegExp(r'PanicAlarm|playing\(|Handler|postDelayed|Wait\.|\.notify\(').allMatches(round).map((m) => m[0]), isEmpty);
+    expect(round, contains('AlertSound.post('));
+    expect(RegExp(r'RoundAlarm\.(\w+)').allMatches(code['GuardNotice.kt']!).map((m) => m[1]), ['show']);
+
+    // C34: vibrar se pide en un solo lugar.
+    expect(having(RegExp(r'VIBRATOR_SERVICE|VibratorManager|Vibrator::class|VibrationEffect|\bv\.vibrate\(')), ['AlertSound.kt']);
   });
 
   test('la guardiana ve lo que se había escapado', () {
