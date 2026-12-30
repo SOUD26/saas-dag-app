@@ -69,9 +69,9 @@ begin
   perform pg_temp.queda('C11 el sistema libera el puesto de quien nunca entregó', 'Ana tuvo Garita 12:00 a 04:00 abandoned');
   perform est.mundo(); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir');
   perform est.va(120 + 719); perform private.post_release_tick();
-  perform pg_temp.queda('C12 Sahir cubría y se fue callado: a las 11 h 59 min sigue', 'Sahir cubre Garita 12:30', 'igual', (select count(*) = 1 from private.post_cover(est.i('Garita'))));
+  perform pg_temp.queda('C12 Sahir cubría y se fue callado: a las 11 h 59 min sigue', 'Sahir cubre Garita 12:30', 'igual', (select count(*) = 1 from private.post_people(est.i('Garita')) where event_id is not null));
   perform est.va(120 + 721); perform private.post_release_tick();
-  perform pg_temp.queda('C12 a las 12 h 1 min ya no, a la misma hora que hoy', 'Sahir cubrió Garita 12:30 a 02:00 abandoned', 'igual', (select count(*) = 0 from private.post_cover(est.i('Garita'))));
+  perform pg_temp.queda('C12 a las 12 h 1 min ya no, a la misma hora que hoy', 'Sahir cubrió Garita 12:30 a 02:00 abandoned', 'igual', (select count(*) = 0 from private.post_people(est.i('Garita')) where event_id is not null));
 
   -- Cambian el turno que alguien cubre.
   perform est.mundo(); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir'); perform est.va(35);

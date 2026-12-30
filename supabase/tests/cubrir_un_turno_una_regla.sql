@@ -5,6 +5,7 @@
 -- Lo que vigila, sin importar cómo esté escrita la regla: TODO lo que la lista ofrece se puede guardar, y NADA que se pueda
 -- guardar queda fuera de la lista. Con el turno terminado se ofrece el puesto, que sí guarda, y la roja pasa a amarillo.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

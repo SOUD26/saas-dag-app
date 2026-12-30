@@ -112,7 +112,9 @@ module.exports = (aud) => {
     const db = process.env.E2E_DB_URL || '';
     if (!/@(127\.0\.0\.1|localhost):/.test(db)) throw new Error('Atrasar una recepción solo se permite en la base local de la corrida');
     execFileSync('psql', [db, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `g=${guardaId}`, '-v', `h=${Number(horas)}`],
-      { input: "update public.post_handovers set created_at = created_at - make_interval(hours => :h) where actor_id = :'g' and kind = 'reception';\n" });
+      { input: "update public.post_handovers set created_at = created_at - make_interval(hours => :h) where actor_id = :'g' and kind = 'reception';\n"
+        // La app nunca cambia un acta, así que la base no recalcula la estancia: aquí se atrasa con ella. Es la que dice desde cuándo está.
+        + "update public.post_stays s set since = h.created_at from public.post_handovers h where h.id = s.reception_id and h.actor_id = :'g';\n" });
   }
   // Al terminar: nada borrado; casos cerrados con nota, turnos cancelados y sitio apagado.
   async function limpiar(admin, s, guardas) {

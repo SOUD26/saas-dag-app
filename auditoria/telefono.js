@@ -123,15 +123,19 @@ ${PRIMERA_VEZ}`);
     const d = sh('dumpsys notification --noredact').split('NotificationRecord(').filter((x) => x.includes(`pkg=${APP}`) && new RegExp(`android\\.title=String \\(${titulo}\\)`).test(x));
     return d.length ? { fijo: /flags=[^\n]*ONGOING_EVENT/.test(d[0]), texto: (d[0].match(/android\.(?:bigText|text)=[^(]*\(([^\n]*)\)/) || [])[1] || '' } : null;
   };
-  async function instalar(apk) {
-    adb('install', '-r', '-g', apk);
+  // Los permisos que la persona da en los ajustes. En Android 17 se pierden al borrar los datos de la app (`entrar`).
+  function permisos() {
     for (const c of ['settings put global hide_error_dialogs 1', 'settings put global show_first_crash_dialog 0', `dumpsys deviceidle whitelist +${APP}`,
       `cmd notification allow_dnd ${APP}`, `appops set ${APP} USE_FULL_SCREEN_INTENT allow`, `appops set ${APP} SYSTEM_ALERT_WINDOW allow`,
       'settings put secure location_mode 3', 'logcat -G 8M', 'logcat -b radio -G 4M']) { try { sh(c); } catch (e) { aud.anota(`  - ${c.slice(0, 40)}: ${e.message.slice(0, 80)}`); } }
+  }
+  async function instalar(apk) {
+    adb('install', '-r', '-g', apk);
+    permisos();
     const log = fs.openSync(path.join(OUT, 'logcat.txt'), 'w');
     spawn('adb', ['logcat', '-v', 'time'], { stdio: ['ignore', log, 'ignore'], detached: true }).unref();
   }
   const abrir = () => maestro('- launchApp: { stopApp: false }');
   const apagar = () => consola('kill'); // de golpe, como quien se queda sin teléfono
-  return { APP, adb, sh, consola, maestro, nodos, texto, ver, tocar, mantener, foto, entrar, iniciarTurno, tomarFoto, red, gps, smsAlModem, aviso, instalar, abrir, apagar, volvio };
+  return { APP, adb, sh, consola, maestro, nodos, texto, ver, tocar, mantener, foto, entrar, iniciarTurno, tomarFoto, red, gps, smsAlModem, aviso, permisos, instalar, abrir, apagar, volvio };
 };

@@ -1,6 +1,7 @@
 -- Prueba: dos guardas se cruzan con "Cambiar de puesto". El servidor rechazaba al segundo (55000, `record "d" is not assigned yet`),
 -- pero solo en una conexión por la que no hubiera pasado antes un cambio con entrega: por eso P8 de varios_guardas_por_puesto.sql salía bien.
 -- Aquí cada cambio se hace como en una conexión nueva (`discard plans`). Datos propios; se deshace sola (termina con el INFORME).
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$

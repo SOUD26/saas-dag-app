@@ -4,6 +4,7 @@
 -- Antes: (F4) quitar al guarda del sitio o apagar el sitio con el puesto en la mano lo dejaba "en Garita" sin asignación;
 -- (F1) el pánico de un guarda sin ningún sitio activo asignado se RECHAZABA por las dos puertas (sesión y llave).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

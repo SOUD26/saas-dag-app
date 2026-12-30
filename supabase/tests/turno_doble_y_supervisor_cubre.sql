@@ -1,6 +1,7 @@
 -- Prueba (contrato de turnos v1.7, R16 y R17 + avisos de configuración). Turno doble: el mismo guarda encadena dos turnos en el
 -- mismo puesto. Supervisor que cubre: cuenta como el guarda del puesto hasta que se va. Con dos puestos, con cada persona que
 -- puede llegar, repitiendo la misma acción, y antes y después de que nazca la alerta. Se deshace sola (INFORME). Todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -363,7 +364,7 @@ begin
   r := pg_temp.t(r, 'S1b cuenta como el guarda del puesto, y solo de ese', (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita))
     and not exists (select 1 from private.post_guards(x.porton)));
   j := pg_temp.llega(sup, uid);
-  r := pg_temp.t(r, 'S1c tocar "Llegué" otra vez no cambia nada', (j ->> 'already')::boolean and (select count(*) from private.post_cover(x.garita)) = 1);
+  r := pg_temp.t(r, 'S1c tocar "Llegué" otra vez no cambia nada', (j ->> 'already')::boolean and (select count(*) from private.post_people(x.garita) where event_id is not null) = 1);
   -- S2: "Me voy" sin relevo
   j := pg_temp.seva(sup, uid);
   r := pg_temp.t(r, 'S2a "Me voy" dice que el puesto queda solo', (j ->> 'alone')::boolean and pg_temp.libre(uid));
@@ -390,7 +391,7 @@ begin
   j := pg_temp.llega(sup, uid);
   r := pg_temp.t(r, 'S3a la roja ya nacida se apaga al llegar el supervisor', pg_temp.rojas(x.garita) = 0);
   perform pg_temp.recibe(x.b, x.garita);
-  r := pg_temp.t(r, 'S3b B recibe sin mandar ubicación ni haber iniciado: el supervisor deja de contar y queda libre', pg_temp.libre(uid) and not exists (select 1 from private.post_cover(x.garita)));
+  r := pg_temp.t(r, 'S3b B recibe sin mandar ubicación ni haber iniciado: el supervisor deja de contar y queda libre', pg_temp.libre(uid) and not exists (select 1 from private.post_people(x.garita) where event_id is not null));
   j := pg_temp.seva(sup, uid);
   perform pg_temp.pasan(x.s, 6);
   perform private.relief_tick();
@@ -518,7 +519,7 @@ begin
   r := pg_temp.t(r, 'S8a con C en camino el supervisor sigue contando', (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
-  r := pg_temp.t(r, 'S8b C recibe: el supervisor queda libre', not exists (select 1 from private.post_cover(x.garita)) and pg_temp.libre(uid));
+  r := pg_temp.t(r, 'S8b C recibe: el supervisor queda libre', not exists (select 1 from private.post_people(x.garita) where event_id is not null) and pg_temp.libre(uid));
 
   -- S13 (revisión, F1): recibir ESE puesto termina la cobertura, con o sin ubicación y a la hora que sea. Quien cubría se va sin tocar
   -- nada, el guarda entrega más tarde: el puesto está solo y tiene que sonar.
@@ -534,7 +535,7 @@ begin
     perform pg_temp.recibe(x.c, x.porton);
     r := pg_temp.t(r, 'S13a C recibe OTRO puesto ' || v || ': quien cubre la Garita sigue', not pg_temp.libre(uid));
     perform pg_temp.recibe(x.c, x.garita);
-    r := pg_temp.t(r, 'S13b C recibe la Garita ' || v || ': la cobertura termina', pg_temp.libre(uid) and not exists (select 1 from private.post_cover(x.garita)));
+    r := pg_temp.t(r, 'S13b C recibe la Garita ' || v || ': la cobertura termina', pg_temp.libre(uid) and not exists (select 1 from private.post_people(x.garita) where event_id is not null));
     perform pg_temp.pasan(x.s, 60);
     perform pg_temp.entrega(x.c, x.garita);
     perform pg_temp.pasan(x.s, 10);
@@ -665,7 +666,7 @@ begin
   j := public.my_cover_active();
   reset role;
   r := pg_temp.t(r, 'S17 sin puesto en el turno: lo dice en vez de prometer que cuenta', exists (select 1 from jsonb_array_elements(j) e where e ->> 'shift_id' = uid::text and (e ->> 'post_missing')::boolean)
-    and not exists (select 1 from private.post_cover(x.garita)) and not exists (select 1 from private.post_cover(x.porton)));
+    and not exists (select 1 from private.post_people(x.garita) where event_id is not null) and not exists (select 1 from private.post_people(x.porton) where event_id is not null));
   j := pg_temp.seva(sup, uid);
 
   -- S18 (R17, Isaac 22 dic; revisión, G1): cubrir nace de una alerta de puesto solo. Nunca de un turno que viene, ni sin alerta

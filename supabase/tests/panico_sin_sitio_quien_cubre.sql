@@ -8,6 +8,7 @@
 --      sitio y su SOS no sale como pánico de ese sitio (2.ª vuelta de la revisión).
 --   J. La pantalla roja le pregunta al servidor: al supervisor que cubre monitoreo le toca desde el primer segundo.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$

@@ -1,5 +1,6 @@
 -- Pruebas: Turnos A3 (candado sin excepción), A9 (inicio con GPS dentro / selfie), A4 (puesto sin entrega) y guarda de
 -- emergencia (asignación temporal). Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
