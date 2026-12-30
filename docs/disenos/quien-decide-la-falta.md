@@ -1,6 +1,6 @@
 # Diseño: la falta la decide solo el administrador
 
-Reglas base 36 y 38. Sale después del PR 301. El PR 286 ("De quién es la falta") sigue pausado y se pone al día detrás de este.
+Reglas base 36 y 38. Sale después del PR 301, y al fusionarse se repasa esta lista de funciones contra las que él cambió. El PR 286 ("De quién es la falta") sigue pausado y se pone al día detrás de este.
 
 ## Causa raíz
 Sahir (supervisor) cierra una alerta como "Falta del guarda" y queda en el historial de Beto, con aviso a su teléfono, sin que la administración la vea. También le pone la primera consecuencia. Monitoreo puede hacer lo primero.
@@ -11,48 +11,109 @@ Sahir (supervisor) cierra una alerta como "Falta del guarda" y queda en el histo
 
 El estado que hace falta ya existe: "por decidir" (`review_pending` con `resolved_at`), que hoy solo escribe el sistema cuando el guarda llega o alguien recibe el puesto.
 
+Y otra más, que ya pasa hoy: el sistema deja una roja "falta decidir si fue falta", y al decidirla el administrador al día siguiente esa hora cuenta como si acabara de atender el puesto. Si el puesto quedó vacío dos minutos antes, su roja se atrasa 30 minutos.
+
 ## Función dueña de la regla
-- Si terminar esta alerta con este resultado es decidir una falta, y quien pide puede hacerlo: `private.fault_decides`
-- Dejar un caso por decidir con lo que vio una persona: `private.fault_report`
+- Quién puede decidir la falta de esta alerta: `private.fault_decides`
+- Si una alerta está por decidir: `private.fault_undecided`
+- Dejar una alerta por decidir, la haya visto el sistema o una persona: `private.fault_report`
+- Que una por decidir no se termine sin decidirla: `private.alert_case_sync`
 - Desde cuándo una persona dio por terminada una alerta: `private.ended_by_person_at`
 
 ## Cómo decide
-`private.fault_decides(a public.alerts, p_outcome text)` contesta sí al administrador de la empresa y al súper admin (`private.is_admin_of`). A los demás, solo si no hay falta de por medio: el resultado no es falta y la alerta no tiene `suggested_fault`.
 
-`public.case_close` sigue siendo la única puerta, con los mismos parámetros:
-- Lo que hoy solo cierra el administrador (`private.case_admin_only`) se rechaza igual que hoy, antes que nada.
-- Si `private.fault_decides` dice que sí, cierra como hoy.
-- Si dice que no, llama a `private.fault_report`: guarda la nota, quién y a qué hora, y si para esa persona fue falta, y cuál. Pone `resolved_at`, `resolved_by` y `review_pending`; no pone resultado, no avisa al guarda y no suena. Es un caso (regla 38) y recibe número por el camino de siempre.
+### Quién puede: `private.fault_decides(a public.alerts, p_outcome text)`
+Sí al administrador de la empresa y al súper admin (`private.is_admin_of`). A los demás, solo si no hay falta de por medio: el resultado no es falta y `suggested_fault` está vacío.
 
-**El color, el orden y los tiempos no cambian.** Reportar calla la alerta igual que hoy la calla cerrarla. Si el puesto sigue vacío, vuelve a sonar a los mismos minutos que hoy tras un cierre. Para eso `private.ended_by_person_at` reemplaza a `private.closed_by_person` y al uso directo de `closed_at`: da la hora en que una persona la terminó, y **la decisión del administrador al día siguiente no la mueve**. Si la moviera, decidir una falta de ayer callaría 30 minutos el puesto vacío de hoy.
+Para que baste con mirar esa columna, toda falta que alguien vio queda escrita ahí:
+- `private.fault_report` anota la que reportó la persona, si no había ninguna.
+- `public.case_reopen` anota la que tenía el caso al reabrirlo, si no había ninguna.
 
-Si la alerta ya había subido sola a administración, reportar vale igual: `private.alert_status` la da por decidir también cuando `case_state` es `escalated`. Hoy esa combinación saldría como resuelta y se perdería de la lista.
+Así, la que reportó monitoreo no la borra después el supervisor, ni la de un caso reabierto.
+
+### Cuándo está por decidir: `private.fault_undecided(a public.alerts)`
+`review_pending`, sin cerrar ni revisar, y con el problema terminado: `resolved_at` puesto, o alguien ya en el puesto (`attend_state = 'cumplido'`). Hoy esa condición está escrita en cuatro funciones, y no igual: `private.alert_status`, `private.alert_is_case`, `private.alert_group` y `public.supervisor_overview`. Todas pasan a preguntarle. Ya incluye la que había subido a administración, que hoy se perdería de la lista.
+
+### Cómo se deja por decidir: `private.fault_report`
+Reemplaza a `private.fault_to_decide`, que hoy lo hace solo para el sistema. Recibe la nota y quién lo vio (nadie = el sistema). No pone resultado, no avisa al guarda y no suena. El número de caso sale por el camino de siempre (regla 38).
+
+| Quién lo vio | La alerta no había subido | Ya la tenía administración |
+|---|---|---|
+| Sistema (llegó el relevo) | Terminada, como hoy | Como hoy: `cumplido`, y sigue abierta para que se le sume lo que pase en ese puesto |
+| Una persona | Terminada, con su nombre y hora | Terminada, con su nombre y hora. No se pone `cumplido`: eso dice que alguien llegó al puesto, y nadie llegó |
+
+Si ya estaba por decidir, el segundo reporte solo se suma al registro: no cambia la hora ni el nombre del primero.
+
+### La puerta: `public.case_close`
+Mismos parámetros. Lo que hoy solo cierra el administrador (`private.case_admin_only`) se rechaza igual que hoy, antes que nada. Después pregunta a `private.fault_decides`: si dice que sí, cierra como hoy; si no, llama a `private.fault_report`.
+
+### El candado: `private.alert_case_sync`
+Es el disparador por donde pasa todo cambio de una alerta. Una por decidir solo la termina una persona que `private.fault_decides` deja y que firma el cierre. Si otro la cierra, la da por revisada o le borra la hora en que terminó, el disparador conserva lo que había y anota el dato en el caso. No lanza error: frenaría la foto, el relevo o el reloj que venía haciendo lo suyo.
+
+| Quién la cerraría hoy sin decidir | Qué queda en el caso |
+|---|---|
+| `public.photo_submit`: la foto entró al volver la señal | "La foto se tomó a tiempo y llegó tarde (sin señal)." Sigue por decidir |
+| `private.shift_location_tick`: llegó la primera ubicación dentro | "La primera ubicación del guarda está dentro del perímetro." Sigue por decidir |
+| `private.photo_request_outcome`: se canceló la solicitud, o el guarda dice que no pudo | Lo que pasó. Sigue por decidir y no vuelve a sonar |
+| `private.photo_request_seen`: quien pidió la foto la vio | "Foto recibida y vista." Sigue por decidir |
+| `private.post_short_tick`: el puesto ya tiene los guardas que pide | El motivo. Sigue por decidir |
+| `public.relief_decide`: el supervisor toca "Sigue el mismo guarda" o "Cubro yo" | Su decisión del relevo vale; la falta sigue por decidir |
+| `public.set_company_module`: se apaga el módulo | "Se apagó el módulo." Sigue por decidir y no suena |
+
+Esas funciones no cambian. Lo mismo vale para cualquiera que se escriba después.
+
+### La hora: `private.ended_by_person_at(a public.alerts)`
+Contesta `resolved_at` si `resolved_by` tiene a una persona; si no, nada. Hoy solo `case_close` escribe `resolved_by`, así que la columna ya dice exactamente eso. Lo que cambia es que decidir deja de pisarla.
+
+| Cómo terminó | Qué contesta | Por qué |
+|---|---|---|
+| La cerró una persona | La hora del cierre | Igual que hoy |
+| La reportó una persona | La hora del reporte | La escribe `private.fault_report` |
+| Reportada, y decidida después | La hora del reporte | `case_close` conserva `resolved_at`, `resolved_by` y `resolved_name` si estaba por decidir |
+| La terminó el sistema, y la decidió después el administrador | Nada | `resolved_by` sigue vacío: ninguna persona atendió ese problema |
+| La cerró una persona por otra pantalla (`relief_decide`, `photo_request_seen`, `review_verification`) | La hora de ese cierre | `alert_case_sync` ya copia ahí la hora; ahora copia también quién |
+| La terminó o la cerró el sistema | Nada | Igual que hoy |
+| Reabierta | Nada | `case_reopen` ya lo borra |
+
+Las que el sistema dejó abiertas en administración con `cumplido` no tienen `resolved_at`: al decidirlas, `case_close` pone la hora en que el puesto se cubrió (`attend_since`) y a nadie en `resolved_by`.
+
+**El color, el orden y los tiempos no cambian.** Reportar calla igual que hoy calla cerrar, y si el problema sigue, vuelve a los mismos minutos. Lo único que cambia de hora es la falla de arriba: la roja de hoy ya no se atrasa por decidir la de ayer.
+
+**"Para mí no fue falta" no cuenta como justificación** para los plazos de "fuera del puesto" y presencia (`case_outcome = 'justified'`): nadie la ha justificado. Esas alertas nacen sin posible falta, así que la primera vez el supervisor las justifica como hoy. Solo se nota si ya había una falta reportada o el caso se reabrió: ahí vuelve a sonar al plazo de una falta, el más corto.
 
 ## Qué se borra
 - `private.closed_by_person`
+- `private.fault_to_decide`
+- La copia de "por decidir" en `private.alert_status`, `private.alert_is_case`, `private.alert_group` y `public.supervisor_overview`
+- La condición propia de quién puede en `public.case_consequence_set` (el supervisor pone la primera) y en `public.case_change`
 
 ## Qué más cambia
-**Permisos y decisión**
-- `public.case_close`: pregunta a la dueña. Al decidir el administrador conserva quién la terminó y a qué hora (`resolved_at`, `resolved_by`, `resolved_name`).
-- `public.case_change`: pregunta a la dueña en vez de decidirlo por su cuenta. Sigue pudiendo solo el administrador.
-- `public.case_consequence_set`: pregunta a la dueña. El supervisor ya no pone la primera; la ve, como hoy.
+**Decidir**
+- `public.case_close`: pregunta a la dueña y no pisa quién la terminó.
+- `public.case_change`, `public.case_consequence_set`: preguntan a la dueña. El supervisor ve la consecuencia, como hoy.
+- `public.case_reopen`: conserva la falta que tenía el caso.
 - `public.alert_case_events`: su lista de clases acepta `reported`. Ahí queda el reporte, con `fault_type` y sin `outcome`: no es una falta y no entra al historial del guarda.
+
+**Dejar por decidir** (llamaban a `private.fault_to_decide`)
+- `private.duty_fault_case`, `private.outside_to_case`, `private.post_case_filled` y `public.case_reopen`.
 
 **Hora en que una persona la terminó** (dejan de leer `closed_at` o `private.closed_by_person`)
 - `private.post_closed_case`, `private.post_empty_check`, `private.outside_justified`, `private.post_no_shift_tick`, `private.presence_check`, `private.alert_problem`, `private.presence_just_track`.
-- `private.closed_alert_note` y `private.post_return_text`: además dicen "la reportó como posible falta" si aún no se decide.
+- `private.closed_alert_note`, `private.post_return_text`: además dicen "la reportó como posible falta" si aún no se decide.
 
 **Dónde se ve**
-- `private.alert_status`: por decidir también si ya había subido.
-- `private.alert_card_who`: dice si quien mira decide la falta (`fault_decides`) y el texto que le toca. La pantalla no lo deduce.
-- `public.guard_alert_threads`: mientras está por decidir no entrega al guarda la nota ni el mensaje del reporte. Hoy el guarda se entera al decidirse y aquí sigue igual.
+- `private.alert_card_who`: dice si quien mira decide la falta y el texto que le toca. La pantalla no lo deduce.
+- `public.guard_alert_threads`: mientras está por decidir no entrega al guarda la nota ni el mensaje del reporte.
 
 **App (web y APK)**
 - `lib/alerts/alert_card.dart`: lee lo nuevo de la tarjeta.
-- `lib/screens/sites/case_panel.dart`: el cuadro de cerrar y los botones según quién decide; la consecuencia solo la registra el administrador; el reporte sale en el registro del caso y arriba, junto a "Posible falta".
-- `lib/screens/sites/alert_chat.dart` y `lib/screens/sites/alert_history.dart`: "Por decidir" también si había subido.
+- `lib/screens/sites/case_panel.dart`: el cuadro de cerrar y los botones según quién decide, y la clase `reported` en el registro.
+- `lib/screens/sites/alert_chat.dart`, `lib/screens/sites/alert_history.dart`, `lib/screens/sites/site_alerts_card.dart`: "Por decidir" lo dice la base; dejan de deducirlo.
+- `lib/screens/admin/admin_shifts.dart`: el aviso al cerrar una ausencia dice lo que de verdad quedó.
 
-**No cambia:** `public.close_shift_absence` cierra por `public.case_close`, así que hereda la regla. `public.case_reopen` y `public.case_escalate` no deciden faltas. Las faltas y consecuencias que ya puso un supervisor se quedan como están. El supervisor y monitoreo siguen cerrando lo que no es falta ni posible falta.
+**Documentos:** `docs/alertas-y-panico.md`, `docs/supervisor-y-monitoreo.md`, `docs/guarda-y-rondas.md`, `docs/mapa-de-pantallas.md`, y la línea "En la app" de la regla base 36.
+
+**No cambia:** `public.close_shift_absence` cierra por `public.case_close`, así que hereda la regla. `public.review_verification` ya es solo del administrador. Las faltas y consecuencias que ya puso un supervisor se quedan como están. El supervisor y monitoreo siguen cerrando lo que no es falta ni posible falta.
 
 ## Qué queda para el PR 286
 | Pregunta | Quién la contesta |
@@ -72,6 +133,12 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Al poners
 | Supervisor | Ve una falta sin consecuencia | "La consecuencia la decide la administración." |
 | Administrador | Abre un caso reportado | "Sahir reportó a las 10:40 PM: posible falta, foto no tomada", su nota, y el botón "Confirmar falta o justificar" |
 | Administrador | El supervisor cree que no fue falta | "Sahir reportó a las 10:40 PM: cree que no fue falta", y su nota |
+| Administrador | Dos reportes no coinciden | Los dos, con nombre y hora: "Monitoreo reportó a las 10:40 PM: posible falta, foto no tomada" y "Sahir reportó a las 10:52 PM: cree que no fue falta" |
+| Administrador | Entró un dato después del reporte | "La foto se tomó a tiempo y llegó tarde (sin señal). Falta que usted decida." |
+| Supervisor, monitoreo | Reporta una ya reportada | "Ya la había reportado Monitoreo a las 10:40 PM. Lo suyo se sumó al caso y la administración decide." |
+| Supervisor | Cierra una ausencia desde el turno | "Reportado. La administración decide si fue falta." |
+| Supervisor, monitoreo | Intenta poner una consecuencia (app vieja) | "La consecuencia la decide la administración. Escriba lo que vio en el caso y ella la decide." |
+| Supervisor, monitoreo | Intenta cambiar el resultado (app vieja) | "El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar." |
 | Guarda | La administración decide que sí | Lo de hoy: "Se registró una falta en tu historial" |
 | Guarda | La administración decide que no | Nada: no queda en su historial |
 
@@ -81,12 +148,14 @@ El 286 reescribe `case_close`, `case_change` y `case_consequence_set`. Al poners
 - **El guarda no tiene culpa y el supervisor lo explica:** la administración lo justifica con un toque; la explicación ya está en el caso.
 - **La alerta no es de un guarda:** nadie puede ponerle falta, como hoy.
 - **No hay administrador activo:** queda por decidir. No suena ni se decide sola.
-- **La app vieja:** sigue llamando a la misma puerta y el servidor lo guarda como reporte. Su aviso dirá "Falta registrada" hasta que se actualice; al abrir el caso dice "Por revisar".
+- **La app vieja:** sigue llamando a la misma puerta y el servidor lo guarda como reporte. Su aviso dirá "Falta registrada" hasta que se actualice; al abrir el caso dice "Por revisar", y en el registro el reporte sale con el nombre y la nota, sin la palabra "reportó".
 
 ## Cómo se publica, con gente adentro (contrato y revisión, §10)
 Dos migraciones seguidas en el mismo PR.
-1. **Agrega:** `private.ended_by_person_at`, `private.fault_decides`, `private.fault_report`, la clase `reported` y el texto nuevo de las funciones que leen. Primero las que leen y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo. `private.closed_by_person` sigue para lo que ya empezó.
-2. **Borra** `private.closed_by_person`, después de esperar a que termine lo que ya había empezado.
+1. **Agrega:** las cinco dueñas, la clase `reported` y el texto nuevo de las funciones que leen. Primero las que leen, luego el candado y al final `case_close`: nada queda por decidir antes de que todas sepan leerlo y nadie pueda cerrarlo por otro lado. `private.closed_by_person` y `private.fault_to_decide` siguen para lo que ya empezó.
+2. **Borra** esas dos, después de esperar a que termine lo que ya había empezado.
+
+No se reescriben alertas viejas. Las que una persona cerró por otra pantalla en los 30 minutos anteriores no tienen `resolved_by`: si su problema sigue, pueden volver a sonar antes de su plazo, una sola vez.
 
 No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia esperando 2 segundos como mucho y volviendo a intentar. Un cierre que ya había empezado termina entero con la regla de antes: ese es el segundo resultado bueno de la prueba. No hace falta función de servidor; el APK nuevo solo trae los textos y botones.
 
@@ -105,12 +174,12 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C10 | La alerta ya había subido sola y el supervisor reporta: deja de sonar y sigue en la lista por decidir de la administración | `supabase/tests/quien_decide_la_falta.sql` |
 | C11 | Lo que hoy solo cierra el administrador sigue rechazado para el supervisor, también como reporte | `supabase/tests/quien_decide_la_falta.sql` |
 | C12 | Puesto vacío reportado y el puesto sigue vacío: vuelve a sonar al mismo minuto que tras un cierre de hoy | `supabase/tests/quien_decide_la_falta.sql` |
-| C13 | El administrador decide al día siguiente con otro puesto vacío en curso en ese puesto: la alerta de hoy no se calla ni se atrasa | `supabase/tests/quien_decide_la_falta.sql` |
+| C13 | Reportada ayer, alguien recibió después, hoy el puesto queda vacío a las 6:00 y el administrador decide la de ayer a las 6:02: la roja de hoy nace a las 6:05 | `supabase/tests/quien_decide_la_falta.sql` |
 | C14 | "Fuera del puesto" reportado y la causa sigue: vuelve igual que tras un cierre de hoy | `supabase/tests/quien_decide_la_falta.sql` |
 | C15 | Reportan supervisor y monitoreo: manda la hora del primero y quedan los dos en el registro | `supabase/tests/quien_decide_la_falta.sql` |
 | C16 | Un pánico cerrado con falta por el supervisor: el pánico termina en todos los teléfonos como hoy y la falta queda por decidir | `supabase/tests/quien_decide_la_falta.sql` |
 | C17 | Quien pidió auxilio no puede terminar su propio pánico reportándolo | `supabase/tests/quien_decide_la_falta.sql` |
-| C18 | El administrador reabre un caso con posible falta: el supervisor sigue sin poder decidirla | `supabase/tests/quien_decide_la_falta.sql` |
+| C18 | El administrador reabre un caso con posible falta, reportada o ya decidida como falta: el supervisor sigue sin poder decidirla | `supabase/tests/quien_decide_la_falta.sql` |
 | C19 | Un supervisor de otro sitio y un administrador de otra empresa: rechazados | `supabase/tests/quien_decide_la_falta.sql` |
 | C20 | "Cerrar ausencia" hecha por un supervisor queda por decidir; por el administrador, decidida | `supabase/tests/quien_decide_la_falta.sql` |
 | C21 | Las faltas y consecuencias puestas antes por un supervisor siguen iguales | `supabase/tests/quien_decide_la_falta.sql` |
@@ -119,8 +188,23 @@ No se toma la tabla de alertas. La restricción de `alert_case_events` se cambia
 | C24 | Publicado con gente adentro: un cierre a medias termina entero como antes o como después | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 | C25 | Cada rol ve su cuadro, su botón y sus textos | `test/quien_decide_la_falta_test.dart` |
 | C26 | De punta a punta en la web: el supervisor reporta, el administrador lo ve por decidir y lo confirma, y queda en el historial del guarda | `e2e/simulacro.js` |
+| C27 | Igual que C13, con una que terminó el sistema y nadie reportó. Tiene que salir en rojo con el código de hoy, donde la roja espera hasta las 6:32 | `supabase/tests/quien_decide_la_falta.sql` |
+| C28 | "Sin señales" reportada, el teléfono volvió y calló otra vez, y el administrador decide la primera en ese momento: la nueva sale a su tiempo normal | `supabase/tests/quien_decide_la_falta.sql` |
+| C29 | Monitoreo reporta falta en una alerta sin posible falta y el supervisor la cierra "sin falta": sigue por decidir, con los dos reportes | `supabase/tests/quien_decide_la_falta.sql` |
+| C30 | Reportada "foto no tomada" y la foto entra al volver la señal: sigue por decidir, con el dato en el caso | `supabase/tests/quien_decide_la_falta.sql` |
+| C31 | Reportada una entrada sin ubicación y llega la primera ubicación dentro: sigue por decidir | `supabase/tests/quien_decide_la_falta.sql` |
+| C32 | Reportada y se cancela la solicitud de foto, el guarda dice que no pudo, o quien la pidió ve la foto: sigue por decidir y no vuelve a sonar | `supabase/tests/quien_decide_la_falta.sql` |
+| C33 | Reportado un relevo y el supervisor toca "Sigue el mismo guarda" o "Cubro yo": el relevo queda decidido y la falta por decidir | `supabase/tests/quien_decide_la_falta.sql` |
+| C34 | Reportado "puesto incompleto" y el puesto se completa: sigue por decidir | `supabase/tests/quien_decide_la_falta.sql` |
+| C35 | Se apaga el módulo con una falta por decidir: sigue por decidir y no suena; las demás se cierran como hoy | `supabase/tests/quien_decide_la_falta.sql` |
+| C36 | El sistema la dejó por decidir en administración, el puesto se vuelve a quedar solo y suena como hoy: el candado no frena lo que no es terminarla | `supabase/tests/quien_decide_la_falta.sql` |
+| C37 | La tabla de `private.ended_by_person_at`, fila por fila: cada origen contesta la hora que dice | `supabase/tests/quien_decide_la_falta.sql` |
+| C38 | Cada mensaje de rechazo dice por qué y qué hacer | `supabase/tests/quien_decide_la_falta.sql` |
+| C39 | Ninguna función vuelve a escribir la condición de "por decidir" ni la de quién la terminó | `supabase/tests/una_regla_un_dueno.sql` |
 
 ## Decidido por Claude
 - "Para mí no fue falta" se guarda como opinión de quien reporta, a la vista del administrador.
 - Al supervisor no le suena nada cuando la administración decide: lo ve en el caso.
 - El guarda se entera al decidirse, como hoy. Si se entera antes, para dar su versión, se resuelve en el diseño de la visita de supervisión.
+- Lo que el sistema averigua después de un reporte se suma al caso y no lo cierra, aunque favorezca al guarda.
+- Apagar un módulo no borra las faltas por decidir que ya tenía.
