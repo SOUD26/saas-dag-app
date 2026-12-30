@@ -60,6 +60,8 @@ Se mira de arriba abajo y vale la primera fila que se cumpla:
 
 **Lo que no se pudo comprobar deja constancia.** `private.note_take(clase, referencia, sitio, dicha, reloj, piso)` llama a `note_hour`. Si `sure` es "no", escribe un renglón en `private.note_receipts` con las dos horas. Es la única que escribe ahí. Si es "sí", no escribe nada: la hora ya queda en el hecho. Repetir el mismo envío no hace otro renglón: su id sale de persona, clase, referencia y hora dicha.
 
+**La constancia se deja al escribir el hecho, nunca antes.** La función que necesita la hora antes de saber si va a escribir se la pregunta a `private.note_hour`, y llama a `note_take` después de escribir. Si no, un envío que entró comprobado, perdió la respuesta y se repite 3 horas después dejaría "no se pudo comprobar" para siempre sobre algo que sí se comprobó. Un "Llegué" que solo suma el escaneo a una llegada ya anotada, o que ya no cuenta, deja la duda en el escaneo y no en el turno.
+
 **No se amontona nada por revisar.** Solo dos cosas piden una decisión, y las dos ya tienen dónde:
 
 | Qué | Dónde se ve y quién decide, hoy y después |
@@ -144,11 +146,12 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 ## Qué más cambia
 
 - `private.note_take`, nueva.
-- `private.note_receipts`, tabla nueva, sin acceso desde la app: persona, empresa, sitio, clase, referencia, hora dicha, reloj, hora de entrada y `at`. Que haya renglón ya dice que no se pudo comprobar. No guarda lo que decía la anotación. Entra a `registro-datos-legal`.
+- `private.note_receipts`, tabla nueva, sin acceso desde la app: persona, empresa, sitio, clase, referencia, hora dicha, reloj y hora de entrada. Que haya renglón ya dice que no se pudo comprobar. No guarda lo que decía la anotación. Entra a `registro-datos-legal`.
 - `public.note_doubts`, nueva: para las referencias que se están mirando, da las dos horas. Solo supervisor del sitio, administración y monitoreo de esa empresa.
 - Las 26 funciones de las tres tablas (las 22 que llaman a las viejas y las cuatro que tienen o cargan una copia), solo sus líneas de hora: `public.record_verification`, `public.record_handover`, `public.rotate_post`, `public.shift_cover_arrive`, `public.cover_cant_arrive`, `public.cover_delay`, `private.patrol_record`, `public.photo_submit`, `private.entry_insert`, `public.gate_register_exit`, `public.register_exit`, `public.add_log_entry`, `public.submit_incident_report`, `public.photo_cannot_leave`, `public.guard_return_answer`, `public.record_location_evidence`, `public.report_op_saved`, `private.guard_beat_store`, `private.cover_beat_store`, `private.track_store`, `private.panic_create`, `private.panic_sms_note`, `private.panic_position_set`, `private.cover_auto_arrive`, `private.beat_settle`, `private.shift_apply`. `private.cover_auto_arrive` y `private.beat_settle` ganan un parámetro; las llaman las funciones de esta lista y, a la segunda, también el procedimiento `private.beat_finish`, que termina lo que quedó a medias y nunca marca llegadas. Por eso el parámetro nuevo de `private.beat_settle` vale "sí llegó tarde" si no se lo dicen: quien no sabe, no marca una llegada. `private.beat_finish` no se toca.
 - `public.site_novelties`, `lib/screens/sites/site_detail.dart` y `lib/screens/guard/guard_log.dart`: el orden de las listas. Un índice nuevo de `public.site_log` por sitio y hora de entrada.
-- `lib/screens/sites/site_detail.dart`, `visit_history.dart`, `patrol.dart` y `photo_reports.dart`: donde ya dice "sin señal", agregan las dos horas si hay duda. La web lo trae al publicar; el APK, con el siguiente. Ninguna regla depende de eso.
+- `lib/screens/sites/site_detail.dart`, `visit_history.dart` y `photo_reports.dart`: donde ya dice "sin señal", agregan las dos horas si hay duda. `patrol.dart` no: un punto con hora sin comprobar no queda en ninguna ronda (R4), así que su duda se dice en la alerta, que es donde se decide. La web lo trae al publicar; el APK, con el siguiente. Ninguna regla depende de eso.
+- `private.hora` y, en la app, `fmtWhen` (`lib/util/clock.dart`): si la hora es de hace más de medio año, dicen también el año. Hoy dicen el día y el mes, y la de un teléfono con la fecha un año atrás se lee como de hoy.
 - `supabase/tests/una_regla_un_dueno.sql`: entra `private.note_hour`. `supabase/tests/una_sola_regla_de_hora.sql` pasa a los nombres nuevos.
 - `public.alert_reply`, `public.fault_reply` y `public.case_consequence_answer` **no están aquí:** hoy no reciben ninguna hora. Van en la parte 2.
 
@@ -156,9 +159,9 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 
 | Quién | Dónde | Dice |
 |---|---|---|
-| Supervisor, administración, monitoreo | Novedad, visita, ronda o foto con hora sin comprobar | "8:05 según su teléfono. Llegó al sistema a las 18:10. No se pudo comprobar la hora" |
+| Supervisor, administración, monitoreo | Novedad, visita o foto con hora sin comprobar | "8:05 según su teléfono. Llegó al sistema a las 18:10. No se pudo comprobar la hora" |
 | Supervisor, administración | Turnos | "Hora por revisar", el de hoy |
-| Supervisor, administración, monitoreo | Alerta de una ronda con hora sin comprobar | "Garita · el teléfono dice que fue a las 8:05 y no se pudo comprobar · no cuenta para la ronda hasta que alguien lo revise". Hoy dice "hace más de 2 horas", que deja de ser el límite |
+| Supervisor, administración, monitoreo | Alerta de una ronda con hora sin comprobar | "Garita · hora del teléfono: 29/12 8:05, sin comprobar · no cuenta para la ronda hasta que alguien lo revise". Con el día si no es de hoy, y con el año si es de hace más de medio año. Hoy dice "hace más de 2 horas", que deja de ser el límite |
 | Guarda | | Nada nuevo |
 
 ## Qué pasa si
@@ -195,10 +198,10 @@ Las novedades que ve el cliente (`public.client_novelties`) no se tocan: son pan
 | C10 | Latido viejo, y latido de un teléfono con la fecha un día atrasada, junto al puesto por cubrir: no marcan la llegada, ni por el camino del guarda ni por el de quien cubre | `supabase/tests/hora_del_toque.sql` |
 | C11 | Atrasar el reloj no libra del teléfono registrado | `supabase/tests/hora_del_toque.sql` |
 | C12 | Pánico de hace 10 h, y de un teléfono con la fecha un año atrás: entra, suena a los mismos, dice su hora y no deja constancia. De una cuenta que estaba de baja a esa hora: no entra, como hoy | `supabase/tests/hora_del_toque.sql` |
-| C13 | El mismo envío dos veces: una constancia | `supabase/tests/hora_del_toque.sql` |
+| C13 | El mismo envío dos veces: una constancia. El que entró comprobado y se repite horas después (ubicación, punto de ronda, demora, "No puedo llegar", "Llegué"), y un "Llegué" que no se acepta: ninguna | `supabase/tests/hora_del_toque.sql` |
 | C14 | `public.note_doubts`: Sahir ve lo de sus sitios; ni un guarda, ni un cliente, ni otra empresa ven nada | `supabase/tests/hora_del_toque.sql` |
 | C15 | Búsqueda por patrón en todas las funciones vigentes. Fuera de la dueña y de las excepciones nombradas arriba una por una, ninguna función compara una hora del teléfono con la del servidor, y las cuatro de antes ya no existen | `supabase/tests/una_regla_un_dueno.sql` |
-| C16 | Un pánico, un acta y una novedad que entran a la vez que se publica: la hora de antes entera o la nueva entera, nunca un error | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
+| C16 | Un pánico, un acta y una novedad que entran a la vez que se publica: la hora de antes entera o la nueva entera, nunca un error. Con la bitácora, los sitios o las empresas ocupadas, el pánico no espera más de 3 segundos (lo mide C36 de esa prueba, por cada tabla que toma la migración) | `supabase/tests/dos_conexiones/publicar_con_gente_adentro.sh` |
 | C18 | Sin comprobar: de 47 h vale la dicha; de 49 h y de un año, la de entrada, y la constancia guarda la dicha. Comprobada con contador, de 60 h: la suya | `supabase/tests/hora_del_toque.sql` |
 | C19 | Una novedad de hace 30 h entra con 25 más nuevas ya escritas: sale primera en las listas del sitio y del guarda, y coincide con el contador | `supabase/tests/hora_del_toque_listas.sql` |
 | C20 | Reloj 3 minutos adelantado: sin constancia. 3 horas adelantado, sin contador y con `sent`: corregida y segura. Sin `sent`: ahora y constancia | `supabase/tests/hora_del_toque.sql` |
@@ -211,7 +214,7 @@ Salen en rojo con la base de hoy: C1, C3 a 30 h, C8, C12 en la hora que dice, C1
 
 ## Publicar
 
-Dos migraciones (`docs/contrato-y-revision.md`, §10). La primera crea lo nuevo y cambia las 26 funciones. La segunda espera a que termine lo que ya había empezado y borra las cuatro, y las versiones de `private.cover_auto_arrive` y `private.beat_settle` sin el parámetro nuevo: hasta ahí se quedan, porque un latido que ya venía a medias las sigue llamando. No recalcula nada viejo: las horas ya escritas se quedan. Sirve al APK de hoy sin instalar nada; solo el orden nuevo de la bitácora que ve el guarda (`guard_log.dart`) llega con el siguiente APK. Volver atrás: otra migración con el texto anterior; las constancias se quedan. Va después de los PR 304, 306, 308 y 310. Ninguno cambia alguna de las 26 funciones; el 306 sí toca dos de las pantallas (`site_detail.dart` y `photo_reports.dart`), y se parte de cómo las deje. Si otro PR cambia una de las 26 antes, se parte del texto de ese día.
+Dos migraciones (`docs/contrato-y-revision.md`, §10). La primera crea lo nuevo y cambia las 26 funciones. Lo que ocupa tablas de todos va al final: el índice de `public.site_log` y las llaves de `private.note_receipts` a empresas y sitios. Un pánico nuevo escribe en la bitácora, así que esa tabla se toma esperando 2 segundos como mucho y soltándola para volver a intentar. La segunda espera a que termine lo que ya había empezado y borra las cuatro, y las versiones de `private.cover_auto_arrive` y `private.beat_settle` sin el parámetro nuevo: hasta ahí se quedan, porque un latido que ya venía a medias las sigue llamando. No recalcula nada viejo: las horas ya escritas se quedan. Sirve al APK de hoy sin instalar nada; solo el orden nuevo de la bitácora que ve el guarda (`guard_log.dart`) llega con el siguiente APK. Volver atrás: otra migración con el texto anterior; las constancias se quedan. Va después de los PR 304, 306, 308 y 310. Ninguno cambia alguna de las 26 funciones; el 306 sí toca dos de las pantallas (`site_detail.dart` y `photo_reports.dart`), y se parte de cómo las deje. Si otro PR cambia una de las 26 antes, se parte del texto de ese día.
 
 ## Contratos que se corrigen con esta parte
 
@@ -219,10 +222,10 @@ Turnos: la lista de códigos de la sección 1, R9, R18 y R19, y la fila "¿A qu�
 
 ## Decidido por Claude
 
-Todos: `no cambia quién puede, a quién le suena ni quién responde`.
+Todos menos el segundo: `no cambia quién puede, a quién le suena ni quién responde`.
 
 - La hora sin comprobar se muestra tal como la dijo el teléfono, con la de entrada al lado.
-- Una foto con hora sin comprobar ya no cierra sola su alerta.
+- Una foto con hora sin comprobar ya no cierra sola su alerta. **Cambia a quién le suena:** hoy se cierra sola si la foto dice ser de hace más de 2 horas y el plazo venció hace menos de 2; con esto sigue abierta y sube como cualquiera. Espera el sí de Isaac.
 - La constancia de una hora sin comprobar se queda siempre.
 - Se tolera un adelanto de hasta 5 minutos en todos. Hoy es 2 en unas y 1 en otras.
 - Las listas de bitácora y novedades se ordenan por cuándo entró cada una.
