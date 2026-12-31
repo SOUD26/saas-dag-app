@@ -255,7 +255,7 @@ AS $function$
     select (not coalesce(sh.cancelled, false) or ar.happened_at is not null)
            -- Ya está en el sitio: lo releva quien llega al puesto después que él, a la hora que sea.
            -- Va en camino: lo releva quien sirve de relevo para ese turno (private.is_relief_for), mientras no haya terminado.
-       and (ar.happened_at is not null and (p_post is null or (select g.held_since from private.post_people(p_post) g where g.guard_id = p_guard and g.reception_id is not null) >= ar.happened_at)
+       and (ar.happened_at is not null and (p_post is null or private.post_known_since(p_post, p_guard) >= ar.happened_at)
             or (ar.happened_at is not null or sh.ends_at > now())
                and case when p_post is null then private.arrival_from(coalesce(e.cover_from, e.happened_at)) <= now()
                         else private.is_relief_for(p_guard, p_post, coalesce(e.cover_from, e.happened_at), e.happened_at) end
@@ -662,7 +662,11 @@ begin
   reason := x.why;  -- vacío: nunca entró nadie y no tiene turno cargado
   -- A qué hora le toca el rojo: a los 5 min de quedar solo. Al que se fue sin entregar o ya no responde por el puesto no se le suman:
   -- private.post_people ya esperó para decirlo. De aquí salen la hora de la alerta y la de la pantalla.
-  v_red := x.at + case when x.why in ('gone', 'ended') then interval '0' else interval '5 minutes' end;
+  -- Si eso se supo tarde (sin señal), los 5 min corren desde que se supo: el dato del relevo puede venir detrás.
+  -- De quien cubría no: que se fue se supo por su teléfono, y private.post_people ya esperó.
+  v_red := case when x.why in ('gone', 'ended') then x.at
+                when x.why = 'cover' then x.at + interval '5 minutes'
+                else greatest(x.at, (select max(s.known_end) from public.post_stays s where s.post_id = p_post and s.guard_id = x.who and s.ended_at = x.at)) + interval '5 minutes' end;
   -- Desde cuándo pide guarda sin parar: solo para la pantalla, porque la alerta no lo usa. Un hueco de menos de 5 min entre dos
   -- turnos no lo corta, y lo anterior al último que estuvo no cambia nada. Se mira una semana de horario y de turnos (el horario se repite
   -- cada semana), más el turno en curso, dure lo que dure.
@@ -880,6 +884,7 @@ declare
   v_post public.site_posts%rowtype;
   v_site public.sites%rowtype;
   v_prev public.post_handovers%rowtype;
+  v_last record;
   v_compare uuid;
   v_related uuid;
   v_no_delivery boolean := false;
@@ -971,17 +976,22 @@ begin
       end if;
     end if;
   end if;
-  select * into v_prev from public.post_handovers
-   where post_id = p_post_id order by created_at desc, id desc limit 1;
-  if found and p_kind = 'reception' and v_post.guards_on_duty = 1 then
-    if v_prev.kind = 'reception' and v_prev.actor_id = v_uid then
-      null;                               -- vuelve a recibir el mismo guarda: solo cuenta lo que empeoró
-    elsif v_prev.kind = 'reception' then
-      v_no_delivery := not private.moved_from_post(v_prev.actor_id, p_post_id);  -- el anterior recibió y nunca entregó, sin que nadie lo cambiara de puesto
-      v_related := v_prev.actor_id;
-    else
-      v_compare := v_prev.id;             -- entrega (o inventario) más reciente
-      v_related := v_prev.actor_id;
+  if p_kind = 'reception' and v_post.guards_on_duty = 1 then
+    -- A quién releva, y si le entregó, lo dice quién está y quién fue el último, no el último papel que entró: la entrega de quien ya no lo tenía no cuenta.
+    select 'holds' as why, g.guard_id, g.since as at, null::uuid as ref into v_last from private.post_people(p_post_id) g where g.reception_id is not null;
+    if not found then
+      select l.why, l.guard_id, l.at, l.ref into v_last from (select true as covers union all select false) c cross join lateral private.post_last_out(p_post_id, c.covers) l
+       where l.why <> 'cover' order by c.covers desc limit 1;  -- quien cubrió y se fue sin firmar no debe una entrega: cuenta el de antes
+    end if;
+    -- Si otro ya lo recibió después, esta acta entró tarde y no releva a nadie.
+    if not exists (select 1 from private.post_taken_after(p_post_id, v_uid, coalesce(p_at, clock_timestamp()))) then
+      v_no_delivery := coalesce(v_last.why <> 'delivered' and v_last.guard_id <> v_uid and not private.moved_from_post(v_last.guard_id, p_post_id), false);  -- a quien cambiaron de puesto no se le reclama
+      -- Se compara con lo último que se dijo de los implementos desde entonces: su entrega, o un inventario.
+      select h.id, h.actor_id into v_compare, v_related from public.post_handovers h
+       where h.post_id = p_post_id and (h.id = v_last.ref and v_last.why = 'delivered'
+              or h.kind = 'inventory' and (v_last.at is null or coalesce(h.happened_at, h.created_at) >= v_last.at))
+       order by coalesce(h.happened_at, h.created_at) desc, h.id = v_last.ref, h.id desc limit 1;
+      if v_no_delivery then v_related := v_last.guard_id; end if;
     end if;
   end if;
 
@@ -1084,6 +1094,7 @@ begin
        set status = v_status, status_note = v_note, status_at = now(),
            last_counted = coalesce(v_counted, last_counted)
      where id = rec.id
+       and not exists (select 1 from public.post_handovers h where h.post_id = p_post_id and h.id <> v_id and coalesce(h.happened_at, h.created_at) > p_at)  -- un acta que entra tarde no pisa lo que se dijo después
        and (status is distinct from v_status or status_note is distinct from v_note
             or (v_counted is not null and last_counted is distinct from v_counted));
   end loop;

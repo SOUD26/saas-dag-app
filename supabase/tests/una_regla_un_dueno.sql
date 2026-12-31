@@ -102,7 +102,7 @@
 --   R30 "¿De qué puesto es un turno, cuándo pide guarda el puesto y qué es una cobertura?" (docs/disenos/el-turno-dice-su-puesto.md, C19; reglas base 1,
 --      3 y 6): el puesto de un turno lo pone private.shift_fits y lo lee private.shift_post; el horario de un puesto lo da private.post_hours; una
 --      cobertura es public.shifts.is_cover, que marca solo public.site_cover_open; la llave del aviso de "no inició", private.late_key.
---   R31 "¿Quién cambia de puesto a un guarda y cuándo se puede?" (docs/disenos/el-puesto-lo-cambia-quien-manda.md, C21; reglas base 1 y 3): dueña
+--   R32 "¿Quién cambia de puesto a un guarda y cuándo se puede?" (docs/disenos/el-puesto-lo-cambia-quien-manda.md, C21; reglas base 1 y 3): dueña
 --      public.post_move. Quién puede lo contesta private.can_assign_post; si se puede, private.shift_move_block; lo hace private.shifts_to_post, la
 --      única que cambia el puesto de un turno guardado o escribe public.shifts.part_of.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
@@ -1618,21 +1618,21 @@ begin
     and not pg_temp.candado_falta(replace(w, 'not private.fault_decides(old, new.case_outcome)', 'false')) and not pg_temp.candado_falta(replace(w, 'v_undecided else v_fault end', 'v_undecided else v_undecided end'))
     and not pg_temp.candado_falta(replace(w, '    if v_leave then', '    if new.source = ''photo'' then v_leave := false; end if;' || E'\n    if v_leave then')));
 
-  -- R31 (C21 de docs/disenos/el-puesto-lo-cambia-quien-manda.md, reglas base 1 y 3): el puesto lo cambia quien manda, por una sola puerta.
+  -- R32 (C21 de docs/disenos/el-puesto-lo-cambia-quien-manda.md, reglas base 1 y 3): el puesto lo cambia quien manda, por una sola puerta.
   v := pg_temp.mueven_turno();
-  r := pg_temp.t(r, 'R31 C21 solo private.shifts_to_post cambia el puesto de un turno guardado o lo parte (' || coalesce(v, 'nadie') || ')', v = 'private.shifts_to_post');
+  r := pg_temp.t(r, 'R32 C21 solo private.shifts_to_post cambia el puesto de un turno guardado o lo parte (' || coalesce(v, 'nadie') || ')', v = 'private.shifts_to_post');
   v := pg_temp.usan('private\.(shifts_to_post|shift_move_block)\s*\(', array['public.post_move']);
-  r := pg_temp.t(r, 'R31 C21 si a un guarda se le puede cambiar el puesto lo decide y lo hace solo public.post_move' || coalesce(' (' || v || ')', ''), v is null);
+  r := pg_temp.t(r, 'R32 C21 si a un guarda se le puede cambiar el puesto lo decide y lo hace solo public.post_move' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.usan('puestos\.asignar', array['private.can_assign_post']);
-  r := pg_temp.t(r, 'R31 C21 quién puede cambiarlo lo contesta solo private.can_assign_post' || coalesce(' (' || v || ')', ''), v is null);
-  create function private.zz_r31_pasa(p uuid, q uuid) returns void language sql as $f$ update public.shifts s set ends_at = now(), post_id = q where s.id = p $f$;
-  create function private.zz_r31_parte(p uuid) returns void language sql as $f$ update public.shifts set part_of = p where id = p $f$;
-  create function private.zz_r31_no(p uuid, q uuid) returns void language sql as $f$ update public.shifts set cancelled = true where post_id = q $f$;
-  create function private.zz_r31_atajo(p uuid, q uuid) returns void language sql as $f$ select private.shifts_to_post(array[p], array[q], now()) $f$;
+  r := pg_temp.t(r, 'R32 C21 quién puede cambiarlo lo contesta solo private.can_assign_post' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_r32_pasa(p uuid, q uuid) returns void language sql as $f$ update public.shifts s set ends_at = now(), post_id = q where s.id = p $f$;
+  create function private.zz_r32_parte(p uuid) returns void language sql as $f$ update public.shifts set part_of = p where id = p $f$;
+  create function private.zz_r32_no(p uuid, q uuid) returns void language sql as $f$ update public.shifts set cancelled = true where post_id = q $f$;
+  create function private.zz_r32_atajo(p uuid, q uuid) returns void language sql as $f$ select private.shifts_to_post(array[p], array[q], now()) $f$;
   v := concat_ws('; ', pg_temp.mueven_turno(), pg_temp.usan('private\.(shifts_to_post|shift_move_block)\s*\(', array['public.post_move']));
-  r := pg_temp.t(r, 'S31 C21 detecta a quien cambia el puesto de un turno, lo parte o se salta la puerta, y no a quien solo lo busca  [' || coalesce(v, 'nada') || ']',
-    v = 'private.shifts_to_post, private.zz_r31_parte, private.zz_r31_pasa; private.zz_r31_atajo');
-  drop function private.zz_r31_pasa(uuid, uuid); drop function private.zz_r31_parte(uuid); drop function private.zz_r31_no(uuid, uuid); drop function private.zz_r31_atajo(uuid, uuid);
+  r := pg_temp.t(r, 'S32 C21 detecta a quien cambia el puesto de un turno, lo parte o se salta la puerta, y no a quien solo lo busca  [' || coalesce(v, 'nada') || ']',
+    v = 'private.shifts_to_post, private.zz_r32_parte, private.zz_r32_pasa; private.zz_r32_atajo');
+  drop function private.zz_r32_pasa(uuid, uuid); drop function private.zz_r32_parte(uuid); drop function private.zz_r32_no(uuid, uuid); drop function private.zz_r32_atajo(uuid, uuid);
 
   -- R28 (C21 de docs/disenos/version-del-guarda-en-la-conversacion.md, regla base 36): la versión del guarda la lee quien diga la dueña.
   v := pg_temp.version_abierta();
