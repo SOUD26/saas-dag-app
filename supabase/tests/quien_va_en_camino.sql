@@ -1475,7 +1475,7 @@ begin
           pasos := pasos || coalesce(pg_temp.recibe(x.pedro, p2), ''); perform pg_temp.atras(x.s, 15);
         when 5 then caso := 'e puesto de uno: Pedro, enviado, recibió y entregó bien';
           pasos := pasos || coalesce(pg_temp.recibe(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 30);
-          pasos := pasos || coalesce(pg_temp.entrega(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 8);
+          pasos := pasos || coalesce(pg_temp.entrega(x.pedro, x.garita), ''); perform pg_temp.atras(x.s, 3);
         else caso := 'f puesto de dos: Pedro marcó "Llegué" hace 3 h, no recibió y su teléfono no ha dicho nada';
           pasos := pasos || case when pg_temp.llega(x.pedro, sh2) like '%"ok": true%' then '' else 'no llegó' end;
           perform pg_temp.atras(x.s, 180);

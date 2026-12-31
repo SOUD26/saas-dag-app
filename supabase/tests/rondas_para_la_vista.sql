@@ -128,6 +128,22 @@ begin
   r := pg_temp.t(r, 'C7 las lecturas sueltas van de la más nueva a la más vieja, con el nombre del punto',
     pg_temp.nombres(j -> 'lecturas') = 'Tercero, Segundo, Primero, Primero');
 
+  -- C16 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: a quien relevaron sin firmar su salida, el punto que toque todavía le cuenta.
+  begin
+    insert into public.patrol_rounds (company_id, site_id, post_id, zoned, guard_id, due_at, expires_at, points_total)
+    values (co, s1, garita, true, g, now() - interval '20 minutes', now() + interval '40 minutes', 3) returning id into otra;
+    r2 := pg_temp.t('', 'C16 al segundo lo relevaron sin que firmara su salida: su punto cuenta en la ronda de la Garita',
+      (select s.reason = 'displaced' from public.post_stays s where s.guard_id = g2 and s.post_id = garita)
+      and (select q.round_id = otra from private.patrol_round_for(p2, g2, now() - interval '10 minutes') q));
+    insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+    values (co, s1, garita, 'delivery', g2, now() - interval '330 minutes', now() - interval '330 minutes');
+    r2 := pg_temp.t(r2, 'C16 y si sí la firmó, no cuenta y dice de qué puesto es',
+      (select q.round_id is null and q.otro_puesto = 'Garita' from private.patrol_round_for(p2, g2, now() - interval '10 minutes') q));
+    raise exception using errcode = 'P0001', message = 'deshacer';
+  exception when raise_exception then if sqlerrm <> 'deshacer' then raise; end if;
+  end;
+  r := r || r2;
+
   -- ===== C1 y C2: quién =====
   r := pg_temp.t(r, 'C1 administrador, súper admin, supervisor del sitio y monitoreo reciben lo mismo',
     j is not null and pg_temp.ve(sa, s1) = j and pg_temp.ve(sup, s1) = j and pg_temp.ve(mon, s1) - 'manages' = j - 'manages');
