@@ -51,11 +51,12 @@ Vale igual para un turno que todavía no empieza y para quien vino a cubrir y ya
 | Ya entregó y salió, o se anotó que no vino | No. Lo que falta de su turno se cubre como hoy |
 | Salió del sitio sin entregar | No, hasta que vuelva. Su puesto se cubre como hoy |
 | Lleva pocos minutos fuera, y todavía no se da por ido | Sí |
+| Su teléfono dejó de reportar | Sí: no se sabe si se fue |
 | Quien lo cubría ya entregó y se fue | Sí: ya no lo cubre nadie |
 
 Si alguien cubre todavía, no lo decide mirando el turno: lo dicen las dueñas de "quién está" y "quién va en camino", `private.post_people` y `private.post_on_way`. Por eso, cuando el dueño llega y recibe, se puede cambiar en ese mismo momento.
 
-Si alguien se fue sin entregar tampoco lo decide aquí: lo dice `private.post_people`, con el mismo tiempo que ya hace sonar "Puesto sin guarda". Se mira el puesto que todavía tiene a su nombre, que puede no ser el de su turno: quizá ya se lo cambiaron y no alcanzó a pasarse.
+Si alguien se fue sin entregar tampoco lo decide aquí: lo dice `private.post_people`, con el mismo tiempo que ya hace sonar "Puesto sin guarda", y solo si su teléfono lo vio fuera del sitio. Un teléfono callado no dice que se fue, tenga el guarda un turno o dos seguidos. Se mira el puesto que todavía tiene a su nombre, que puede no ser el de su turno: quizá ya se lo cambiaron y no alcanzó a pasarse.
 
 **Dos personas a la vez.** Los cambios de un sitio van de uno en uno: `public.post_move` pide primero el sitio con sus puestos y después los turnos de la empresa, el mismo orden de cubrir, y solo entonces lee de quién es cada puesto. El segundo encuentra el turno como lo dejó el primero: mueve su última parte, no la que mostraba su pantalla, y empieza donde quedó ese cambio, no antes. Queda el último, los dos en la bitácora, y ningún pedazo de turno encimado ni de unos segundos entre medio.
 
@@ -190,8 +191,9 @@ El cambio queda en la bitácora del sitio y en el historial: quién, a quién, d
 | C32 | Leo sale del sitio sin entregar Garita y suena a su nombre. No se le puede cambiar, ni intercambiarlo con Juan, y dice qué hacer. Al cubrir Garita quedan la roja con su falta sugerida y "Relevo sin entrega", igual que sin tocar nada | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 | C33 | A Leo lo cambian estando en su puesto, o a los 5 minutos de salir, y se va sin pasarse: no se le puede cambiar otra vez, y al cubrir Garita queda lo mismo que en C32 | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 | C34 | Leo salió y volvió: ya se le puede cambiar | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
+| C35 | El teléfono de Leo calla 14 minutos, con un turno o con dos seguidos en puestos distintos: se le puede cambiar en los dos, y nadie lee que salió del sitio | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 
-Los casos C1 a C19 y C21 a C34 corren con el código en la base local, y C20 en la pantalla. Todos dan esto.
+Los casos C1 a C19 y C21 a C35 corren con el código en la base local, y C20 en la pantalla. Todos dan esto.
 
 ## Pruebas que cambian
 
