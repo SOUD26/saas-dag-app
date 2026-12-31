@@ -33,24 +33,22 @@ module.exports = async (aud) => {
   const debe = async (que, esperado, max = 90) => esperar(que, async () => { const o = await quien(); return Object.entries(esperado).every(([k, v]) => o[k] === v) && o; }, { max, cada: 4 })
     .catch(async () => { throw new Error(`${que}: el servidor dice ${JSON.stringify(await quien())} y se esperaba ${JSON.stringify(esperado)}`); });
   const cruza = (g, de, a) => g.rpc('rotate_post', { p_client_id: uuid(), p_from_post: de, p_from_items: [], p_to_post: a, p_to_items: [], p_orders_seen: false, p_shift_id: null, p_lat: null, p_lng: null, p_happened_at: new Date().toISOString() });
-  let avisos = 0;
   const listo = () => t.maestro('- runFlow: { when: { visible: "Entendido|Aceptar|Listo|Continuar|Cerrar" }, commands: [ { tapOn: "Entendido|Aceptar|Listo|Continuar|Cerrar" } ] }', { callado: true });
-  // En el teléfono: Cambiar de puesto → elegir → entregar el que tiene → recibir el nuevo.
-  const cambiaEnTelefono = (a) => {
-    t.maestro(`
-- scrollUntilVisible: { element: "(?s).*Cambiar de puesto.*", timeout: 30000 }
-- tapOn: "(?s).*Cambiar de puesto.*"
-- extendedWaitUntil: { visible: "(?s).*A qué puesto se cambia.*", timeout: 30000 }
-- tapOn: "(?s).*${a}.*"
-- extendedWaitUntil: { visible: "Entregar el puesto|Recibirlo igual", timeout: 30000 }`);
-    // Con señal y el puesto lleno, la app avisa antes de dejar al otro sin puesto.
-    if (/Recibirlo igual/.test(t.texto())) { t.foto(`218-puesto-completo-${++avisos}`); aud.anota(`  - aviso al elegir un puesto lleno: ${t.texto().replace(/\s+/g, ' ').match(/[^.]*está completo.*?aviso\./)?.[0] || ''}`); t.tocar('Recibirlo igual', true); }
-    t.maestro(`
+  // El puesto lo cambia quien manda (regla base 3): el administrador da la orden y al guarda le sale un solo destino.
+  const turnos = {};
+  const ordena = async (a) => {
+    await admin.rpc('post_move', { p_shift: turnos[ga.id], p_post: a, p_swap: true });
+    await reabrir();
+    t.maestro(`- scrollUntilVisible: { element: "Cambiar a ${nombre(a)}", timeout: 60000 }`);
+  };
+  // En el teléfono: Cambiar a X → entregar el que tiene → recibir el nuevo.
+  const cambiaEnTelefono = (a) => t.maestro(`
+- scrollUntilVisible: { element: "Cambiar a ${a}", timeout: 30000 }
+- tapOn: "Cambiar a ${a}"
 - extendedWaitUntil: { visible: "Entregar el puesto", timeout: 30000 }
 - tapOn: "Entregar el puesto"
 - extendedWaitUntil: { visible: "Recibir el puesto", timeout: 30000 }
 - tapOn: "Recibir el puesto"`);
-  };
   // Cada paso arranca con la app recién abierta en Inicio, pase lo que haya pasado en el anterior.
   const reabrir = async () => {
     t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
@@ -126,6 +124,8 @@ module.exports = async (aud) => {
     t.gps.en(GEO); await reabrir();
 
     await paso('218-0 Dos guardas en turno: el del teléfono recibe Garita principal y el otro, Portón', [], async () => {
+      for (const [g, p] of [[ga.id, garita], [gb.id, porton]]) turnos[g] = sql(`insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+        select company_id, id, '${p}', '${g}', now(), now() + interval '8 hours' from public.sites where id = '${S.id}' returning id`).split('\n')[0];
       t.maestro(`
 - scrollUntilVisible: { element: "Iniciar turno", timeout: 30000 }
 - tapOn: "Iniciar turno"
@@ -145,7 +145,7 @@ module.exports = async (aud) => {
       return JSON.stringify(o);
     });
     await paso('218-1 Con señal: el del teléfono se cambia a Portón (ocupado) y el otro pasa a Garita. Quedan cruzados, sin puesto vacío y sin rechazo', [], async () => {
-      await reabrir();
+      await ordena(porton); t.foto('218-1-su-puesto-ahora-es');
       cambiaEnTelefono('Portón');
       t.ver('(Ahora está en Portón|Cambio guardado en el teléfono|No se aceptó)', 60); t.foto('218-1-cambio');
       const s = t.texto(); if (!/Ahora está en Portón/.test(s)) throw mal('el teléfono no confirmó el cambio', s);
@@ -156,7 +156,7 @@ module.exports = async (aud) => {
       return JSON.stringify(o);
     });
     await paso('218-2 Sin señal: el del teléfono vuelve a Garita; el teléfono dice que quedó guardado y que para la empresa sigue en Portón', [], async () => {
-      await t.red.normal(); await reabrir();
+      await t.red.normal(); await ordena(garita);
       await t.red.avion(false); await respira();
       cambiaEnTelefono('Garita principal');
       t.ver('(Cambio guardado en el teléfono|Ahora está en|No se aceptó)', 60); t.foto('218-2-guardado');
@@ -182,7 +182,7 @@ module.exports = async (aud) => {
       return `mientras no había señal: ${JSON.stringify(medio)} · al volver: ${JSON.stringify(o)}`;
     });
     await paso('218-4 Ataque: sin señal se cambia a Portón, y antes de que vuelva la señal el otro guarda ENTREGA Portón y se va. Al volver, el teléfono queda en Portón y Garita queda vacía con su alerta', [], async () => {
-      await t.red.normal(); await reabrir();
+      await t.red.normal(); await ordena(porton);
       await t.red.avion(false); await respira();
       cambiaEnTelefono('Portón'); t.ver('Cambio guardado en el teléfono', 60); listo(); await respira();
       await gb.puesto(porton, 'delivery'); gb.sinSenal();
@@ -201,7 +201,8 @@ module.exports = async (aud) => {
       return `${naranjas.length} naranjas conocidas · ${otras.length} otras`;
     });
     await paso('218-6 Ataque: sin señal se cambia a Garita, y antes de que vuelva la señal el administrador le cierra el turno desde la web. Al volver, el teléfono no puede seguir diciendo "En turno"', [], async () => {
-      await t.red.normal(); await reabrir();
+      // El otro ya se fue: lo que le faltaba en Garita se cancela, y así ese puesto queda libre para la orden.
+      await t.red.normal(); sql(`update public.shifts set cancelled = true where guard_id = '${gb.id}' and site_id = '${S.id}' and ends_at > now()`); await ordena(garita);
       await t.red.avion(false); await respira();
       cambiaEnTelefono('Garita principal'); t.ver('Cambio guardado en el teléfono', 60); listo(); await respira();
       const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: ga.id });

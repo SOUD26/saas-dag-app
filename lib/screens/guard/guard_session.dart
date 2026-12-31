@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../alerts/alert_return.dart' show alertOver;
 
 import 'package:flutter/foundation.dart';
 
@@ -157,6 +158,12 @@ class GuardSession extends ChangeNotifier {
   /// Puesto en el que está de turno (si recibió y no ha entregado).
   Map<String, dynamic>? get dutyPost => postById(store.dutyPostId);
 
+  /// El puesto al que lo pasó quien manda (`guard_context.move_to`), mientras este teléfono siga en el de antes. Vacío si no hay cambio.
+  Map<String, dynamic>? get moveTo {
+    final m = ctx?['move_to'];
+    return m is Map && m['from_id'] == store.dutyPostId ? postById(m['to_id'] as String?) : null;
+  }
+
   /// De qué puesto es la ronda que se está haciendo, si es por zona y es la del puesto que el teléfono le tiene al guarda. Vacío si el
   /// sitio no tiene rondas por zona, o si es de otro puesto (el que el servidor le tiene mientras el cambio no entra).
   String? roundPost(Map<String, dynamic>? round) {
@@ -226,7 +233,7 @@ class GuardSession extends ChangeNotifier {
   /// Una sola regla para "caso cerrado" en toda la app del guarda (2026-12-19): el estado del caso manda; la fecha de
   /// resuelto también cuenta. Antes la lista de inicio miraba solo la fecha y el chat miraba las dos, y un caso
   /// cerrado por el sistema sin fecha (#280) salía en Inicio como nuevo.
-  static bool isThreadClosed(Map<String, dynamic> t) => t['case_state'] == 'closed' || t['resolved_at'] != null;
+  static bool isThreadClosed(Map<String, dynamic> t) => alertOver(t);
 
   /// Casos abiertos: son los únicos que salen en la pantalla de inicio.
   List<Map<String, dynamic>> get openThreads => [for (final t in alertThreads) if (!isThreadClosed(t)) t];

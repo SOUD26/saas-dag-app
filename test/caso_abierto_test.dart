@@ -301,11 +301,11 @@ void main() {
     FakeSupabase.failures['rpc/alert_mark_seen'] = down;
     await abrir(t, const AlertChatPage(alertId: 'a1'));
     expect(veces('rpc/alert_mark_seen'), 1);
-    expect(find.textContaining('Este caso está cerrado'), findsNothing);
+    expect(find.textContaining('Este caso se cerró solo'), findsNothing);
     FakeSupabase.failures.clear();
     await pasan(t, 12);
     expect(veces('rpc/alert_mark_seen'), 2);
-    expect(find.textContaining('Este caso está cerrado'), findsOneWidget);
+    expect(find.textContaining('Este caso se cerró solo'), findsOneWidget);
     await pasan(t, 30);
     expect(veces('rpc/alert_mark_seen'), 2, reason: 'ya quedó leído');
     await FakeSupabase.closeScreen(t);

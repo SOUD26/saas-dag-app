@@ -62,6 +62,7 @@ mide puesto: note_send > note_do > record_verification > register_verification_d
 mide puesto: note_send > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
 mide puesto: note_send > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|update shift_coverages
 mide puesto: note_send > note_do > shift_cover_arrive > cover_arrive_lock > sites_lock
+mide puesto: post_move > cover_lock
 mide puesto: record_verification > register_verification_do > cover_lock
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
@@ -109,6 +110,7 @@ mide sitio: save_site > save_site|update sites
 mide sitio: set_client_sites > set_client_sites|update sites
 mide sitio: set_sites_order > set_sites_order|update sites
 mide turnos: note_send > note_do > shift_cover_arrive > cover_keep > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
+mide turnos: post_move > shifts_to_post > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: relief_decide > site_cover_open > shift_cover_do > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: relief_decide > site_cover_open > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: shift_cover_arrive > cover_keep > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock

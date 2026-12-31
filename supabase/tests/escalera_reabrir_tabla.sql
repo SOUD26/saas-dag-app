@@ -46,8 +46,10 @@ begin
   if lugar = 'sin puestos' then set local session_replication_role = replica; end if;
   if lugar = 'porton' then update public.site_posts set guards_required = greatest(guards_required, 1) where id = prueba.u('porton'); end if;
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (p_id, prueba.u('empresa'), pg_temp.sitio(lugar), case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours')
-  on conflict do nothing;
+  select p_id, prueba.u('empresa'), pg_temp.sitio(lugar), q.post, prueba.u('g3'), now(), now() + interval '5 hours'
+    from (select case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end as post) q
+   -- Si el puesto o el guarda ya tienen turno a esa hora, se queda ese.
+   where not exists (select 1 from public.shifts s where not s.cancelled and s.ends_at > now() and s.starts_at < now() + interval '5 hours' and (s.id = p_id or s.guard_id = prueba.u('g3') or not s.is_cover and s.post_id = q.post));
   set local session_replication_role = origin;
 end $f$;
 

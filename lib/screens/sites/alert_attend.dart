@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../alerts/alert_card.dart';
+import '../../alerts/alert_return.dart' show alertOver;
 import '../../panic/panic_page.dart' show PanicToneColors;
 import '../../panic/panic_screens.dart' show PanicCase;
 import '../../place.dart';
@@ -66,7 +67,7 @@ class AlertTake {
   bool get valid => const {TakePhase.going, TakePhase.handling, TakePhase.call, TakePhase.onSite}.contains(phase);
 
   /// Quien lleva la alerta, o null si nadie se ha comprometido, si está cerrada o si es un pánico.
-  static AlertTake? of(Map<String, dynamic>? a) => a == null || a['resolved_at'] != null || a['case_state'] == 'closed'
+  static AlertTake? of(Map<String, dynamic>? a) => a == null || alertOver(a)
       ? null
       : from(AlertCard.parse(a['alert_card']), source: '${a['source']}', state: a['attend_state'] as String?, name: a['attend_name'] as String?);
 
@@ -301,7 +302,7 @@ Widget _arriveButton(VoidCallback onArrive, bool busy) => FilledButton.icon(
 /// El pánico: su motor escribe las columnas `attend_*` y tiene sus propios plazos.
 Widget _panicCard(Map<String, dynamic> a, {VoidCallback? onArrive, bool busy = false}) {
   final how = panicCase(a);
-  if (how == null || a['resolved_at'] != null || a['case_state'] == 'closed') return const SizedBox.shrink();
+  if (how == null || alertOver(a)) return const SizedBox.shrink();
   final icon = switch (how) {
     PanicCase.remote => Icons.support_agent_rounded,
     PanicCase.going => Icons.directions_walk_rounded,

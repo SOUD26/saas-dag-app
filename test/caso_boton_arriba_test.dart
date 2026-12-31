@@ -105,7 +105,7 @@ void main() {
   ]) {
     testWidgets('C19: la nota "$note" se lee con un solo punto', (t) async {
       await open(t, const AlertChatPage(alertId: 'a1'),
-          _row({'case_state': 'closed', 'resolved_at': _iso(_since), 'resolved_name': 'Josselyn', 'case_note': note}));
+          _row({'case_state': 'closed', 'resolved_at': _iso(_since), 'closed_name': 'Josselyn', 'case_note': note}));
       expect(find.textContaining(shown), findsOneWidget);
       await close(t);
     });
