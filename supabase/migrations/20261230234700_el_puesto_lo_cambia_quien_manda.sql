@@ -110,7 +110,7 @@ begin
 end $f$;
 
 -- Las partes de un turno: una sola, o las que dejó cada cambio de puesto. Llegar, entregar o faltar en una es del turno entero.
-create function private.shift_parts(p_shift uuid) returns uuid[] language sql stable security definer set search_path to '' as $f$
+create function private.shift_parts(p_shift uuid) returns uuid[] language sql stable set search_path to '' as $f$
   select coalesce((select array_agg(k.id order by k.starts_at) from public.shifts s join public.shifts k on k.part_of = s.part_of where s.id = p_shift), array[p_shift])
 $f$;
 
@@ -1512,9 +1512,11 @@ begin
 end $function$;
 
 
-revoke all on function private.can_assign_post(uuid), private.shifts_to_post(uuid[], uuid[], timestamptz), private.shift_parts(uuid),
+revoke all on function private.can_assign_post(uuid), private.shifts_to_post(uuid[], uuid[], timestamptz),
   private.moved_from_post(uuid, uuid), private.cover_now(uuid, uuid), private.shift_move_block(uuid) from public, anon, authenticated, service_role;
 revoke all on function public.post_move(uuid, uuid, boolean, text) from public, anon;
 revoke all on function private.shift_moved(uuid) from public, anon;
+revoke all on function private.shift_parts(uuid) from public, anon;
+grant execute on function private.shift_parts(uuid) to authenticated, service_role;  -- la llama private.shift_facts con los permisos de quien mira la lista: ve solo sus turnos
 grant execute on function private.shift_moved(uuid) to authenticated, service_role;  -- la lee la lista de turnos, public.shift_log
 grant execute on function public.post_move(uuid, uuid, boolean, text) to authenticated;
