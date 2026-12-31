@@ -33,7 +33,7 @@ module.exports = async (aud) => {
     await adm.page.setViewportSize({ width: 1280, height: 2400 });
     const dePuesto = async (g) => (await admin.get(`shifts?site_id=eq.${S.id}&guard_id=eq.${g.id}&cancelled=eq.false&order=starts_at.desc&limit=1&select=post_id`))[0].post_id;
     const abrirAdm = async () => { await pantalla(adm, /^Sitios/); await ui.tapText(adm, new RegExp(NOMBRE), { wait: 5000 }); };
-    const abrirSup = async () => { await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 6000 }); await ui.tapText(sup, new RegExp(ga.nombre), { wait: 2500 }); };
+    const abrirSup = async () => { await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 6000 }); await lee(sup, ga.nombre); };
 
     await paso('C1 El administrador pasa a un guarda a un puesto libre: lee qué va a pasar, confirma, y el guarda sigue donde está hasta recibir', [adm], async () => {
       await abrirAdm(); await lee(adm, ga.nombre);
