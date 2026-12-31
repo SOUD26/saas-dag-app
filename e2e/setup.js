@@ -42,6 +42,17 @@ async function reset() {
   return { panicosCerrados: panicos, alertasCerradas: open.length, turnosCancelados: sh.length };
 }
 
+// Entra quien tiene turno: le carga al guarda de prueba un turno en ese puesto desde ahora, como lo haría el administrador, y cancela
+// el que ya tenía (nadie tiene dos a la vez).
+async function leToca(sitio, puesto) {
+  const g = (await rest('admin', `profiles?username=eq.e2eguarda&select=id`))[0].id;
+  const now = Date.now();
+  const vivos = await rest('admin', `shifts?guard_id=eq.${g}&cancelled=eq.false&ends_at=gt.${new Date(now - 60e3).toISOString()}&select=id`);
+  for (const x of vivos) await rest('admin', `shifts?id=eq.${x.id}`, { method: 'PATCH', body: { cancelled: true, updated_at: new Date().toISOString() } });
+  await rest('admin', 'shifts', { method: 'POST', body: { company_id: COMPANY, site_id: sitio, post_id: puesto, guard_id: g,
+    starts_at: new Date(now - 30e3).toISOString(), ends_at: new Date(now + 7 * 3600e3).toISOString(), notes: 'E2E simulacro' } });
+}
+
 async function createShift(minutosAtras = 40) {
   const g = (await rest('admin', `profiles?username=eq.e2eguarda&select=id`))[0].id;
   const now = Date.now();
@@ -55,4 +66,4 @@ if (require.main === module) {
     console.log(await reset());
   })().catch((e) => { console.error(e.message); process.exit(1); });
 }
-module.exports = { reset, createShift, cerrarPanicos };
+module.exports = { reset, createShift, leToca, cerrarPanicos };

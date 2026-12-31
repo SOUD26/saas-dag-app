@@ -4,7 +4,7 @@
 -- a mitad de turno y el puesto sin turno donde nunca ha entrado nadie. now() no avanza dentro de la prueba: "pasan N minutos" corre hacia atrás lo ya ocurrido.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
-\ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.mk(p_role text, p_co uuid, p_name text) returns uuid language plpgsql as $f$
@@ -122,11 +122,12 @@ end $f$;
 -- "Cambiar de puesto" desde el teléfono (rotate_post).
 create function pg_temp.cambia(g uuid, p_de uuid, p_a uuid) returns void language plpgsql as $f$
 begin
-  perform pg_temp.como(g); perform public.rotate_post(gen_random_uuid(), p_de, '[]'::jsonb, p_a, '[]'::jsonb); execute 'reset role';
+  perform pg_temp.le_dan(g, p_a); perform pg_temp.como(g); perform public.rotate_post(gen_random_uuid(), p_de, '[]'::jsonb, p_a, '[]'::jsonb); execute 'reset role';
 end $f$;
 -- "Recibir otro puesto", que es lo que la app le ofrece a quien se lo quitaron; p_hace: lo tocó hace tantos minutos, sin señal.
 create function pg_temp.recibe(g uuid, p_a uuid, p_hace int default 0) returns void language plpgsql as $f$
 begin
+  perform pg_temp.le_dan(g, p_a, p_hace);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), p_a, 'reception', '[]'::jsonb, p_happened_at => now() - make_interval(mins => p_hace),
                                  p_clock => jsonb_build_object('age_s', p_hace * 60));
@@ -345,13 +346,13 @@ begin
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'E7 salió y calló antes de los 10 min: "Sin señales", no "Puesto sin guarda"', pg_temp.abiertas(x.p) = 0
     and exists (select 1 from public.alerts a where a.guard_id = x.a and a.title = 'Sin señales del guarda' and private.relief_case_open(a)));
-  -- Con otro guarda en el puesto no queda vacío.
+  -- Un puesto que no pide a nadie no queda "sin guarda".
   x := pg_temp.sitio(co, sup);
-  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;
-  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60); perform pg_temp.mueve(x.p, 'reception', x.b, 2 * 60);
-  perform pg_temp.telefono(x.a, x.s, 0, 11); perform pg_temp.telefono(x.b, x.s, 0);
+  set local session_replication_role = replica; update public.site_posts set guards_required = 0 where id = x.p; set local session_replication_role = origin;
+  perform pg_temp.mueve(x.p, 'reception', x.a, 2 * 60);
+  perform pg_temp.telefono(x.a, x.s, 0, 11);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'E8 si queda otro guarda, la de "fuera del puesto" sube a roja y no hay "Puesto sin guarda"',
+  r := pg_temp.t(r, 'E8 si el puesto no pide a nadie, la de "fuera del puesto" sube a roja y no hay "Puesto sin guarda"',
     (pg_temp.fuera(x.a)).severity = 'red' and pg_temp.abiertas(x.p) = 0);
 
   -- ══ F. Los tiempos los cambia el administrador, por sitio; el servidor pone los límites ══
@@ -609,11 +610,11 @@ begin
   update public.shifts set cancelled = true where id = c;
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'L5 y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alert_unattended(pg_temp.roja(x.p)));
-  -- Uno de dos cumplió, se fue sin entregar y no volvió: el puesto no queda solo, y su "fuera del puesto" ya no espera a nadie.
+  -- Cumplió, se fue sin entregar y no volvió, de un puesto que no pide a nadie: su "fuera del puesto" ya no espera a nadie.
   x := pg_temp.sitio(co, sup);
-  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;
-  perform pg_temp.mueve(x.p, 'reception', x.a, 15 * 60); perform pg_temp.mueve(x.p, 'reception', x.b, 60);
-  perform pg_temp.telefono(x.a, x.s, 1, 50); perform pg_temp.telefono(x.b, x.s, 0);
+  set local session_replication_role = replica; update public.site_posts set guards_required = 0 where id = x.p; set local session_replication_role = origin;
+  perform pg_temp.mueve(x.p, 'reception', x.a, 15 * 60);
+  perform pg_temp.telefono(x.a, x.s, 1, 50);
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, case_state, escalated_at, kind)
   values (co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: la tiene el administrador', now() - interval '40 minutes', 'escalated', now() - interval '30 minutes', 'fuera_del_puesto');
   perform private.post_absent_tick();
@@ -691,7 +692,7 @@ begin
   update public.alerts set case_state = 'escalated', escalated_at = now() where id = (pg_temp.roja(x.p)).id;
   perform pg_temp.pasan(x.s, 1);
   perform pg_temp.como(x.a); perform public.record_handover(gen_random_uuid(), x.p, 'delivery', '[]'::jsonb); reset role;
-  perform pg_temp.como(x.b); perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb); reset role;
+  perform pg_temp.recibe(x.b, x.p);
   a2 := pg_temp.roja(x.p);
   r := pg_temp.t(r, 'N6 se había ido antes de entregar: sigue por decidir', private.relief_case_open(a2) and a2.review_pending);
 
@@ -724,10 +725,7 @@ begin
       insert into public.shift_events (company_id, site_id, shift_id, event, via, happened_at, actor_id, ref_id) values (co, x.s, c, 'cover_arrived', 'app', now(), sup, u);
       perform private.cover_fills_post(u);
     else
-      perform pg_temp.como(case when c2.quien = 'otro' then u else x.b end);
-      perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb, p_happened_at => now() - make_interval(mins => c2.atraso),
-                                     p_clock => jsonb_build_object('age_s', c2.atraso * 60));
-      reset role;
+      perform pg_temp.recibe(case when c2.quien = 'otro' then u else x.b end, x.p, c2.atraso);
     end if;
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || case when c2.por_decidir then ': queda por decidir' else ': se cierra sola' end,
@@ -891,9 +889,10 @@ begin
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || ': la regla dice ' || case when c2.por_decidir then 'que B falta' else 'que no falta nadie' end || ', y quien llena el puesto no cuenta',
       private.relief_case_open(a2) and private.case_missing_guard(a2, u) = c2.por_decidir and not private.case_missing_guard(a2, x.b));
-    perform pg_temp.como(u);
-    perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb, p_happened_at => now(), p_clock => jsonb_build_object('age_s', 0));
-    reset role;
+    if c2.caso = 'llego' then  -- B está en el sitio y quien manda le pasa lo que queda del turno a otro
+      set local session_replication_role = replica; update public.shifts set ends_at = now() where id = c; set local session_replication_role = origin;
+    end if;
+    perform pg_temp.recibe(u, x.p);
     select * into a2 from public.alerts a where a.id = a1.id;
     r := pg_temp.t(r, c2.que || case when c2.por_decidir then ': queda por decidir' else ': se cierra sola' end,
       a2.review_pending = c2.por_decidir and not private.alert_unattended(a2)
@@ -996,9 +995,7 @@ begin
   r := pg_temp.t(r, 'T2 inicia turno y no recibe el puesto: la roja sigue', pg_temp.abiertas(x.p) = 1 and exists (select 1 from private.post_empty(x.p)));
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'T3 una sola, en cada vuelta', pg_temp.abiertas(x.p) = 1 and (select count(*) from public.alerts a where a.post_id = x.p and a.title = 'Puesto sin guarda') = 1);
-  perform pg_temp.como(x.b);
-  perform public.record_handover(gen_random_uuid(), x.p, 'reception', '[]'::jsonb);
-  reset role;
+  perform pg_temp.recibe(x.b, x.p);
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'T4 recibe el puesto: deja de sonar', pg_temp.abiertas(x.p) = 0 and not exists (select 1 from private.post_empty(x.p)));
   -- Tiene otro puesto en la mano: el suyo, que nadie ha recibido nunca, está vacío.
@@ -1006,8 +1003,8 @@ begin
   u := gen_random_uuid();
   insert into public.site_posts (id, company_id, site_id, name, shift_hours) values (u, co, x.s, 'Portón', 8);
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (co, x.s, x.p, x.b, now() - interval '6 minutes', now() + interval '8 hours');
-  perform pg_temp.recibe(x.b, u);
+  values (co, x.s, x.p, x.b, now() - interval '6 minutes', now() + interval '8 hours'), (co, x.s, u, x.a, now() - interval '6 minutes', now() + interval '8 hours');
+  perform pg_temp.recibe(x.b, u);  -- lo mandaron a cubrir el Portón
   perform pg_temp.telefono(x.b, x.s, 0); perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'T5 el guarda del turno recibió otro puesto: el suyo, nuevo, tiene su roja', pg_temp.abiertas(x.p) = 1);
   -- Sin turno cargado, o con el turno cancelado: no hay roja de puesto vacío.

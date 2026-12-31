@@ -45,8 +45,8 @@ void main() {
     addTearDown(t.view.reset);
     FakeSupabase.answers['panic_events'] = (Uri u) {
       final q = u.queryParameters;
-      // Solo la lista de pánicos sin atender; las demás consultas de la pantalla (los que atiende él) van vacías.
-      return q['attended_at'] == 'is.null' && q['attended_by'] == null ? [sinSitio] : <Object>[];
+      // Solo la lista de pánicos sin cerrar; lo demás que se pregunte de esa tabla va vacío.
+      return q['closed_at'] == 'is.null' && q['sender_id'] == null ? [sinSitio] : <Object>[];
     };
     final p = Profile(id: FakeSupabase.uid, role: AppRole.supervisor, fullName: 'Sahir', active: true, companyId: 'c');
     await t.pumpWidget(MaterialApp(

@@ -13,6 +13,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
 end $f$;
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.sitio(co uuid, sup uuid, p_min int, p_dos boolean, out s uuid, out garita uuid, out porton uuid,
                               out a uuid, out b uuid, out c uuid, out d uuid) language plpgsql as $f$
 declare u uuid; t0 timestamptz := now() - make_interval(mins => p_min);
@@ -195,11 +196,13 @@ begin
   r := pg_temp.t(r, 'N5 solo quien llegó sube esa foto', b);
   j := pg_temp.escanea(sup, t, jsonb_build_object('id', e, 'photo', true));
   r := pg_temp.t(r, 'N6 si se cortó antes de subirla, al repetir la vuelve a pedir', j ->> 'already' = 'true' and j ->> 'photo_path' like '%' || e || '.jpg');
+  perform pg_temp.le_toca(x.c, x.garita);
   v := pg_temp.empieza(x.c, x.s, '{}'::jsonb);
   select * into al from public.alerts where id = al.id;
   r := pg_temp.t(r, 'N7 otra llegada con el mismo QR dañado se suma a la abierta', v.within_perimeter and al.repeat_count = 1 and pg_temp.alertas(x.s, 'Llegó sin leer el QR') = 1
     and exists (select 1 from public.alert_messages where alert_id = al.id and body like 'Otra vez: Guarda C inició turno%no hay foto%'));
   perform pg_temp.como(adm); perform public.case_close(al.id, 'justified', null, 'QR cambiado'); execute 'reset role';
+  perform pg_temp.le_toca(x.d, x.porton);
   v := pg_temp.empieza(x.d, x.s, '{}'::jsonb, true);
   r := pg_temp.t(r, 'N8 cerrada por el administrador, la siguiente abre otra y avisa también al supervisor (es un guarda)',
     pg_temp.alertas(x.s, 'Llegó sin leer el QR') = 2 and pg_temp.avisos(sup, x.s, 'Llegó sin leer el QR') = 1 and pg_temp.avisos(adm, x.s, 'Llegó sin leer el QR') = 2);
@@ -216,6 +219,7 @@ begin
   j := pg_temp.escanea(sup, t, jsonb_build_object('id', gen_random_uuid(), 'code', c, 'last', jsonb_build_object('lat', 14.8, 'lng', -90.5, 'acc', 10, 'at', now() - interval '5 minutes')));
   r := pg_temp.t(r, 'U1 a 22 km hace 5 min: vale, pero sale "La llegada no cuadra"', pg_temp.llego(t)
     and (select severity = 'orange' and detail like '%última ubicación a 22.% km, hace 5 min%' from public.alerts where site_id = x.s and title = 'La llegada no cuadra'));
+  perform pg_temp.le_toca(x.c, x.garita);
   v := pg_temp.empieza(x.c, x.s, jsonb_build_object('code', c, 'last', jsonb_build_object('lat', 14.8, 'lng', -90.5, 'acc', 10, 'at', now() - interval '40 minutes')));
   r := pg_temp.t(r, 'U2 la misma distancia hace 40 min sí se recorre', v.within_perimeter and pg_temp.alertas(x.s, 'La llegada no cuadra') = 1);
   x := pg_temp.sitio(co, sup, 20, true); perform pg_temp.sin_gps(x.s, false); c := pg_temp.qr(adm, x.s);
@@ -398,7 +402,7 @@ begin
     perform pg_temp.como(adm); j := public.shift_entry_scans(pg_temp.turno(x.s, x.b)); execute 'reset role';
     r := pg_temp.t(r, 'I4 el administrador lo ve en el turno' || c2, j -> 0 ->> 'what' = 'start' and j -> 0 ->> 'place' = 'sin ubicación');
     perform pg_temp.como(x.b); perform public.record_handover(gen_random_uuid(), x.porton, 'reception', '[]'::jsonb); execute 'reset role';
-    r := pg_temp.t(r, 'I5 recibe el puesto' || c2, private.guard_duty_now(x.b) ->> 'post_id' = x.porton::text);
+    r := pg_temp.t(r, 'I5 y C24 (docs/disenos/entra-quien-tiene-turno.md) con el QR en vez del GPS, recibe el puesto de su turno' || c2, private.guard_duty_now(x.b) ->> 'post_id' = x.porton::text);
     r := pg_temp.t(r, 'I6 "Sigo en el puesto" sin GPS y sin foto no se acepta: no hay prueba' || c2,
       pg_temp.rechaza(x.b, format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, null, null, null, null, now())', x.s, 'shift_start', 'password_fallback'), 'sin ubicación: tome una selfie%')
       and pg_temp.rechaza(x.b, format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.7, -90.5, null, null, now(), null, 10)', x.s, 'shift_start', 'password_fallback'), 'sin ubicación: tome una selfie%'));
@@ -408,11 +412,13 @@ begin
       and al.severity = 'orange' and al.photo_path = v.photo_path and al.detail like '%última ubicación a 11.% km, hace 3 min%revise la foto%' and pg_temp.alertas(x.s, 'Llegó sin leer el QR') = 0);
     v := pg_temp.empieza(x.b, x.s, null, true, 14.7);
     r := pg_temp.t(r, 'I11 una ubicación lejana que no dice nada se conserva: distancia guardada, sin decir que estaba dentro' || c2, not v.within_perimeter and v.distance_m > 11000 and v.flag_reason like 'sin GPS%');
+    perform pg_temp.le_toca(x.c, x.garita);
     v := pg_temp.empieza(x.c, x.s, null, true);
     r := pg_temp.t(r, 'I7 app anterior: inicia con la naranja de "no sabe escanear", una sola' || c2, v.within_perimeter and pg_temp.alertas(x.s, 'Llegó sin leer el QR') = 1
       and not exists (select 1 from public.alerts where source_id = v.id));
     r := pg_temp.t(r, 'I8 con ubicación falsa no inicia' || c2, pg_temp.rechaza(x.d, format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, null, null, null, null, now(), null, null, %L)',
       x.s, 'shift_start', 'password_fallback', jsonb_build_object('code', c, 'mocked', true)), '%ubicación falsa%'));
+    perform pg_temp.le_toca(x.d, x.porton);
     v := pg_temp.empieza(x.d, x.s, null, false, 14.6);
     r := pg_temp.t(r, 'I9 con el GPS adentro no hace falta escanear' || c2, v.within_perimeter and v.distance_m is not null and pg_temp.alertas(x.s, 'Llegó sin leer el QR') = 1);
 
@@ -431,10 +437,11 @@ begin
       and j ->> 'late_min' = '0' and v.offline and v.happened_at = now() - interval '55 minutes' and (select happened_at from private.site_entry_scans where user_id = x.b) = v.happened_at);
     r := pg_temp.t(r, 'I14 y los avisos de que no había iniciado, que nacieron mientras tanto, terminan' || c2, n > 0
       and (select count(*) from public.alerts a where a.site_id = x.s and a.guard_id = x.b and a.source = 'late_start' and a.resolved_at is null and not (a.post_id is not null and private.case_post_empty(a))) = 0);
+    perform pg_temp.le_toca(x.c, x.garita);
     v := pg_temp.empieza(x.c, x.s, jsonb_build_object('photo', true), true);
     perform pg_temp.como(adm); j := public.site_entry_scans(x.s); execute 'reset role';
-    r := pg_temp.t(r, 'I15 quien no tenía un turno cargado también se ve, con su foto, en la tarjeta del sitio' || c2, exists (select 1 from jsonb_array_elements(j) q
-      where q ->> 'name' = 'Guarda C' and q ->> 'no_shift' = 'true' and q ->> 'photo_path' = v.photo_path));
+    r := pg_temp.t(r, 'I15 quien inició con foto se ve en la tarjeta del sitio, con su turno: ya nadie inicia sin uno' || c2, exists (select 1 from jsonb_array_elements(j) q
+      where q ->> 'name' = 'Guarda C' and q ->> 'no_shift' = 'false' and q ->> 'photo_path' = v.photo_path));
     r := pg_temp.t(r, 'I16 esa lista es solo del administrador' || c2, pg_temp.rechaza(sup, format('select public.site_entry_scans(%L)', x.s), 'no autorizado')
       and pg_temp.rechaza(ajeno, format('select public.site_entry_scans(%L)', x.s), 'no autorizado'));
 
@@ -449,24 +456,35 @@ begin
         set local session_replication_role = replica; update public.shifts set post_id = null where site_id = x.s; set local session_replication_role = origin;
         delete from public.post_handovers where site_id = x.s; delete from public.site_posts where site_id = x.s;
         t := pg_temp.turno(x.s, x.b); perform private.start_tick();
-        v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
-        perform private.start_tick(); j := private.shift_state(t);
-        r := pg_temp.t(r, 'K1 sin puestos: cuenta para el turno de ahora y la roja termina' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
-          select 1 from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null and reviewed_at is null));
-        r := pg_temp.t(r, 'K2 y solo queda "Reloj por revisar" si la hora no se pudo comprobar' || c3, (j ->> 'clock_flag')::boolean = not b2 and ((j ->> 'state') = 'reloj_revisar') = not b2);
+        r := pg_temp.t(r, 'K1 sin puestos nadie inicia: no hay turno de ningún puesto, y se le dice a quién llamar' || c3, pg_temp.rechaza(x.b,
+          format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.6, -90.5, null, null, %L, null, 10, null, %L)', x.s, 'shift_start', 'password_fallback',
+            now() - make_interval(hours => n, mins => 1), ck), 'No tiene turnos asignados en Sitio %. Por favor llame a su supervisor.')
+          and not exists (select 1 from public.shift_verifications where guard_id = x.b) and private.shift_facts(t) ->> 'arrived_at' is null);
         -- b) turno doble: "Sigo en el puesto"
         x := pg_temp.sitio(co, sup, 40, true);
         insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, x.s, x.garita, x.a, now() - interval '40 minutes', now() + interval '7 hours') returning id into t;
         perform private.start_tick();
         v := pg_temp.empieza(x.a, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
+        if not b2 then  -- esa hora sin comprobar cae en su primer turno: el segundo lo sigue pidiendo, y con el reloj ya bueno cuenta
+          r := pg_temp.t(r, 'K3 turno doble: una hora sin comprobar de su primer turno no inicia el segundo' || c3, private.shift_state(t) ->> 'arrived_at' is null);
+          v := pg_temp.empieza(x.a, x.s, null, false, 14.6, gen_random_uuid(), now(), jsonb_build_object('sent', now(), 'good_at', now()));
+        end if;
         perform private.start_tick(); j := private.shift_state(t);
         r := pg_temp.t(r, 'K3 turno doble: cuenta para el segundo turno, sin avisos abiertos' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
           select 1 from public.alerts where site_id = x.s and guard_id = x.a and source = 'late_start' and resolved_at is null and reviewed_at is null));
         -- c) inicia y recibe el puesto
         x := pg_temp.sitio(co, sup, 40, true); t := pg_temp.turno(x.s, x.b); perform private.start_tick();
-        v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
+        -- Una hora que no se puede comprobar decide si entra (entra quien tiene turno): esa cae antes de su turno. El reloj ya se corrigió: toca otra vez y entra.
+        if not b2 then
+          r := pg_temp.t(r, 'K2 hora sin comprobar de antes de su turno: no entra' || c3, pg_temp.rechaza(x.b,
+            format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.6, -90.5, null, null, %L, null, 10, null, %L)', x.s, 'shift_start', 'password_fallback',
+              now() - make_interval(hours => n, mins => 1), ck), 'Su turno en Portón empieza a las %'));
+          ck := jsonb_build_object('sent', now(), 'good_at', now());
+        end if;
+        v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - case when b2 then make_interval(hours => n, mins => 1) else '0' end, ck); j := private.shift_state(t);
+        r := pg_temp.t(r, 'K2 entra, y sin "Reloj por revisar"' || c3, not (j ->> 'clock_flag')::boolean and (j ->> 'state') <> 'reloj_revisar');
         perform pg_temp.como(x.b); perform public.record_handover(p_client_id => gen_random_uuid(), p_post_id => x.porton, p_kind => 'reception', p_items => '[]'::jsonb,
-          p_orders_seen => true, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - make_interval(hours => n)); execute 'reset role';
+          p_orders_seen => true, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - case when b2 then make_interval(hours => n) else '0' end, p_clock => ck); execute 'reset role';
         perform private.start_tick(); j := private.shift_state(t);
         r := pg_temp.t(r, 'K4 con puesto y recepción: también' || c3, (j ->> 'arrived_at')::timestamptz >= now() - interval '1 minute' and not exists (
           select 1 from public.alerts where site_id = x.s and guard_id = x.b and source = 'late_start' and resolved_at is null and reviewed_at is null));

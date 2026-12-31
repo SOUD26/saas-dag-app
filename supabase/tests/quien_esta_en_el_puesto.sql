@@ -62,31 +62,31 @@ declare a text; b text; x record; v uuid; n int;
 begin
   perform est.mundo();
   perform pg_temp.dicen('C1 (regla base 1) nadie ha recibido Garita: todas dicen que no hay nadie', 'Garita', pg_temp.todas('nadie'));
-  perform est.recibe('Ana', 'Garita');
+  perform est.entra('Ana', 'Garita');
   perform pg_temp.dicen('C1 (regla base 1) Ana recibe Garita: todas dicen Ana', 'Garita', pg_temp.todas('Ana'));
-  perform est.va(10); perform est.recibe('Beto', 'Garita');
+  perform est.va(10); perform est.entra('Beto', 'Garita');
   perform pg_temp.dicen('C2 (regla base 1) Beto recibe con Ana ahí: todas dicen Beto', 'Garita', pg_temp.todas('Beto'));
   perform pg_temp.di('C2 (regla base 1) y la foto sin elegir a quién se le pide a Beto', pg_temp.foto('Casa') = 'Beto', pg_temp.foto('Casa'));
-  perform est.va(20); perform est.rota('Beto', 'Garita', 'Portón');
+  perform est.va(20); perform est.pasa('Beto', 'Garita', 'Portón');
   perform pg_temp.dicen('C3 (reglas base 1 y 25) Beto cambia a Portón: en Garita no queda nadie', 'Garita', pg_temp.todas('nadie'));
   perform pg_temp.dicen('C3 (reglas base 1 y 25) y en Portón está Beto', 'Portón', pg_temp.todas('Beto'));
   perform est.va(30); perform est.entrega('Beto', 'Portón');
   perform pg_temp.dicen('C4 (regla base 1) Beto entrega: no queda nadie', 'Portón', pg_temp.todas('nadie'));
   perform pg_temp.di('C4 (regla base 1) y no se le pide foto a nadie', pg_temp.foto('Casa') = 'nadie', pg_temp.foto('Casa'));
 
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.recibe('Ana', 'Bodega');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(10); perform est.entra('Ana', 'Bodega');
   perform pg_temp.dicen('C5 (regla base 1, contrato R19) Ana recibe en otro sitio sin entregar: en Garita ya no está para nadie', 'Garita', pg_temp.todas('nadie'));
   perform pg_temp.dicen('C5 (regla base 1, contrato R19) y está en Bodega para todas', 'Bodega', pg_temp.todas('Ana'));
   perform pg_temp.di('C5 (regla base 1, contrato R19) a Ana no se le pide la foto de Casa', pg_temp.foto('Casa') = 'nadie' and pg_temp.foto('Norte') = 'Ana', pg_temp.foto('Casa') || '/' || pg_temp.foto('Norte'));
   select string_agg(h.post_name, ', ' order by h.post_name) into a from public.sites s cross join lateral private.guard_post_held(est.i('Ana'), s.id) h where s.company_id = est.i('empresa');
   perform pg_temp.di('C5 (regla base 1, contrato R19) y si se pregunta por ella, tiene un solo puesto', a = 'Bodega', a);
 
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.cierra('Ana', 'Casa');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(10); perform est.cierra('Ana', 'Casa');
   perform pg_temp.dicen('C6 (contrato R15) la administración le cierra el turno a Ana: no queda nadie', 'Garita', pg_temp.todas('nadie'));
   perform pg_temp.di('C6 (contrato R15) y no se le pide foto', pg_temp.foto('Casa') = 'nadie', pg_temp.foto('Casa'));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(5); perform est.recibe('Beto', 'Portón'); perform est.va(10); perform est.cierra('Beto', 'Casa');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(5); perform est.entra('Beto', 'Portón'); perform est.va(10); perform est.cierra('Beto', 'Casa');
   perform pg_temp.di('C6 (contrato R15) se fue el último que recibió: la foto se le pide a Ana, que sigue', pg_temp.foto('Casa') = 'Ana', pg_temp.foto('Casa'));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.desactiva('Ana');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(10); perform est.desactiva('Ana');
   perform pg_temp.dicen('C7 (contrato R15) desactivan la cuenta de Ana: no queda nadie', 'Garita', pg_temp.todas('nadie'));
 
   -- Cubrir.
@@ -99,13 +99,13 @@ begin
   b := (select pg_temp.lista(array(select g.guard_id from private.post_guards(est.i('Portón')) g where g.counts)));
   perform pg_temp.di('C9 (reglas base 5 y 35) le cambian el puesto al turno que Sahir ya cubre: sigue contando donde está', a = 'Sahir' and b = 'nadie', a || '/' || b);
   update public.shifts set post_id = est.i('Garita') where id = est.i('turno');
-  perform est.va(40); perform est.recibe('Leo', 'Garita');
+  perform est.va(40); perform est.entra('Leo', 'Garita');
   perform pg_temp.dicen('C10 (regla base 28) Leo recibe: Sahir deja de cubrir y todas dicen Leo', 'Garita', pg_temp.todas('Leo'));
-  perform est.mundo(); perform est.recibe('Eva', 'Portón'); perform est.va(25); perform est.manda('Eva'); perform est.va(30); perform est.llega('Eva');
+  perform est.mundo(); perform est.entra('Eva', 'Portón'); perform est.va(25); perform est.manda('Eva'); perform est.va(30); perform est.llega('Eva');
   a := pg_temp.contestan('Portón');
   perform pg_temp.di('C11 Eva tiene Portón y cubre Garita: cuenta en los dos, como hoy (lo cambia "quién va a cubrir")',
     a like 'alarma Eva;%' and exists (select 1 from private.post_guards(est.i('Garita')) g where g.guard_id = est.i('Eva') and g.counts and g.reception_id is null), a);
-  perform est.mundo(); perform est.recibe('Juan', 'Garita'); perform est.va(25); perform est.manda('Juan'); perform est.va(26);
+  perform est.mundo(); perform est.entra('Juan', 'Garita'); perform est.va(25); perform est.manda('Juan'); perform est.va(26);
   -- Tocó "Llegué" a las 12:26 sin señal; entrega a las 12:30 y el aviso entra a las 12:35.
   perform est.va(30); perform est.entrega('Juan', 'Garita'); perform est.va(35); perform est.pide('Juan', 'select 1');
   begin perform est.llega('Juan', 26); exception when others then null; end;
@@ -119,20 +119,20 @@ begin
   perform pg_temp.di('C13 (regla base 17, contrato R17) a los 6 min ya no', (select not g.counts and g.gone_since = est.hora(40) from private.post_guards(est.i('Garita')) g));
   perform est.va(50); perform pg_temp.reporta('Sahir', 'Casa');
   perform pg_temp.di('C13 (regla base 17, contrato R17) vuelve a entrar: cuenta otra vez', (select g.counts from private.post_guards(est.i('Garita')) g));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(40 * 60); perform pg_temp.late('Ana', 'Casa', 40 * 60);
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(40 * 60); perform pg_temp.late('Ana', 'Casa', 40 * 60);
   perform pg_temp.dicen('C14 (regla base 27) sin turno, a las 40 horas Ana sigue ahí y reporta: es su puesto para todas', 'Garita', pg_temp.todas('Ana'));
   perform est.va(40 * 60 + 29);
   perform pg_temp.di('C14 (regla base 27) ya cumplió y calla hace 29 min: no cuenta, y todavía no figura ausente', (select not g.counts and not g.stale from private.post_guards(est.i('Garita')) g));
   perform est.va(40 * 60 + 31);
   perform pg_temp.di('C14 (regla base 27) a los 31 min, ausente', (select not g.counts and g.stale from private.post_guards(est.i('Garita')) g));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(60); perform est.recibe('Ana', 'Garita'); perform est.va(120); perform est.recibe('Ana', 'Garita');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(60); perform est.entra('Ana', 'Garita'); perform est.va(120); perform est.entra('Ana', 'Garita');
   perform pg_temp.di('C15 Ana lo volvió a recibir dos veces: lo tiene desde la primera, y la última acta es la de las 2:00',
     (select date_trunc('minute', g.held_since) = est.hora(0) and date_trunc('minute', g.since) = est.hora(120) from private.post_people(est.i('Garita')) g),
     (select concat_ws(' ', g.held_since, g.since) || ' ' || est.hay() from private.post_people(est.i('Garita')) g));
 
   -- La estancia guarda la hora del toque (docs/disenos/la-estancia-guarda-la-hora-del-toque.md, C10): turno de 7 días con un día sin señal en medio.
   perform est.mundo(); update public.shifts set ends_at = est.hora(7 * 1440) where id = est.i('turno');
-  perform est.recibe('Leo', 'Garita'); perform est.va(3 * 1440); perform pg_temp.late('Leo', 'Casa', 3 * 1440);
+  perform est.entra('Leo', 'Garita'); perform est.va(3 * 1440); perform pg_temp.late('Leo', 'Casa', 3 * 1440);
   perform est.va(4 * 1440 - 1);
   perform pg_temp.di('C10 (reglas base 3 y 27) un día entero sin señal: la estancia sigue abierta', est.hay() like 'Leo tiene Garita%' and est.hay() not like '%|%', est.hay());
   perform est.va(4 * 1440); perform pg_temp.late('Leo', 'Casa', 4 * 1440);
@@ -160,46 +160,46 @@ begin
   perform pg_temp.di('C17 (regla base 6) un puesto nuevo sin turno no inventa a nadie', not exists (select 1 from private.post_empty(est.i('Garita')) e where e.guard_id is not null));
 
   -- Mucho tiempo sin volver a recibir: lo dicen su turno y si aparece, no la fecha del acta.
-  perform est.mundo(false); perform est.recibe('Ana', 'Garita'); perform est.va(16 * 1440);
+  perform est.mundo(false); perform est.entra('Ana', 'Garita'); perform est.va(16 * 1440);
   perform pg_temp.di('C20 Ana recibió hace 16 días, sin turno y sin reportar: no cuenta', not exists (select 1 from private.post_guards(est.i('Garita')) g where g.counts));
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (est.i('empresa'), est.i('Casa'), est.i('Garita'), est.i('Ana'), est.hora(16 * 1440 - 60), est.hora(16 * 1440 + 60));
   perform pg_temp.dicen('C20 con turno en curso, sigue siendo su puesto para todas', 'Garita', pg_temp.todas('Ana'));
 
   -- Tener el puesto no es lo mismo que estar ahí: la alarma y la ronda de quien cubre miran si sigue; lo demás, quién lo tiene a cargo.
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(60); perform pg_temp.late('Ana', 'Casa', 60, 49);
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(60); perform pg_temp.late('Ana', 'Casa', 60, 49);
   perform pg_temp.dicen('C29 (regla base 17, contrato R19) Ana salió del sitio hace 11 min sin entregar: no cuenta para la alarma y sigue siendo su puesto para las demás', 'Garita',
     'alarma nadie; tarjeta Ana; SOS Ana; foto Ana; ronda Ana');
   perform pg_temp.di('C29 (regla base 17, contrato R19) su teléfono sigue sabiendo que tiene Garita', pg_temp.telefono('Ana') = 'Garita', pg_temp.telefono('Ana'));
   perform est.mundo(false);
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (est.i('empresa'), est.i('Casa'), est.i('Garita'), est.i('Ana'), est.hora(0), est.hora(60));
-  perform est.recibe('Ana', 'Garita'); perform est.va(70); perform pg_temp.late('Ana', 'Casa', 64);
+  perform est.entra('Ana', 'Garita'); perform est.va(70); perform pg_temp.late('Ana', 'Casa', 64);
   perform pg_temp.dicen('C30 (regla base 27) terminó su turno, no entregó y su teléfono calló hace 6 min: lo mismo', 'Garita', 'alarma nadie; tarjeta Ana; SOS Ana; foto Ana; ronda Ana');
   perform pg_temp.di('C30 (regla base 27) y su teléfono', pg_temp.telefono('Ana') = 'Garita', pg_temp.telefono('Ana'));
-  perform est.mundo(false); perform est.recibe('Ana', 'Garita'); perform est.va(13 * 60); perform est.recibe('Ana', 'Garita'); perform est.va(15 * 60); perform pg_temp.late('Ana', 'Casa', 15 * 60);
+  perform est.mundo(false); perform est.entra('Ana', 'Garita'); perform est.va(13 * 60); perform est.entra('Ana', 'Garita'); perform est.va(15 * 60); perform pg_temp.late('Ana', 'Casa', 15 * 60);
   perform pg_temp.di('C31 (regla base 27) sin turno, volvió a recibir a las 13 h y reporta: cuenta, y su hora de salida es la de la primera vez',
     (select not g.stale and g.counts and date_trunc('minute', g.ends_at) = est.hora(12 * 60) from private.post_guards(est.i('Garita')) g));
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); a := pg_temp.telefono('Ana'); perform est.va(10); perform est.recibe('Ana', 'Bodega');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); a := pg_temp.telefono('Ana'); perform est.va(10); perform est.entra('Ana', 'Bodega');
   b := pg_temp.telefono('Ana'); perform est.cierra('Ana', 'Norte');
   perform pg_temp.di('C32 (regla base 1) el teléfono de Ana: Garita, después Bodega y, con el turno cerrado, ningún puesto',
     a = 'Garita' and b = 'Bodega' and pg_temp.telefono('Ana') = 'sin puesto', concat_ws('/', a, b, pg_temp.telefono('Ana')));
 
   -- La ronda de todo el sitio que ya empezó (regla base 9): sacar al guarda no la calla.
   foreach a in array array['le cierran el turno', 'desactivan su cuenta', 'recibe en otro sitio'] loop
-    perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); v := pg_temp.ronda(); perform est.va(15);
-    if a = 'le cierran el turno' then perform est.cierra('Ana', 'Casa'); elsif a = 'desactivan su cuenta' then perform est.desactiva('Ana'); else perform est.recibe('Ana', 'Bodega'); end if;
+    perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(10); v := pg_temp.ronda(); perform est.va(15);
+    if a = 'le cierran el turno' then perform est.cierra('Ana', 'Casa'); elsif a = 'desactivan su cuenta' then perform est.desactiva('Ana'); else perform est.entra('Ana', 'Bodega'); end if;
     perform est.va(16); perform private.patrol_tick(); select r.status into b from public.patrol_rounds r where r.id = v;
     perform est.va(50); perform private.patrol_tick();
     perform pg_temp.di('C33 (regla base 9) ronda de todo el sitio a medias y a Ana ' || a || ': sigue, y al vencer avisa',
       b = 'pending' and (select r.status from public.patrol_rounds r where r.id = v) = 'missed'
       and exists (select 1 from public.alerts al where al.site_id = est.i('Casa') and al.source = 'round'), b || '/' || (select r.status from public.patrol_rounds r where r.id = v));
   end loop;
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); v := pg_temp.ronda(); perform est.va(15); perform est.entrega('Ana', 'Garita');
+  perform est.mundo(); perform est.entra('Ana', 'Garita'); perform est.va(10); v := pg_temp.ronda(); perform est.va(15); perform est.entrega('Ana', 'Garita');
   perform est.va(16); perform private.patrol_tick();
   perform pg_temp.di('C33 (regla base 9) si Ana entrega, se cancela como hoy (lo cambia el PR 277)', (select r.status from public.patrol_rounds r where r.id = v) = 'cancelled');
 
   -- Visitas: el aviso va a quien tiene un puesto del sitio, no a quien ya sacaron. La alerta sale igual.
-  perform est.mundo(); perform est.recibe('Beto', 'Portón'); perform est.va(5); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.cierra('Ana', 'Casa');
+  perform est.mundo(); perform est.entra('Beto', 'Portón'); perform est.va(5); perform est.entra('Ana', 'Garita'); perform est.va(10); perform est.cierra('Ana', 'Casa');
   v := pg_temp.visita('pedestrian'); perform private.overstay_tick();
   select pg_temp.lista(array_agg(o.user_id)) into a from public.push_outbox o where o.data ->> 'entry_id' = v::text;
   perform pg_temp.di('C34 (contrato P1) "No ha salido" con el turno de Ana cerrado: le llega a Beto, que sigue en Portón', a = 'Beto', a);
@@ -224,7 +224,7 @@ begin
   perform pg_temp.di('C35 (regla base 5) y "Me voy" termina su cobertura de Garita', a = 'nadie', a);
 
   -- Lo que pasó antes de que se guardaran las estancias: se borra lo guardado y se carga como lo carga la migración.
-  perform est.mundo(); perform est.va(5); perform est.recibe('Ana', 'Portón'); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir');
+  perform est.mundo(); perform est.va(5); perform est.entra('Ana', 'Portón'); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir');
   delete from public.post_stays; a := pg_temp.contestan('Garita') || pg_temp.contestan('Portón');
   perform hechos.recarga();
   select string_agg(pg_temp.nombre(s.guard_id) || ' ' || to_char(extract(epoch from s.since - est.hora(0)) / 60, 'FM990'), ', ' order by s.since) into b from public.post_stays s where s.ended_at is null;

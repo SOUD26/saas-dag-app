@@ -771,20 +771,37 @@ class OpenTurnBanner extends StatelessWidget {
         icon: Icons.person_off_rounded,
         title: 'Su turno sigue abierto',
         sub: 'Usted salió de $post sin entregar el puesto y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y '
-            'toque Iniciar turno. Si ya terminó, avise a su supervisor.',
+            'toque Recibir $post. Si ya terminó, avise a su supervisor.',
       );
+}
+
+/// Quien manda lo pasó a otro puesto de su sitio: uno solo, sin escoger. Sigue aquí hasta que lo reciba.
+class PostMovedBanner extends StatelessWidget {
+  const PostMovedBanner({super.key, required this.from, required this.to, required this.onMove});
+  final String from;
+  final Map<String, dynamic> to; // {id, name, orders}
+  final void Function(Map<String, dynamic> to) onMove;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = '${to['name'] ?? 'otro puesto'}';
+    return Column(children: [
+      GuardAlertBanner(
+        level: GuardAlertLevel.orange,
+        icon: Icons.swap_horiz_rounded,
+        title: 'Su puesto ahora es $name',
+        sub: 'Entregue $from y reciba $name.',
+      ),
+      GuardMainButton(label: 'Cambiar a $name', onTap: () => onMove(to)),
+      const SizedBox(height: 12),
+    ]);
+  }
 }
 
 /// Ya no tiene el puesto: la razón de verdad (`guard_duty_ended`), con el puesto y la hora.
 class DutyEndedBanner extends StatelessWidget {
   const DutyEndedBanner({super.key, required this.ended});
-  final Map<String, dynamic> ended; // {reason, post, at, by}
-
-  /// Otro guarda acaba de recibir su puesto: sigue en su jornada y puede recibir otro.
-  static bool canTakeAnother(Map<String, dynamic>? ended) {
-    final at = DateTime.tryParse('${ended?['at']}');
-    return ended?['reason'] == 'displaced' && at != null && DateTime.now().difference(at) < const Duration(hours: 14);
-  }
+  final Map<String, dynamic> ended; // {reason, post, at, by, say}
 
   @override
   Widget build(BuildContext context) {
@@ -795,11 +812,8 @@ class DutyEndedBanner extends StatelessWidget {
     final when = at == null ? '' : '${today ? '' : 'el ${at.day}/${at.month} '}a las ${hhmm(at)}';
     final post = 'el puesto ${ended['post'] ?? ''}'.trim();
     final (title, sub) = switch (ended['reason']) {
-      'displaced' => (
-          'Ya no tiene $post',
-          '${ended['by'] ?? 'Otro guarda'} lo recibió $when. '
-              '${canTakeAnother(ended) ? 'Reciba otro puesto o llame a su supervisor.' : 'Su turno anterior terminó ahí.'}',
-        ),
+      // Quién lo recibió, a qué hora y qué hacer lo escribe el servidor: es el mismo texto del aviso.
+      'displaced' => ('Ya no tiene $post', '${ended['say'] ?? 'Por favor llame a su supervisor.'}'),
       'abandoned' => (
           'Su turno anterior se cerró solo',
           'No entregó $post y su teléfono dejó de reportar. Se cerró $when. Si es un error, llame a su supervisor.',

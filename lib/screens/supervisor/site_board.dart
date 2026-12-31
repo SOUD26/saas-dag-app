@@ -9,6 +9,7 @@ import '../../widgets/load_state.dart';
 import '../../widgets/ring_avatar.dart';
 import '../admin/admin_ui.dart' show Pill, kOk, toast;
 import '../sites/novelties.dart';
+import '../sites/post_move.dart';
 import '../sites/post_state.dart';
 import '../sites/site_data.dart' show kOrange;
 import 'cover_arrive.dart' show CoverArriveButton;
@@ -90,7 +91,8 @@ abstract final class _Board {
 
   /// Detalle del guarda de turno: llegada, horas en el puesto, fin del turno y del bloque, relevo.
   static void _guardSheet(BuildContext context, Map<String, dynamic> g,
-      String siteName, String siteId) {
+      String siteName, String siteId, List<PostState>? posts, Future<void> Function()? onChanged) {
+    final to = movingTo(g, posts);
     final duty = (g['duty'] as Map?) ?? const {};
     final shift = duty['shift'] as Map?;
     final relief = duty['relief'] as Map?;
@@ -153,6 +155,7 @@ abstract final class _Board {
             Text('$siteName · ${g['post'] ?? ''}',
                 style: const TextStyle(color: AppColors.muted)),
             const SizedBox(height: 8),
+            if (to != null) row(Icons.swap_horiz_rounded, 'Su puesto ahora es', '$to. Todavía no lo recibe.', color: kOrange),
             if (since != null)
               row(Icons.timer_outlined, 'En el puesto desde',
                   '${_dayHm(g['since'] as String?)} · lleva ${_dur(DateTime.now().difference(since))}'),
@@ -183,6 +186,18 @@ abstract final class _Board {
             ],
             _PhoneRow(siteId: siteId, guardId: g['guard_id'] as String?),
             const SizedBox(height: 12),
+            if (movableShift(g) != null && postsToMove(g, posts).isNotEmpty) ...[
+              OutlinedButton.icon(
+                onPressed: () async {
+                  if (!await moveGuard(ctx, g, posts)) return;
+                  await onChanged?.call();
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+                icon: const Icon(Icons.swap_horiz_rounded),
+                label: const Text('Cambiar de puesto'),
+              ),
+              const SizedBox(height: 8),
+            ],
             Row(children: [
               if (g['phone'] != null)
                 Expanded(
@@ -524,7 +539,7 @@ class SiteDetailsPanel extends StatelessWidget {
                           customBorder: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
                           onTap: () => _Board._guardSheet(
-                              context, g, name, site['id'] as String),
+                              context, g, name, site['id'] as String, states, onChanged),
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(8, 6, 10, 6),
                             child: Row(children: [

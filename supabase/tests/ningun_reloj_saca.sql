@@ -41,7 +41,7 @@ begin
   foreach caso in array array['con turno', 'sin turno', 'puesto de 24 horas'] loop
     perform est.mundo(caso = 'con turno');
     if caso = 'puesto de 24 horas' then update public.site_posts set shift_hours = 24 where id = est.i('Garita'); end if;
-    perform est.recibe('Leo', 'Garita'); v := null;
+    perform est.entra('Leo', 'Garita'); v := null;
     foreach h in array array[13, 15, 30, 80] loop
       perform est.va(h * 60); w := pg_temp.bate('Leo'); perform pg_temp.relojes(); perform est.va(h * 60 + 3); perform pg_temp.bate('Leo'); perform pg_temp.relojes();
       if pg_temp.ve('Garita') not like 'occupied % está Leo desde 0' or pg_temp.gente('Garita') ~ 'ausente|no cuenta' or w !~ '"stored": true' or pg_temp.rojas('Garita') > 0
@@ -52,13 +52,13 @@ begin
   end loop;
 
   -- C2: el relevo llega a las 16 horas.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(960); perform pg_temp.bate('Leo'); perform est.recibe('Juan', 'Garita'); perform pg_temp.bate('Juan');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(960); perform pg_temp.bate('Leo'); perform est.entra('Juan', 'Garita'); perform pg_temp.bate('Juan');
   perform pg_temp.di('C2 (regla base 27) Juan recibe a las 16 horas: el turno de Leo termina a esa hora, porque otro recibió', est.hay() = 'Leo tuvo Garita 12:00 a 04:00 displaced | Juan tiene Garita 04:00', est.hay());
   v := est.ya('Leo', 'select public.guard_duty_ended()::text');
   perform pg_temp.di('C2 y el teléfono de Leo lee que lo recibió Juan', v ~ '"by": "Juan"' and v ~ 'displaced', v);
 
   -- C3: turno de 7 días, y el relevo no llega.
-  perform est.mundo(false); perform pg_temp.turno('Leo', 'Garita', 0, 7 * 1440); perform pg_temp.turno('Juan', 'Garita', 7 * 1440, 14 * 1440); perform est.recibe('Leo', 'Garita'); v := null;
+  perform est.mundo(false); perform pg_temp.turno('Leo', 'Garita', 0, 7 * 1440); perform pg_temp.turno('Juan', 'Garita', 7 * 1440, 14 * 1440); perform est.entra('Leo', 'Garita'); v := null;
   for n in 1..11 loop
     perform est.va(n * 1440 - 60); perform pg_temp.bate('Leo'); perform pg_temp.relojes(); perform est.va(n * 1440 - 57); perform pg_temp.bate('Leo'); perform pg_temp.relojes();
     if pg_temp.ve('Garita') not like 'occupied %' or pg_temp.gente('Garita') ~ 'ausente|no cuenta' then v := concat_ws(' | ', v, 'día ' || n || ': ' || pg_temp.gente('Garita')); end if;
@@ -67,7 +67,7 @@ begin
   perform pg_temp.di('C3 sale la naranja de que el relevo no llegó y ninguna roja', pg_temp.alertas() ~ 'El relevo no llegó' and pg_temp.rojas('Garita') = 0, pg_temp.alertas());
 
   -- C4: cumplió, se quedó y calla.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(200); perform pg_temp.bate('Leo');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(200); perform pg_temp.bate('Leo');
   perform est.va(204); perform pg_temp.relojes(); perform pg_temp.dice('C4 cumplió su hora, se quedó y calla 4 minutos: cuenta', 'Garita', 'Leo sale 120');
   perform est.va(206); perform pg_temp.relojes(); perform pg_temp.dice('C4 (regla base 17) a los 5 minutos ya no cuenta', 'Garita', 'Leo sale 120 ido 200, no cuenta');
   perform est.va(207); perform pg_temp.relojes(); perform pg_temp.di('C4 (regla base 17) y suena la roja', pg_temp.alertas() ~ 'Puesto sin guarda/red/open', pg_temp.alertas());
@@ -80,7 +80,7 @@ begin
   perform pg_temp.di('C4 callado no basta: a su teléfono no se le pide soltar', pg_temp.manda_al_telefono('Leo') = 'false', pg_temp.manda_al_telefono('Leo'));
 
   -- C5: rondas y fotos.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(960); perform pg_temp.bate('Leo');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(960); perform pg_temp.bate('Leo');
   perform pg_temp.di('C5 (reglas base 7 y 8) con 16 horas le tocan la ronda y la foto', exists (select 1 from private.patrol_people(est.i('Casa'), est.i('Garita')) p where p.person_id = est.i('Leo'))
     and (select guard_id from private.photo_duty(est.i('Casa'))) = est.i('Leo') and (select guard_id from private.photo_on_duty(est.i('Casa'))) = est.i('Leo'));
   perform est.va(1000);
@@ -89,7 +89,7 @@ begin
 
   -- C6 y C7: se va sin entregar, vuelve, y se va otra vez.
   foreach t0 in array array[130, 5880]::numeric[] loop
-    perform est.mundo(); update public.site_presence_timing set enabled = true where site_id = est.i('Casa'); perform est.recibe('Leo', 'Garita');
+    perform est.mundo(); update public.site_presence_timing set enabled = true where site_id = est.i('Casa'); perform est.entra('Leo', 'Garita');
     perform est.va(t0); perform pg_temp.bate('Leo'); perform est.va(t0 + 1); perform pg_temp.bate('Leo', null, true);
     perform est.va(t0 + 7); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes(); perform est.va(t0 + 8); perform pg_temp.relojes();
     perform pg_temp.di('C6 (regla base 17) se fue sin entregar en el minuto ' || t0 || ': roja', pg_temp.alertas() ~ 'Puesto sin guarda/red/open' and pg_temp.ve('Garita') like 'empty red%', pg_temp.alertas() || ' ' || pg_temp.ve('Garita'));
@@ -105,7 +105,7 @@ begin
   end loop;
 
   -- C8: sin señal 3 horas, pasadas las 14.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(900); perform pg_temp.bate('Leo'); perform est.va(1080); perform pg_temp.relojes();
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(900); perform pg_temp.bate('Leo'); perform est.va(1080); perform pg_temp.relojes();
   perform pg_temp.di('C8 (regla base 33) el teléfono que pregunta antes de mandar lo guardado no recibe la orden de soltar', pg_temp.manda_al_telefono('Leo') = 'false' and pg_temp.gente('Garita') like '%ausente%', pg_temp.gente('Garita'));
   v := null; for n in 1..12 loop w := pg_temp.bate('Leo', 900 + n * 15); if w !~ '"stored": true' then v := concat_ws(' | ', v, n || ': ' || w); end if; end loop;
   perform pg_temp.di('C8 (regla base 33) sus reportes de 3 horas entran juntos y todos quedan en su sitio', v is null
@@ -116,7 +116,7 @@ begin
   perform pg_temp.relojes(); perform pg_temp.di('C8 y la roja se apaga', pg_temp.gente('Garita') = 'Leo sale 120' and pg_temp.alertas() !~ 'Puesto sin guarda/red/open', pg_temp.alertas());
 
   -- C9: SOS a las 16 horas.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.recibe('Ana', 'Portón'); perform est.va(960); perform pg_temp.bate('Leo'); perform pg_temp.bate('Ana');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.entra('Ana', 'Portón'); perform est.va(960); perform pg_temp.bate('Leo'); perform pg_temp.bate('Ana');
   s := gen_random_uuid(); perform est.ya('Leo', format('select public.trigger_panic(%L, %L, null, 14.6, -90.5)', s, est.i('Casa')));
   perform pg_temp.di('C9 (reglas base 20 y 24) SOS a las 16 horas: sale con su sitio y le llega a su compañera', (select site_id from public.panic_events where id = s) = est.i('Casa')
     and exists (select 1 from private.panic_peers(est.i('Casa'), est.i('Leo')) p where p.user_id = est.i('Ana')) and exists (select 1 from private.panic_audience(s, 'first') p where p.user_id = est.i('Ana') and p.peer));
@@ -124,7 +124,7 @@ begin
   perform pg_temp.di('C9 a la ausente no se le pide apoyo', not exists (select 1 from private.panic_peers(est.i('Casa'), est.i('Leo')) p where p.user_id = est.i('Ana')), pg_temp.gente('Portón'));
 
   -- C10: administración cierra el turno del ausente; antes, el puesto no se apaga.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(1000); perform pg_temp.relojes();
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(1000); perform pg_temp.relojes();
   v := pg_temp.apaga();
   perform pg_temp.di('C10 (R20) un puesto con un turno abierto no se apaga y dice qué hacer', v like '%El puesto «Garita» tiene un turno abierto: primero muévalo, relévelo o cierre su turno%', v);
   begin perform est.cierra('Leo', 'Casa'); exception when others then perform pg_temp.di('C10 hay un turno que cerrar', false, sqlerrm); end;
@@ -162,34 +162,34 @@ begin
       est.hay() || ' ' || v || ' ' || coalesce(pg_temp.cubre_ahi('Eva'), '-'));
     v := pg_temp.bate('Eva', 3009); perform pg_temp.di('C27 ' || caso || ': lo que juntó sin señal mientras cubría entra después', v ~ '"stored": true', v);
   end loop;
-  perform est.mundo(); perform est.manda('Eva'); perform est.va(10); perform est.llega('Eva'); perform pg_temp.bate('Eva'); perform est.va(300); perform pg_temp.bate('Eva'); perform est.recibe('Juan', 'Garita'); perform est.va(301); w := pg_temp.bate('Eva');
+  perform est.mundo(); perform est.manda('Eva'); perform est.va(10); perform est.llega('Eva'); perform pg_temp.bate('Eva'); perform est.va(300); perform pg_temp.bate('Eva'); perform est.entra('Juan', 'Garita'); perform est.va(301); w := pg_temp.bate('Eva');
   perform pg_temp.di('C27 (regla base 28) Juan recibe: Eva queda libre y su teléfono también', est.hay() ~ 'Eva cubrió Garita .* cover_relieved' and w ~ '"off_turn": true' and pg_temp.cubre_ahi('Eva') is null, est.hay() || ' ' || w);
 
   -- C28: la enviada tiene recibido un puesto en otro sitio y sus reportes son de ese.
-  perform est.mundo(); update public.sites set lat = 15.6 where id = est.i('Norte'); perform est.recibe('Eva', 'Bodega'); perform est.manda('Eva'); perform est.va(20); perform est.llega('Eva');
+  perform est.mundo(); update public.sites set lat = 15.6 where id = est.i('Norte'); perform est.entra('Eva', 'Bodega'); perform est.manda('Eva'); perform est.va(20); perform est.llega('Eva');
   foreach h in array array[25, 55, 90, 200, 900] loop perform est.va(h); perform pg_temp.bate('Eva'); perform pg_temp.relojes(); end loop;
   perform pg_temp.di('C28 con otro puesto recibido no se afirma que dejó de cubrir', est.hay() ~ 'Eva cubre Garita' and not exists (select 1 from public.site_log m where m.site_id = est.i('Casa') and m.body ~ 'dejó de cubrir'), est.hay());
 
   -- C13: turno doble.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Garita', 180, 300); perform est.va(150); perform pg_temp.bate('Leo');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Garita', 180, 300); perform est.va(150); perform pg_temp.bate('Leo');
   v := pg_temp.gente('Garita'); perform est.va(200); perform pg_temp.bate('Leo'); w := pg_temp.gente('Garita');
   perform pg_temp.di('C13 (R16) turno doble: cuenta en el hueco y con el segundo empezado', v !~ 'no cuenta|nadie' and w = 'Leo sale -', v || ' | ' || w);
 
   -- C14: otro teléfono.
-  perform est.mundo(); a := gen_random_uuid(); b := gen_random_uuid(); perform est.recibe('Leo', 'Garita'); perform est.va(955); perform pg_temp.bate('Leo', null, false, a); perform est.va(957); perform pg_temp.bate('Leo', null, false, a);
+  perform est.mundo(); a := gen_random_uuid(); b := gen_random_uuid(); perform est.entra('Leo', 'Garita'); perform est.va(955); perform pg_temp.bate('Leo', null, false, a); perform est.va(957); perform pg_temp.bate('Leo', null, false, a);
   perform est.va(960); v := pg_temp.bate('Leo', null, false, b);
   perform pg_temp.di('C14 a las 16 horas, con su teléfono vivo, otro no se queda con el turno', v ~ '"other_phone": true' and v ~ '"stored": false', v);
   perform est.va(1000); v := est.pide('Leo', format('select public.guard_phone_claim(%L)::text', b));
   perform pg_temp.di('C14 ausente, puede entrar desde otro', v ~ '"ok"', v);
 
   -- C15: espera a su relevo en Casa y tiene turno en Norte.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Bodega', 200, 400); perform est.va(180); perform pg_temp.bate('Leo');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Bodega', 200, 400); perform est.va(180); perform pg_temp.bate('Leo');
   perform pg_temp.di('C15 (R16) sus reportes son de Casa aunque su otro turno empiece en 20 minutos', private.guard_turn_site(est.i('Leo'), reloj.now()) = est.i('Casa') and (select site_id from public.guard_presence where guard_id = est.i('Leo')) = est.i('Casa'));
-  perform est.va(205); perform est.recibe('Leo', 'Bodega');
+  perform est.va(205); perform est.entra('Leo', 'Bodega');
   perform pg_temp.di('C15 y de Norte cuando recibe allá', private.guard_turn_site(est.i('Leo'), reloj.now() + interval '1 minute') = est.i('Norte'));
 
   -- C16: ni un reporte.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform est.va(115); v := pg_temp.gente('Garita'); perform est.va(126); w := pg_temp.gente('Garita');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform est.va(115); v := pg_temp.gente('Garita'); perform est.va(126); w := pg_temp.gente('Garita');
   perform pg_temp.di('C16 sin un solo reporte: cuenta hasta su hora de salida y después no', v !~ 'no cuenta' and w ~ 'no cuenta', v || ' | ' || w);
 end $$;
 
@@ -200,7 +200,7 @@ begin
   foreach caso in array array['estricto', 'sin inicio estricto', 'turno de 7 días'] loop
     perform est.mundo(); estricto := caso <> 'sin inicio estricto'; siete := caso = 'turno de 7 días'; t0 := case when siete then 7 * 1440 else 960 end;
     if siete then update public.shifts set ends_at = starts_at + interval '7 days' where id = est.i('turno'); end if;
-    perform est.recibe('Leo', 'Garita'); update public.company_shift_rules set strict_start = estricto where company_id = est.i('empresa');
+    perform est.entra('Leo', 'Garita'); update public.company_shift_rules set strict_start = estricto where company_id = est.i('empresa');
     perform est.va(t0 + 5); perform pg_temp.bate('Leo'); perform est.va(t0 + 10); perform pg_temp.bate('Leo', null, true);
     perform est.va(t0 + 60); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes(); perform pg_temp.relojes();
     perform pg_temp.di('C21 ' || caso || ': se fue y su teléfono suelta', pg_temp.manda_al_telefono('Leo') = 'true', pg_temp.gente('Garita'));
@@ -220,17 +220,17 @@ begin
   end loop;
 
   -- C22: desde su casa.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); update public.company_shift_rules set strict_start = true where company_id = est.i('empresa');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); update public.company_shift_rules set strict_start = true where company_id = est.i('empresa');
   perform est.va(965); perform pg_temp.bate('Leo'); perform est.va(970); perform pg_temp.bate('Leo', null, true); perform est.va(1020); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes(); perform est.va(1021); perform pg_temp.relojes();
   perform est.va(1050); v := pg_temp.inicia('Leo', true); w := pg_temp.toma('Leo'); perform pg_temp.relojes();
   perform pg_temp.di('C22 (R13) desde su casa se rechazan las dos cosas y la roja sigue', v ~ 'ERROR' and w ~ 'ERROR' and pg_temp.alertas() ~ 'Puesto sin guarda/red/open', v || ' | ' || w || ' | ' || pg_temp.alertas());
 
   -- C24: vuelve antes de su turno siguiente.
-  perform est.mundo(); perform est.recibe('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Garita', 1440, 1560); perform est.va(1380); perform est.recibe('Leo', 'Garita'); perform pg_temp.bate('Leo');
+  perform est.mundo(); perform est.entra('Leo', 'Garita'); perform pg_temp.turno('Leo', 'Garita', 1440, 1560); perform est.va(1380); perform est.entra('Leo', 'Garita'); perform pg_temp.bate('Leo');
   perform pg_temp.dice('C24 recibe 1 hora antes de su turno siguiente: no le toca salir', 'Garita', 'Leo sale -');
 
   -- C25: al día siguiente, en un sitio sin turnos cargados.
-  perform est.mundo(false); perform est.recibe('Leo', 'Garita'); perform est.va(730); perform pg_temp.bate('Leo', null, true); perform est.va(780); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes();
+  perform est.mundo(false); perform est.entra('Leo', 'Garita'); perform est.va(730); perform pg_temp.bate('Leo', null, true); perform est.va(780); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes();
   perform est.va(1440); v := pg_temp.inicia('Leo'); w := pg_temp.toma('Leo'); perform pg_temp.bate('Leo'); perform pg_temp.relojes();
   perform pg_temp.di('C25 al otro día "Iniciar turno" y recibir se aceptan', v !~ 'ERROR' and w !~ 'ERROR', v || ' | ' || w);
   perform pg_temp.dice('C25 el puesto sale con guarda, con la hora de salida de ayer', 'Garita', 'Leo sale 720');
@@ -240,9 +240,9 @@ begin
   perform pg_temp.di('C25 calla 39: ausente y escrito otra vez', pg_temp.gente('Garita') ~ 'ausente' and pg_temp.notas() ~ 'no reporta desde las 2:40 PM', pg_temp.notas());
   perform est.va(1645); perform pg_temp.bate('Leo'); perform pg_temp.relojes(); perform pg_temp.dice('C25 vuelve la señal: con guarda', 'Garita', 'Leo sale 720');
   foreach caso in array array['con el turno de ayer cerrado', 'con turno cargado hoy'] loop
-    perform est.mundo(false); perform est.recibe('Leo', 'Garita'); perform est.va(730); perform pg_temp.bate('Leo', null, true); perform est.va(780); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes();
+    perform est.mundo(false); perform est.entra('Leo', 'Garita'); perform est.va(730); perform pg_temp.bate('Leo', null, true); perform est.va(780); perform pg_temp.bate('Leo', null, true); perform pg_temp.relojes();
     perform est.va(1435); if caso like '%cerrado' then perform est.cierra('Leo', 'Casa'); else perform pg_temp.turno('Leo', 'Garita', 1440, 2160); end if;
-    perform est.va(1440); perform est.recibe('Leo', 'Garita'); perform est.va(1600); perform pg_temp.bate('Leo'); perform pg_temp.relojes(); perform est.va(1607); perform pg_temp.relojes();
+    perform est.va(1440); perform est.entra('Leo', 'Garita'); perform est.va(1600); perform pg_temp.bate('Leo'); perform pg_temp.relojes(); perform est.va(1607); perform pg_temp.relojes();
     perform pg_temp.di('C25 ' || caso || ': empieza cuenta nueva y callar 6 minutos no pone roja', pg_temp.ve('Garita') like 'occupied%' and pg_temp.gente('Garita') !~ 'sale 720', pg_temp.ve('Garita') || ' ' || pg_temp.gente('Garita'));
   end loop;
 end $$;

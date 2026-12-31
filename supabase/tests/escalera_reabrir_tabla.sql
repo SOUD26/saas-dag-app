@@ -17,6 +17,7 @@ begin;
 \ir dos_conexiones/comun/cupo_de_dos.sql
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
+\ir dos_conexiones/comun/turnos.sql
 \set ordenes `sed -n '/^-- >>> ÓRDENES DE ALERTAS/,/^-- <<< ÓRDENES DE ALERTAS/p' supabase/tests/escalera_de_alertas.sql`
 :ordenes
 
@@ -36,6 +37,7 @@ create function pg_temp.envia(lugar text, quien text, p_min int) returns text la
 create function pg_temp.arriba(lugar text, quien text) returns text language sql as $f$
   select pg_temp.haz(format('%s: select public.shift_cover_arrive(%L, 14.6, -90.5)', quien, pg_temp.enviado(lugar))) $f$;
 create function pg_temp.empieza(lugar text, quien text) returns text language sql as $f$
+  select pg_temp.dale_turno(prueba.u(quien), prueba.u(lugar));
   select pg_temp.haz(quien || ': ' || prueba.inicia(quien, case lugar when 'garita' then 'garita-sitio' else 'porton-sitio' end, 'inicio-' || quien || (select count(*) from prueba.nombres))) $f$;
 create function pg_temp.recib(lugar text, quien text) returns text language sql as $f$
   select case when lugar = 'sin puestos' then '' else pg_temp.recibe(quien, lugar) end $f$;
@@ -46,8 +48,10 @@ begin
   if lugar = 'sin puestos' then set local session_replication_role = replica; end if;
   if lugar = 'porton' then update public.site_posts set guards_required = greatest(guards_required, 1) where id = prueba.u('porton'); end if;
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
-  values (p_id, prueba.u('empresa'), pg_temp.sitio(lugar), case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours')
-  on conflict do nothing;
+  select p_id, prueba.u('empresa'), pg_temp.sitio(lugar), q.post, prueba.u('g3'), now(), now() + interval '5 hours'
+    from (select case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end as post) q
+   -- Si el puesto o el guarda ya tienen turno a esa hora, se queda ese.
+   where not exists (select 1 from public.shifts s where not s.cancelled and s.ends_at > now() and s.starts_at < now() + interval '5 hours' and (s.id = p_id or s.guard_id = prueba.u('g3') or not s.is_cover and s.post_id = q.post));
   set local session_replication_role = origin;
 end $f$;
 
@@ -180,7 +184,8 @@ begin
                             'vuelve_g1', 'voy', 'cancelado', 'apagado', 'entrega_g1']) with ordinality c(caso, o),
                -- Antes de cerrarla, después, o "entre": alguien salió antes y llegó después.
                unnest(array['antes', 'entre', 'despues']) k(momento)
-         where not (c.caso = 'nadie' and k.momento <> 'despues') and (k.momento <> 'entre' or c.caso ~ '^(llego|recibio|vencio|no_puede|cambio|camino_sup_|dos_reciben)')
+         -- En un sitio sin puestos no hay turno que cargar, así que nadie inicia ni recibe: ahí solo va quien cubre.
+         where not (t.lugar = 'sin puestos' and c.caso ~ 'inicia|recib') and not (c.caso = 'nadie' and k.momento <> 'despues') and (k.momento <> 'entre' or c.caso ~ '^(llego|recibio|vencio|no_puede|cambio|camino_sup_|dos_reciben)')
            and c.o % current_setting('p.gs')::int = current_setting('p.g')::int
            and (current_setting('p.todo') = '1' or concat_ws(' ', t.tipo, t.lugar, c.caso, k.momento) ~ (
                 '^(puesto_sin|puesto_sigue|sitio|no_inicio|quien).* (inicia|titular_recibe) despues$|^(puesto_sin|puesto_sigue_sin_guarda porton|sitio|quien).* llego despues$'
@@ -246,6 +251,6 @@ begin
       r := pg_temp.t(r, format('C124 %s · %s · %s · %s: distinta a propósito. %s', f.tipo, f.lugar, f.caso, f.momento, f.por), not igual, 'ya sale igual: se quita de la lista');
     end if;
   end loop;
-  r := pg_temp.t(r, format('C124 se compararon %s; en %s la app no deja hacer ese paso', n, no), case when current_setting('p.todo') = '1' then true else n = 96 and no = 0 end, n || ' ' || no);
+  r := pg_temp.t(r, format('C124 se compararon %s; en %s la app no deja hacer ese paso', n, no), case when current_setting('p.todo') = '1' then true else n = 88 and no = 0 end, n || ' ' || no);
   raise exception E'\nINFORME:%', r;
 end $$;

@@ -11,7 +11,7 @@
 --   inicio estricto apagado (como Seguridad Guatemala), y [temporal] viene de otro sitio, con el inicio estricto encendido.
 --   C122. "Llegué" en un turno que la administración canceló: guarda, supervisor y administrador. A, B y C son también C125
 --   (docs/disenos/candado-del-puesto.md): se acepta, la cobertura termina y se le avisa, igual que antes del candado nuevo.
---   N. El tercer camino: viene de otro sitio con el inicio estricto apagado. Hoy no recibe permiso (lo completa el PR 224).
+--   N. El tercer camino: viene de otro sitio con el inicio estricto apagado. También recibe el sitio por ese turno (entra quien tiene turno).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
@@ -256,6 +256,8 @@ begin
   x := pg_temp.sitio(co, 'Centro', 'Lobby', sup1, 14.66, fijo);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'voy'));
   v := v || ' / ' || pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.66, -90.5)', x.sh));
+  -- El envío se anota con la hora verdadera y la prueba va en una sola transacción: sin esto quedaría después de recibir.
+  set local session_replication_role = replica; update public.shift_events set happened_at = now() where shift_id = x.sh; set local session_replication_role = origin;
   if modo = 'temporal' then  -- con inicio estricto, primero inicia su turno
     perform pg_temp.dice_como(beto, format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.66, -90.5, %L, null, now())', x.s, 'shift_start', 'password_fallback', 'x'));
   end if;
@@ -326,16 +328,16 @@ begin
   end loop;
 
   else
-  -- ══════════ N. Guarda de otro sitio, con el inicio estricto apagado: no es del sitio ni recibe permiso ══════════
+  -- ══════════ N. Guarda de otro sitio, con el inicio estricto apagado: no es del sitio y lo recibe por ese turno ══════════
   x := pg_temp.sitio(co, 'Valle', 'Portón', sup1, 14.70, null);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'va él'));
-  r := pg_temp.t(r, '[' || modo || '] N0 preparación: Beto va en camino y no tiene el sitio asignado  [' || v || ']',
-    v = 'sin error' and pg_temp.cubre(x.sh, beto) and not exists (select 1 from public.guard_sites g where g.guard_id = beto));
+  r := pg_temp.t(r, '[' || modo || '] N0 al mandarlo recibe el sitio por ese turno, aunque el inicio estricto esté apagado  [' || v || ']',
+    v = 'sin error' and pg_temp.cubre(x.sh, beto) and exists (select 1 from public.guard_sites g where g.guard_id = beto and g.site_id = x.s and g.active and g.temp));
   p := gen_random_uuid();
   v := pg_temp.dice_como(beto, format('select public.trigger_panic(%L, null, null, 14.9, -90.9)', p));
   select * into e from public.panic_events where id = p;
-  r := pg_temp.t(r, '[' || modo || '] N1 su SOS en el camino sale por la persona, con su GPS, y le suena a monitoreo  [' || v || ']',
-    v = 'sin error' and e.site_id is null and e.lat is not null);
+  r := pg_temp.t(r, '[' || modo || '] N1 su SOS en el camino sale con el sitio al que va, con su GPS, y le suena a su supervisor y a monitoreo  [' || v || ']',
+    v = 'sin error' and e.site_id = x.s and e.lat is not null and pg_temp.sono(p, mon) and pg_temp.sono(p, sup1));
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'', true)', x.sh, sup1, 'voy yo'));
   w := pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.70, -90.5)', x.sh));
   r := pg_temp.t(r, '[' || modo || '] N2 lo cambian por Sahir: "Llegué" le dice quién va, no que le quitaron un sitio que nunca tuvo  [' || v || ' / ' || w || ']',
@@ -355,7 +357,7 @@ begin
   w := pg_temp.dice_como(adm, format('update public.sites set active = false where id = %L', x.s));
   r := pg_temp.t(r, '[' || modo || '] N4 apagan el sitio y va en camino: su ida termina y le llega "Ya no vaya" con el motivo  [' || v || ' / ' || w || ', ' || coalesce(pg_temp.aviso(x.sh, beto), 'nada') || ']',
     v = 'sin error' and w = 'sin error' and not pg_temp.cubre(x.sh, beto) and pg_temp.aviso(x.sh, beto) = '✋ Ya no vaya a Muro'
-    and pg_temp.aviso_texto(x.sh, beto) = 'Ya no vaya a Muro: el sitio Vega fue desactivado. Llame a la administración para nuevas instrucciones.');
+    and pg_temp.aviso_texto(x.sh, beto) = 'Ya no vaya a Muro: el sitio Vega fue desactivado. Llame a su supervisor para nuevas instrucciones.');
 
   x := pg_temp.sitio(co, 'Pinar', 'Portal', sup1, 14.73, null);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'va él'));

@@ -4,7 +4,7 @@
 // teléfono no duplica nada; no queda nada a medias. En esta base local el segundo paso lo hace el reloj (cada 20 s).
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2);
@@ -23,8 +23,8 @@ module.exports = async (aud) => {
   try {
     const sup = await aud.entrar('supervisor'), mon = await aud.entrar('monitoreo'), adm = await aud.entrar('company_admin');
     for (const p of [sup, mon, adm]) await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
-    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
-    await gb.iniciar(S.id); await gb.puesto(S.puesto('Portón')); await gb.conSenal();
+    await entrar(admin, S, ga, S.puesto('Garita principal')); await ga.conSenal();
+    await entrar(admin, S, gb, S.puesto('Portón')); await gb.conSenal();
     await dormir(8000);
     const id = uuid(); let t0 = 0, ev = null;
     await paso('222-1 El guarda aprieta SOS: el servidor contesta en menos de 3 s y supervisor y monitoreo ven la alarma roja con el nombre', [sup, mon], async () => {

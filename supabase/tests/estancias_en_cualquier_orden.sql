@@ -194,6 +194,7 @@ begin
   if position('coalesce(h.happened_at, h.created_at) >= coalesce(a.happened_at, a.created_at)' in v_def) = 0 then raise exception 'cambió private.post_stay_over: ajuste aquí el cambio malo'; end if;
   execute replace(v_def, 'coalesce(h.happened_at, h.created_at) >= coalesce(a.happened_at, a.created_at)', 'coalesce(h.happened_at, h.created_at) >= a.created_at');
   r := est.todos('un turno', 'nada', 2);
+  execute v_def;  -- lo que sigue se mide con la regla buena
   insert into informe (renglon) values ('C15e la misma prueba con la regla mal puesta la encuentra' || case when r.malos > 0 then ': ok' else ' [ninguno malo]: FALLA' end);
 end $$;
 
@@ -219,8 +220,14 @@ insert into paso values
   (6,'Leo',1,'Garita','reception',0), (6,'Leo',2,'Garita','delivery',120), (6,'Juan',1,'Garita','reception',120), (6,'Juan',2,'Garita','delivery',360), (6,'Leo',3,'Garita','reception',360),
   (7,'Leo',1,'Garita','reception',0), (7,'Leo',2,'Portón','reception',130), (7,'Juan',1,'Garita','reception',120), (7,'Leo',3,'Garita','reception',300),
   (8,'Leo',1,'Garita','reception',0), (8,'Juan',1,'Garita','reception',120);
+-- El turno de cada uno: sin él nadie recibe.
+create temp table turno_de (e int, g text, p text, de numeric, a numeric);
+insert into turno_de values (1,'Leo','Garita',0,120), (1,'Juan','Garita',120,400), (2,'Leo','Garita',0,120), (2,'Juan','Garita',120,400),
+  (3,'Eva','Garita',0,120), (3,'Leo','Garita',120,240), (3,'Juan','Garita',240,400), (4,'Eva','Garita',0,120), (4,'Leo','Garita',120,240), (4,'Juan','Garita',240,600),
+  (5,'Leo','Garita',0,100), (5,'Leo','Portón',100,200), (5,'Juan','Garita',120,200), (5,'Juan','Portón',200,600), (6,'Leo','Garita',0,120), (6,'Juan','Garita',120,360), (6,'Leo','Garita',360,600),
+  (7,'Leo','Garita',0,120), (7,'Juan','Garita',120,300), (7,'Leo','Portón',130,300), (7,'Leo','Garita',300,600), (8,'Leo','Garita',0,120), (8,'Juan','Garita',120,600);
 do $$
-declare h record; x record; z record; v_n int; v_mal int; v_ej text; v_total int := 0; v_hay text;
+declare h record; x record; z record; v_n int; v_mal int; v_ej text; v_total int := 0; v_hay text; v_mal_uno boolean;
 begin
   if current_setting('prueba.modo') <> '' then return; end if;  -- repartida por modos, esta parte ya corrió
   for h in select * from historia order by e loop
@@ -230,7 +237,9 @@ begin
         union all select o.ks || (p.g || p.n), o.n + 1 from o join paso p on p.e = h.e and p.g || p.n <> all (o.ks) and (p.n = 1 or p.g || (p.n - 1) = any (o.ks)))
       select ks from o where n = (select count(*) from paso where e = h.e)
     loop
-      perform est.mundo();
+      perform est.mundo(false);
+      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+      select gen_random_uuid(), sp.company_id, sp.site_id, sp.id, est.i(d.g), est.hora(d.de), est.hora(d.a) from turno_de d join public.site_posts sp on sp.id = est.i(d.p) where d.e = h.e;
       for z in select p.*, u.i from unnest(x.ks) with ordinality u (k, i) join paso p on p.e = h.e and p.g || p.n = u.k order by u.i loop
         perform est.va(480 + z.i * 0.2);
         perform est.ya(z.g, format('select r_id from public.record_handover(gen_random_uuid(), %L, %L, ''[]'', p_happened_at => %L, p_clock => %L)', est.i(z.p), z.k, est.hora(z.t),
@@ -248,14 +257,38 @@ begin
   insert into informe (renglon) values ('C19 son 73 órdenes' || case when v_total = 73 then ': ok' else ' [' || v_total || ']: FALLA' end);
 
   -- C22 del mismo diseño: Juan tenía Garita y además la cubría; Beto la recibe.
-  perform est.mundo(); perform est.recibe('Juan', 'Garita'); perform est.va(25); perform est.manda('Juan'); perform est.va(30); perform est.llega('Juan');
+  perform est.mundo(); perform est.entra('Juan', 'Garita'); perform est.va(25); perform est.manda('Juan'); perform est.va(30); perform est.llega('Juan');
   v_n := (select count(*) from public.post_stays s where s.guard_id = est.i('Juan') and s.ended_at is null);
-  perform est.va(40); perform est.recibe('Beto', 'Garita');
+  perform est.va(40); perform est.entra('Beto', 'Garita');
   v_mal := (select count(*) from public.push_outbox o where o.user_id = est.i('Juan') and o.kind = 'post_lost' and o.title = 'Ya no tiene el puesto');
   insert into informe (renglon) values ('C22 quien tenía y además cubría el mismo puesto, y otro lo recibe: queda desplazado, sale de los dos y se le avisa una vez'
     || case when v_n = 2 and v_mal = 1 and est.abiertas() = 'Beto tiene Garita'
                  and exists (select 1 from public.post_holder_ends n where n.guard_id = est.i('Juan') and n.reason = 'displaced' and n.by_guard_id = est.i('Beto')) then ': ok'
             else format(' [tenía %s; avisos %s; %s]: FALLA', v_n, v_mal, est.hay()) end);
+
+  -- C31 de docs/disenos/entra-quien-tiene-turno.md: Garita es de Leo y Sahir mandó a Eva. Sin señal, Leo recibe a las 12:10 y Eva a las 12:20; cada uno
+  -- entrega más tarde. Nunca están escritos los dos a la vez, y gana Leo, en los seis órdenes en que pueden entrar. Solo si lo de Eva entró completo,
+  -- con su entrega, antes que lo de Leo, lo que ella ya terminó no se le quita: Leo queda hasta que ella recibió.
+  v_n := 0; v_mal := 0; v_ej := null;
+  for x in with recursive o (ks) as (select array[]::text[] union all
+      select o.ks || q.k from o, (values ('Leo reception 10', null), ('Leo delivery 100', 'Leo reception 10'), ('Eva reception 20', null), ('Eva delivery 90', 'Eva reception 20')) q (k, antes)
+       where q.k <> all (o.ks) and (q.antes is null or q.antes = any (o.ks))) select ks from o where cardinality(ks) = 4
+  loop
+    perform est.mundo(); perform est.manda('Eva'); v_hay := '';
+    for z in select split_part(k, ' ', 1) as g, split_part(k, ' ', 2) as k, split_part(k, ' ', 3)::numeric as t, i from unnest(x.ks) with ordinality u (k, i) order by i loop
+      perform est.va(110 + z.i * 0.2);
+      perform est.pide(z.g, format('select r_id from public.record_handover(gen_random_uuid(), %L, %L, ''[]'', p_happened_at => %L, p_clock => %L)', est.i('Garita'), z.k, est.hora(z.t),
+        jsonb_build_object('age_s', round((est.min() - z.t) * 60), 'sent', reloj.now())));
+      if exists (select 1 from public.post_stays a join public.post_stays b on b.post_id = a.post_id and b.guard_id > a.guard_id
+                  where a.company_id = est.i('empresa') and greatest(a.since, b.since) < least(coalesce(a.ended_at, 'infinity'), coalesce(b.ended_at, 'infinity'))) then v_hay := 'dos a la vez: ' || est.hay(); end if;
+    end loop;
+    v_n := v_n + 1;
+    v_mal_uno := v_hay <> '' or est.hay() not like (case when array_position(x.ks, 'Eva delivery 90') < array_position(x.ks, 'Leo reception 10')
+      then 'Leo tuvo Garita 12:10 a 12:20 displaced |%Eva tuvo Garita 12:20 a 13:30 delivered' else 'Leo tuvo Garita 12:10 a 13:40 delivered%' end);
+    if v_mal_uno then v_mal := v_mal + 1; v_ej := coalesce(v_ej, array_to_string(x.ks, ', ') || ' → ' || coalesce(nullif(v_hay, ''), est.hay())); end if;
+  end loop;
+  insert into informe (renglon) values ('C31 (regla base 33) dos reciben sin señal el mismo puesto: gana quien recibió primero y nunca hay dos a la vez, en los seis órdenes'
+    || case when v_n = 6 and v_mal = 0 then ': ok' else format(' [%s de %s; el primero: %s]: FALLA', v_mal, v_n, v_ej) end);
 end $$;
 do $$ begin raise exception E'\nINFORME:\n%', (select string_agg(renglon, E'\n' order by n) from informe); end $$;
 rollback;

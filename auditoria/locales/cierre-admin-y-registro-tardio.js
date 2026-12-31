@@ -4,7 +4,7 @@
 // Visto primero en el emulador (paso 218-6); aquí se repite por la misma puerta del servidor, sin teléfono.
 module.exports = async (aud) => {
   aud.anota('**FALLA CONOCIDA (F1): Tardío-1 y Tardío-2 fallan hasta que entre el arreglo "manda el cierre del administrador" (decidido por Isaac el 23 dic). No es un chequeo obligatorio.**');
-  const { uuid, dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { uuid, dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1), gb = guarda(2);
@@ -23,7 +23,7 @@ module.exports = async (aud) => {
   try {
     const adm = await aud.entrar('company_admin');
     const caso = async (clave, titulo, tardio) => paso(titulo, [adm], async () => {
-      await ga.iniciar(S.id); await ga.puesto(garita); await ga.conSenal();
+      await entrar(admin, S, ga, garita); await ga.conSenal();
       await dormir(20e3); ga.sinSenal();
       const toque = new Date().toISOString();           // lo que el guarda tocó sin señal
       await dormir(40e3);

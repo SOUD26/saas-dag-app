@@ -307,7 +307,7 @@ class GuardStore {
   // ───── Cola de envío ─────
   /// Retenidos que se le muestran al guarda (la evidencia y el "fue un error" son anexos internos).
   List<GuardOp> get held => outbox.where((o) => o.error != null && !_internalKinds.contains(o.kind)).toList();
-  static const _internalKinds = {'evidence', 'panic_cancel', 'op_saved'};
+  static const _internalKinds = {'evidence', 'panic_cancel', 'op_saved', 'no_entry'};
 
   /// Por enviar que no salen por una falla del servidor con ellos, no por falta de señal.
   List<GuardOp> get failing =>
@@ -837,6 +837,8 @@ class GuardStore {
         return _sendWithClock('record_handover', op);
       case 'rotate':
         return _sendWithClock('rotate_post', op);
+      case 'no_entry':
+        return _sendWithClock('guard_no_entry', op);
       case 'entry':
         return supabase.rpc('register_entry', params: op.params);
       case 'exit':

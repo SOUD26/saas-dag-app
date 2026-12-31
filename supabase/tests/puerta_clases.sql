@@ -4,6 +4,7 @@
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
 \ir dos_conexiones/comun/puerta.sql
+\ir dos_conexiones/comun/turnos.sql
 -- Todo lo que hay de esa empresa, sin los números al azar ni las horas de reloj corrido (posteriores al inicio de la transacción).
 create function pg_temp.todo(p_co uuid) returns text language plpgsql as $f$
 declare q record; v text; x text; res text := ''; mio jsonb;
@@ -66,7 +67,7 @@ begin
     when 'verification' then delete from public.post_handovers where site_id = c.s;
       d := jsonb_build_object('p_client_id', k, 'p_site_id', c.s, 'p_device_id', null, 'p_face_score', null, 'p_matched_guard_id', null, 'p_kind', 'shift_start', 'p_method', 'password_fallback', 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10, 'p_fallback_reason', 'prueba', 'p_photo_path', ph, 'p_phone_key', c.k);
     when 'handover' then d := jsonb_build_object('p_client_id', k, 'p_post_id', c.po, 'p_kind', 'delivery', 'p_items', '[]'::jsonb, 'p_shift_id', c.sh, 'p_orders_seen', true); hace := '10 minutes';
-    when 'rotate' then insert into public.site_posts (id, company_id, site_id, name) values (k2, c.co, c.s, 'Portón'); hace := '10 minutes';
+    when 'rotate' then insert into public.site_posts (id, company_id, site_id, name) values (k2, c.co, c.s, 'Portón'); perform pg_temp.sigue_en(c.g, k2, '10 minutes'); hace := '10 minutes';
       d := jsonb_build_object('p_client_id', k, 'p_from_post', c.po, 'p_from_items', '[]'::jsonb, 'p_to_post', k2, 'p_to_items', '[]'::jsonb, 'p_orders_seen', true, 'p_shift_id', c.sh);
     when 'entry' then d := jsonb_build_object('p_id', k, 'p_site_id', c.s, 'p_post_id', c.po, 'p_data', '{"kind":"pedestrian","person_name":"Visita"}'::jsonb);
     when 'exit', 'photo' then perform puerta.como(c.g); perform public.register_entry(k, c.s, null, '{"kind":"pedestrian","person_name":"Visita"}', now() - interval '80 minutes'); execute 'reset role';

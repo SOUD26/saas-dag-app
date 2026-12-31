@@ -174,12 +174,17 @@ begin
   -- ── C3: turnos con el contador del teléfono, a las 20 y a las 30 horas ──
   foreach n in array array[20, 30] loop
     c := latido.caso(); delete from public.post_handovers where site_id = c.s;
-    update public.shifts set starts_at = now() - make_interval(hours => n), ends_at = now() - make_interval(hours => n - 12) where id = c.sh;
+    set local session_replication_role = replica; update public.shifts set starts_at = now() - make_interval(hours => n), ends_at = now() - make_interval(hours => n - 12) where id = c.sh; set local session_replication_role = origin;
     v := pg_temp.inicia(c, now() - make_interval(hours => n), jsonb_build_object('age_s', n * 3600));
     r := pg_temp.t(r, 'C3 inicio de hace ' || n || ' h con contador: su hora', (select happened_at = now() - make_interval(hours => n) from public.shift_events where event = 'arrival' and source_id = v.id)
       and not exists (select 1 from public.shift_events where event = 'clock_flag' and site_id = c.s));
     k := gen_random_uuid(); k2 := gen_random_uuid();
     insert into public.site_posts (id, company_id, site_id, name) values (k2, c.co, c.s, 'Portón');
+    -- Le tocaba Garita media hora y Portón desde ahí.
+    set local session_replication_role = replica;
+    update public.shifts set ends_at = starts_at + interval '30 minutes' where id = c.sh;
+    insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (c.co, c.s, k2, c.g, now() - make_interval(hours => n, mins => -30), now() - make_interval(hours => n - 12));
+    set local session_replication_role = origin;
     perform pg_temp.como(c.g);
     perform public.record_handover(p_client_id => k, p_post_id => c.po, p_kind => 'reception', p_items => '[]', p_happened_at => now() - make_interval(hours => n), p_clock => jsonb_build_object('age_s', n * 3600));
     perform public.rotate_post(gen_random_uuid(), c.po, '[]', k2, '[]', true, null, 14.6, -90.5, now() - make_interval(hours => n, mins => -30), jsonb_build_object('age_s', n * 3600 - 1800));
@@ -189,7 +194,7 @@ begin
       and (select happened_at = now() - make_interval(hours => n, mins => -30) from public.site_log where site_id = c.s and category = 'relevo' and body like '%cambió de puesto%'));
     -- Cubrir: lo mandaron hace n horas y media, y llegó hace n.
     c := latido.caso(); h := latido.va_en_camino(c);
-    update public.shifts set starts_at = now() - make_interval(hours => least(n + 1, 15)) where id = c.sh;
+    set local session_replication_role = replica; update public.shifts set starts_at = now() - make_interval(hours => least(n + 1, 15)) where id = c.sh; set local session_replication_role = origin;
     update public.shift_events set happened_at = now() - make_interval(hours => n, mins => 30), cover_from = now() - make_interval(hours => n, mins => 30) where shift_id = c.sh and event = 'covered';
     perform pg_temp.como(h.g);
     j := public.shift_cover_arrive(c.sh, 14.6, -90.5, 10, false, h.tk, jsonb_build_object('id', gen_random_uuid(), 'at', now() - make_interval(hours => n)), jsonb_build_object('age_s', n * 3600));
@@ -226,7 +231,7 @@ begin
 
   -- ── C5 en el turno: "Hora por revisar" ──
   c := latido.caso(); delete from public.post_handovers where site_id = c.s;
-  update public.shifts set starts_at = now() - interval '4 hours' where id = c.sh;
+  set local session_replication_role = replica; update public.shifts set starts_at = now() - interval '4 hours' where id = c.sh; set local session_replication_role = origin;
   v := pg_temp.inicia(c, now() - interval '3 hours', jsonb_build_object('sent', now()));
   r := pg_temp.t(r, 'C5 inicio sin comprobar: la hora de entrada, una marca "Hora por revisar" y su constancia',
     (select happened_at = now() from public.shift_events where event = 'arrival' and source_id = v.id)
@@ -294,7 +299,7 @@ begin
   e := '';
   foreach j in array array['null'::jsonb, jsonb_build_object('sent', now()), '{"age_s":10800}'::jsonb] loop
     c := latido.caso(); delete from public.post_handovers where site_id = c.s;
-    update public.shifts set starts_at = now() - interval '4 hours' where id = c.sh;
+    set local session_replication_role = replica; update public.shifts set starts_at = now() - interval '4 hours' where id = c.sh; set local session_replication_role = origin;
     update public.sites set phones_policy = 'registered_only' where id = c.s;
     begin v := pg_temp.inicia(c, now() - interval '3 hours', nullif(j, 'null'), gen_random_uuid()); e := e || 'entra '; exception when others then e := e || case when sqlerrm like '%no registrado%' then 'exige ' else sqlerrm end; end;
     execute 'reset role';

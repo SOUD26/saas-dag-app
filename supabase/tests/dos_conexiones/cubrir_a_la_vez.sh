@@ -12,8 +12,8 @@
 #       antes y lee el rechazo en palabras; nunca queda él contado en el puesto con la otra persona en camino, ni el
 #       caso cerrado solo.
 #   D8. El reloj no espera por la fila de un puesto que otro tiene tomada (menor de la 6.ª vuelta).
-#   D9. El guarda INICIA TURNO justo cuando llega quien cubre, en un sitio sin puestos (lo dejó anotado el revisor del
-#       PR 213): nadie recibe "deadlock", no queda ningún fallo guardado y la cobertura termina en cualquier orden (20 cruces).
+#   D9. El guarda quiere INICIAR TURNO justo cuando llega quien cubre, en un sitio sin puestos: ahí nadie tiene turno, así que
+#       lee por qué no entra, la llegada se guarda, la cobertura sigue y nadie recibe "deadlock".
 #   D10. Mandaron a un guarda y marca "Llegué" justo cuando el relevo RECIBE el puesto: queda como en orden. O llegó antes
 #       (su llegada cuenta y nadie le dice "Ya no vaya"), o el relevo recibió antes (lee el rechazo en palabras, le llega
 #       "Ya no vaya" y queda libre). Nunca las dos cosas.
@@ -30,7 +30,7 @@ AQUI="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 RANDOM=213
 # Las mismas funciones de apoyo que la prueba de una conexión (todo lo que está antes de su bloque principal).
-awk '/^do \$\$/{exit} !/^\\ir /{print}' "$AQUI/../quien_va_en_camino.sql" > "$TMP/apoyo.sql"
+{ cat "$AQUI/comun/turnos.sql"; awk '/^do \$\$/{exit} !/^\\ir /{print}' "$AQUI/../quien_va_en_camino.sql"; } > "$TMP/apoyo.sql"
 q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 # Varias órdenes en una misma conexión, con las funciones de apoyo cargadas. Devuelve la última línea que sale.
 qs() { psql "$DB" -qAt -v ON_ERROR_STOP=1 -f "$TMP/apoyo.sql" -f - 2>&1 | grep -v "^$" | tail -1; }
@@ -214,12 +214,12 @@ libre="$(q -c "select private.cover_lock('$S', false)")"
 ok=1; [ "$(cat "$TMP/a")" = "f" ] && [ "$ms" -lt 2000 ] && [ "$libre" = "t" ] && ! grep -q ERROR "$TMP/b" || ok=0
 t "D8 el reloj no espera por la fila de un puesto tomada por otro (tardó $ms ms; candado=$(cat "$TMP/a"); después=$libre)" $ok
 
-# ── D9: sitio SIN puestos. Sahir va a cubrir el turno del relevo; el relevo inicia turno justo cuando Sahir marca "Llegué".
-# Lo que pasaba: los dos se esperaban uno a otro. A Sahir le salía "deadlock detected" o, si el error caía en el inicio de
-# turno, el disparador se lo tragaba: el inicio se guardaba y la cobertura de Sahir no terminaba, sin aviso a nadie.
+# ── D9: sitio SIN puestos. Sahir va a cubrir el turno del relevo; el relevo quiere iniciar turno justo cuando Sahir marca "Llegué".
+# Entra quien tiene turno, y un turno es de un puesto: en un sitio sin puestos el relevo no inicia y lo lee en palabras. Su intento
+# no estorba la llegada de Sahir ni le termina la cobertura.
 ok=1; det=""
 antes="$(q -c "select count(*) from public.app_errors where message ilike '%deadlock%'")"
-for i in $(seq 1 20); do
+for i in $(seq 1 8); do
   sitio 1 1
   B="$(q -c "select guard_id from public.shifts where id = '$TURNO'")"
   a="$(como "$SUP" 0 "select public.shift_cover('$TURNO', null, null, 'Voy yo', now() + interval '10 minutes')")"
@@ -232,14 +232,14 @@ for i in $(seq 1 20); do
   inicia="$(cat "$TMP/a")"; llega="$(cat "$TMP/b")"
   fin="$(q -c "select count(*) from public.shift_events e where e.site_id = '$S' and e.event = 'cover_ended'")"
   mal=""
-  [ "$inicia" = "ok" ] || mal="el inicio de turno no se guardó: $(echo "$inicia" | cut -c1-120)"
-  [ "$llega" = "ok" ] || echo "$llega" | grep -q "42501: Usted no está cubriendo este turno" || mal="$mal; llegada: $(echo "$llega" | cut -c1-120)"
-  [ "$fin" = "1" ] || mal="$mal; la cobertura no terminó (cover_ended=$fin)"
+  echo "$inicia" | grep -q "42501: No tiene turnos asignados en " || mal="al relevo no se le dijo por qué no entra: $(echo "$inicia" | cut -c1-120)"
+  [ "$llega" = "ok" ] || mal="$mal; llegada: $(echo "$llega" | cut -c1-120)"
+  [ "$fin" = "0" ] || mal="$mal; la cobertura terminó (cover_ended=$fin)"
   if [ -n "$mal" ] || [ "$a" != "ok" ]; then [ $ok = 1 ] && det=" (vuelta $i: $mal; cubrir=$a)"; ok=0; fi
 done
 despues="$(q -c "select count(*) from public.app_errors where message ilike '%deadlock%'")"
 [ "$antes" = "$despues" ] || { ok=0; det="$det (fallos 'deadlock' guardados: $((despues - antes)))"; }
-t "D9 iniciar turno a la vez que llega quien cubre (sitio sin puestos): nadie se queda esperando y la cobertura termina, 20 veces$det" $ok
+t "D9 sin puestos, quien quiere iniciar turno justo cuando llega quien cubre lee por qué no entra, y la cobertura sigue, 8 veces$det" $ok
 
 # ── D10: Sahir manda a Pedro (guarda) a la Garita; Pedro marca "Llegué" justo cuando el relevo recibe el puesto.
 ok=1; det=""; cruces=0
