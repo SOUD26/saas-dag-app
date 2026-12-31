@@ -52,11 +52,27 @@ En cuántos lugares se decide: en uno, `PanicLaneRule.tally`. Sigue en uno. La b
 **Quien pidió SOS**
 - Con uno en error: "Mensaje de texto: enviado a 2, confirmado a 2, 1 con error."
 - Ya lo recibió el sistema: lo mismo, dentro de "PÁNICO RECIBIDO". No cambia el título: la alarma ya salió.
-- Sin internet y todos con error: "EL MENSAJE DIO ERROR". "Por internet todavía no llega y el teléfono dio error con el mensaje de texto: puede que no haya salido. Se sigue intentando por internet. Llame ahora."
+- Ya lo recibió el sistema y todos dieron error: "Mensaje de texto: 3 con error." Sin "enviado a 0".
+- Sin internet, el título sale de esta tabla, de arriba hacia abajo:
+
+| Qué pasó con los mensajes | Título |
+|---|---|
+| Alguno confirmado | "MENSAJE ENVIADO", como hoy |
+| Alguno está saliendo | "ENVIANDO POR MENSAJE…", como hoy |
+| Alguno sin respuesta, o no se sabe si salió | "MENSAJE SIN CONFIRMAR", como hoy |
+| Ninguno de los anteriores y al menos uno dio error, haya o no otros sin línea | "MENSAJE CON ERROR" |
+| Ninguno salió por falta de línea, sin errores | "SIN SEÑAL: NO HA SALIDO", como hoy |
+
+- Texto de "MENSAJE CON ERROR", todos con error: "Por internet todavía no llega. Mensaje de texto: 3 con error (puede ser falta de saldo). Puede que no haya salido. Se sigue intentando por internet. Llame ahora."
+- El mismo, mezclado: "Por internet todavía no llega. Mensaje de texto: falta 1, 2 con error (puede ser falta de saldo). Puede que no haya salido. Se sigue intentando por internet. Llame ahora."
+
+Android no distingue la falta de saldo: contesta "error" a secas. Por eso dice "puede ser" y nunca lo afirma.
 
 **Notificación con la app cerrada:** "Pánico recibido a las 9:05 PM. Mensaje de texto: enviado a 2, confirmado a 2, 1 con error."
 
-**Supervisor, monitoreo y administrador, en el caso:** "Mensaje de texto del teléfono (cuenta: 9:05 PM): enviado a 2, confirmado a 2, 1 con error. A quien le dio error puede que no le haya llegado: llame para asegurarse"
+**Supervisor, monitoreo y administrador, en el caso:** "Mensaje de texto del teléfono (cuenta: 9:05 PM): enviado a 2, confirmado a 2, 1 con error. A 1 de los 3 le dio error y puede que no le haya llegado. El teléfono no dice a cuál: llame a quien no haya respondido."
+- Si todos dieron error: "A los 3 les dio error y puede que no les haya llegado: llámelos."
+- Si además falta alguno, primero sale el consejo de hoy sobre los que faltan y después este.
 
 ## Lo que queda fuera
 
@@ -72,13 +88,16 @@ El nombre de la persona a la que le falló, y los dos avisos a quien pidió SOS 
 | C4 | Tras un error no se manda otra vez | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicLaneSmsTest.kt` |
 | C5 | Primero sin línea y al repetir da error: pasa de "falta" a "con error" y ya no se repite | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicLaneRuleTest.kt` |
 | C6 | Todos con error: ya hay algo que contar, el teléfono se lo dice a la notificación y al caso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicLaneRuleTest.kt` |
-| C7 | Todos con error y sin internet: "EL MENSAJE DIO ERROR" y manda a llamar | `test/panico_carril_propio_test.dart` |
+| C7 | Todos con error y sin internet: "MENSAJE CON ERROR", nombra la posible falta de saldo sin afirmarla y manda a llamar | `test/panico_carril_propio_test.dart` |
 | C8 | Uno con error y el sistema ya lo recibió: el título sigue siendo "PÁNICO RECIBIDO" y la cuenta dice el error | `test/panico_carril_propio_test.dart` |
 | C9 | El teléfono y la app dicen lo mismo en todas las combinaciones | `test/panico_sms_palabras_test.dart` |
-| C10 | El caso dice "1 con error" y aconseja llamar | `test/panico_carril_propio_test.dart` |
+| C10 | El caso dice "1 con error", que es 1 de 3, que no se sabe cuál, y a quién llamar; con todos en error, que llame a los 3 | `test/panico_carril_propio_test.dart` |
 | C11 | La base guarda el error aparte del enviado | `supabase/tests/panico_carril_propio.sql` |
 | C12 | Una cuenta de puros errores se acepta; una vacía se rechaza, y un número negativo también | `supabase/tests/panico_carril_propio.sql` |
 | C13 | Un APK anterior llama sin el dato: se guarda como hoy y el error queda sin saberse | `supabase/tests/panico_carril_propio.sql` |
 | C14 | Una cuenta vieja que llega tarde no pisa el error de una más nueva | `supabase/tests/panico_carril_propio.sql` |
 | C15 | Nadie anota la cuenta del pánico de otro, con llave o con sesión | `supabase/tests/panico_carril_propio.sql` |
 | C16 | Un pánico viejo, sin el dato: el caso se lee como hoy | `test/panico_carril_propio_test.dart` |
+| C17 | Sin internet, uno con error y otro sin línea: "MENSAJE CON ERROR", y la cuenta dice los dos | `test/panico_carril_propio_test.dart` |
+| C18 | Cada fila de la tabla de títulos da el suyo, también cuando se mezclan | `test/panico_carril_propio_test.dart` |
+| C19 | El sistema ya lo recibió y todos dieron error: "3 con error", sin "enviado a 0" | `test/panico_sms_palabras_test.dart` |
