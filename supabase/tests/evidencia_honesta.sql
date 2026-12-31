@@ -25,6 +25,7 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa Ev', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g, now() - interval '1 hour', now() + interval '6 hours');
   insert into public.patrol_points (id, company_id, site_id, name, code) values (pt, co, s, 'Portón', 'CODIGOPRUEBA00001');
   insert into public.patrol_rounds (id, company_id, site_id, due_at, expires_at, status)

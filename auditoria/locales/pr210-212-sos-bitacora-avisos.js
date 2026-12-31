@@ -228,11 +228,11 @@ module.exports = async (aud) => {
       const de = async (g, desde) => (await todas(desde)).find((a) => (a.source === 'late_start' || /no ha iniciado/i.test(a.title)) && (a.guard_id === g.id || new RegExp(g.nombre).test(`${a.title} ${a.detail}`)));
       const uno = async (g, tol) => {
         const ini = Date.now() + 75e3;
-        const { id } = await turno(g, porton, ini, ini + 20 * 60e3, tol);
+        const { id } = await turno(g, porton, ini, ini + 3600e3, tol);
         const a = await esperar(`aviso del turno con tolerancia ${tol}`, () => de(g, ini), { max: 300 + tol * 60, cada: 4 }).catch(async (e) => { throw new Error(`${e.message} · alertas nacidas: ${JSON.stringify((await todas(ini)).map((x) => `${x.source}|${x.title}|${x.created_at.slice(11, 19)}`))}`); });
         const d = (new Date(a.created_at).getTime() - (ini + tol * 60e3)) / 1000;
         await admin.rpc('case_close', { p_alert_id: a.id, p_outcome: 'justified', p_note: 'Prueba de Claude' }).catch((e) => aud.anota(`  - cierre del aviso: ${String(e.message).slice(0, 120)}`));
-        await admin.patch(`shifts?id=eq.${id}`, { ends_at: new Date().toISOString() }).catch(() => {});
+        await admin.patch(`shifts?id=eq.${id}`, { cancelled: true }); // libera el puesto para el turno siguiente
         return { a, d };
       };
       const { d: dc } = await uno(gc, 0);

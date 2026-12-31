@@ -30,6 +30,7 @@ begin
     (g2,   co,  null, 'guard', 'Guarda Dos', null, 'listag2' || substr(g2::text, 1, 6));
   insert into public.sites (id, company_id, client_id, name, lat, lng, radius_m) values
     (s, co, cl, 'Sitio Uno', 14.6, -90.5, 100), (s2, co, null, 'Sitio Dos', 14.7, -90.5, 100);
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita'), (co, s2, 'Garita');  -- todo turno es de un puesto (regla base 1)
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s2, co);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup2, s2, co);
 

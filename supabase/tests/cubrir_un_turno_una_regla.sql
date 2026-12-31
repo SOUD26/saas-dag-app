@@ -191,7 +191,7 @@ begin
 
   -- ===== N3: nadie llegó. A los 40 min del turno sale la roja; el turno termina sin que nadie llegue =====
   x := pg_temp.sitio(co, sup);
-  t1 := pg_temp.turno(co, x.s, x.garita, x.b, 40, -10, null);
+  t1 := pg_temp.turno(co, x.s, x.garita, x.b, 40, -25, null);
   perform pg_temp.ticks();
   al := pg_temp.alerta(x.s);
   -- Desde el PR 216 el puesto con turno cargado que nadie recibió ya tiene su roja "Puesto sin guarda" a los 5 min
@@ -220,7 +220,7 @@ begin
 
   -- ===== N4: lo mismo que N3, pero lo cubre el administrador =====
   x := pg_temp.sitio(co, sup);
-  t1 := pg_temp.turno(co, x.s, x.garita, x.b, 40, -10, null);
+  t1 := pg_temp.turno(co, x.s, x.garita, x.b, 40, -25, null);
   perform pg_temp.ticks();
   update public.shifts set starts_at = now() - interval '500 minutes', ends_at = now() - interval '20 minutes' where id = t1;
   r := pg_temp.t(r, 'N4a para el administrador también: lo ofrecido guarda y se ofrece el puesto', pg_temp.ofrecidos_que_no_guardan(adm, x.s) is null

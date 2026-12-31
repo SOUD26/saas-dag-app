@@ -3,6 +3,7 @@
 do $$
 declare
   co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); p1 uuid := gen_random_uuid();
+  p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid(); -- cada turno en su puesto (regla base 1)
   g1 uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); g3 uuid := gen_random_uuid(); g4 uuid := gen_random_uuid();
   g5 uuid := gen_random_uuid(); g6 uuid := gen_random_uuid();
   sh2 uuid := gen_random_uuid(); sh3 uuid := gen_random_uuid(); sh5 uuid := gen_random_uuid(); sh6 uuid := gen_random_uuid(); sh6b uuid := gen_random_uuid();
@@ -22,15 +23,15 @@ begin
     (g6, co, 'guard', 'Turno cancelado', null, 'ct6');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio turno', 14.6, -90.5, 100), (s2, co, 'Otro sitio turno', 14.7, -90.6, 100);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g1, s, co), (g2, s, co), (g3, s, co), (g4, s, co), (g6, s, co), (g5, s2, co);
-  insert into public.site_posts (id, company_id, site_id, name) values (p1, co, s, 'Garita');
+  insert into public.site_posts (id, company_id, site_id, name) values (p1, co, s, 'Garita'), (p2, co, s, 'Portón'), (p3, co, s, 'Bodega'), (p4, co, s2, 'Garita');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p1, 'reception', g1, now() - interval '1 hour');
 
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values
-    (sh2, co, s, g2, now() - interval '1 hour', now() + interval '7 hours'),
-    (sh3, co, s, g3, now() + interval '1 hour', now() + interval '9 hours'),
-    (sh5, co, s2, g5, now() - interval '1 hour', now() + interval '7 hours');
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at, cancelled) values
-    (sh6, co, s, g6, now() - interval '1 hour', now() + interval '7 hours', true);
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+    (sh2, co, s, p2, g2, now() - interval '1 hour', now() + interval '7 hours'),
+    (sh3, co, s, p3, g3, now() + interval '1 hour', now() + interval '9 hours'),
+    (sh5, co, s2, p4, g5, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at, cancelled) values
+    (sh6, co, s, p3, g6, now() - interval '1 hour', now() + interval '7 hours', true);
   perform private.shift_apply(sh2, 'arrival', 'app', now() - interval '50 minutes', g2);
   perform private.shift_apply(sh5, 'arrival', 'app', now() - interval '50 minutes', g5);
 
@@ -48,7 +49,7 @@ begin
        case when g1 = any(peers) and not (g2 = any(peers)) then 'ok' else 'FALLA' end;
 
   -- Un guarda con puesto Y turno aparece una sola vez
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values (sh6b, co, s, g1, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (sh6b, co, s, p1, g1, now() - interval '1 hour', now() + interval '7 hours');
   perform private.shift_apply(sh6b, 'arrival', 'app', now() - interval '30 minutes', g1);
   select coalesce(array_agg(user_id), '{}') into peers from private.panic_peers(s, g2);
   r := r || E'\nT9 guarda con puesto y turno cuenta una sola vez: ' || case when cardinality(peers) = 1 then 'ok' else 'FALLA ' || cardinality(peers) end;

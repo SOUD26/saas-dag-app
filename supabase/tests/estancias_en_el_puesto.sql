@@ -89,7 +89,7 @@ begin
   perform est.va(30); j := est.llega('Sahir');
   perform pg_temp.queda('C14 el turno no dice puesto y el sitio tiene dos: "Llegué" funciona igual y no se anota ninguna (D2)', 'nada', 'igual',
     (j ->> 'ok')::boolean and exists (select 1 from public.shift_events e where e.shift_id = est.i('turno') and e.event = 'cover_arrived'));
-  update public.guard_sites set post_id = est.i('Garita') where guard_id = est.i('Leo') and site_id = est.i('Casa');
+  update public.shifts set post_id = est.i('Garita') where id = est.i('turno');
   a := est.hay(); b := est.difs();
   perform pg_temp.di('C14 después le ponen puesto a ese turno: hoy empieza a contar y lo guardado no (D2)', a = 'nada' and b = 'D2 Sahir Garita', a || '; ' || b);
 

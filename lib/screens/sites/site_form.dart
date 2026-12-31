@@ -756,8 +756,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         Text(
           p.guardsRequired > 0
               ? 'Está uno a la vez. Cuente también al descansero.'
-              : 'Con 0, este puesto no pide guarda por su horario: si queda vacío y no hay un turno cargado, '
-                  'no suena «Puesto sin guarda». Si necesita un guarda, ponga 1 o más.',
+              : 'Con 0, este puesto no pide guarda y no se le pueden cargar turnos. Si necesita un guarda, ponga 1 o más.',
           style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
         ),
         if (widget.asAdmin) ...[

@@ -45,17 +45,20 @@ create function pg_temp.franja(p_quien text) returns text language sql as $$
   select coalesce(est.pide(p_quien, 'select string_agg((x ->> ''post_name'') || '', '' || (x ->> ''site_name'') || case when x ->> ''left_at'' is null then '''' else '' (no aparece)'' end, '' + '')
     from jsonb_array_elements(public.my_cover_active()) x'), 'nada') $$;
 
--- Leo no tiene puesto en Casa, que tiene dos: su turno no dice cuál es.
+-- Un turno viejo de Leo en Casa, que tiene dos puestos: no dice cuál es. Hoy la base ya no deja cargarlo así.
 create function pg_temp.sin_puesto() returns void language sql as $$
-  select est.mundo(); update public.shifts set post_id = null where id = est.i('turno');
-  update public.guard_sites set post_id = null where guard_id = est.i('Leo') and site_id = est.i('Casa') $$;
+  select est.mundo(); update public.guard_sites set post_id = null where guard_id = est.i('Leo') and site_id = est.i('Casa');
+  set local session_replication_role = replica; update public.shifts set post_id = null where id = est.i('turno');
+  set local session_replication_role = origin $$;
 -- Sahir llegó por el turno de Leo y después Juan por el de Eva, los dos sin puesto. Luego los dos turnos quedan con el suyo: Portón, y Garita o Bodega.
 create function pg_temp.dos_esperan(p_otro text, p_se_va boolean default false) returns void language plpgsql as $$
 declare v uuid := gen_random_uuid();
 begin
   perform pg_temp.sin_puesto();
   insert into public.site_posts (company_id, site_id, name) values (est.i('empresa'), est.i('Norte'), 'Rampa');
+  set local session_replication_role = replica;
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values (v, est.i('empresa'), est.i(p_otro), est.i('Eva'), est.hora(0), est.hora(120));
+  set local session_replication_role = origin;
   perform est.va(25); perform est.manda('Sahir'); perform est.va(26); perform est.llega('Sahir'); perform est.va(27);
   insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
   values (est.i('empresa'), est.i(p_otro), est.i(case p_otro when 'Casa' then 'Garita' else 'Bodega' end), est.i('Eva'), 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
@@ -146,16 +149,14 @@ begin
   a := est.ya('Sahir', format('select public.my_cover_off_close(%L)', (select e.id from public.shift_events e where e.event = 'covered' and e.covered_by = est.i('Sahir') and e.shift_id = est.i('turno'))));
   perform pg_temp.di('C47 (reglas base 28 y 35) y al tocar "Entendido" el aviso se cierra', coalesce(est.pide('Sahir', 'select public.my_cover_off()::text'), '[]') not like '%Usted ya no cubre%', a);
 
-  -- El turno no decía cuál puesto (Leo sin puesto, sitio de dos). No se inventa ninguno; cuando private.shift_post ya lo dice, cuenta ahí como hoy.
+  -- El turno no decía cuál puesto (Leo sin puesto, sitio de dos). No se inventa ninguno; cuando se lo ponen al turno, cuenta ahí.
   foreach q in array array['Sahir', 'Juan'] loop
-    foreach c in array array['en el turno', 'en la ficha de Leo', 'queda uno solo'] loop
+    foreach c in array array['en el turno'] loop
       perform pg_temp.sin_puesto();
       perform est.va(25); perform est.manda(q); perform est.va(30); perform est.llega(q); perform pg_temp.pasan(q, 'Casa', 31, 34); perform private.cover_arrival_tick();
       a := pg_temp.cuentan('Portón') || '/' || pg_temp.cuentan('Garita');
       perform pg_temp.di(format('C48 (regla base 3) %s llegó sin que se supiera el puesto: no cuenta en ninguno y no se le inventa uno (%s)', q, c), a = 'nadie/nadie', a);
-      if c = 'en el turno' then update public.shifts set post_id = est.i('Portón') where id = est.i('turno');
-      elsif c = 'en la ficha de Leo' then update public.guard_sites set post_id = est.i('Portón') where guard_id = est.i('Leo') and site_id = est.i('Casa');
-      else update public.site_posts set active = false where site_id = est.i('Casa') and id <> est.i('Portón'); end if;
+      update public.shifts set post_id = est.i('Portón') where id = est.i('turno');
       perform private.cover_arrival_tick(); a := pg_temp.cuentan('Portón') || '/' || pg_temp.cuentan('Garita');
       select extract(epoch from s.since - est.hora(0)) / 60 into b from public.post_stays s where s.cover_event is not null;
       perform pg_temp.di(format('C48 (regla base 1) le ponen Portón %s: en la siguiente pasada %s cuenta ahí, desde que llegó', c, q), a = q || '/nadie' and b::numeric = 30, a || ' ' || b);
