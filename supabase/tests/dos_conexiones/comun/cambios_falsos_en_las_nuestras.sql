@@ -51,3 +51,9 @@ select pg_temp.cambia('private.clock_lap(text)', 'execute format(''select privat
 drop trigger trg_alert_number on public.alerts;
 create constraint trigger trg_alert_number after insert or update on public.alerts deferrable initially immediate
   for each row when (new.case_no is null) execute function private.alert_number_last();
+
+-- falso: private.note_turn pide un candado a mano · la puerta del cuaderno se queda esperando su lugar
+select pg_temp.cambia('private.note_turn(uuid)', 'if pg_try_advisory_xact_lock(hashtext(''note_turn_all''), j) then return true; end if;', 'perform pg_advisory_xact_lock(hashtext(''note_turn_all''), j); return true;');
+
+-- falso: public.note_key_issue pide un candado a mano · otra función pide los lugares de la puerta por su cuenta
+select pg_temp.cambia('public.note_key_issue(uuid,timestamptz,jsonb)', E'\nbegin\n', E'\nbegin\n  perform pg_try_advisory_xact_lock(hashtext(''note_turn''), 1);\n');

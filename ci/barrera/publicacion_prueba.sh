@@ -13,8 +13,9 @@ listadas=$(SOLO_LISTAR=1 bash ci/publicar-funciones.sh ref-de-prueba | sed -n 's
 [ -n "$esperadas" ] && [ "$esperadas" = "$listadas" ] && ok "publicar-funciones.sh publica todas las funciones de supabase/functions" || no "publicar-funciones.sh no publica todas: esperadas [$esperadas], listadas [$listadas]"
 SOLO_LISTAR=1 bash ci/publicar-funciones.sh x | grep -q '^supabase functions deploy gate-link --project-ref x --no-verify-jwt$' \
   && SOLO_LISTAR=1 bash ci/publicar-funciones.sh x | grep -q '^supabase functions deploy resident-invite --project-ref x --no-verify-jwt$' \
-  && ! SOLO_LISTAR=1 bash ci/publicar-funciones.sh x | grep -v -e gate-link -e resident-invite | grep -q no-verify-jwt \
-  && ok "solo gate-link y resident-invite van sin verificación de JWT" || no "las banderas de JWT no son las esperadas"
+  && SOLO_LISTAR=1 bash ci/publicar-funciones.sh x | grep -q '^supabase functions deploy note-photo --project-ref x --no-verify-jwt$' \
+  && ! SOLO_LISTAR=1 bash ci/publicar-funciones.sh x | grep -v -e gate-link -e resident-invite -e note-photo | grep -q no-verify-jwt \
+  && ok "solo gate-link, resident-invite y note-photo van sin verificación de JWT" || no "las banderas de JWT no son las esperadas"
 for f in build.yml staging.yml; do
   grep -q 'ci/publicar-funciones.sh' "$F/$f" && ! grep -q 'supabase functions deploy' "$F/$f" \
     && ok "$f publica las funciones con ci/publicar-funciones.sh (todas, una sola regla)" \

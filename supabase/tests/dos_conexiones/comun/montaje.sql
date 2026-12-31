@@ -193,7 +193,7 @@ end $$;
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
   select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'atrasa', 'cierra_aviso', 'latido', 'panico_suelto') then c.beto
               when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro', 'inicia_tarde') then c.nuevo when p = 'marca' then c.sup
-              when p in ('entrega', 'rota') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
+              when p in ('entrega', 'rota', 'cuaderno') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
 -- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
 -- El envío de Beto a Garita: él no puede leer shift_events, la app se lo da en public.my_cover_off.
 create function cruces.envio(c cruces.caso) returns uuid language sql security definer as $$
@@ -235,6 +235,10 @@ begin
     when 'recibe' then perform public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb);
     when 'entrega' then perform public.record_handover(gen_random_uuid(), c.p2, 'delivery', '[]'::jsonb);
     when 'rota' then perform public.rotate_post(gen_random_uuid(), c.p2, '[]'::jsonb, c.p1, '[]'::jsonb);
+    when 'cuaderno' then  -- lo mismo que "rota", guardado en el teléfono. Si espera más de un segundo cede la llamada entera y el teléfono la repite: eso no es un choque
+      begin
+        perform public.note_send(gen_random_uuid(), 'rotate', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb), now());
+      exception when lock_not_available then null; end;
     when 'cierra_turno' then perform public.duty_close_by_admin((select h.id from public.post_handovers h where h.post_id = c.p2 and h.actor_id = c.ana and h.kind = 'reception' limit 1), 'prueba de cruces');
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)

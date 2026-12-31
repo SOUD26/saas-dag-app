@@ -259,6 +259,36 @@ if [ -n "$VERSION" ]; then
   t "C19 (regla base 36) el guarda no acepta la consecuencia mientras se publica: su versión queda entera, como antes o como después, y al final sin copias ($sale)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^antes,\ (antes|después)\;\ después(,\ después){3}\;\ después(,\ después){4}$ ]] && echo 1)"
 fi
+# C33 de docs/disenos/la-puerta-del-cuaderno.md (regla base 33): se cambia quién lee la hora de lo que llega tarde mientras un "No puedo llegar" y un "no puedo
+# dejar el puesto", los dos con una hora que no se puede comprobar, ya empezaron y esperan. Terminan con el texto de antes, y dejan la misma alerta y la
+# misma constancia que en calma. Otros dos empiezan con la migración hecha y sin guardar.
+PUERTA="$(ls supabase/migrations/*_la_puerta_del_cuaderno.sql 2>/dev/null)"
+if [ -n "$PUERTA" ]; then
+  sin_hora() {
+    haz "sup2: select public.cover_cant_arrive((select shift_id from public.shift_events where event = ''covered'' and covered_by = prueba.u(''sup2'') order by created_at limit 1), ''averia'', null, now() - interval ''3 hours'', null)" &
+    haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'', now() - interval ''3 hours'')" & }
+  # Lo mandaron hace 4 horas: el toque de hace 3 es de después.
+  hace_rato="update public.shift_events set created_at = created_at - interval '4 hours', happened_at = happened_at - interval '4 hours' where event = 'covered' and covered_by = prueba.u('sup2')"
+  constancias() { b -c "select count(*) || ' constancias: ' || coalesce(string_agg(n.kind || ' hace ' || round(extract(epoch from now() - n.said_at) / 60) || ' min', ', ' order by n.kind), 'ninguna') from private.note_receipts n"; }
+  nueva $N; for x in $SIGUEN; do aplica "$x"; done; b -c "$hace_rato" > /dev/null; sin_hora; wait; quedo > "$TMP/calma33"; c33="$(constancias)"
+  t "C33 en calma: los dos entran, con su constancia ($c33) $(errores)" "$([ -z "$(errores)" ] && [[ "$c33" = "2 constancias"* ]] && echo 1)"
+  for cuando in antes durante; do
+    nueva $N; for x in $SIGUEN; do [ "$x" = "$PUERTA" ] && break; aplica "$x"; done; b -c "$hace_rato" > /dev/null
+    if [ $cuando = antes ]; then
+      ( b -c "begin" -c "select private.cover_lock(site_id) from (select distinct site_id from public.shift_events where covered_by = prueba.u('sup2')) s" -c "select 1 from public.photo_tasks for update" -c "select pg_sleep(5)" -c "commit" > /dev/null ) &
+      for i in $(seq 300); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(5)%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+      sin_hora; for i in $(seq 100); do esperan="$(b -c "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")"; [ "$esperan" -ge 2 ] && break; sleep 0.02; done
+    fi
+    ( b -1 -f "$PUERTA" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    if [ $cuando = durante ]; then
+      for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+      sin_hora; esperan=2
+    fi
+    wait; quedo > "$TMP/quedo"; sale="$(constancias)"
+    t "C33 $([ $cuando = antes ] && echo "empezaron antes de publicar y terminan después" || echo "empiezan con la migración hecha y sin guardar"): la misma alerta y la misma constancia que en calma ($sale; esperaban $esperan) $(errores) $(diff "$TMP/calma33" "$TMP/quedo" | head -6)" \
+      "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [ "$esperan" -ge 2 ] && [ "$sale" = "$c33" ] && cmp -s "$TMP/calma33" "$TMP/quedo" && echo 1)"
+  done
+fi
 # "Lo que ya había empezado", de docs/disenos/el-turno-dice-su-puesto.md (regla base 1): monitoreo iba a la mitad de mandar a cubrir el Portón cuando se publica. Sigue con su
 # texto viejo, que no marca la cobertura; la segunda migración lo espera y la marca. Y quien manda entre una y otra ya la marca solo.
 PUESTO="$(ls supabase/migrations/*_el_turno_dice_su_puesto_[12].sql 2>/dev/null)"
