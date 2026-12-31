@@ -210,4 +210,7 @@ do $$ declare q text; begin
   perform pg_temp.es('C16 con el de la entrada sí', pg_temp.avisa('Ana', null, null, jsonb_build_object('code', q)) || ' ' || pg_temp.avisos(), 'avisado 1');
 end $$;
 
-select renglon from informe order by n;
+-- correr_todo.sh solo da por buena una prueba que dice INFORME.
+\pset format unaligned
+\pset tuples_only on
+select 'INFORME:' || E'\n' || string_agg(renglon, E'\n' order by n) from informe;
