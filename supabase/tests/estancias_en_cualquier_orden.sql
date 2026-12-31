@@ -120,6 +120,10 @@ begin
         for r in select distinct left(d, 2) as n from unnest(string_to_array(v_d, ', ')) d where v_d <> 'igual' loop
           nombres := nombres || jsonb_build_object(r.n, coalesce((nombres ->> r.n)::int, 0) + 1); end loop;
         v_mal := case when exists (select 1 from unnest(string_to_array(v_d, ', ')) d where v_d <> 'igual' and left(d, 3) not in ('D1 ', 'D4 ', 'D6 ')) then 'con hoy: ' || v_d end;
+        -- C8 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: con un puesto recibido a la vez, y nadie sale antes de entrar.
+        if exists (select 1 from public.post_stays s where s.company_id = est.i('empresa') and s.ended_at < s.since)
+          or exists (select 1 from public.post_stays s where s.company_id = est.i('empresa') and s.ended_at is null and s.reception_id is not null group by s.guard_id having count(*) > 1)
+          then v_mal := concat_ws('; ', v_mal, 'C8: dos puestos a la vez, o sale antes de entrar: ' || est.hay()); end if;
         begin
           v_d := est.recarga();
           raise exception using errcode = 'ZZ999';
@@ -191,6 +195,67 @@ begin
   execute replace(v_def, 'coalesce(h.happened_at, h.created_at) >= coalesce(a.happened_at, a.created_at)', 'coalesce(h.happened_at, h.created_at) >= a.created_at');
   r := est.todos('un turno', 'nada', 2);
   insert into informe (renglon) values ('C15e la misma prueba con la regla mal puesta la encuentra' || case when r.malos > 0 then ': ok' else ' [ninguno malo]: FALLA' end);
+end $$;
+
+-- C19 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: ocho historias de dos y tres guardas, sin señal, en todos los órdenes en que pueden entrar (lo de cada uno, en su orden).
+-- t: el minuto en que lo tocó. Todo entra a partir del minuto 480. queda: lo que tiene que quedar escrito, sea cual sea el orden.
+create temp table historia (e int primary key, nombre text, queda text);
+insert into historia values
+  (1, 'a Leo lo relevan sin que entregue', 'Leo tuvo Garita 12:00 a 14:00 displaced | Juan tuvo Garita 14:00 a 18:00 delivered'),
+  (2, 'relevo con entrega', 'Leo tuvo Garita 12:00 a 13:55 delivered | Juan tuvo Garita 14:00 a 18:00 delivered'),
+  (3, 'tres seguidos sin entregar', 'Eva tuvo Garita 12:00 a 14:00 displaced | Leo tuvo Garita 14:00 a 16:00 displaced | Juan tuvo Garita 16:00 a 18:00 delivered'),
+  (4, 'tres seguidos, y la primera entrega cuando ya la relevaron', 'Eva tuvo Garita 12:00 a 14:00 displaced | Leo tuvo Garita 14:00 a 15:50 delivered | Juan tiene Garita 16:00'),
+  (5, 'dos que se siguen por dos puestos', 'Leo tuvo Garita 12:00 a 13:40 moved | Leo tuvo Portón 13:40 a 15:20 displaced | Juan tuvo Garita 14:00 a 15:20 moved | Juan tiene Portón 15:20'),
+  (6, 'uno que entrega y vuelve a recibir', 'Leo tuvo Garita 12:00 a 14:00 delivered | Juan tuvo Garita 14:00 a 18:00 delivered | Leo tiene Garita 18:00'),
+  (7, 'uno que pasa por otro puesto y regresa', 'Leo tuvo Garita 12:00 a 14:00 displaced | Juan tuvo Garita 14:00 a 17:00 displaced | Leo tuvo Portón 14:10 a 17:00 moved | Leo tiene Garita 17:00'),
+  (8, 'relevo sin entrega y Juan sigue ahí', 'Leo tuvo Garita 12:00 a 14:00 displaced | Juan tiene Garita 14:00');
+create temp table paso (e int, g text, n int, p text, k text, t numeric);
+insert into paso values
+  (1,'Leo',1,'Garita','reception',0), (1,'Juan',1,'Garita','reception',120), (1,'Juan',2,'Garita','delivery',360),
+  (2,'Leo',1,'Garita','reception',0), (2,'Leo',2,'Garita','delivery',115), (2,'Juan',1,'Garita','reception',120), (2,'Juan',2,'Garita','delivery',360),
+  (3,'Eva',1,'Garita','reception',0), (3,'Leo',1,'Garita','reception',120), (3,'Juan',1,'Garita','reception',240), (3,'Juan',2,'Garita','delivery',360),
+  (4,'Eva',1,'Garita','reception',0), (4,'Eva',2,'Garita','delivery',300), (4,'Leo',1,'Garita','reception',120), (4,'Leo',2,'Garita','delivery',230), (4,'Juan',1,'Garita','reception',240),
+  (5,'Leo',1,'Garita','reception',0), (5,'Leo',2,'Portón','reception',100), (5,'Juan',1,'Garita','reception',120), (5,'Juan',2,'Portón','reception',200),
+  (6,'Leo',1,'Garita','reception',0), (6,'Leo',2,'Garita','delivery',120), (6,'Juan',1,'Garita','reception',120), (6,'Juan',2,'Garita','delivery',360), (6,'Leo',3,'Garita','reception',360),
+  (7,'Leo',1,'Garita','reception',0), (7,'Leo',2,'Portón','reception',130), (7,'Juan',1,'Garita','reception',120), (7,'Leo',3,'Garita','reception',300),
+  (8,'Leo',1,'Garita','reception',0), (8,'Juan',1,'Garita','reception',120);
+do $$
+declare h record; x record; z record; v_n int; v_mal int; v_ej text; v_total int := 0; v_hay text;
+begin
+  if current_setting('prueba.modo') <> '' then return; end if;  -- repartida por modos, esta parte ya corrió
+  for h in select * from historia order by e loop
+    v_n := 0; v_mal := 0; v_ej := null;
+    for x in with recursive o (ks, n) as (
+        select array[]::text[], 0
+        union all select o.ks || (p.g || p.n), o.n + 1 from o join paso p on p.e = h.e and p.g || p.n <> all (o.ks) and (p.n = 1 or p.g || (p.n - 1) = any (o.ks)))
+      select ks from o where n = (select count(*) from paso where e = h.e)
+    loop
+      perform est.mundo();
+      for z in select p.*, u.i from unnest(x.ks) with ordinality u (k, i) join paso p on p.e = h.e and p.g || p.n = u.k order by u.i loop
+        perform est.va(480 + z.i * 0.2);
+        perform est.ya(z.g, format('select r_id from public.record_handover(gen_random_uuid(), %L, %L, ''[]'', p_happened_at => %L, p_clock => %L)', est.i(z.p), z.k, est.hora(z.t),
+          jsonb_build_object('age_s', round((est.min() - z.t) * 60), 'sent', reloj.now())));
+      end loop;
+      v_n := v_n + 1; v_hay := est.hay();
+      -- La misma historia, y quien contesta "quién está" dice las mismas personas que lo guardado.
+      if v_hay <> h.queda or (select count(*) from public.site_posts sp cross join lateral private.post_people(sp.id) g where sp.company_id = est.i('empresa') and g.reception_id is not null)
+                             <> (select count(*) from public.post_stays s where s.company_id = est.i('empresa') and s.ended_at is null)
+        then v_mal := v_mal + 1; v_ej := coalesce(v_ej, array_to_string(x.ks, ', ') || ' → ' || v_hay); end if;
+    end loop;
+    v_total := v_total + v_n;
+    insert into informe (renglon) values (format('C19 %s, en sus %s órdenes: una sola historia', h.nombre, v_n) || case when v_mal = 0 and v_n > 0 then ': ok' else format(' [%s distintas; la primera: %s]: FALLA', v_mal, v_ej) end);
+  end loop;
+  insert into informe (renglon) values ('C19 son 73 órdenes' || case when v_total = 73 then ': ok' else ' [' || v_total || ']: FALLA' end);
+
+  -- C22 del mismo diseño: Juan tenía Garita y además la cubría; Beto la recibe.
+  perform est.mundo(); perform est.recibe('Juan', 'Garita'); perform est.va(25); perform est.manda('Juan'); perform est.va(30); perform est.llega('Juan');
+  v_n := (select count(*) from public.post_stays s where s.guard_id = est.i('Juan') and s.ended_at is null);
+  perform est.va(40); perform est.recibe('Beto', 'Garita');
+  v_mal := (select count(*) from public.push_outbox o where o.user_id = est.i('Juan') and o.kind = 'post_lost' and o.title = 'Ya no tiene el puesto');
+  insert into informe (renglon) values ('C22 quien tenía y además cubría el mismo puesto, y otro lo recibe: queda desplazado, sale de los dos y se le avisa una vez'
+    || case when v_n = 2 and v_mal = 1 and est.abiertas() = 'Beto tiene Garita'
+                 and exists (select 1 from public.post_holder_ends n where n.guard_id = est.i('Juan') and n.reason = 'displaced' and n.by_guard_id = est.i('Beto')) then ': ok'
+            else format(' [tenía %s; avisos %s; %s]: FALLA', v_n, v_mal, est.hay()) end);
 end $$;
 do $$ begin raise exception E'\nINFORME:\n%', (select string_agg(renglon, E'\n' order by n) from informe); end $$;
 rollback;

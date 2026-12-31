@@ -33,6 +33,7 @@ declare
   s uuid := gen_random_uuid(); s0 uuid := gen_random_uuid(); sx uuid := gen_random_uuid();
   f1 uuid := gen_random_uuid(); f2 uuid := gen_random_uuid(); f3 uuid := gen_random_uuid(); gar uuid := gen_random_uuid();
   p0 uuid := gen_random_uuid(); px uuid := gen_random_uuid(); sh uuid := gen_random_uuid();
+  sz uuid := gen_random_uuid(); fz uuid := gen_random_uuid();
   uid uuid; r text := ''; j jsonb; n int; x public.patrol_rounds; y record; ok boolean; v uuid := gen_random_uuid();
 begin
   insert into public.companies (id, name) values (co, 'Empresa Zonas');
@@ -266,6 +267,28 @@ begin
      select 1 from public.patrol_rounds where site_id = s and status = 'pending'));
   r := pg_temp.t(r, 'A2 queda en la bitácora de auditoría', exists (
      select 1 from public.audit_log where company_id = co and action = 'patrol_zone_saved'));
+
+  -- ===== C5 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: todo sin señal, y entra junto =====
+  -- Pedro recibió hace 40 min, tocó sus puntos, entregó hace 20 y ahora entra todo. Ya no tiene el puesto: cuenta por la hora en que lo tuvo.
+  insert into public.sites (id, company_id, name, lat, lng, radius_m) values (sz, co, 'Sin señal', 14.6, -90.5, 300);
+  insert into public.guard_sites (guard_id, site_id, company_id) values (g4, sz, co);
+  insert into public.site_posts (id, company_id, site_id, name) values (fz, co, sz, 'Fase Z');
+  insert into public.patrol_points (company_id, site_id, post_id, name, code, sort_order, created_at)
+  select co, sz, fz, 'Z' || q.i, 'ZONAFZPUNTO00000' || q.i, q.i, now() - interval '1 day' from generate_series(1, 3) q(i);
+  insert into public.patrol_settings (site_id, company_id, enabled, enabled_at, every_minutes, window_minutes, by_zone) values (sz, co, true, now() - interval '1 hour', 720, 60, true);
+  insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, points_total)
+  values (co, sz, fz, true, now() - interval '50 minutes', now() + interval '10 minutes', 3) returning * into x;
+  perform pg_temp.como(g4);
+  perform public.record_handover(gen_random_uuid(), fz, 'reception', '[]'::jsonb, p_happened_at => now() - interval '40 minutes', p_clock => '{"age_s": 2400}');
+  perform public.record_handover(gen_random_uuid(), fz, 'delivery', '[]'::jsonb, p_happened_at => now() - interval '20 minutes', p_clock => '{"age_s": 1200}');
+  j := public.patrol_scan(gen_random_uuid(), 'ZONAFZPUNTO000001', 14.6, -90.5, now() - interval '30 minutes', null, 8, false);
+  r := pg_temp.t(r, 'C5 el punto que tocó mientras lo tenía cuenta, aunque su recepción haya entrado después', (j ->> 'in_round')::boolean and j ->> 'other_zone' is null);
+  j := public.patrol_scan(gen_random_uuid(), 'ZONAFZPUNTO000002', 14.6, -90.5, now() - interval '44 minutes', null, 8, false);
+  r := pg_temp.t(r, 'C5 cuatro minutos antes de recibir también: hay cinco de margen', (j ->> 'in_round')::boolean);
+  j := public.patrol_scan(gen_random_uuid(), 'ZONAFZPUNTO000003', 14.6, -90.5, now() - interval '46 minutes', null, 8, false);
+  r := pg_temp.t(r, 'C5 seis minutos antes, no', not (j ->> 'in_round')::boolean and j ->> 'other_zone' = 'Fase Z');
+  j := public.patrol_scan(gen_random_uuid(), 'ZONAFZPUNTO000003', 14.6, -90.5, now() - interval '15 minutes', null, 8, false);
+  r := pg_temp.t(r, 'C5 y después de entregar, tampoco', not (j ->> 'in_round')::boolean and j ->> 'other_zone' = 'Fase Z');
 
   raise exception 'INFORME rondas por zona:%', r;
 end $$;
