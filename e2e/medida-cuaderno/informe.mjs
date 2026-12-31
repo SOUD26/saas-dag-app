@@ -1,6 +1,6 @@
 // Junta lo que vio el teléfono (medir.mjs) con lo que quedó en la base (revisar.sql) y dice si la medida pasa. Sale con 1 si no.
 import { readFileSync } from "node:fs";
-const [m, b] = process.argv.slice(2, 4).map((f) => JSON.parse(readFileSync(f, "utf8")));
+const [m, b, antes, despues] = process.argv.slice(2, 6).map((f) => JSON.parse(readFileSync(f, "utf8")));
 const puntos = [
   [`Suben las ${m.total} anotaciones de ${m.telefonos} teléfonos, una vez cada una y a nombre de su dueño (${b.recibidas} recibidas, ${b.aplicadas} aplicadas, ${b.registros} registros; ${m.repetidasAProposito} mandadas dos veces a propósito)${b.otras ? " " + JSON.stringify(b.otras) : ""}`,
     b.recibidas === m.total && b.aplicadas === m.total && b.registros === m.total],
@@ -12,4 +12,7 @@ const puntos = [
 console.log("### Vuelta de la señal para muchos a la vez, por internet (C22)\n");
 for (const [t, ok] of puntos) console.log(`- ${ok ? "ok" : "**FALLA**"}: ${t}`);
 if (Object.keys(m.fallos).length) { console.log("\nRespuestas malas que vio el teléfono:"); for (const [k, n] of Object.entries(m.fallos)) console.log(`- ${n} × ${k}`); }
+const gasto = Object.entries(despues).map(([k, x]) => ({ q: x.q, n: x.n - (antes[k]?.n || 0), ms: x.ms - (antes[k]?.ms || 0) })).filter((x) => x.n > 0).sort((x, y) => y.ms - x.ms);
+console.log(`\nEn qué se fue el tiempo de la base (${Math.round(gasto.reduce((t, x) => t + x.ms, 0) / 1000)} s en total):`);
+for (const x of gasto.slice(0, 20)) console.log(`- ${(x.ms / 1000).toFixed(1)} s, ${x.n} veces, ${(x.ms / x.n).toFixed(1)} ms cada una: ${x.q.replace(/[|`]/g, " ")}`);
 process.exit(puntos.every(([, ok]) => ok) ? 0 : 1);
