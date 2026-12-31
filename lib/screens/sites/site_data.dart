@@ -291,6 +291,7 @@ class SiteFull {
     this.lat,
     this.lng,
     this.radius = 100,
+    this.reliefEarly = 30,
     this.region,
     this.clientId,
     this.proposedClientName = '',
@@ -318,6 +319,9 @@ class SiteFull {
   double? lat;
   double? lng;
   int radius;
+
+  /// Desde cuántos minutos antes de su hora puede recibir el relevo (regla base 27). Lo guarda `set_site_relief_early`.
+  int reliefEarly;
 
   /// Departamento (GT), provincia (CR) o estado. null = aún no se buscó; '' = no se encontró.
   String? region;
@@ -404,7 +408,7 @@ Future<SiteFull> loadSiteFull(String id) async {
           .select('guard_id, post_id')
           .eq('site_id', id)
           .eq('active', true).limit(kMaxRows));
-  final regionF = runOnce(supabase.from('sites').select('region').eq('id', id).maybeSingle());
+  final regionF = runOnce(supabase.from('sites').select('region, relief_early_min').eq('id', id).maybeSingle());
 
   await Future.wait<Object?>([sF, postsF, implF, contactsF, assignF, regionF]);
   final s = await sF;
@@ -412,7 +416,7 @@ Future<SiteFull> loadSiteFull(String id) async {
   final impl = await implF;
   final contacts = await contactsF;
   final assign = await assignF;
-  final region = (await regionF)?['region'] as String?;
+  final extra = await regionF;
 
   final postList = <EditPost>[
     for (final p in posts)
@@ -453,7 +457,8 @@ Future<SiteFull> loadSiteFull(String id) async {
 
   return SiteFull(
     id: s['id'] as String,
-    region: region,
+    region: extra?['region'] as String?,
+    reliefEarly: (extra?['relief_early_min'] as num?)?.toInt() ?? 30,
     companyId: s['company_id'] as String?,
     name: (s['name'] as String?) ?? '',
     address: (s['address'] as String?) ?? '',
