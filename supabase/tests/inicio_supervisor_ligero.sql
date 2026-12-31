@@ -27,8 +27,9 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
   -- 3 turnos dentro de las últimas 24 h (el patrón que antes repetía el cálculo ~20 veces)
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
-  select co, s, g, now() - interval '1 hour' * k, now() - interval '1 hour' * k + interval '50 minutes' from generate_series(1, 3) k;
+  select co, s, g, now() - interval '1 hour' * k, now() - interval '1 hour' * k + interval '1 hour' from generate_series(1, 3) k;
 
   -- 1 site_punctuality: una sola llamada y el turno más reciente
   perform set_config('x.n', '0', false);

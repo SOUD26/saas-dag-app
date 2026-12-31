@@ -191,8 +191,8 @@ begin
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;
   begin
-    perform prueba.haz('datos: update public.site_posts set cover_from = ((now() + interval ''5 hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''6 hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')');
     perform pg_temp.entrega(); perform prueba.haz('datos: update public.shifts set cancelled = true');
+    perform prueba.haz('datos: update public.site_posts set cover_from = ((now() + interval ''5 hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''6 hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')');
     w := pg_temp.minutos(12);
     r := pg_temp.t(r, 'C41 ... un puesto que a esa hora no pide guarda no abre alerta', w = 'nadie' and pg_temp.abiertas() = 0, w || pg_temp.abiertas());
     raise exception using errcode = 'P0F02';
@@ -252,11 +252,11 @@ begin
   end loop;
 
   begin
-    -- Sin puestos: cada guarda que falta es su propio problema.
+    -- Sin puestos y con turnos viejos, que hoy la base ya no deja cargar así: cada guarda que falta es su propio problema.
     perform pg_temp.entrega();
-    perform prueba.haz('datos: update public.site_posts set active = false where id = prueba.u(''garita'')');
+    perform prueba.haz('datos: set local session_replication_role = replica; update public.site_posts set active = false where id = prueba.u(''garita''); set local session_replication_role = origin');
     a := pg_temp.nace('no_inicio_turno', 'red', 'garita-sitio', 'g1', null, 'late_start', prueba.u('turno1')); w := pg_temp.corre(a, 5);
-    perform prueba.haz('datos: insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values (prueba.n(''turno-b''), prueba.u(''empresa''), prueba.u(''garita-sitio''), prueba.u(''g2''), now(), now() + interval ''5 hours'')');
+    perform prueba.haz('datos: set local session_replication_role = replica; insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values (prueba.n(''turno-b''), prueba.u(''empresa''), prueba.u(''garita-sitio''), prueba.u(''g2''), now(), now() + interval ''5 hours''); set local session_replication_role = origin');
     b := pg_temp.nace('no_inicio_turno', 'red', 'garita-sitio', 'g2', null, 'late_start', prueba.u('turno-b')); v := pg_temp.corre(b, 4);
     r := pg_temp.t(r, 'C66 sitio sin puestos y faltan dos: dos alertas, cada una desde su minuto 0', b is not null and w = '0 sup sup2' and v = '0 sup sup2' and (pg_temp.al(a)).step = 2 and (pg_temp.al(b)).step = 1, coalesce(b::text, 'no nació') || w || v || (pg_temp.al(a)).step);
     perform pg_temp.haz(format('sup: select public.case_close(%L, ''justified'', null, ''Ya llegó'')', a)); v := pg_temp.corre(b, 15, 4);

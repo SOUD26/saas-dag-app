@@ -329,9 +329,9 @@ create function prueba.recibido(quien text) returns uuid language sql stable sec
 create function prueba.tarea() returns uuid language sql stable security definer as $f$
   select id from public.photo_tasks order by created_at desc, notify_at desc limit 1 $f$;
 create function prueba.codigo(p text) returns text language sql stable security definer as $f$ select code from public.patrol_points where id = prueba.u(p) $f$;
--- Un turno en Portón para el segundo guarda, que empieza ahora.
+-- Un turno en Portón para el segundo guarda, que empieza ahora. El puesto pasa a pedir guarda: uno que no necesita a nadie no lleva turno.
 create function prueba.turno_porton(id text, quien text default 'g2', horas int default 5) returns text language sql as $f$
-  select format('datos: insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n(%L), prueba.u(''empresa''), prueba.u(''porton-sitio''), prueba.u(''porton''), prueba.u(%L), now(), now() + interval ''%s hours'')', id, quien, horas) $f$;
+  select format('datos: update public.site_posts set guards_required = greatest(guards_required, 1) where id = prueba.u(''porton''); insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n(%L), prueba.u(''empresa''), prueba.u(''porton-sitio''), prueba.u(''porton''), prueba.u(%L), now(), now() + interval ''%s hours'')', id, quien, horas) $f$;
 create function prueba.qr() returns text language sql stable security definer as $f$ select code from private.site_entry_qr where site_id = prueba.u('porton-sitio') and replaced_at is null $f$;
 -- Un inicio de turno que el teléfono guardó sin señal hace p_min minutos.
 create function prueba.tarde(quien text, sitio text, id text, p_min int) returns text language sql as $f$

@@ -195,6 +195,7 @@ begin
 
   -- ===== Supervisor que cubre Fase 2 hace la ronda con su usuario =====
   update public.post_handovers set created_at = now() - interval '1 hour' + case when kind = 'delivery' then interval '1 second' else interval '0' end where post_id = f2;
+  update public.shifts set ends_at = now() - interval '61 minutes' where id = v; -- el de g2 en Fase 2 ya terminó
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   values (sh, co, s, g4, f2, now() - interval '1 hour', now() + interval '6 hours');
   insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, covered_by,
@@ -229,6 +230,7 @@ begin
   insert into public.patrol_points (company_id, site_id, post_id, name, code) values (co, s, f2, 'Extra F2', 'ZONAF2PUNTO000002');
   update public.post_handovers set created_at = now() - interval '20 days' where post_id = f2;
   delete from public.shift_events where shift_id = sh;
+  update public.shifts set cancelled = true where id = sh; -- un puesto con turnos por venir no se quita
   update public.site_posts set active = false where id = f2;
   r := pg_temp.t(r, 'Q2 puesto vacío se quita; sus puntos QR pasan a "Todo el sitio" (no se borran)',
      not exists (select 1 from public.patrol_points where post_id = f2)

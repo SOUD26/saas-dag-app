@@ -99,6 +99,9 @@
 --      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
 --   R29 "¿Hasta cuándo tiene alguien el puesto?" (docs/disenos/ningun-reloj-saca-del-puesto.md, C18; reglas base 27 y 28): hasta que lo entrega, otro
 --      lo recibe o administración cierra el turno. Si ya cumplió y no aparece lo dice private.post_people; cuándo suelta su teléfono, private.guard_duty_now.
+--   R30 "¿De qué puesto es un turno, cuándo pide guarda el puesto y qué es una cobertura?" (docs/disenos/el-turno-dice-su-puesto.md, C19; reglas base 1,
+--      3 y 6): el puesto de un turno lo pone private.shift_fits y lo lee private.shift_post; el horario de un puesto lo da private.post_hours; una
+--      cobertura es public.shifts.is_cover, que marca solo public.site_cover_open; la llave del aviso de "no inició", private.late_key.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
@@ -646,6 +649,22 @@ create function pg_temp.sueltan_telefono() returns text language sql as $f$
 create function pg_temp.reporte_con_horas(codigo text) returns boolean language sql as $f$
   select x !~ '\mpublic\.post_stays\M' or x ~ '\minterval\M|\mnow\s*\(|\mends_at\M' or x ~ '\mand\s+(s\.)?(reception_id|cover_event)\s+is\s'
     from (select split_part(lower(pg_temp.limpio(codigo)), 'public.shift', 1) as x) f $f$;
+-- R30: funciones que vuelven a deducir algo que el turno o el puesto ya dicen. Una por pregunta; nada = todo bien.
+create function pg_temp.turno_deducido(p_que text) returns text language sql as $f$
+  select string_agg(q, ', ' order by q) from (
+    select n.nspname || '.' || p.proname as q, lower(pg_temp.limpio(p.prosrc)) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private')) f
+   where case p_que
+     -- El puesto de un turno, sacado de la ficha del guarda.
+     when 'puesto' then q not in ('private.guard_site_post', 'private.shift_fits') and c ~ '\mprivate\.guard_site_post\s*\('
+     -- Turnos en curso buscados por cuándo empezaron: uno de 7 días desaparece al segundo.
+     when 'empezó' then c ~ '\mstarts_at\s*(>=?|between)\s*(now\(\)|([a-z_]+\.)?created_at)\s*-\s*interval\s+''(\d+ hours|\d+ days?)''' and c !~ '\mends_at\s*>=?\s*now\(\)'
+     when 'nota' then c ~ 'like\s+''cobertura' or c ~ '\mpublic\.shifts\M' and c ~ '(left|starts_with|strpos)\s*\([^)]*notes'
+     -- El horario de un puesto. private.shift_fits lo escribe en su mensaje y private.post_need busca cuándo abrió por última vez.
+     when 'horario' then q not in ('private.post_hours', 'private.shift_fits', 'private.post_need') and c ~ 'cover_from\s*(=|<|>|end|::)|[=<>]\s*([a-z_]+\.)?cover_from'
+       and c ~ '\mcover_to\M' and c !~ 'update\s+public\.site_posts\M'
+     when 'llave' then q <> 'private.late_key' and c ~ 'md5\s*\([^)]*''\|(late|30)'''
+     when 'marca' then c ~ '\mis_cover\s*(:?=)\s*(true|false|p_|v_)|insert\s+into\s+(public\.)?shifts\s*\([^)]*\mis_cover\M' end $f$;
 -- R21: las estancias. Quién las escribe, quién las lee (función, vista o política) y quién pregunta si terminaron.
 create function pg_temp.estancias() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -1454,6 +1473,21 @@ begin
   r := pg_temp.t(r, 'S29 C27 detecta si vuelve a mirar solo a quien recibió, o a ponerle horas',
     pg_temp.reporte_con_horas(replace(w, 's.guard_id = p_guard and p_at', 's.guard_id = p_guard and s.reception_id is not null and p_at'))
     and pg_temp.reporte_con_horas(replace(w, 'p_at >= s.since', 'p_at >= s.since and p_at < now() + interval ''30 minutes''')));
+  -- R30 (C19 de docs/disenos/el-turno-dice-su-puesto.md, reglas base 1, 3 y 6): lo que el turno y el puesto ya dicen no se deduce otra vez.
+  select string_agg(k || ': ' || pg_temp.turno_deducido(k), '; ' order by k) into v from unnest(array['puesto', 'empezó', 'nota', 'horario', 'llave']) k;
+  r := pg_temp.t(r, 'R30 C19 nadie más deduce el puesto de un turno, su cobertura, el horario del puesto ni la llave de su aviso' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.turno_deducido('marca');
+  r := pg_temp.t(r, 'R30 C19 una cobertura la marca solo public.site_cover_open (' || coalesce(v, 'nadie') || ')', v = 'public.site_cover_open');
+  create function private.zz_puesto(p uuid) returns uuid language sql as $f$ select coalesce(sh.post_id, private.guard_site_post(sh.guard_id, sh.site_id)) from public.shifts sh where sh.id = p $f$;
+  create function private.zz_curso(p uuid) returns uuid language sql as $f$ select sh.id from public.shifts sh where sh.site_id = p and sh.starts_at > now() - interval '24 hours' and sh.starts_at <= now() $f$;
+  create function private.zz_nota(p uuid) returns boolean language sql as $f$ select sh.notes like 'Cobertura:%' from public.shifts sh where sh.id = p $f$;
+  create function private.zz_hora(p uuid) returns boolean language sql as $f$ select sp.cover_from = sp.cover_to or now()::time between sp.cover_from and sp.cover_to from public.site_posts sp where sp.id = p $f$;
+  create function private.zz_llave(p uuid) returns uuid language sql as $f$ select md5(p::text || '|late')::uuid $f$;
+  create function private.zz_tapa(p uuid) returns void language sql as $f$ update public.shifts set is_cover = true where id = p $f$;
+  select string_agg(pg_temp.turno_deducido(k), ', ' order by k collate "C") into v from unnest(array['puesto', 'empezó', 'nota', 'horario', 'llave', 'marca']) k;
+  r := pg_temp.t(r, 'S30 C19 detecta a quien vuelve a deducir cada una de las seis  [' || v || ']',
+    v = 'private.zz_curso, private.zz_hora, private.zz_llave, private.zz_tapa, public.site_cover_open, private.zz_nota, private.zz_puesto');
+  drop function private.zz_puesto(uuid); drop function private.zz_curso(uuid); drop function private.zz_nota(uuid); drop function private.zz_hora(uuid); drop function private.zz_llave(uuid); drop function private.zz_tapa(uuid);
   -- R22 (C25 de docs/disenos/el-caso-abierto-no-se-pide-solo.md): si cambió algo en un caso lo contesta public.alert_case_stamp.
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'alert_case_stamp';
   v := pg_temp.huella_mal(w);

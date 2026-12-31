@@ -4,8 +4,6 @@ begin;
 \ir dos_conexiones/comun/reloj.sql
 \ir dos_conexiones/comun/estancias.sql
 \ir dos_conexiones/comun/puesto.sql
--- El turno de 7 días todavía no se puede cargar (es del paso siguiente): aquí se quita ese tope, dentro de esta prueba.
-alter table public.shifts drop constraint shifts_check1;
 
 -- Quién está en un puesto: "Leo sale 120", y si ya no: "Leo sale 120 ido 200 afuera ausente, no cuenta".
 create function pg_temp.gente(p text) returns text language sql stable as $f$

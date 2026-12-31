@@ -28,7 +28,7 @@ begin
   insert into public.site_presence_timing (site_id, kind, company_id, orange_s, red_s) values (s, 'silent', co, 600, 1800);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co);
   insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita D'), (po2, co, s, 'Garita D2');
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g, now() - interval '1 hour', now() + interval '6 hours');
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, s, po, g, now() - interval '1 hour', now() + interval '6 hours');
   -- g recibió su puesto; g2 NO (no está de turno)
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', g, now() - interval '1 hour');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)

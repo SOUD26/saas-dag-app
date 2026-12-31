@@ -289,4 +289,31 @@ if [ -n "$PUERTA" ]; then
       "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [ "$esperan" -ge 2 ] && [ "$sale" = "$c33" ] && cmp -s "$TMP/calma33" "$TMP/quedo" && echo 1)"
   done
 fi
+# "Lo que ya había empezado", de docs/disenos/el-turno-dice-su-puesto.md (regla base 1): monitoreo iba a la mitad de mandar a cubrir el Portón cuando se publica. Sigue con su
+# texto viejo, que no marca la cobertura; la segunda migración lo espera y la marca. Y quien manda entre una y otra ya la marca solo.
+PUESTO="$(ls supabase/migrations/*_el_turno_dice_su_puesto_[12].sql 2>/dev/null)"
+if [ -n "$PUESTO" ]; then
+  envio_a_la_mitad() {  # la primera y la segunda. El envío sigue cuando la segunda ya lo espera, o cuando ya terminó. Deja en SALE cómo quedó la cobertura.
+    local x; nueva $N; for x in $SIGUEN; do [[ "$x" = *_el_turno_dice_su_puesto_1.sql ]] && break; aplica "$x"; done; : > "$TMP/c31"; rm -f "$TMP/publica.rc"
+    b -c "create table prueba.suelta ()" > /dev/null
+    ( b -c "begin" -c "select private.cover_lock(prueba.u('porton-sitio'))" -c "do \$\$ begin for i in 1..1200 loop exit when exists (select 1 from prueba.suelta); perform pg_sleep(0.05); end loop; end \$\$" -c "commit" > /dev/null ) &
+    for x in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and granted")" -ge 1 ] && break; sleep 0.02; done
+    manda & for x in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and not granted")" -ge 1 ] && break; sleep 0.02; done
+    b -1 -f "$1" > "$TMP/publica" || grep -m1 ERROR "$TMP/publica" >> "$TMP/c31"
+    ( b -1 -f "$2" > "$TMP/publica" || grep -m1 ERROR "$TMP/publica" >> "$TMP/c31"; echo 1 > "$TMP/publica.rc" ) &
+    for x in $(seq 1200); do [ -e "$TMP/publica.rc" ] && break
+      [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like '%v_antes%' and query not like '%pg_stat_activity where%' and wait_event = 'PgSleep'")" -ge 1 ] && break; sleep 0.05; done
+    b -c "insert into prueba.suelta default values" > /dev/null; wait
+    SALE="$(cat "$TMP/c31")$(b -c "select coalesce(string_agg(case when sh.is_cover then 'marcada' else 'sin marcar' end || case when sh.post_id = prueba.u('porton') then ' en su puesto' else ' en otro puesto' end
+        || case when exists (select 1 from public.shift_events e where e.shift_id = sh.id and e.event = 'covered' and e.covered_by = prueba.u('g3')) then ' y va g3' else ' y no va nadie' end, ', '), 'ninguna')
+      from public.shifts sh where sh.guard_id = prueba.u('g3') and sh.notes like 'Cobertura:%' and not sh.cancelled") $(errores)"
+  }
+  envio_a_la_mitad $PUESTO; t "ENVIO (regla base 1) un envío a cubrir a la mitad cuando entran las dos migraciones: queda entero y marcado como cobertura ($SALE)" "$([ "$SALE" = "marcada en su puesto y va g3 " ] && echo 1)"
+  nueva $N; for x in $SIGUEN; do aplica "$x"; [[ "$x" = *_el_turno_dice_su_puesto_1.sql ]] && manda; done
+  SALE="$(b -c "select coalesce(string_agg(is_cover::text, ','), 'ninguna') from public.shifts where guard_id = prueba.u('g3') and not cancelled") $(errores)"
+  t "ENVIO quien manda a cubrir entre una y otra: marcada ($SALE)" "$([ "$SALE" = "true " ] && echo 1)"
+  # Contraprueba: si la segunda no esperara a lo que venía de antes, esa cobertura quedaría sin marcar o el envío fallaría.
+  awk '/^-- .* 1\. Que termine/ { salta = 1 } /^-- .* 2\. Quién/ { salta = 0 } !salta' $(echo $PUESTO | cut -d' ' -f2) > "$TMP/sin_espera.sql"
+  envio_a_la_mitad $(echo $PUESTO | cut -d' ' -f1) "$TMP/sin_espera.sql"; t "ENVIO contraprueba: si la segunda no lo esperara, no quedaría así ($SALE)" "$([ "$SALE" != "marcada en su puesto y va g3 " ] && echo 1)"
+fi
 echo "INFORME:$r"

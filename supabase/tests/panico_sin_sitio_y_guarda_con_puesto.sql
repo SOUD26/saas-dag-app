@@ -110,10 +110,10 @@ begin
     (encode(extensions.digest(tk_ana, 'sha256'), 'hex'), ana, co),
     (encode(extensions.digest(tk_carlos, 'sha256'), 'hex'), carlos, co),
     (encode(extensions.digest(tk_eva, 'sha256'), 'hex'), eva, co);
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values
-    (co, portal, beto, now() - interval '1 hour', now() + interval '7 hours'),
-    (co, bodega, carlos, now() - interval '1 hour', now() + interval '7 hours'),
-    (co, resid, eva, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+    (co, portal, garita, beto, now() - interval '1 hour', now() + interval '7 hours'),
+    (co, bodega, bod1, carlos, now() - interval '1 hour', now() + interval '1 hour 45 minutes'),
+    (co, resid, res1, eva, now() - interval '1 hour', now() + interval '7 hours');
   perform pg_temp.como(beto);
   perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
   reset role;

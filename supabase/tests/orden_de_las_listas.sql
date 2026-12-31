@@ -31,6 +31,7 @@ insert into orden_pedido values
   ('lib/screens/admin/company_license.dart', 'documents', 'primeroLoMasNuevo', 'expires_on', ''),
   ('lib/screens/admin/coverage_page.dart', 'shift_coverages', 'primeroLoMasNuevo', 'started_at', ''),
   ('lib/screens/admin/shift_face_photo.dart', 'shift_events', 'primeroLoMasViejo', 'happened_at', 'id'),
+  ('lib/screens/admin/shift_form.dart', 'site_posts', 'ordenDeLaEmpresa', 'sort_order', 'name'),
   ('lib/screens/guard/guard_log.dart', 'site_log', 'primeroLoMasNuevo', 'created_at', ''),
   ('lib/screens/guard/guard_session.dart', 'visitor_companies', 'ordenDeLaEmpresa', 'sort_order', 'name'),
   ('lib/screens/sites/alert_chat.dart', 'alert_messages', 'primeroLoMasNuevo', 'created_at', ''),

@@ -881,12 +881,13 @@ async function escribir(p, textoNota) {
     });
     const turnos = [];
     try {
-      // El primero acaba de empezar y termina en 40 s; ahí mismo empieza el segundo.
+      // El primero termina en 40 s; ahí mismo empieza el segundo. Ningún turno dura menos de una hora: el primero empezó hace casi una,
+      // con dos horas de tolerancia, para que quien entra ahora no cuente como tarde.
       const corte = Date.now() + 40e3;
-      for (const [de, a] of [[corte - 60e3, corte], [corte, corte + 6 * 3600e3]]) {
+      for (const [de, a] of [[corte - 3600e3, corte], [corte, corte + 6 * 3600e3]]) {
         turnos.push((await api.rest('admin', 'shifts', { method: 'POST', body: {
           company_id: api.COMPANY, site_id: sitio, post_id: puesto.id, guard_id: guardId,
-          starts_at: new Date(de).toISOString(), ends_at: new Date(a).toISOString(), notes: 'E2E simulacro',
+          starts_at: new Date(de).toISOString(), ends_at: new Date(a).toISOString(), notes: 'E2E simulacro', grace_minutes: 120,
         } }))[0].id);
       }
       await inicia(Date.now());

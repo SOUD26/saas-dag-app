@@ -151,8 +151,7 @@ begin
   perform est.va(140); perform pg_temp.late('Leo'); perform est.llega('Sahir');
   perform pg_temp.es('C27 (regla base 28) Sahir llega y Leo sigue: con guarda, con los dos nombres', 'Garita', 'occupied ok desde -; está Leo desde 0, Sahir cubriendo desde 140');
 
-  -- C28 y C29 (regla base 1): turnos de 7 días. Cargarlos es la parte 2: el tope de 24 horas se quita solo aquí.
-  alter table public.shifts drop constraint shifts_check1;
+  -- C28 y C29 (regla base 1): turnos de 7 días. Los reparte `el_turno_dice_su_puesto.sql`; aquí, cómo se ve el puesto.
   perform est.mundo(false); update est.quien set id = pg_temp.turno('Leo', 'Garita', 0, 7 * 1440) where k = 'turno'; perform est.recibe('Leo', 'Garita');
   v := null;
   for n in 1..7 loop
@@ -188,7 +187,11 @@ begin
   perform setseed(0.306);
   for mundo in 1..9 loop
     perform est.mundo(mundo % 3 <> 0); t := 0;
-    if mundo % 4 = 1 then update public.site_posts set cover_from = '12:20', cover_to = '15:00' where id = est.i('Garita'); end if;
+    if mundo % 4 = 1 then -- con un turno viejo que quedó fuera del horario: hoy la base ya no deja cambiarlo así
+      set local session_replication_role = replica;
+      update public.site_posts set cover_from = '12:20', cover_to = '15:00' where id = est.i('Garita');
+      set local session_replication_role = origin;
+    end if;
     if mundo % 4 = 2 then perform pg_temp.turno('Beto', 'Garita', 120, 240); perform pg_temp.turno('Ana', 'Portón', 30, 150); end if;
     for paso in 1..26 loop
       t := t + (array[1, 3, 4, 6, 11, 25])[1 + floor(random() * 6)::int]; perform est.va(t);

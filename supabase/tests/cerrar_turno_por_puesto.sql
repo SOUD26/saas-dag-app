@@ -156,6 +156,7 @@ begin
   -- ===== G4: el supervisor cubre el turno de B: el caso pasa a nombre de B y la falta de A no se pierde =====
   x := pg_temp.sitio(co, sup, 5, false);
   j := pg_temp.cierra(adm, x.s, x.a);
+  update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
   perform private.start_tick();
   select id into ca from public.alerts where site_id = x.s;
@@ -244,7 +245,10 @@ begin
 
   -- ===== G6: un turno sin puesto en un sitio con dos: no se adivina =====
   x := pg_temp.sitio(co, sup, 40, true);
+  -- Un turno viejo, de antes de que la base exigiera el puesto.
+  set local session_replication_role = replica;
   update public.shifts set post_id = null where site_id = x.s and guard_id = x.b;
+  set local session_replication_role = origin;
   perform private.start_tick();
   j := pg_temp.cierra(adm, x.s, x.a);
   perform pg_temp.recibe(x.c, x.garita);
@@ -253,10 +257,10 @@ begin
     al.post_id is null and al.severity = 'red' and private.relief_case_open(al)
     and (select count(*) from public.alerts q where q.site_id = x.s and q.guard_id = x.b) = 1);
   x := pg_temp.sitio(co, sup, 40, true);
-  update public.shifts set post_id = null where site_id = x.s and guard_id = x.b;
   update public.guard_sites set post_id = x.porton where site_id = x.s and guard_id = x.b;
+  update public.shifts set post_id = null where site_id = x.s and guard_id = x.b; -- se guarda sin decir puesto: la base pone el fijo
   perform private.start_tick();
-  r := pg_temp.t(r, 'G6b si el guarda tiene puesto asignado en el sitio, ese es', (select q.post_id = x.porton from public.alerts q where q.site_id = x.s));
+  r := pg_temp.t(r, 'G6b el turno se guardó sin decir puesto: si el guarda tiene uno fijo en el sitio, ese es', (select q.post_id = x.porton from public.alerts q where q.site_id = x.s));
 
   raise exception E'\nINFORME:%', r;
 end $$;

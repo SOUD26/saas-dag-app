@@ -62,10 +62,12 @@ begin
 end $f$;
 -- Un turno que ya empezó sin nadie, de un guarda nuevo, con su alerta: lo que se manda a cubrir.
 create function pg_temp.turno(p_co uuid, p_site uuid) returns uuid language plpgsql as $f$
-declare s uuid := gen_random_uuid(); p_guard uuid := pg_temp.mk('guard', p_co, 'Titular');
+declare s uuid := gen_random_uuid(); p_guard uuid := pg_temp.mk('guard', p_co, 'Titular'); p_post uuid;
 begin
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
-  values (s, p_co, p_site, p_guard, now() - interval '1 hour', now() + interval '5 hours');
+  -- Cada turno, en su puesto: dos a la vez no caben en uno.
+  insert into public.site_posts (company_id, site_id, name) values (p_co, p_site, 'Garita ' || left(s::text, 4)) returning id into p_post;
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (s, p_co, p_site, p_post, p_guard, now() - interval '1 hour', now() + interval '5 hours');
   insert into public.alerts (company_id, site_id, shift_id, guard_id, severity, source, source_id, kind, title)
   values (p_co, p_site, s, p_guard, 'red', 'late_start', md5(s::text || 'late')::uuid, 'puesto_sin_guarda', 'Puesto sin guarda');
   return s;
@@ -208,7 +210,7 @@ begin
       -- El operador recibe el suyo cuando manda otro; lo demás tiene que ser igual.
       r := pg_temp.t(r, 'C33 quien cubre manda a Pedro a Dos: los mismos avisos', regexp_replace(v, 'Operador: [^;|]*(; )?', '', 'g') = regexp_replace(antes, 'Sahir: [^;|]*(; )?', '', 'g'), v || '  contra  ' || antes);
       r := pg_temp.t(r, 'C33 la supervisora de Dos lee quién mandó y desde dónde',
-        (select o.body from public.push_outbox o where o.user_id = dosa and o.dedupe_key like 'cover_sent:%') like 'Sahir (Monitoreo) mandó a Pedro a cubrir Dos.%',
+        (select o.body from public.push_outbox o where o.user_id = dosa and o.dedupe_key like 'cover_sent:%') like 'Sahir (Monitoreo) mandó a Pedro a cubrir Garita ____.%',
         (select string_agg(o.body, ' / ') from public.push_outbox o where o.user_id = dosa));
       v2 := concat_ws(' ', pg_temp.puede_cambiar(mon, dos, sh), pg_temp.puede_cambiar(sup, dos, sh), pg_temp.puede_cambiar(dosa, dos, sh), pg_temp.puede_cambiar(adm, dos, sh));
       r := pg_temp.t(r, 'C34 a quien mandó quien cubre lo cambian el operador, él, la supervisora de Dos y la administración', v2 = 'true true true true', v2);
