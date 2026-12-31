@@ -29,25 +29,32 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
 
 ## Cómo decide
 
-- **`phone_setup.dart` (nuevo): qué se ve según los permisos.** Una función sin pantalla recibe el estado de cada permiso, el rol, y si este teléfono ya se preparó alguna vez con esta persona. Contesta una de tres cosas:
+- **`phone_setup.dart` (nuevo): qué se ve según los permisos.** Una función sin pantalla recibe el estado de cada permiso, el rol, qué se saltó en esta apertura, si la persona pidió abrir la preparación y si este teléfono ya se preparó alguna vez con ella. Contesta la primera fila que se cumpla; la última recoge todo lo demás, así que no queda estado sin respuesta:
 
-| Respuesta | Cuándo | Qué se ve |
-|---|---|---|
-| Lista | No falta nada, o lo que falta se puede saltar y se saltó | La app |
-| Aviso | Ya se había preparado y falta algo obligatorio | La app completa, con una franja fija arriba |
-| Preparar | Nunca se preparó, o la persona pidió abrir la preparación | La página de preparación, encima de la app |
+| # | Cuándo | Respuesta | Qué se ve |
+|---|---|---|---|
+| 1 | La persona pidió abrir la preparación | Preparar | La página encima de la app, con "Volver" si ya se había preparado |
+| 2 | Es guarda, ya se había preparado y falta algo obligatorio | Aviso | La app completa, con una franja fija arriba |
+| 3 | Falta algo obligatorio | Preparar | La página encima, sin "Continuar" |
+| 4 | Falta solo algo que se puede saltar y no lo ha saltado desde que abrió la app | Preparar | La página encima, con "Continuar de todos modos", como hoy |
+| 5 | Lo demás | Lista | La app |
 
+- **El aviso es solo para el guarda.** De él, el servidor ya sabe en cada latido qué le falta (`private.guard_perms_missing`) y se entera su supervisor. Del supervisor, el administrador y monitoreo no lo sabe nadie: si siguieran adelante sin notificaciones, un pánico no les sonaría con la app cerrada y la base los contaría como teléfonos que pueden oír. Ellos arreglan el permiso antes de seguir, igual que hoy. Lo que cambia para ellos es que la página ya no apaga la app: conservan su SOS y un pánico que entra se ve y se atiende encima.
+- **Cuándo se registra el teléfono para recibir avisos lo contesta la misma función.** Con lo obligatorio completo, sí, en cada regreso, como hoy. En "Aviso", también, si las notificaciones están permitidas: con la batería restringida la alarma todavía puede sonar. Sin notificaciones, no. Lo de "No molestar" se le reporta al servidor con lo obligatorio completo, como hoy.
 - "Ya se había preparado" se guarda en el teléfono por persona, la primera vez que lo obligatorio queda completo. Sobrevive a cerrar la app. No sobrevive a desinstalarla.
 - Qué es obligatorio la primera vez **no cambia**.
+- **Lo que la app de abajo abre sola no tapa la página.** `GuardHome` pide el permiso de SMS al arrancar, y la preparación también lo pide: se decide en dos lugares. Queda solo en la preparación. Un pánico que entra, o un aviso que la persona toca, sí salen encima.
+- **El día que se actualiza la app** la marca todavía no existe. Si a Beto ya le faltaba algo, ve la preparación una vez, con SOS, con su turno vivo debajo. Si no le faltaba nada, la marca se pone sola.
 - La puerta **nunca quita la app del árbol**. La página va encima, como en `TermsGate`. Debajo siguen vivos el turno, el latido y el SOS.
 - `PanicHost` pasa a ir por fuera de la puerta: un pánico que entra mientras Ana prepara su teléfono se ve encima.
 - La página lleva arriba el mismo botón de SOS (`PanicButton`) para quien ya tiene SOS: guarda, supervisor y administrador. Monitoreo no tiene SOS y no lo gana aquí. Al guarda le sale además "Llamar a mi supervisor", con el teléfono que ya usa el pánico (`PanicContext.guardInfo`). Si no se conoce, los números de emergencia del país.
 - Quien abrió la preparación desde adentro ("Preparar ahora") tiene "Volver".
-- La franja dice qué falta con palabras de la calle y trae ARREGLAR, que abre el ajuste de ese permiso. Si faltan varios, primero el más grave para oír un pánico: notificaciones, batería, pantalla completa, mostrar encima, inicio automático. La ubicación del guarda no sale aquí: ya la avisa su pantalla. La del administrador sí, con el texto de hoy.
+- La franja dice qué falta con palabras de la calle y trae ARREGLAR, que abre el ajuste de ese permiso, y LLAMAR a su supervisor. Si faltan varios, primero el más grave para oír un pánico: notificaciones, batería, pantalla completa, mostrar encima, inicio automático. La ubicación del guarda no sale en la franja: ya la avisa su pantalla. El administrador que entró sin darla sigue viendo su aviso de hoy. Al supervisor la ubicación le es obligatoria y, si la quita, cae en la fila 3.
 - Lo que el servidor sabe de un teléfono con algo faltante no cambia: viaja en cada latido y lo decide `private.guard_perms_missing`.
 - Lo que hoy frena "Iniciar turno" o el registro del teléfono no cambia (`ensureAlarmReady`, `phone_request`).
 - **`emergency_calls.dart`: qué números salen y en qué orden.** Una función junta los del país, el supervisor y los del sitio:
-  - Botones grandes: Policía, Bomberos y Mi supervisor. Policía y Bomberos son los del país, porque son gratis aun sin saldo.
+  - Botones grandes: Policía, Bomberos y Mi supervisor. Policía y Bomberos son los del país, porque son gratis aun sin saldo. Si el país trae varios de bomberos, el primero de su lista: en Guatemala, 122, Bomberos Voluntarios, que también es la ambulancia, y así lo dice el botón. El 123 y el 125 van en "Más números".
+  - Después de un SOS del supervisor o del administrador no hay "Mi supervisor": les salen Policía y Bomberos.
   - El resto queda detrás de "Más números", a un toque.
   - Dos escritos distinto pero iguales al marcar son uno solo: se comparan los dígitos, y con 8 o más basta con que uno termine en el otro ("+502 5555 0000" y "5555-0000"). Se queda el que va primero.
   - Un país sin número de bomberos no enseña un botón vacío.
@@ -55,7 +62,8 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
 
 ## Qué se borra
 
-- `lib/push/push.dart`: `_allOk`, `_requiredOk`, `_gpsCleared` y `NoLocationNotice`. Decidían lo mismo en cuatro lugares.
+- `lib/push/push.dart`: `_allOk`, `_requiredOk` y `_gpsCleared`. Decidían lo mismo en tres lugares.
+- `lib/screens/guard/guard_home.dart`: el pedido del permiso de SMS al arrancar.
 
 ## Qué más cambia
 
@@ -68,6 +76,19 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
 
 - "Fue real y se atendió" al cerrar un pánico. Hoy un pánico real y una falsa alarma se guardan iguales; hace falta un resultado nuevo en la base. Va en su propio diseño.
 - El paso "Inicio automático" del Huawei, que abre una pantalla donde esa opción no está. Ya está anotado aparte.
+
+## Reglas que toca
+
+Contrato de turnos R4 (el pánico nunca se bloquea por permisos), contrato de alertas §6, reglas base 19, 24 y 34.
+
+**Isaac ya decidió** (30 de diciembre, tarjeta): el guarda que ya tenía el teléfono listo y pierde un permiso sigue en su turno y con su SOS, con un aviso fijo arriba, un botón para arreglarlo y otro para llamar a su supervisor.
+
+**Decidido por Claude, para que Isaac lo vea:**
+- El aviso es solo para el guarda; supervisor, administrador y monitoreo arreglan el permiso antes de seguir, como hoy.
+- Los tres botones grandes y que en Guatemala Bomberos sea el 122.
+- El orden de gravedad de los permisos en la franja.
+- El texto corto debajo de los otros botones que callan.
+- La marca "ya se había preparado" se guarda en el teléfono, por persona.
 
 ## Casos
 
@@ -84,15 +105,24 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
 | C9 | Beto arregla el permiso y vuelve: la franja se quita sola | `test/sos_nunca_tapado_test.dart` |
 | C10 | Faltan dos: la franja dice el más grave y, al arreglarlo, el otro | `test/sos_nunca_tapado_test.dart` |
 | C11 | Ana prepara su teléfono y entra un pánico: la pantalla roja sale encima de la preparación | `test/sos_nunca_tapado_test.dart` |
-| C12 | Julia no da la ubicación: entra con su aviso de hoy | `test/sos_nunca_tapado_test.dart` |
+| C12 | Julia (administradora) no da la ubicación: entra con su aviso de hoy | `test/sos_nunca_tapado_test.dart` |
 | C13 | Monitoreo en la preparación: sin botón de SOS, como en el resto de su app | `test/sos_nunca_tapado_test.dart` |
 | C14 | Beto toca "Preparar ahora" desde adentro: sale la preparación con "Volver", y volver no lo saca del turno | `test/sos_nunca_tapado_test.dart` |
-| C15 | Falta solo lo que se puede saltar: "Continuar de todos modos" sale igual que hoy | `test/sos_nunca_tapado_test.dart` |
+| C15 | Ya preparado, abre la app otra vez y falta solo lo que se puede saltar: sale la página con "Continuar de todos modos", igual que hoy, y no vuelve a salir hasta cerrar la app | `test/sos_nunca_tapado_test.dart` |
+| C25 | Ana (supervisora) ya preparada pierde las notificaciones: la página sale encima, con SOS y sin "Continuar"; su app sigue viva debajo | `test/sos_nunca_tapado_test.dart` |
+| C26 | Lo mismo Julia y monitoreo; monitoreo sin SOS | `test/sos_nunca_tapado_test.dart` |
+| C27 | Ana quita la ubicación: la página se la pide, no la franja | `test/sos_nunca_tapado_test.dart` |
+| C28 | Beto en aviso por la batería: el teléfono se registra para recibir avisos en cada regreso. En aviso por notificaciones, no | `test/sos_nunca_tapado_test.dart` |
+| C29 | Beto actualiza la app con un permiso ya perdido: ve la preparación con SOS; al arreglarlo queda marcado, y la próxima vez es franja | `test/sos_nunca_tapado_test.dart` |
+| C30 | Al arrancar en un teléfono nuevo, la app de abajo no pide permisos por su cuenta | `test/sos_nunca_tapado_test.dart` |
+| C31 | Todas las combinaciones de permisos, rol, marca y saltado dan una sola respuesta | `test/sos_nunca_tapado_test.dart` |
 | C16 | El sitio tiene anotado el 110: sale una sola vez | `test/llamadas_sin_repetir_test.dart` |
 | C17 | Salen tres botones grandes y el resto al tocar "Más números"; no se pierde ninguno | `test/llamadas_sin_repetir_test.dart` |
 | C18 | El supervisor es también un contacto del sitio, escrito con +502: sale una vez, como supervisor | `test/llamadas_sin_repetir_test.dart` |
 | C19 | Sin supervisor conocido: Policía y Bomberos, sin botón vacío | `test/llamadas_sin_repetir_test.dart` |
 | C20 | País con un solo número (Costa Rica, 911): un botón, sin repetirlo como bomberos | `test/llamadas_sin_repetir_test.dart` |
+| C32 | Guatemala: el botón grande es el 122 y dice que es ambulancia; 123 y 125 están en "Más números" | `test/llamadas_sin_repetir_test.dart` |
+| C33 | Después de un SOS de Ana o de Julia: Policía y Bomberos | `test/llamadas_sin_repetir_test.dart` |
 | C21 | Dos números cortos distintos que terminan igual no se juntan | `test/llamadas_sin_repetir_test.dart` |
 | C22 | Pánico cerrado: Policía y supervisor, como hoy | `test/llamadas_sin_repetir_test.dart` |
 | C23 | Pantalla roja: el párrafo de callar sale una vez, y los otros botones que callan llevan el texto corto | `test/atender_avisa_antes_test.dart` |
