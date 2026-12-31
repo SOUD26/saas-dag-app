@@ -562,7 +562,7 @@ class SiteAlertsCardState extends State<SiteAlertsCard> with AutomaticKeepAliveC
                               : _card(a).fault.pending
                                   ? '$sub · Por revisar: ${faultLabel(_card(a).fault.looks)}'
                               : a['case_state'] == 'escalated'
-                                  ? '$sub · ${a['escalated_auto'] == true && ret?.needsPerson != true ? 'Con el administrador' : 'Pasada al administrador'} desde ${_hm(a['escalated_at'] as String?)}'
+                                  ? '$sub · ${passedLabel(a)} desde ${_hm(a['escalated_at'] as String?)}'
                               : done && resp != null
                                   ? '$sub · ${_respLabel[resp] ?? resp} (${a['response_name'] ?? ''})'
                                   : done

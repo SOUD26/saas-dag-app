@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../alerts/alert_return.dart' show alertOver;
 
 import 'package:flutter/foundation.dart';
 
@@ -226,7 +227,7 @@ class GuardSession extends ChangeNotifier {
   /// Una sola regla para "caso cerrado" en toda la app del guarda (2026-12-19): el estado del caso manda; la fecha de
   /// resuelto también cuenta. Antes la lista de inicio miraba solo la fecha y el chat miraba las dos, y un caso
   /// cerrado por el sistema sin fecha (#280) salía en Inicio como nuevo.
-  static bool isThreadClosed(Map<String, dynamic> t) => t['case_state'] == 'closed' || t['resolved_at'] != null;
+  static bool isThreadClosed(Map<String, dynamic> t) => alertOver(t);
 
   /// Casos abiertos: son los únicos que salen en la pantalla de inicio.
   List<Map<String, dynamic>> get openThreads => [for (final t in alertThreads) if (!isThreadClosed(t)) t];
