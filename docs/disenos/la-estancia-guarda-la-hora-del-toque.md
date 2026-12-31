@@ -44,11 +44,13 @@ Quedan en uno: quién recibió después de quién lo contesta una sola función,
 - **Lo que entra tarde corrige lo ya cerrado.** Si la hora nueva cae dentro de una estancia terminada de esa persona, o de quien tenía ese puesto, `private.post_stay_write` la vuelve a cerrar con la hora que ahora corresponde. Es el único momento en que se toca una estancia cerrada.
 - **A quién releva quien recibe** lo contestan las dos que ya existen: `private.post_people` (quién lo tiene) y, si no hay nadie, `private.post_last_out` (quién fue el último y si lo entregó). La entrega de quien ya no lo tenía se guarda, como manda la regla base 33, pero no libra a quien lo tiene ahora. Si es él mismo, vuelve a recibir y no se le reclama nada.
 - **Los implementos se comparan** con la entrega de esa persona o con un inventario posterior, el último de los dos. Un acta que entra tarde queda con lo que dijo, y no cambia el estado de un implemento si otra acta tocada después ya lo dijo.
-- **El orden entre las actas de una persona** sigue siendo el de entrada. Las manda un solo teléfono en fila, y R9 no deja que una diga una hora anterior a la que ya entró.
+- **El orden entre las actas de una persona** también es el de la hora del toque, no el de entrada. Un solo teléfono las manda en fila y da lo mismo; con dos teléfonos, lo que trabajó antes puede entrar después. Lo mismo al cubrir: una recepción tocada antes de "Llegué" no lo saca de donde cubre.
 
 **Con esto da lo mismo en qué orden entren los datos de dos o tres teléfonos.** Se midieron 8 historias en todos los órdenes en que pueden entrar (73 en total; lo de un mismo teléfono entra siempre en su orden): relevo con entrega y sin ella, tres guardas seguidos, dos que se cambian de puesto, uno que vuelve a recibir el mismo y uno que pasa por otro puesto y regresa. En cada historia quedan escritas las mismas horas y la misma persona en el puesto, en todos los órdenes. Hoy la de tres guardas deja 16 distintas en 30 órdenes.
 
 **El caso de la revisión: a Leo lo relevan sin que entregue.** Leo recibe a las 12:00 y no entrega; Juan recibe a las 2:00 y entrega a las 6:00; todo entra a las 8:00 de la noche. En los dos órdenes: Leo de 12:00 a 2:00, relevado; Juan de 2:00 a 6:00; el puesto solo desde las 6:00; y a las 8:07 una roja "Puesto sin guarda" a nombre de Juan.
+
+**El guarda con dos teléfonos.** Leo trabaja en Garita de 12:00 a 2:00 con un teléfono sin señal, y a las 2:00 recibe Portón con otro que sí tiene. A las 3:00 el primero sube lo de Garita. Hoy, y en la primera versión de este diseño, eso le cierra Portón: queda sin puesto estando ahí, y suena "Puesto sin guarda". Con esto queda Garita de 12:00 a 1:59, entregada, y sigue en Portón desde las 2:00, en cualquier orden en que entren. Si la hora de lo que entra tarde no se pudo comprobar, vale la de entrada, como siempre, y ahí sí cuenta como lo último que hizo.
 
 **Qué se ve distinto, solo en lo que entra tarde.** "Está desde", "Sin guarda desde" y la hora de la roja dicen la verdadera. Con señal las dos horas son la misma.
 
@@ -65,13 +67,14 @@ Quedan en uno: quién recibió después de quién lo contesta una sola función,
 
 ## Qué alertas cambian contra hoy
 
-Las tres primeras, solo con datos que entran tarde y en desorden. Las dos últimas, también con señal. A quién le suenan no cambia.
+Las cuatro primeras, solo con datos que entran tarde y en desorden. Las dos últimas, también con señal. A quién le suenan no cambia.
 
 | Pasa esto | Hoy | Con esto |
 |---|---|---|
 | Entra primero lo de Juan (2:00 a 6:00) y después la recepción de Leo (12:00). El puesto está solo | Leo queda contado y el puesto sale con guarda. No suena nada | "Puesto sin guarda" a los 5 minutos de saberse. Es la alerta que faltaba |
 | Lo mismo, con Juan todavía en el puesto | "Relevo sin entrega", naranja, contra Juan, que sigue ahí. El sistema da el puesto a Leo | Nada: Juan sigue en su puesto |
 | Entra primero lo de Leo, que no entregó, y después lo de Juan | "Relevo sin entrega" por Leo | Igual |
+| Leo recibió Portón con señal, y después entra lo que hizo antes en Garita con otro teléfono | Portón queda sin nadie y suena "Puesto sin guarda", con Leo ahí | Nada: Leo sigue en Portón |
 | Beto tiene el puesto, entra la entrega de Ana, que ya no lo tenía, y Carlos recibe sin que Beto entregue | Nada contra Beto | "Relevo sin entrega", naranja, por Beto. Es la alerta que faltaba |
 | El supervisor hace un inventario mientras Beto tiene el puesto, y Carlos recibe sin que Beto entregue | Nada contra Beto | "Relevo sin entrega", naranja, por Beto. Es la alerta que faltaba |
 
@@ -99,7 +102,7 @@ Las tres primeras, solo con datos que entran tarde y en desorden. Las dos últim
 - `private.post_known_since`, `private.post_taken_after` y `private.post_stay_over` quedan cerradas para todos los roles, como las demás de esta familia. Al quitar y volver a crear una función se pierde ese cierre: lo detectó C18 de `supabase/tests/estancias_en_el_puesto.sql`
 - Las estancias que ya existen se corrigen una vez en la migración, con la hora de sus propias actas. Solo cambian `since` y `ended_at`; las dos columnas nuevas toman las horas que tenían. No se borra ninguna
 - `supabase/tests/una_regla_un_dueno.sql`: ninguna función compara horas de `public.post_handovers` para saber quién tenía un puesto; y solo leen `known_since` y `known_end` quien las escribe, la espera de la roja y quien compara con una alerta. Cada una con su función plantada. Y fija que `a_post_stay` corra antes que `b_handover_displace`, porque depende del nombre
-- `supabase/tests/dos_conexiones/comun/estancias.sql`: lo que se deducía antes se compara con cuándo se supo, que es la hora que usaba
+- `supabase/tests/dos_conexiones/comun/estancias.sql`: lo que se deducía antes se compara con cuándo se supo, que es la hora que usaba, y nombra D7, la diferencia de los dos teléfonos
 - `supabase/tests/dos_conexiones/comun/mover_los_hechos.sql`: cuando una prueba corre la hora de un hecho, corre las dos. Hoy corría una sola y armaba hechos que no pueden existir
 
 Se quedan como están, porque preguntan otra cosa: `public.record_handover` (que un acta no quede antes que la anterior, R9), `private.shift_end_close` (si el relevo llegó a los 5 minutos), `private.cover_was_first` (quién entró primero al sistema) y `private.cover_off_text` (escribe la hora de un acta en un texto).
@@ -121,6 +124,7 @@ Ninguno nuevo. Los que ya dicen una hora ("está desde las…", "Sin guarda desd
 | C20 | Ana sale sin entregar, porque la relevan o porque la administración la cierra; Beto recibe; entra la entrega de Ana; Carlos recibe sin que Beto entregue: "Relevo sin entrega" por Beto, y no se compara con lo de Ana. Lo mismo con un inventario en medio. Si Beto sí entrega, nada | `supabase/tests/cerrar_turno_por_puesto.sql` |
 | C21 | La entrega de Ana, tocada antes de que Beto recibiera, dice "dañado" y entra después: queda escrita, y el implemento sigue como lo dejó Beto | `supabase/tests/cerrar_turno_por_puesto.sql` |
 | C22 | Quien tenía y además cubría el mismo puesto, y otro lo recibe: queda "desplazado" y le llega "Ya no tiene el puesto", como hoy | `supabase/tests/estancias_en_cualquier_orden.sql` |
+| C23 | Leo recibió Portón con señal, y después entran la recepción y la entrega viejas de Garita, de otro teléfono: sigue en Portón, y la historia es la misma en los dos órdenes. Quien cubre no deja de cubrir por una recepción que tocó antes de llegar | `supabase/tests/estancias_en_el_puesto.sql` |
 | C5 | Punto de ronda tocado sin señal, y su recepción también: cuenta en la ronda de su puesto. Cinco minutos de margen, como hoy | `supabase/tests/rondas_por_zona.sql` |
 | C6 | "Llegué" a cubrir sin señal: su estancia empieza cuando lo tocó | `supabase/tests/estancias_en_el_puesto.sql` |
 | C7 | Teléfono con la fecha mala: la hora no se comprobó, vale la de entrada y queda "Hora por revisar" | `supabase/tests/estancias_en_el_puesto.sql` |
@@ -143,7 +147,7 @@ Se corrieron las 160 pruebas de la base antes y después de este cambio, encima 
 
 | Prueba | Qué cambia |
 |---|---|
-| `estancias_en_el_puesto` | En 11 renglones de "Llegué" sin señal la hora esperada pasa de la de entrada a la del toque: "Juan cubrió Garita 12:45 a 12:45" ahora dice 12:25 a 12:30. Y en C12, quien cubría y calló a las 14:00 sale cubriendo hasta las 14:00, no hasta las 15:00 |
+| `estancias_en_el_puesto` | En 11 renglones de "Llegué" sin señal la hora esperada pasa de la de entrada a la del toque: "Juan cubrió Garita 12:45 a 12:45" ahora dice 12:25 a 12:30. Y en C12, quien cubría y calló a las 14:00 sale cubriendo hasta las 14:00, no hasta las 15:00. Cuatro renglones nuevos (C23): tres salen en rojo sin el arreglo y verdes con él |
 | `hecho_antes_y_despues` | C38, lo guardado sin señal: "Puesto sin guarda" dice que se entregó 20 minutos antes de lo que decía. Suena en el mismo momento y a los mismos |
 | `estado_del_puesto` | C13 compara la hora de la alerta al milisegundo; las dos horas de esa prueba difieren unos segundos |
 | `una_regla_un_dueno` | `private.patrol_round_for` deja de leer las actas, se declara quién lee la estancia y la dueña nueva, y nace la vigilancia de "cuándo se supo" |
@@ -174,10 +178,11 @@ Se leyeron las reglas base 1 a 41 y el contrato de turnos completo.
 | Base 28 | Quien cubre queda libre cuando se sabe que el dueño recibió | C14 |
 | Base 27 | "Se cierra el turno del anterior con la hora real del cambio" | C2, C3, C18 |
 | Base 33 y P7 | Todo sube con la hora verdadera. "Vale quien lo recibió primero" llega con "entra quien tiene turno" | C1, C2, C6, C7 |
-| R9 | El orden de las actas de una persona no cambia | C8 |
+| R9 | Una entrega nunca queda antes que su recepción, como hoy. Entre puestos distintos manda la hora del toque | C8, C23 |
 
 **Decidido por Claude, para que Isaac lo vea antes de fusionar:**
 - si dos guardas recibieron el mismo puesto sin señal, lo tiene el último que lo tocó, no el último cuyo dato entró. La regla base 33 dice que vale quien lo recibió primero: hoy no se cumple, y con esto todavía tampoco. Hace falta saber a quién le tocaba, para no confundirlo con un relevo, y eso lo trae "entra quien tiene turno";
 - la alerta "Puesto sin guarda" suena en el caso en que hoy el sistema creía que había alguien;
 - no nace "Relevo sin entrega" contra quien sigue en el puesto por un dato viejo que entró tarde;
+- quien ya recibió otro puesto no lo pierde porque entre tarde lo que hizo antes con otro teléfono, y no suena "Puesto sin guarda" por eso;
 - **también con señal:** nace "Relevo sin entrega", naranja, contra quien tenía el puesto y no lo entregó, aunque en medio haya entrado la entrega de otro o un inventario. Hoy se calla. Es una alerta más para las mismas personas a las que ya les suena.
