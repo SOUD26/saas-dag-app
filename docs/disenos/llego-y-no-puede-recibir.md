@@ -16,6 +16,7 @@ Cierra la tercera parte de "El turno es del puesto". Se publica el mismo día qu
 - Desde cuándo espera: `private.waiting_since`
 - Dejarlo entrar antes de su hora: `public.shift_early_ok`
 - Terminar el aviso que nadie atendió: `private.no_entry_tick`
+- Cuánto dura un aviso que nadie atiende (12 horas): `private.no_entry_lasts`
 - Cerrar sola una alerta amarilla que venció: `private.alert_expire`
 - Cambiar el margen del relevo de un sitio: `public.set_site_relief_early`
 
@@ -36,6 +37,7 @@ Con GPS sale solo, sin tocar nada: al abrir la app, al volver a ella y con "Revi
 | No tiene turno, ya terminó, o está alguien a quien le toca, y hay un puesto que pide guarda | "Asignarle un puesto" y "Llamar". Abre la ventana de mandar a cubrir que ya existe, con él escogido |
 | Lo mismo, y ningún puesto pide guarda | "Llamar" y "Cerrar aviso". En lugar del botón de asignar dice por qué no está |
 
+- **El sí de antes de hora es para un puesto vacío.** Si entre el aviso y el toque lo recibió otro, `public.shift_early_ok` se lo pregunta a la puerta, `private.post_entry`: no autoriza, no le avisa nada al guarda y le dice a quien tocó quién lo tiene y desde cuándo puede recibir.
 - **Su hora cuenta desde que llegó,** no desde que lo asignaron (P9).
 - **Termina** cuando inicia o recibe, o cuando lo cierra quien lo atiende. Si nadie hace nada, a las 12 horas termina solo y su nota lo dice. Si después vuelve a llegar, nace otro. Nunca hay dos abiertos del mismo guarda en un sitio. El aviso dice a qué hora llegó, no que sigue ahí: eso no se sabe.
 
@@ -83,6 +85,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | Quien lo atiende | El puesto se ocupó mientras escogía | "Ahí no hay ninguna alerta de puesto sin guarda: no hay nada que cubrir." Es el de hoy, y al cerrarlo la ventana ya dice lo de arriba |
 | Los tres | Pasaron 12 horas | "Pasaron 12 horas y no recibió ningún puesto. Nadie marcó qué se hizo." |
 | Quien autoriza | Listo | "Ana ya puede recibir Garita. Le avisamos a su teléfono." |
+| Quien autoriza | Otro recibió el puesto antes de que tocara | "Ana todavía no puede recibir Garita: lo tiene Beto. Puede recibir desde las 4:30 PM. Si hace falta antes, Beto tiene que entregar primero; después toque otra vez «Dejarlo entrar ya». No le avisamos nada a Ana." Si a Beto le toca hasta el final del turno de Ana, no dice hora |
 | Quien autoriza | El turno ya no está | "Ese turno ya no existe o ya terminó." |
 | Quien autoriza | Sin permiso | "Usted no puede asignar puestos en este sitio. Llame a la administración." |
 | Administrador | Ficha del sitio | "Minutos antes para el relevo", y debajo "El relevo puede recibir desde estos minutos antes de su hora (de 10 a 120)." |
@@ -109,6 +112,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | C14 | Llegó 5 horas antes: el aviso ofrece "Dejarlo entrar ya", no "Asignarle un puesto" | `supabase/tests/llego_y_no_puede_recibir.sql` y `test/llego_y_no_puede_recibir_test.dart` |
 | C15 | Nadie lo atiende: a las 12 horas termina solo con su nota. Vuelve a tocar a las 13: nace otro, y solo ese está abierto | `supabase/tests/llego_y_no_puede_recibir.sql` |
 | C16 | Sitio con QR: sin escanear, o con el de otro sitio, no se avisa. Con el de la entrada, sí | `supabase/tests/llego_y_no_puede_recibir.sql` |
+| C17 | Llegó 5 horas antes con el puesto vacío, Beto lo recibe y después tocan "Dejarlo entrar ya": no queda autorizado, a Ana no le llega nada y quien tocó lee quién lo tiene, desde qué hora y qué hacer. Beto entrega, tocan otra vez y Ana entra. Lo mismo si ya la habían autorizado | `supabase/tests/llego_y_no_puede_recibir.sql` |
 
 Los casos C1 a C9 y, en la base, C12 a C15 corrieron en el prototipo y dan esto.
 
