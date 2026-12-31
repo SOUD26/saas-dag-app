@@ -69,7 +69,7 @@ solo() { monta; g checkout -q -B solo base; mkdir -p "$R/$(dirname "$1")"; echo 
 solo lib/panic/panic.dart
 caso "la app cambia una regla del pánico: frena" 1 "necesita la sección" "$DUENA"
 caso "la app sin sección de dueña: aplica (no se da por «Ninguna»)" 1 "necesita la sección" "hola"
-caso "la app y declara «Ninguna: motivo»: no aplica" 0 "no aplica" "## Función dueña de la regla
+caso "C21 la app cambia código y declara «Ninguna: motivo»: ya no la libra" 1 "necesita la sección" "## Función dueña de la regla
 - **Ninguna:** solo cambia un texto de ayuda."
 caso "«Ninguna» y debajo una dueña: aplica" 1 "necesita la sección" "## Función dueña de la regla
 - Ninguna: solo cambia un texto.
@@ -81,11 +81,44 @@ for q in 'grant execute on function private.quien_esta(uuid) to anon;' 'create v
   monta "" "$q"; caso "C8 migración con solo «${q:0:40}» y «Ninguna»: pide diseño" 1 "necesita la sección" "$NINGUNA"
 done
 for a in lib/widgets/ds.dart lib/screens/gate/g.dart lib/screens/super/s.dart; do
-  solo "$a"; caso "C10 $a con una dueña: pide diseño" 1 "necesita la sección" "$DUENA"; caso "C10 $a con «Ninguna: motivo»: libre" 0 "no aplica" "$NINGUNA"
+  solo "$a"; caso "C10 $a con una dueña: pide diseño" 1 "necesita la sección" "$DUENA"; caso "C10 $a con «Ninguna: motivo»: pide diseño igual" 1 "necesita la sección" "$NINGUNA"
 done
 solo lib/theme.dart; caso "C11 solo el tema de colores: libre" 0 "no aplica" "hola"
 solo supabase/tests/x.sql; caso "C11 solo pruebas: libre" 0 "no aplica" "hola"
 solo docs/x.md; caso "C11 solo documentos: libre" 0 "no aplica" "hola"
+
+echo "--- El carril rápido: solo textos y aspecto (lo decide el código, no la descripción)"
+# cambio <ruta> <antes> <después>: la base trae <antes> y el PR lo deja en <después>
+cambio() { monta; g checkout -q -B solo base; mkdir -p "$R/$(dirname "$1")"
+  printf '%s\n' "$2" > "$R/$1"; guarda 2026-01-01T09:10:00Z; g branch -f base
+  printf '%s\n' "$3" > "$R/$1"; guarda 2026-01-01T12:00:00Z; }
+W=lib/screens/admin/admin_views.dart
+rapido() { cambio "${4:-$W}" "$2" "$3"; caso "C22 $1: rápido" 0 "no aplica" "hola"; }
+rojo() { cambio "${4:-$W}" "$2" "$3"; caso "C23 $1: rojo" 1 "necesita la sección" "$NINGUNA"; }
+rapido "un texto de pantalla" "Text('Guardar')" "Text('Guardar cambios')"
+rapido "un texto partido en dos renglones" "Text('Guardar')" "Text('Guardar '
+  'cambios')"
+rapido "título y ayuda" "F(title: 'a', hintText: 'b')" "F(title: 'c', hintText: 'd')"
+rapido "solo el comentario del texto con dato" "Text('Hola \$nombre') // x" "Text('Buenas \$nombre') // y"
+rapido "márgenes y letra" "P(padding: EdgeInsets.all(8), s: S(fontSize: 12), b: SizedBox(width: 4))" "P(padding: EdgeInsets.all(12), s: S(fontSize: 14), b: SizedBox(width: 6))"
+rapido "color e ícono" "I(Icons.add, color: Colors.blue, c: Color(0xFF000000))" "I(Icons.edit, color: Colors.teal, c: Color(0xFF111111))"
+rojo "un nombre de función de la base" "rpc('a_uno')" "rpc('a_dos')"
+rojo "el dato que va dentro del texto" "Text('Hola \$nombre')" "Text('Hola \$otro')"
+rojo "una condición" "if (a == 1) x();" "if (a == 2) x();"
+rojo "una comparación con texto" "if (s == 'abierta') x();" "if (s == 'cerrada') x();"
+rojo "un tiempo" "Duration(seconds: 30)" "Duration(seconds: 90)"
+rojo "un tope que no es medida" "F(limit: 10)" "F(limit: 99)"
+rojo "un botón menos" "C([a, b])" "C([a])"
+rojo "color donde el color es la gravedad" "c = a.severity == 'red' ? Colors.red : Colors.orange;" "c = a.severity == 'red' ? Colors.orange : Colors.red;"
+rojo "esconder con un color transparente" "B(color: Colors.blue)" "B(color: Colors.transparent)"
+rojo "código escondido tras un comentario de bloque" "/* x */ f();" "/* x */ g();"
+for a in lib/panic/x.dart lib/screens/guard/x.dart lib/screens/sites/shift_hours.dart lib/screens/sites/post_state.dart lib/screens/admin/escalation_call.dart; do
+  rojo "un texto en $a" "Text('a b')" "Text('c d')" "$a"
+done
+rojo "un archivo nativo" "val a = 1" "val a = 2" android/app/src/main/kotlin/X.kt
+monta; g checkout -q -B solo base; echo "Text('a')" > "$R/lib/widgets/nuevo.dart"; guarda 2026-01-01T12:00:00Z
+caso "C24 un archivo nuevo de la app: rojo" 1 "necesita la sección" "$NINGUNA"
+cambio lib/condominio/x.dart "a();" "b();"; caso "C25 solo Condominios con «Ninguna: motivo»: como antes, libre" 0 "no aplica" "$NINGUNA"
 
 echo "--- La aprobación"
 con_comentario() { monta; comenta 1 "$1" "$2" "${3:-OWNER}"; }
@@ -162,6 +195,36 @@ monta; g branch -f base; echo 'create or replace function private.quien_esta(p u
 drop function private.copia_vieja(uuid);' > "$R/supabase/migrations/4_d.sql"; guarda 2026-02-01T12:00:00Z
 caso "C1 diseño y PASA de un PR ya fusionado: frena" 1 "ya estaba publicado" "$APRUEBA"
 
+echo "--- Varios diseños en un PR"
+R2=docs/disenos/aviso.md
+D2="${DISENO//puesto/aviso}"; D2="${D2//quien_esta/quien_oye}"; D2="${D2//copia_vieja/copia_dos}"; D2="${D2//aviso.sql/puesto.sql}"
+# dos <hora del segundo PASA> <hora del código>
+dos() { monta; g checkout -q -B solo base; mkdir -p "$R/docs/disenos" "$R/supabase/tests"; printf '%s\n' "$DISENO" > "$R/$RUTA"; printf '%s\n' "$D2" > "$R/$R2"; guarda 2026-01-01T10:00:00Z
+  comenta 1 2026-01-01T11:00:00Z "Diseño: PASA $RUTA $(huella)"; comenta 2 "$1" "Diseño: PASA $R2 $(git -C "$R" rev-parse "HEAD:$R2")"
+  printf '%s\n' "$SQL" 'create function private.quien_oye(p uuid) returns int language sql as $$ select 1 $$;' 'drop function private.copia_dos(uuid);' > "$R/supabase/migrations/2_b.sql"
+  printf '%s\n' '-- C1 y C2' > "$R/supabase/tests/puesto.sql"; guarda "$2"; }
+AMBOS="## Diseño aprobado
+- $RUTA: $(enlace 1)
+- $R2: $(enlace 2)"
+dos 2026-01-01T11:30:00Z 2026-01-01T12:00:00Z; caso "C26 dos diseños aprobados antes del código: pasa" 0 "existe, está aprobado" "$AMBOS"
+dos 2026-01-01T13:00:00Z 2026-01-01T12:00:00Z; caso "C27 el segundo se aprobó después del código: frena" 1 "Se programó antes" "$AMBOS"
+dos 2026-01-01T11:30:00Z 2026-01-01T12:00:00Z; caso "C28 uno de los dos sin aprobación: frena" 1 "Diseño: PASA $R2" "## Diseño aprobado
+- $RUTA: $(enlace 1)
+- $R2"
+
+echo "--- Se programó antes: la salida sin reescribir la historia"
+# salida <hora del PASA>: código 09:30, se quita a las 10:30, diseño aprobado, y se vuelve a poner a las 12
+salida() { monta; g checkout -q -B solo base; mkdir -p "$R/supabase/migrations"; printf '%s\n' "$SQL" > "$R/supabase/migrations/2_b.sql"; guarda 2026-01-01T09:30:00Z
+  g rm -q supabase/migrations/2_b.sql; guarda 2026-01-01T09:40:00Z
+  mkdir -p "$R/docs/disenos" "$R/supabase/tests" "$R/supabase/migrations"
+  printf '%s\n' "$DISENO" > "$R/$RUTA"; guarda 2026-01-01T10:00:00Z; comenta 1 "$1" "Diseño: PASA $RUTA $(huella)"
+  printf '%s\n' "$SQL" > "$R/supabase/migrations/2_b.sql"; printf '%s\n' '-- C1 y C2' > "$R/supabase/tests/puesto.sql"; guarda 2026-01-01T12:00:00Z; }
+salida 2026-01-01T11:00:00Z; caso "C29 quitado, aprobado y vuelto a poner: pasa" 0 "existe, está aprobado" "$APRUEBA"
+salida 2026-01-01T13:00:00Z; caso "C30 vuelto a poner antes del PASA: frena" 1 "Se programó antes" "$APRUEBA"
+monta; g checkout -q -B solo base; printf '%s\n' "$SQL" > "$R/supabase/migrations/2_b.sql"; guarda 2026-01-01T09:30:00Z
+mkdir -p "$R/docs/disenos" "$R/supabase/tests"; printf '%s\n' "$DISENO" > "$R/$RUTA"; printf '%s\n' '-- C1 y C2' > "$R/supabase/tests/puesto.sql"; guarda 2026-01-01T10:00:00Z; comenta 1 2026-01-01T11:00:00Z "Diseño: PASA $RUTA $(huella)"
+caso "C31 sin quitar el código, sigue frenado" 1 "Se programó antes" "$APRUEBA"
+
 echo "--- El código no se sale del diseño"
 extra() { monta "" "$SQL
 $1"; }
@@ -170,13 +233,13 @@ for q in 'create function private.otra() returns int language sql as $$ select 1
   'drop function if exists private.otra();' 'create policy leer on public.t for select using (true);' 'drop policy "ver todo" on public.t;' \
   'create trigger avisar before insert on public.t for each row execute function private.x();' 'alter table public.t add constraint uno_solo check (a > 0);' \
   'create unique index uno_abierto on public.t (a);'; do
-  extra "$q"; caso "C9 la migración trae «${q:0:45}» y el diseño no lo nombra: frena" 1 "el diseño aprobado no lo nombra" "$APRUEBA"
+  extra "$q"; caso "C9 la migración trae «${q:0:45}» y el diseño no lo nombra: frena" 1 "ningún diseño aprobado lo nombra" "$APRUEBA"
 done
 extra '-- create function private.comentada() returns int
 create function pg_temp.ayuda() returns int language sql as $$ select 1 $$;'; caso "lo comentado y lo temporal no cuentan: pasa" 0 "existe, está aprobado" "$APRUEBA"
-extra 'create function private.quien_esta_ya() returns int language sql as $$ select 1 $$;'; caso "C12 un nombre que solo empieza igual no cuenta como nombrado: frena" 1 "no lo nombra" "$APRUEBA"
+extra 'create function private.quien_esta_ya() returns int language sql as $$ select 1 $$;'; caso "C12 un nombre que solo empieza igual no cuenta como nombrado: frena" 1 "lo nombra" "$APRUEBA"
 NOTA="${DISENO/lo deduce/no se toca \`private.otra\`; lo deduce}"; monta "$NOTA" "$SQL
-create function private.otra() returns int language sql as \$\$ select 1 \$\$;"; caso "C12 «no se toca private.otra» en la causa no cuenta como nombrarla: frena" 1 "no lo nombra" "$APRUEBA"
+create function private.otra() returns int language sql as \$\$ select 1 \$\$;"; caso "C12 «no se toca private.otra» en la causa no cuenta como nombrarla: frena" 1 "lo nombra" "$APRUEBA"
 monta "${DISENO/\#\# Casos/## Qué más cambia
 - \`public.suelta\`, para avisar.
 ## Casos}" "$SQL

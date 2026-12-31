@@ -4,7 +4,7 @@
 
 **Qué es "al más alto nivel" (Isaac, 2026-12-29):** "en un contexto amplio pero estricto a la vez. Que el código salga limpio, con las funciones más recientes y optimizadas, que el código no choque con otras funciones, que la regla no esté repetida, que el funcionamiento sea el más óptimo."
 
-Revisa Fable los PR de base, alertas, pánico, turnos y teléfono, en un hilo aparte. Quien construyó nunca se revisa a sí mismo. Todo PR pasa por revisor salvo los que solo tocan pruebas o documentos.
+Revisa Fable los PR de base, alertas, pánico, turnos y teléfono, en un hilo aparte. Quien construyó nunca se revisa a sí mismo. Todo PR pasa por revisor salvo los que solo tocan pruebas o documentos, también los del carril rápido (sin diseño).
 
 ## Leer antes de empezar
 Solo el PR (diff y descripción), `reglas-base.md` y el contrato completo del módulo. No la explicación del hilo que construyó.

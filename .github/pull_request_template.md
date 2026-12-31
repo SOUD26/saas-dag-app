@@ -5,9 +5,9 @@
      SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
 
 ## Diseño aprobado
-<!-- Si el PR toca la base, el servidor, el código nativo o la app: la ruta del diseño (docs/disenos/<tema>.md) y el enlace a
-     cada comentario del revisor que lo aprobó ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9.
-     Solo se libra el PR sin migración que dice "Ninguna: motivo" en la sección siguiente; aquí va "No aplica: motivo". -->
+<!-- Carril rojo (todo lo que no sea solo textos y aspecto fuera de las partes delicadas; lo decide `barrera` mirando el
+     código): la ruta de cada diseño (docs/disenos/<tema>.md) y el enlace a cada comentario del revisor que lo aprobó
+     ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9. Carril rápido: "No aplica: motivo". -->
 
 ## Función dueña de la regla
 <!-- SOLO una lista o tabla, una regla por renglón, con lo ÚNICO que la decide: la función (`private.x` o `public.x`), la

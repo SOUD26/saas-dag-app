@@ -7,7 +7,16 @@ causa, porque el revisor veía el trabajo ya hecho. Aquí el diseño se revisa p
 El diseño de este candado, con sus casos (C1 a C20): docs/disenos/candado-del-diseno.md.
 
 A QUÉ PR APLICA (función `exige`): a todo el que toque la base, el servidor, el código nativo o la app. Quedan libres
-las pruebas, los documentos, el tema de colores, y el PR SIN migración cuya "Función dueña" es solo "Ninguna: motivo".
+las pruebas, los documentos, el tema de colores y el carril rápido: solo textos y aspecto fuera de las partes delicadas.
+Lo decide `carril.py` mirando el código; lo que diga la descripción no libra a nadie. Los PR que solo tocan Condominios
+(`lib/condominio/`, `condo_*`) siguen como estaban: sin migración y con "Función dueña: Ninguna: motivo", libres.
+
+VARIOS DISEÑOS: un PR puede juntar arreglos. Cada uno cumple todo por su cuenta, y nada se programa antes de que
+estén aprobados todos.
+
+SI SE PROGRAMÓ ANTES: se quita el código en un commit (la rama queda sin cambios de regla), se aprueba el diseño y se
+vuelve a poner en commits nuevos. Cuenta desde la última vez que la rama estuvo sin código de regla. No se reescribe
+la historia ni se toca la regla de GitHub.
 
 CÓMO SE HACE: se sube a la rama solo el diseño, `docs/disenos/<tema>.md` (plantilla: `docs/disenos/PLANTILLA.md`). El
 revisor lo lee y comenta en el PR solo este renglón: `Diseño: PASA <ruta> <huella>`; la huella la da
@@ -41,6 +50,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import carril  # noqa: E402
 import descripcion_pr as d  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -98,10 +108,21 @@ def es_migracion(archivo):
     return archivo.startswith("supabase/migrations/") and archivo.endswith(".sql")
 
 
-def exige(tocados, descripcion):
+def contenido(raiz, revision, ruta):
+    r = subprocess.run(["git", "-C", raiz, "cat-file", "blob", f"{revision}:{ruta}"], capture_output=True, check=False)
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def exige(tocados, descripcion, raiz, base):
     if any(map(es_migracion, tocados)):
         return True
-    return bool(de_regla(tocados)) and not d.motivo_de_ninguna(d.secciones(descripcion).get("duena") or [])
+    regla = de_regla(tocados)
+    if not regla:
+        return False
+    if all(d.solo_condominios(a, raiz) for a in regla):
+        return not d.motivo_de_ninguna(d.secciones(descripcion).get("duena") or [])
+    partida = git(raiz, "merge-base", base, "HEAD")
+    return not carril.rapido(regla, lambda a: contenido(raiz, partida, a), lambda a: contenido(raiz, "HEAD", a))
 
 
 def objetos(sql):
@@ -152,11 +173,12 @@ def revisar_texto(texto, raiz, regla_en_la_base, existe=True):
                       + d.revisar_duena(lineas["duena"], raiz, regla_en_la_base, existe)] + revisar_casos(lineas["casos"], raiz, existe)
 
 
-def revisar_alcance(texto, tocados, tocan):
-    """El código no se sale del diseño, y lo que el diseño dice que se borra se toca."""
-    fallas = [f"Una migración del PR toca `{n}` y el diseño aprobado no lo nombra en dueña, qué se borra o qué más cambia. "
-              "Se agrega ahí y se aprueba antes de programarlo." for n in sorted(tocan) if not nombrado(n, nombra(texto))]
-    borra = " ".join(seccion(partes(texto), SECCIONES[2][2]) or [])
+def revisar_alcance(textos, tocados, tocan):
+    """El código no se sale de los diseños, y lo que un diseño dice que se borra se toca."""
+    fallas = [f"Una migración del PR toca `{n}` y ningún diseño aprobado lo nombra en dueña, qué se borra o qué más cambia. "
+              "Se agrega ahí y se aprueba antes de programarlo." for n in sorted(tocan)
+              if not any(nombrado(n, nombra(t)) for t in textos)]
+    borra = " ".join(r for t in textos for r in seccion(partes(t), SECCIONES[2][2]) or [])
     for f in sorted({re.sub(r"^public\.", "", ".".join(x)) for x in d.FUNCION_SQL.findall(borra.lower())} - tocan):
         fallas.append(f"El diseño dice que `{f}` se borra o se quita, y ninguna migración de este PR la toca.")
     for ruta in sorted({x.rstrip(".") for x in d.RUTA.findall(borra) if x.startswith(d.CODIGO)} - set(tocados)):
@@ -185,14 +207,15 @@ def leer_comentario(numero, carpeta):
     raise SystemExit("::error::GitHub no entregó el comentario de aprobación; repetir el chequeo.")
 
 
-def revisar_aprobacion(lineas, ruta, tocan, o):
+def revisar_aprobacion(lineas, rutas, tocados, tocan, o):
     ids = list(dict.fromkeys(COMENTARIO.findall(" ".join(lineas))))
     if not ids:
         return ['"Diseño aprobado": falta el enlace al comentario del revisor en GitHub (…/pull/N#issuecomment-…).']
-    huella = git(o.raiz, "rev-parse", f"HEAD:{ruta}")
-    # Las versiones del diseño subidas en ESTE PR: las que ya estaban en la rama base no cuentan.
-    versiones = {git(o.raiz, "rev-parse", f"{c}:{ruta}") for c in git(o.raiz, "log", "--format=%H", f"{o.base}..HEAD", "--", ruta).split()}
-    aprobadas = []  # (hora, huella, lo que esa versión nombraba)
+    huellas = {r: git(o.raiz, "rev-parse", f"HEAD:{r}") for r in rutas}
+    # Las versiones de cada diseño subidas en ESTE PR: las que ya estaban en la rama base no cuentan.
+    versiones = {r: {git(o.raiz, "rev-parse", f"{c}:{r}") for c in git(o.raiz, "log", "--format=%H", f"{o.base}..HEAD", "--", r).split()}
+                 for r in rutas}
+    aprobadas = []  # (hora, ruta, huella, lo que esa versión nombraba)
     for n in ids:
         c = leer_comentario(n, o.comentarios)
         if c is None:
@@ -202,34 +225,42 @@ def revisar_aprobacion(lineas, ruta, tocan, o):
         if c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
             return [f"El comentario {n} es de alguien sin permiso en el repositorio: no vale como aprobación."]
         m = PASA.fullmatch(c.get("body") or "")
-        if m and m.group(1) == ruta and m.group(2) in versiones:
+        if m and m.group(2) in versiones.get(m.group(1), ()):
             texto = git(o.raiz, "cat-file", "blob", m.group(2))
             if not revisar_texto(texto, o.raiz, False, existe=False):
-                aprobadas.append((hora(c["updated_at"]), m.group(2), nombra(texto)))
-    if not any(h == huella for _, h, _ in aprobadas):
-        return [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor comenta solo este renglón, sin nada más: "
-                f"Diseño: PASA {ruta} {huella}"]
-    return [] if o.numero in YA_PROGRAMADOS else revisar_orden(aprobadas, tocan, o)
+                aprobadas.append((hora(c["updated_at"]), m.group(1), m.group(2), nombra(texto)))
+    faltan = [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor comenta solo este renglón, sin nada más: "
+              f"Diseño: PASA {r} {huellas[r]}" for r in rutas if not any(h == huellas[r] and x == r for _, x, h, _ in aprobadas)]
+    return faltan or ([] if o.numero in YA_PROGRAMADOS else revisar_orden(aprobadas, tocados, tocan, o))
 
 
-def revisar_orden(aprobadas, tocan, o):
-    """Nada se programó antes de la primera aprobación, ni un objeto antes de la primera que ya lo nombraba."""
+def revisar_orden(aprobadas, tocados, tocan, o):
+    """Nada se programó antes de estar aprobados todos los diseños, ni un objeto antes de la primera versión que ya lo
+    nombraba. Se mira desde la última vez que la rama estuvo sin código de regla, y solo lo que el PR sigue trayendo."""
+    quedan = set(de_regla(tocados))
     primera, por_objeto = None, {}
-    for c in git(o.raiz, "log", "--format=%H", f"{o.base}..HEAD").split():
+    for c in git(o.raiz, "log", "--reverse", "--topo-order", "--format=%H", f"{o.base}..HEAD").split():
         # `--cc`: de una unión solo lo que se escribió en ella; una unión limpia no trae nada.
         archivos = de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r", c).split("\n"))
+        if not archivos:
+            continue
+        if not de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff", "--no-renames", "--name-only", f"{o.base}...{c}").split("\n")):
+            primera, por_objeto = None, {}
+            continue
+        archivos = [a for a in archivos if a in quedan]
         if not archivos:
             continue
         cuando = hora(git(o.raiz, "show", "-s", "--format=%aI", c))
         primera = min(primera or cuando, cuando)
         for n in {n for a in archivos if es_migracion(a) for n in objetos(git(o.raiz, "show", f"{c}:{a}"))} & tocan:
             por_objeto[n] = min(por_objeto.get(n, cuando), cuando)
-    aprobado = min(h for h, _, _ in aprobadas)
+    aprobado = max(min(h for h, x, _, _ in aprobadas if x == r) for r in {x for _, x, _, _ in aprobadas})
     if primera and primera < aprobado:
         return [f"Se programó antes de aprobar el diseño: el primer commit que toca la regla es de {primera.isoformat()} y la "
-                f"primera aprobación es de {aprobado.isoformat()}."]
+                f"aprobación es de {aprobado.isoformat()}. Salida: quitar ese código en un commit y volver a ponerlo en commits "
+                "nuevos, ya aprobado (sección 9)."]
     return [f"`{n}` se programó antes de aprobar un diseño que lo nombrara." for n, cuando in sorted(por_objeto.items())
-            if not any(h <= cuando and nombrado(n, texto) for h, _, texto in aprobadas)]
+            if not any(h <= cuando and nombrado(n, texto) for h, _, _, texto in aprobadas)]
 
 
 def main():
@@ -243,25 +274,27 @@ def main():
     o = a.parse_args()
     tocados = [r.strip() for r in open(o.archivos, encoding="utf-8", errors="replace") if r.strip()]
     descripcion = d.leer_descripcion(o.descripcion)
-    if not exige(tocados, descripcion):
-        print("Diseño aprobado: no aplica (no toca la base, el servidor ni la app, o declara sin migración que no cambia ninguna regla).")
+    if not exige(tocados, descripcion, o.raiz, o.base):
+        print("Diseño aprobado: no aplica (no toca la base, el servidor ni la app, o es del carril rápido: solo textos y aspecto).")
         return 0
     lineas = seccion(partes(descripcion), "diseno aprobado")
     rutas = list(dict.fromkeys(DISENO.findall(" ".join(lineas or []))))
-    if lineas is None or len(rutas) != 1:
-        fallas = ['Este PR toca la base, el servidor o la app: la descripción necesita la sección "## Diseño aprobado" con la ruta de UN diseño '
-                  "(docs/disenos/<tema>.md) y el enlace al comentario del revisor que lo aprobó antes de programar. Si no cambia ninguna regla y no trae migración, \"Función dueña\" dice \"Ninguna: motivo\"."]
-    elif rutas[0].endswith("/PLANTILLA.md") or not os.path.isfile(os.path.join(o.raiz, rutas[0])):
-        fallas = [f"El diseño {rutas[0]} no existe en la rama."]
-    elif rutas[0] not in tocados:
-        fallas = [f"El diseño {rutas[0]} ya estaba publicado: este PR tiene que traer el suyo (nuevo, o ese mismo cambiado) y su aprobación."]
+    if lineas is None or not rutas:
+        fallas = ['Este PR va por el carril rojo (cambia más que textos y aspecto): la descripción necesita la sección "## Diseño '
+                  'aprobado" con la ruta de cada diseño (docs/disenos/<tema>.md) y el enlace al comentario del revisor que lo '
+                  "aprobó antes de programar."]
     else:
-        texto = open(os.path.join(o.raiz, rutas[0]), encoding="utf-8", errors="replace").read()
+        fallas = [f"El diseño {r} no existe en la rama." for r in rutas
+                  if r.endswith("/PLANTILLA.md") or not os.path.isfile(os.path.join(o.raiz, r))]
+        fallas += [f"El diseño {r} ya estaba publicado: este PR tiene que traer el suyo (nuevo, o ese mismo cambiado) y su aprobación."
+                   for r in rutas if r not in tocados and not fallas]
+    if not fallas:
+        textos = [open(os.path.join(o.raiz, r), encoding="utf-8", errors="replace").read() for r in rutas]
         regla = d.cambia_regla_en_la_base(tocados, o.raiz)
         rutas_sql = [os.path.join(o.raiz, t) for t in filter(es_migracion, tocados)]
         tocan = {n for r in rutas_sql if os.path.isfile(r) for n in objetos(open(r, encoding="utf-8", errors="replace").read())}
-        fallas = (revisar_texto(texto, o.raiz, regla) or revisar_alcance(texto, tocados, tocan)) + \
-            revisar_aprobacion(lineas, rutas[0], tocan, o)
+        fallas = [f for t in textos for f in revisar_texto(t, o.raiz, regla)] or revisar_alcance(textos, tocados, tocan)
+        fallas += revisar_aprobacion(lineas, rutas, tocados, tocan, o)
     for f in fallas:
         print(f"::error::{f}")
     if fallas:

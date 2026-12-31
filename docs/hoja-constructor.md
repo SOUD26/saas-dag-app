@@ -10,7 +10,7 @@ Construye Opus 5.6 y escribe en el mismo hilo la prueba de la falla que corrige.
 ## Orden de trabajo
 1. Causa real, qué otras fallas salen de ella, en cuántos lugares se decide la regla y cuál es la única función dueña. Buscarla antes de crear otra (`grep` en `supabase/migrations` y `lib`).
 2. Lista completa de casos "Qué pasa si".
-3. Si toca `supabase/`, `android/` o `lib/`: diseño en `docs/disenos/<tema>.md`, solo el diseño, y esperar su PASA (`contrato-y-revision.md` §9). Se libra el PR sin migración con dueña "Ninguna: motivo".
+3. Carril rojo (todo lo que no sea solo texto o aspecto fuera de las partes delicadas; lo decide `barrera`): diseño en `docs/disenos/<tema>.md`, solo el diseño, y esperar su PASA antes de escribir código (`contrato-y-revision.md` §9). Ante la duda, rojo. Los arreglos del mismo tema van en un solo PR, con uno o varios diseños.
 4. Prueba de la falla en rojo sin el arreglo y en verde con él.
 5. Código en la función dueña. Borrar lo reemplazado.
 6. Con la prueba de la falla en verde, subir el PR y pedir revisor al coordinador en ese momento, sin esperar los chequeos largos de GitHub: revisor y chequeos van a la vez (Isaac, 2026-12-30).

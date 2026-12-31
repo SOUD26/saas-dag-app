@@ -39,7 +39,12 @@ El contrato lista, por regla, la única función dueña y todo lo que debe llama
 ## 9. Diseño aprobado antes de programar (Isaac, 2026-12-24)
 Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, porque el revisor veía el trabajo ya hecho. El diseño de este candado está en `docs/disenos/candado-del-diseno.md`.
 
-**A qué PR se le pide:** a todo el que toque `supabase/`, `android/` o `lib/`. Quedan libres solo las pruebas, los documentos, `lib/theme.dart` y el PR **sin migración** cuya "Función dueña" es solo "Ninguna: motivo" (textos, aspecto). Una migración siempre lo pide, aunque solo agregue una columna: basta un diseño de pocos renglones, con dueña "Ninguna: motivo".
+**Dos carriles (Isaac, 2026-12-31). Los decide `barrera` mirando el código, no quien construye:**
+- **Rojo** (diseño aprobado antes, revisor y todas las pruebas): toda migración, `supabase/`, `android/` y todo cambio de `lib/` que no sea del carril rápido.
+- **Rápido** (sin diseño): solo textos de pantalla, medidas, íconos, letra y colores en `.dart` que ya existían, fuera de las partes delicadas (pánico, alertas, avisos, sesión, turnos, puestos, rondas, llegada y GPS, app del guarda, garita, monitoreo y supervisor). La lista exacta y lo que cuenta como texto o aspecto están en `ci/barrera/carril.py`. **Ante la duda, rojo.** Las pruebas obligatorias corren igual.
+- Decir "Ninguna: motivo" en "Función dueña" ya no libra del diseño. Excepción: los PR que solo tocan Condominios (`lib/condominio/`) siguen como antes.
+
+Una migración siempre pide diseño, aunque solo agregue una columna: basta uno de pocos renglones, con dueña "Ninguna: motivo".
 
 **Pasos**
 1. El constructor copia `docs/disenos/PLANTILLA.md` a `docs/disenos/<tema>.md`, lo llena y sube **solo eso** (el repo es público: sin datos reales). Abre el PR en borrador.
@@ -48,18 +53,22 @@ Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, por
 4. Si al programar aparece algo que el diseño no dice, se detiene, cambia el diseño y pide otra aprobación. La descripción conserva el enlace de la primera y agrega la nueva. Un PASA se retira borrando o editando su comentario.
 5. El revisor del PR terminado (punto 2) compara el código con el diseño. No repite la discusión del diseño.
 
+**Juntar arreglos:** un PR puede traer varios diseños. La sección "Diseño aprobado" lista cada ruta con su comentario. Cada uno cumple todo por su cuenta, y no se programa nada hasta que estén aprobados todos.
+
+**Si se programó antes de aprobar** (`barrera` lo dice): se quita ese código en un commit, de modo que la rama quede sin cambios en `supabase/`, `android/` ni `lib/`; se aprueba el diseño; y el código se vuelve a poner en commits nuevos. `barrera` cuenta desde la última vez que la rama estuvo sin código. No se reescribe la historia ni se toca la regla de GitHub. El revisor compara el diseño con el código, que ya pudo ver: si el diseño se acomodó a lo escrito, NO PASA.
+
 **Qué comprueba `barrera` sola** (`ci/barrera/diseno_aprobado.py`):
 - Este PR agrega o cambia el diseño, y trae causa, dueña, qué se borra y casos. El de otro PR ya publicado no sirve.
 - Cada caso lleva número, dice qué tiene que pasar y su número aparece en la prueba que nombra.
 - Cada objeto que tocan las migraciones está nombrado en dueña, qué se borra o qué más cambia, y lo que dice borrar se toca.
 - El comentario es de este PR, de alguien con permiso, no dice nada más y aprueba ese texto exacto (una letra distinta pide otra aprobación).
-- Todo se programó después de la primera aprobación de un diseño completo, y cada objeto, después de la primera que ya lo nombraba.
+- Todo se programó después de estar aprobados todos los diseños, y cada objeto, después de la primera versión que ya lo nombraba.
 
 **Qué NO puede ver, y el revisor del PR tiene que comprobar siempre** (si falla uno, NO PASA):
 - Que quien aprobó no sea quien construyó: todos los hilos escriben en GitHub con la misma cuenta.
 - Que el diseño sea bueno y no falten casos, y que cada prueba compruebe de verdad el caso que nombra.
 - Que las horas de los commits no estén cambiadas.
-- Que un PR sin migración que dice "Ninguna" no cambie una regla.
+- Que un texto cambiado en el carril rápido diga la verdad: no sabe qué significa.
 - Qué cambia por dentro de un objeto ya nombrado. Una política, restricción o disparador se ve por el nombre de su tabla, no por el suyo.
 - Las filas que escribe una migración (`alert_rules`, `cron`, `permissions`), lo creado con nombre armado al vuelo, `alter routine`, `create rule`, `alter index` y dar un rol a otro: el diseño se pide igual, pero esos nombres no se comparan.
 - Código de la app o del servidor agregado después de ampliar el diseño: solo se compara con la primera aprobación.
