@@ -25,13 +25,13 @@ final AdminData panel = AdminData(
   ],
 );
 
-Future<void> openForm(WidgetTester t, {AShift? existing, Size size = const Size(360, 800)}) async {
+Future<void> openForm(WidgetTester t, {AShift? existing, Size size = const Size(360, 800), double scale = 0.55}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.pumpWidget(MaterialApp(
     theme: buildTheme(),
-    builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: const TextScaler.linear(0.55)), child: child!),
+    builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
     home: Scaffold(body: Builder(builder: (c) => TextButton(
         onPressed: () => showShiftDialog(c, panel, 'c1', () async {}, existing: existing), child: const Text('abrir')))),
   ));
@@ -165,6 +165,59 @@ void main() {
     await save(t);
     expect((sent!['post_id'], sent!['starts_at'], sent!['ends_at']), ('p1', '2027-01-06T18:00:00.000Z', '2027-01-13T18:00:00.000Z'));
     expect(sent!.containsKey('company_id'), isFalse); // la base no deja cambiarla
+    await FakeSupabase.closeScreen(t);
+  });
+
+  test('la salida es la primera vez que llega esa hora, salvo que se haya escogido el día', () {
+    final in7 = gt(2027, 1, 6, 19), out7 = gt(2027, 1, 7, 7);
+    DateTime exit(int h, {bool keep = false}) => ShiftPlan.exitAt(in7, out7, h, 0, keepDay: keep);
+    expect(exit(23), gt(2027, 1, 6, 23)); // de 7 PM a 11 PM: 4 horas, no 28
+    expect(exit(6), gt(2027, 1, 7, 6));
+    expect(exit(19), gt(2027, 1, 7, 19)); // la misma hora: el día siguiente
+    expect(exit(23, keep: true), gt(2027, 1, 7, 23));
+    expect(ShiftPlan.exitAt(in7, gt(2027, 1, 6, 23), 5, 0, keepDay: true), gt(2027, 1, 7, 5));
+  });
+
+  /// Escribe la hora en el reloj de Android, como quien la teclea.
+  Future<void> time(WidgetTester t, String moment, String hour, String half) async {
+    final button = find.descendant(
+        of: find.ancestor(of: find.textContaining(moment), matching: find.byType(Row)).first, matching: find.byType(OutlinedButton)).last;
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.keyboard_outlined));
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(TimePickerDialog), matching: find.byType(TextField)).first, hour);
+    await t.tap(find.text(half));
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('entra 7 PM y sale 11 PM: guarda 4 horas del mismo día, y cambiar algo quita el rechazo anterior', (t) async {
+    FakeSupabase.failures['shifts'] = {'code': '22023', 'message': 'Rechazo de prueba.'};
+    Object? sent;
+    FakeSupabase.saves['shifts'] = (b, _) => sent = b;
+    await openForm(t, scale: 1, size: const Size(1000, 1200));
+    await choose(t, 'Guarda', 'Ana Martínez');
+    await choose(t, 'Sitio', 'Bodega Zona 12');
+    await save(t);
+    expect(find.text('Rechazo de prueba.'), findsOneWidget);
+    await time(t, 'Entra:', '7', 'PM');
+    expect(find.text('Rechazo de prueba.'), findsNothing);
+    expect(find.text('Trabaja 12 horas'), findsOneWidget);
+    await time(t, 'Sale:', '11', 'PM');
+    expect(find.text('Trabaja 4 horas'), findsOneWidget);
+    FakeSupabase.failures.clear();
+    await save(t);
+    final row = (sent! as List).first as Map<String, dynamic>;
+    expect(DateTime.parse(row['ends_at'] as String).difference(DateTime.parse(row['starts_at'] as String)), const Duration(hours: 4));
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('un turno de 7 días conserva su día al corregir la hora de salida', (t) async {
+    await openForm(t, scale: 1, size: const Size(1000, 1200), existing: shiftOf({...shiftRow('t', DateTime.utc(2027, 1, 6, 18), DateTime.utc(2027, 1, 13, 18)), 'post_id': 'p1', 'post_name': 'Garita'}));
+    await time(t, 'Sale:', '1', 'PM');
+    expect(find.text('Sale: mié 13/01'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });
 

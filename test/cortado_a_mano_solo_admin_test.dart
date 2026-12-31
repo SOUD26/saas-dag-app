@@ -74,7 +74,7 @@ void main() {
     await close(t);
   });
 
-  testWidgets('Expedientes: solo dice "nadie atendió" cuando de verdad nadie atendió', (t) async {
+  testWidgets('Expedientes: subió sola, sin inventar por qué: el motivo lo dice la base dentro del caso', (t) async {
     final at = DateTime.now().toUtc().toIso8601String();
     Map<String, dynamic> row(int no, Object? ret) => {
           'id': 'c$no', 'case_no': no, 'title': 'Sin señales del guarda', 'created_at': at, 'case_state': 'escalated',
@@ -95,8 +95,8 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await t.pump(const Duration(milliseconds: 50));
     }
-    expect(find.text('Pasado al administrador'), findsNWidgets(3));
-    expect(find.text('Escalado (nadie atendió)'), findsOneWidget);
+    expect(find.text('Con el administrador'), findsNWidgets(4));
+    expect(find.textContaining('nadie atendió'), findsNothing);
     await close(t);
   });
 }

@@ -571,6 +571,13 @@ void main() {
       await tapText(t, 'Guarda Uno');
       asked.take();
       await tapText(t, 'Cancelar turno');
+      expect(find.text('¿Cancelar este turno?'), findsOneWidget);
+      expect(find.textContaining('Guarda Uno · Sitio Uno'), findsOneWidget);
+      await tapText(t, 'No, dejarlo');
+      expect(asked.take(), isEmpty, reason: 'un toque solo no cancela');
+      await tapText(t, 'Cancelar turno');
+      await tapText(t, 'Sí, cancelar');
+      expect(find.text('Turno cancelado. Queda en el historial.'), findsOneWidget);
       expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'rpc/post_states', 'shift_log', 'shift_verifications']));
       expect(find.text('Guarda Uno'), findsNothing, reason: 'ya no está entre los próximos');
       await tapText(t, 'Historial');

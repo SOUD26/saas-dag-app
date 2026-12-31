@@ -242,7 +242,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?, fault: 'Falta: ${faultLabel(a['fault_type'] as String?)}')}', fault ? AppColors.danger : kOk),
       // Si está por decidir lo contesta la base (private.fault_undecided), y va primero: es lo mismo que busca el filtro "Por revisar".
       _ when a['undecided'] == true => ('Por revisar · ${faultLabel(a['suggested_fault'] as String?)}', kOrange),
-      'escalated' => (a['escalated_auto'] == true && AlertReturn.parse(a['alert_return_card'])?.needsPerson != true ? 'Escalado (nadie atendió)' : 'Pasado al administrador', kOrange),
+      'escalated' => (passedLabel(a), kOrange),
       _ => ('Abierto', AppColors.navy),
     };
     final created = DateTime.tryParse(a['created_at'] as String? ?? '');
