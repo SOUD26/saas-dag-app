@@ -118,7 +118,7 @@ create function est.desactiva(p_quien text) returns text language sql as $$
 
 -- Lo guardado, contado: "Ana tiene Garita 12:00", "Ana tuvo Garita 12:00 a 12:10 delivered", "Juan cubre…", "Juan cubrió…".
 create function est.hay() returns text language sql stable as $$
-  select coalesce(string_agg(x, ' | ' order by since, ended_at nulls last, x), 'nada') from (
+  select coalesce(string_agg(x, ' | ' order by date_trunc('minute', since), date_trunc('minute', ended_at) nulls last, x), 'nada') from (
     select s.since, s.ended_at, p.full_name || case when s.ended_at is null and s.cover_event is null then ' tiene ' when s.ended_at is null then ' cubre '
              when s.cover_event is null then ' tuvo ' else ' cubrió ' end || z.name || ' ' || to_char(s.since at time zone 'America/Guatemala', 'HH24:MI')
              || coalesce(' a ' || to_char(s.ended_at at time zone 'America/Guatemala', 'HH24:MI') || ' ' || s.reason, '') as x

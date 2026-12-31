@@ -185,11 +185,11 @@ begin
   values (gen_random_uuid(), co, casa, garita, 'reception', g_fant, now() - interval '6 days') returning id into rec_fant;
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m)
   values (g_fant, co, casa, now() - interval '6 days', now() - interval '6 days', 14.6, -90.5, true, 5);
-  -- Guarda real: recibió hace 9 h (puesto de 8 h, sin turno programado) y su teléfono dejó de reportar hace 40 min.
+  -- Guarda real: recibió hace 9 h (puesto de 8 h, sin turno programado) y su teléfono dejó de reportar hace 20 min.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), co, casa, garita, 'reception', g_real, now() - interval '9 hours') returning id into rec_real;
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m)
-  values (g_real, co, casa, now() - interval '40 minutes', now() - interval '40 minutes', 14.6, -90.5, true, 5);
+  values (g_real, co, casa, now() - interval '20 minutes', now() - interval '20 minutes', 14.6, -90.5, true, 5);
   -- Bodega: un guarda normal, recibió hace 2 h.
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), co, bodega, porton, 'reception', g_bod, now() - interval '2 hours');

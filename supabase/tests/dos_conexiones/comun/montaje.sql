@@ -86,7 +86,7 @@ begin
       values (v_co, c.s, c.p1, c.sh_ana, c.ana, 'stayed', c.titular, c.sh, now());
     end if;
     -- Con Ana en Fase 1 no se puede apagar el sitio: para "apagar" el puesto queda solo, salvo que el otro lado sea ella.
-    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|libera|entrega|rota|cierra_turno|desactiva)' then
+    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|ausente|entrega|rota|cierra_turno|desactiva)' then
       perform cruces.soy(c.ana);
       perform public.record_handover(gen_random_uuid(), c.p2, 'reception', '[]'::jsonb);
     end if;
@@ -128,9 +128,9 @@ begin
         perform set_config('session_replication_role', 'origin', true);
       end if;
     end if;
-    if p_pareja ~ '(visto|libera)' then
+    if p_pareja ~ '(visto|ausente)' then
       perform set_config('session_replication_role', 'replica', true);
-      if p_pareja ~ 'libera' then  -- Ana se fue hace horas sin entregar: el reloj le libera el puesto
+      if p_pareja ~ 'ausente' then  -- Ana se fue hace horas sin entregar: el reloj anota que está ausente
         update public.shifts set starts_at = now() - interval '40 hours', ends_at = now() - interval '30 hours' where id = c.sh_ana;
         update public.post_handovers set created_at = now() - interval '40 hours', happened_at = now() - interval '40 hours' where actor_id = c.ana;
         perform hechos.recarga(v_co);
@@ -188,7 +188,7 @@ end $$;
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
   select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'atrasa', 'cierra_aviso', 'latido', 'panico_suelto') then c.beto
               when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro', 'inicia_tarde') then c.nuevo when p = 'marca' then c.sup
-              when p in ('entrega', 'rota') then c.ana when p in ('relojes', 'reloj_fuera', 'libera') then null else c.adm end $$;
+              when p in ('entrega', 'rota') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
 -- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
 -- El envío de Beto a Garita: él no puede leer shift_events, la app se lo da en public.my_cover_off.
 create function cruces.envio(c cruces.caso) returns uuid language sql security definer as $$
@@ -245,7 +245,7 @@ begin
     when 'visto' then perform public.relief_ack(c.p2);
     when 'latido_cubre' then perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 5, 80, false, '{}'::jsonb, false, null);
     when 'reloj_fuera' then perform private.cover_left_check(sp.id) from public.site_posts sp where sp.site_id = c.s;
-    when 'libera' then perform private.post_release_tick();
+    when 'ausente' then perform private.post_absent_tick();
     when 'desactiva_dos' then update public.profiles set active = false where id = c.ana;
     when 'recibe_otro' then perform public.record_handover(gen_random_uuid(), (select sp.id from public.site_posts sp where sp.site_id = c.s2), 'reception', '[]'::jsonb);
     when 'latido' then perform public.guard_beat(gen_random_uuid(), now(), 14.6, -90.5, 5, 80, false, '{}'::jsonb, false, null);

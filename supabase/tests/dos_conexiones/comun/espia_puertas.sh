@@ -8,7 +8,7 @@ PUERTAS="$(sed -n 's/^PUERTAS="\(.*\)"$/\1/p' "$(dirname "$0")/../orden_de_canda
 # Cada puerta de la matriz, normal y con inicio de turno estricto.
 for e in "" estricto:; do for p in $PUERTAS cruza; do n="$e$p"; m="$n"; [ $p = cruza ] && m="${e}cambia_sitio:cruza"
 psql "$D" -qAt -c "select cruces.montar('$m', 1)" 2>&1 | grep ERROR
-srv=1; [[ $p == reloj* || $p == libera ]] && srv=
+srv=1; [[ $p == reloj* || $p == ausente ]] && srv=
 { echo "begin; set local espia.puerta = '$n';"; [ -n "$srv" ] && echo "select cruces.soy(cruces.quien(c, '$p')) from cruces.caso c where pareja = '$m' and i=1; set local role authenticated;"
 echo "select cruces.hace(c, '$p') from cruces.caso c where pareja = '$m' and i=1; commit;"; } | psql "$D" -qAt 2>&1 | grep ERROR | sed "s/^/$n: /" | cut -c1-200
 done; done

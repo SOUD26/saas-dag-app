@@ -56,6 +56,7 @@ begin
     (co, s, coalesce(porton, garita), b, t0, t0 + interval '8 hours');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
   values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours');
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m) values (a, co, s, now(), now(), 14.6, -90.5, true, 0) on conflict (guard_id) do update set site_id = excluded.site_id, last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null;
 end $f$;
 
 do $$

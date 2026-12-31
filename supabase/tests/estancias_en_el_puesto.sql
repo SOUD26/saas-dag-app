@@ -65,13 +65,16 @@ begin
   perform pg_temp.queda('C11 la administración cierra el turno', 'Ana tuvo Garita 12:00 a 12:10 admin_closed');
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.desactiva('Ana');
   perform pg_temp.queda('C11 desactivan su cuenta', 'Ana tuvo Garita 12:00 a 12:10 deactivated');
-  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(16 * 60); perform private.post_release_tick();
-  perform pg_temp.queda('C11 el sistema libera el puesto de quien nunca entregó', 'Ana tuvo Garita 12:00 a 04:00 abandoned');
+  perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(16 * 60); perform private.post_absent_tick();
+  perform pg_temp.queda('C11 (regla base 27) a las 16 horas nadie le quita el puesto a quien no entregó, aunque figure ausente', 'Ana tiene Garita 12:00', 'igual',
+    exists (select 1 from public.site_log l where l.post_id = est.i('Garita') and l.body like '%Ana debía salir%su turno sigue abierto.'));
   perform est.mundo(); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir');
-  perform est.va(120 + 719); perform private.post_release_tick();
-  perform pg_temp.queda('C12 Sahir cubría y se fue callado: a las 11 h 59 min sigue', 'Sahir cubre Garita 12:30', 'igual', (select count(*) = 1 from private.post_people(est.i('Garita')) where event_id is not null));
-  perform est.va(120 + 721); perform private.post_release_tick();
-  perform pg_temp.queda('C12 a las 12 h 1 min ya no, a la misma hora que hoy', 'Sahir cubrió Garita 12:30 a 02:00 abandoned', 'igual', (select count(*) = 0 from private.post_people(est.i('Garita')) where event_id is not null));
+  perform est.va(120 + 1440);  -- su teléfono sigue reportando desde el sitio
+  insert into private.cover_presence (user_id, site_id, happened_at, last_fix_at, inside_site, by_phone) values (est.i('Sahir'), est.i('Casa'), reloj.now(), reloj.now(), true, true)
+  on conflict (user_id) do update set site_id = excluded.site_id, happened_at = excluded.happened_at, last_fix_at = excluded.last_fix_at, inside_site = true, outside_since = null;
+  perform pg_temp.queda('C12 (regla base 28) Sahir cubre y un día después nadie lo relevó: ningún reloj lo saca', 'Sahir cubre Garita 12:30', 'igual', (select count(*) = 1 from private.post_people(est.i('Garita')) where event_id is not null and counts));
+  perform est.va(120 + 1440 + 60); perform private.cover_left_check(est.i('Garita'));
+  perform pg_temp.queda('C12 (regla base 28) calla una hora: termina porque se fue', 'Sahir cubrió Garita 12:30 a 15:00 cover_left', 'igual', (select count(*) = 0 from private.post_people(est.i('Garita')) where event_id is not null));
 
   -- Cambian el turno que alguien cubre.
   perform est.mundo(); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir'); perform est.va(35);
@@ -155,7 +158,7 @@ begin
   perform est.mundo(); perform est.recibe('Eva', 'Portón'); perform est.recibe('Beto', 'Bodega'); perform est.va(25); perform est.manda('Eva'); perform est.va(30); perform est.llega('Eva');
   perform est.va(35); perform est.recibe('Ana', 'Bodega'); a := est.hay(); b := est.recarga();
   perform pg_temp.di('C17 borrar todo y volver a cargar deja a las mismas personas, en los mismos puestos y desde la misma hora',
-    b = 'igual' and est.hay() = 'Eva tiene Portón 12:00 | Eva cubre Garita 12:30 | Ana tiene Bodega 12:35' and a = 'Eva tiene Portón 12:00 | Beto tuvo Bodega 12:00 a 12:35 displaced | Eva cubre Garita 12:30 | Ana tiene Bodega 12:35', a || '; ' || b || '; ' || est.hay());
+    b = 'igual' and est.hay() = 'Eva tiene Portón 12:00 | Eva cubre Garita 12:30 | Ana tiene Bodega 12:35' and a = 'Beto tuvo Bodega 12:00 a 12:35 displaced | Eva tiene Portón 12:00 | Eva cubre Garita 12:30 | Ana tiene Bodega 12:35', a || '; ' || b || '; ' || est.hay());
   perform pg_temp.di('C17 la función que cargó el primer día ya no existe', to_regprocedure('private.post_stay_load(timestamptz)') is null);
 
   -- Permisos.

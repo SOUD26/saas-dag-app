@@ -1,5 +1,5 @@
 -- EL JUEZ de las estancias: cómo se deducía quién tenía y quién cubría un puesto antes de docs/disenos/quien-esta-en-el-puesto.md, tal como
--- estaba publicado. La base ya no lo tiene; se queda aquí para que las pruebas de todos los órdenes tengan contra qué comparar lo guardado.
+-- estaba publicado, sin el tope de 12 horas de quien cubre, que quitó la regla base 28. La base ya no lo tiene; se queda aquí para que las pruebas de todos los órdenes tengan contra qué comparar lo guardado.
 CREATE OR REPLACE FUNCTION est.antes_tenia(p_post uuid)
  RETURNS TABLE(reception_id uuid, guard_id uuid, since timestamp with time zone)
  LANGUAGE sql
@@ -28,7 +28,7 @@ AS $function$
   with k as materialized (
     select e.id as event_id, sh.id as shift_id, sh.site_id, e.covered_by as user_id, a.happened_at as since, sh.ends_at, e.cover_kind = 'guard' as sent, e.happened_at as sent_at
       from public.site_posts sp
-      join public.shifts sh on sh.site_id = sp.site_id and sh.ends_at > reloj.now() - interval '12 hours'
+      join public.shifts sh on sh.site_id = sp.site_id
       join public.shift_events e on e.shift_id = sh.id and e.event = 'covered'
       join public.shift_events a on a.event = 'cover_arrived' and a.ref_id = e.id
      where sp.id = p_post)
