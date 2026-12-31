@@ -366,7 +366,10 @@ begin
   -- horas sin su relevo, y la base avisa con razón. Por eso primero termina el cambio de turno, con la hora de media hora después.
   if exists (select 1 from public.post_handovers where site_id = residencial and kind = 'reception' and created_at > now() - interval '6 hours') then
     perform demo.poner_al_dia(now() + interval '30 minutes');
-    update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where site_id = residencial;
+    -- De uno en uno, del más viejo al más nuevo: los turnos de un puesto van pegados y la base no deja que dos se encimen ni un momento.
+    for turno in select id from public.shifts where site_id = residencial order by starts_at loop
+      update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where id = turno;
+    end loop;
     update public.post_handovers set created_at = created_at - interval '6 hours', happened_at = happened_at - interval '6 hours' where site_id = residencial;
   end if;
   mal := '';
