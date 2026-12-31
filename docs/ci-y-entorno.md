@@ -133,3 +133,8 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 - Si el staging contesta y rechaza una migración, `staging` falla y la real NO se toca (esa protección sigue).
 - Faltan llaves STAGING_* = error de configuración, frena (no se confunde con staging caído).
 - Al volver el staging, la siguiente publicación le aplica todo lo pendiente. `comparar-esquemas` y `build-staging` solo corren si el staging se aplicó.
+
+## Memoria de la base: cuánto aparta y cuántas conexiones abre la app (2026-12-30)
+- **Dueña:** `ci/ajustes-base/ajustes.sh`; los valores, en `ci/ajustes-base/valores.json`. Nunca se cambian desde el panel: el archivo dejaría de decir la verdad.
+- **Cómo:** el flujo `ajustes-base` corre al cambiar esa carpeta. Desde una rama `claude/**` mide el staging, lo cambia y lo vuelve a medir con SOS en medio de la carga; de la real solo lee. Al fusionar cambia la real, y se niega si hay alguien de turno, un pánico abierto o una publicación en marcha.
+- **Al subir de máquina, poner los dos valores en `null`:** un valor fijo manda sobre el que Supabase calcula para la máquina nueva.
