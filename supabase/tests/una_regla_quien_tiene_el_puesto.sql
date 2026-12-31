@@ -149,6 +149,7 @@ begin
     exists (select 1 from public.alerts x where x.post_id = p2 and x.title = 'Puesto sin guarda' and x.severity = 'red' and x.guard_id = ge));
 
   -- ── Dos guardas del mismo puesto que desaparecen a la vez: antes cada uno tapaba al otro ──
+  update public.post_handovers set created_at = now() - interval '10 hours' where post_id = p1 and kind = 'delivery' and created_at > now() - interval '1 hour';
   update public.post_handovers set created_at = now() - interval '9 hours' where post_id = p1 and kind = 'reception' and actor_id in (gb, gc)
      and created_at > now() - interval '1 hour';
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
