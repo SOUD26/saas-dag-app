@@ -189,14 +189,16 @@ module.exports = async (aud) => {
 
     // ---- 11: nadie va y nadie avisa ----
     await paso('213-11 El supervisor manda a Guarda Dos a cubrir un turno al que le quedan 3 min y nadie va: al terminar, en un minuto vuelve a rojo y suena; al guarda se le avisa que su ida ya no cuenta', [sup, mon, adm], async () => {
-      const acaba = Date.now() + 3 * 60e3;
-      const id = await turno(ga, garita, Date.now() - 90e3, acaba);
+      // Un turno dura una hora o más (private.shift_fits), así que este empezó hace una hora. Va en Portón porque en Garita se encimaría con el del paso 213-1.
+      const acaba = Date.now() + 4 * 60e3;
+      const id = await turno(gc, porton, acaba - 65 * 60e3, acaba);
+      await esperar('nace la roja de Portón', async () => una(porton), { max: 90 });
       await esperar('el supervisor lo manda', async () => { try { await supervisor.rpc('shift_cover', { p_shift: id, p_covered_by: gb.id, p_from: new Date().toISOString(), p_note: 'Prueba de Claude: quedan minutos', p_eta: hasta(2.5), p_replace: false }); return true; } catch (e) { if (/no ha empezado|todavía/i.test(e.message)) return false; throw e; } }, { max: 60 });
-      const a0 = await una(garita); if (a0.cover_state !== 'en_camino') throw new Error(`no quedó en camino: ${a0.color}/${a0.cover_state}`);
-      const a = await esperar('vuelve a rojo', async () => { const x = await una(garita); return x && x.color === 'rojo' && x.cover_state !== 'en_camino' && x; }, { max: 6 * 60, cada: 5 });
+      const a0 = await una(porton); if (a0.cover_state !== 'en_camino') throw new Error(`no quedó en camino: ${a0.color}/${a0.cover_state}`);
+      const a = await esperar('vuelve a rojo', async () => { const x = await una(porton); return x && x.color === 'rojo' && x.cover_state !== 'en_camino' && x; }, { max: 6 * 60, cada: 5 });
       const tarde = (Date.now() - acaba) / 1000;
       const n = await esperar('aviso al guarda', async () => sql(`select count(*) from public.push_outbox where user_id = '${gb.id}' and body ~ 'terminó o fue cancelado'`) * 1, { max: 90 }).catch(() => 0);
-      for (const x of [sup, mon, adm]) { const t = await abrirCubrir(x, 'Garita principal'); if (!new RegExp(x === mon ? 'Mandar a alguien' : 'Voy a cubrir').test(t)) throw mal(`a ${x.role} no le vuelve el botón`, t); await cerrarHoja(x); }
+      for (const x of [sup, mon, adm]) { const t = await abrirCubrir(x, 'Portón'); if (!new RegExp(x === mon ? 'Mandar a alguien' : 'Voy a cubrir').test(t)) throw mal(`a ${x.role} no le vuelve el botón`, t); await cerrarHoja(x); }
       if ((await gb.rpc('my_cover_pending', {})).length) throw new Error('al guarda le sigue figurando "Va a cubrir" un turno que ya terminó');
       if (!n) throw new Error('al guarda no se le avisó que su ida ya no cuenta');
       if (tarde > 130) throw new Error(`volvió a rojo ${Math.round(tarde)} s después de terminar el turno`);
