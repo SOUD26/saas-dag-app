@@ -113,6 +113,9 @@
 --      private.is_fault_reply_recipient, que solo le pregunta a private.fault_decides. Le preguntan las dos tablas que la guardan
 --      (alert_messages y case_consequence_events), la tarjeta y los mensajes sin leer. En case_consequences no se copia. Al guarda sus
 --      funciones le muestran solo lo que escribió él.
+--   R29 "¿Entra lo que el teléfono tenía guardado, y a nombre de quién?" (docs/disenos/la-puerta-del-cuaderno.md, C25; regla base 33): dueñas
+--      private.note_key_owner (de quién es una llave y para qué horas), private.note_verdict (qué se contesta), private.note_turn (cuántas a la vez),
+--      private.note_photo_path (en qué archivo va la foto) y private.note_kinds (qué se acepta). Solo la puerta les pregunta.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -556,6 +559,20 @@ create function pg_temp.latidos() returns text language sql as $f$
 -- R25: las tareas que están dos veces, las que nadie corre y las que apuntan a algo que no existe; quién arma la anotación de una falla y quién
 -- lee la tabla; y qué puede tocar de eso alguien de la app. Una tarea es una función private.…_tick sin datos. panic_escalate_tick (las llamadas
 -- de pánico, en pausa) y storage_orphans_tick están escritas y sin reloj a propósito.
+-- R29: quién toca la puerta del cuaderno sin que le toque.
+create function pg_temp.puerta_sobra() returns text language sql as $f$
+  select nullif(concat_ws('; ',
+    'escribe lo recibido: ' || pg_temp.usan('(?i)(insert\s+into|update|delete\s+from|merge\s+into)\s+(only\s+)?private\."?note_inbox', array['private.note_open', 'public.note_send', 'private.note_cleanup', 'public.photo_cleanup_done']),
+    'usa las llaves: ' || pg_temp.usan('(?i)private\."?note_keys', array['public.note_key_issue', 'private.note_key_owner', 'private.note_key_close', 'private.note_cleanup', 'public.phone_key_link']),
+    'pide la hora: ' || pg_temp.usan('(?i)private\.note_hour\s*\(', array['private.note_read', 'private.note_open', 'public.note_key_issue', 'private.cover_beat_store', 'private.guard_beat_store',
+      'private.panic_create', 'private.panic_position_set', 'private.panic_sms_note', 'private.track_store']),
+    'decide la puerta: ' || pg_temp.usan('(?i)private\.(note_key_owner|note_verdict|note_turn|note_photo_path|note_kinds|note_open|note_do)\s*\(', array['private.note_open', 'public.note_send', 'public.note_photo_open', 'public.note_key_issue']),
+    'dice cuál es la anotación en curso: ' || pg_temp.usan('(?i)saas\.note', array['public.note_send', 'private.note_current']),
+    'la pregunta: ' || pg_temp.usan('(?i)private\."?note_current', array['private.note_read', 'public.photo_submit']),
+    'le pone la hora a un mensaje: ' || pg_temp.usan('(?i)private\."?note_said', array['public.alert_reply', 'public.fault_reply', 'public.case_consequence_answer']),
+    -- report_rejected_op hace otra pregunta con la misma llave: si de esa anotación ya se avisó alguna vez, en cualquier estado. Y la usa para crear el aviso.
+    'busca el aviso que se sigue intentando: ' || pg_temp.usan('(?i)private\."?op_retry_key', array['private.op_retry_alert', 'public.report_rejected_op']),
+    'busca la foto sin dueño: ' || pg_temp.usan('(?i)private\."?note_photo_used', array['public.photo_cleanup_batch', 'private.note_cleanup'])), '') $f$;
 -- R27: funciones y procedimientos que comparan una hora que llega de fuera con la del servidor. De fuera es: un parámetro de hora, una hora sacada
 -- de lo que mandó el teléfono (json), la que trae una fila nueva, y toda variable que nazca de ellas. No la ve si pasa por otra función: a
 -- esa se la mira igual, porque la recibe como parámetro.
@@ -1602,6 +1619,33 @@ begin
   r := pg_temp.t(r, 'S28 C21 detecta una tabla que no pregunta, una función que la cuenta o la copia, y la columna abierta  [' || coalesce(v, 'nada') || ']',
     v = 'la consecuencia admite otra vez la versión; la tabla case_consequence_events no le pregunta a la dueña; private.alert_card_fault ya no le pregunta a la dueña; '
       || 'private.zz_r27_copia copia la versión en la consecuencia; private.zz_r27_cuenta lee mensajes con permisos propios; public.guard_faults muestra la que escribió otro');
+  -- R29 (C25 de docs/disenos/la-puerta-del-cuaderno.md, regla base 33): la puerta del cuaderno tiene cinco dueñas y nadie más escribe en lo recibido,
+  -- lee una llave para decidir, la cierra ni le pregunta la hora a private.note_hour.
+  v := pg_temp.puerta_sobra();
+  r := pg_temp.t(r, 'R29 C25 la puerta: cada tabla y cada pregunta, solo quien le toca' || coalesce(' (' || v || ')', ''), v is null);
+  select string_agg(x, ', ') into v from unnest(array['note_key_owner', 'note_verdict', 'note_turn', 'note_photo_path', 'note_kinds', 'note_read', 'note_key_close', 'note_open', 'note_do', 'note_send', 'note_photo_open', 'note_current', 'note_said', 'note_photo_used', 'op_retry_alert']) x
+   where (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.proname = x) <> 1;
+  r := pg_temp.t(r, 'R29 C25 de una anotación no puede haber dos avisos abiertos: la base lo impide', exists (select 1 from pg_index i where i.indrelid = 'public.alerts'::regclass and i.indisunique and i.indpred is null and pg_get_indexdef(i.indexrelid) ~ '\(source, source_id\)$'));
+  r := pg_temp.t(r, 'R29 C25 las dueñas están, cada una una sola vez' || coalesce(' (' || v || ')', ''), v is null);
+  v := null;
+  if to_regclass('private.note_keys') is not null then
+    select string_agg(a.attname, ', ') into v from pg_attribute a where a.attrelid = 'private.note_keys'::regclass and a.attnum > 0 and not a.attisdropped
+      and a.attname not in ('key_hash', 'person_id', 'company_id', 'phone_key', 'issued_at', 'entered_at', 'closed_at', 'closed_why');
+  end if;
+  r := pg_temp.t(r, 'R29 C25 de la llave solo se guarda su huella, y desde la app no se toca ninguna de las dos tablas' || coalesce(' (' || v || ')', ''),
+    v is null and to_regclass('private.note_keys') is not null and exists (select 1 from pg_proc where proname = 'note_key_issue' and prosrc ~ 'digest\(v_token')
+    and not exists (select 1 from unnest(array['private.note_keys', 'private.note_inbox']) c, unnest(array['anon', 'authenticated']) q where to_regclass(c) is not null and has_table_privilege(q, c, 'select, insert, update, delete')));
+  create function private.zz_recibe(p uuid) returns void language plpgsql as $f$ begin update private.note_inbox set answer = 'aplicada' where id = p; end $f$;
+  create function private.zz_mira_llave(p text) returns int language plpgsql as $f$ begin return (select count(*) from private.note_keys where key_hash = p); end $f$;
+  create function private.zz_pide_hora(p timestamptz) returns timestamptz language plpgsql as $f$ begin return (select h.at from private.note_hour(p) h); end $f$;
+  create function private.zz_contesta(p text) returns text language plpgsql as $f$ begin return private.note_verdict('todas', p, null); end $f$;
+  create function private.zz_en_curso(p uuid) returns void language plpgsql as $f$ begin perform set_config('saas.note', p::text, true); end $f$;
+  create function private.zz_agrega(p text) returns text language plpgsql as $f$ begin return private.note_said(p, null, now(), now(), true, true); end $f$;
+  create function private.zz_busca(p uuid) returns uuid language plpgsql as $f$ begin return (select a.id from public.alerts a where a.source_id = private.op_retry_key(p)); end $f$;
+  v := pg_temp.puerta_sobra();
+  r := pg_temp.t(r, 'S29 C25 detecta a quien escribe en lo recibido, mira una llave, pide la hora o contesta por su cuenta  [' || coalesce(v, 'nada') || ']',
+    v = 'escribe lo recibido: private.zz_recibe; usa las llaves: private.zz_mira_llave; pide la hora: private.zz_pide_hora; decide la puerta: private.zz_contesta; dice cuál es la anotación en curso: private.zz_en_curso; le pone la hora a un mensaje: private.zz_agrega; busca el aviso que se sigue intentando: private.zz_busca');
+  drop function private.zz_recibe(uuid); drop function private.zz_mira_llave(text); drop function private.zz_pide_hora(timestamptz); drop function private.zz_contesta(text); drop function private.zz_en_curso(uuid); drop function private.zz_agrega(text); drop function private.zz_busca(uuid);
 
   raise exception E'\nINFORME:%', r;
 end $$;
