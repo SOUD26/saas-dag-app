@@ -579,10 +579,13 @@ Future<void> showShiftSheet(
                   child: FilledButton(
                     style: smallBtn(),
                     onPressed: () async {
+                      if (!x.cancelled && !await _confirmCancel(sheetCtx, d, x)) return;
                       try {
                         await updateShift(x, {'cancelled': !x.cancelled});
                         await reload();
-                        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                        if (!sheetCtx.mounted) return;
+                        toast(sheetCtx, x.cancelled ? 'Turno reactivado.' : 'Turno cancelado. Queda en el historial.');
+                        Navigator.of(sheetCtx).pop();
                       } on ShiftError catch (e) {
                         if (sheetCtx.mounted) toast(sheetCtx, e.message);
                       } catch (_) {
@@ -601,6 +604,27 @@ Future<void> showShiftSheet(
 
 /// Cierra la falta de un turno ausente: justificada o falta del guarda, con nota. Cierra el aviso
 /// "no ha iniciado su turno" y queda en el historial del guarda.
+/// Un toque no cancela un turno: primero se dice de quién es, cuándo y qué pasa si sigue.
+Future<bool> _confirmCancel(BuildContext context, AdminData d, AShift x) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Cancelar este turno?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${d.guardName(x.guardId)} · ${d.siteName(x.siteId)}${x.postName == null ? '' : ', ${x.postName}'}\n${_dayTitle(x.startsAt)}, ${_hours(x)}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          const Text('Si sigue, a esta persona ya no se le espera en ese horario. Si el puesto necesita guarda, cargue el turno de otra persona.\n\n'
+              'Queda en el historial y se puede reactivar.'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No, dejarlo')),
+          FilledButton(style: smallBtn(), onPressed: () => Navigator.pop(ctx, true), child: const Text('Sí, cancelar')),
+        ],
+      ),
+    ) ??
+    false;
+
 Future<bool?> _closeAbsence(BuildContext context, AShift x) async {
   var outcome = 'justified';
   final note = TextEditingController();
