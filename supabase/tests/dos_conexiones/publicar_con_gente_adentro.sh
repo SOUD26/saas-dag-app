@@ -259,6 +259,36 @@ if [ -n "$VERSION" ]; then
   t "C19 (regla base 36) el guarda no acepta la consecuencia mientras se publica: su versión queda entera, como antes o como después, y al final sin copias ($sale)$cayo $(errores)" \
     "$([ -z "$cayo$(errores)" ] && [[ "$sale" =~ ^antes,\ (antes|después)\;\ después(,\ después){3}\;\ después(,\ después){4}$ ]] && echo 1)"
 fi
+# C33 de docs/disenos/la-puerta-del-cuaderno.md (regla base 33): se cambia quién lee la hora de lo que llega tarde mientras un "No puedo llegar" y un "no puedo
+# dejar el puesto", los dos con una hora que no se puede comprobar, ya empezaron y esperan. Terminan con el texto de antes, y dejan la misma alerta y la
+# misma constancia que en calma. Otros dos empiezan con la migración hecha y sin guardar.
+PUERTA="$(ls supabase/migrations/*_la_puerta_del_cuaderno.sql 2>/dev/null)"
+if [ -n "$PUERTA" ]; then
+  sin_hora() {
+    haz "sup2: select public.cover_cant_arrive((select shift_id from public.shift_events where event = ''covered'' and covered_by = prueba.u(''sup2'') order by created_at limit 1), ''averia'', null, now() - interval ''3 hours'', null)" &
+    haz "g1: select public.photo_cannot_leave(prueba.tarea(), ''nota'', now() - interval ''3 hours'')" & }
+  # Lo mandaron hace 4 horas: el toque de hace 3 es de después.
+  hace_rato="update public.shift_events set created_at = created_at - interval '4 hours', happened_at = happened_at - interval '4 hours' where event = 'covered' and covered_by = prueba.u('sup2')"
+  constancias() { b -c "select count(*) || ' constancias: ' || coalesce(string_agg(n.kind || ' hace ' || round(extract(epoch from now() - n.said_at) / 60) || ' min', ', ' order by n.kind), 'ninguna') from private.note_receipts n"; }
+  nueva $N; for x in $SIGUEN; do aplica "$x"; done; b -c "$hace_rato" > /dev/null; sin_hora; wait; quedo > "$TMP/calma33"; c33="$(constancias)"
+  t "C33 en calma: los dos entran, con su constancia ($c33) $(errores)" "$([ -z "$(errores)" ] && [[ "$c33" = "2 constancias"* ]] && echo 1)"
+  for cuando in antes durante; do
+    nueva $N; for x in $SIGUEN; do [ "$x" = "$PUERTA" ] && break; aplica "$x"; done; b -c "$hace_rato" > /dev/null
+    if [ $cuando = antes ]; then
+      ( b -c "begin" -c "select private.cover_lock(site_id) from (select distinct site_id from public.shift_events where covered_by = prueba.u('sup2')) s" -c "select 1 from public.photo_tasks for update" -c "select pg_sleep(5)" -c "commit" > /dev/null ) &
+      for i in $(seq 300); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(5)%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+      sin_hora; for i in $(seq 100); do esperan="$(b -c "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")"; [ "$esperan" -ge 2 ] && break; sleep 0.02; done
+    fi
+    ( b -1 -f "$PUERTA" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+    if [ $cuando = durante ]; then
+      for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+      sin_hora; esperan=2
+    fi
+    wait; quedo > "$TMP/quedo"; sale="$(constancias)"
+    t "C33 $([ $cuando = antes ] && echo "empezaron antes de publicar y terminan después" || echo "empiezan con la migración hecha y sin guardar"): la misma alerta y la misma constancia que en calma ($sale; esperaban $esperan) $(errores) $(diff "$TMP/calma33" "$TMP/quedo" | head -6)" \
+      "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [ "$esperan" -ge 2 ] && [ "$sale" = "$c33" ] && cmp -s "$TMP/calma33" "$TMP/quedo" && echo 1)"
+  done
+fi
 # "Lo que ya había empezado", de docs/disenos/el-turno-dice-su-puesto.md (regla base 1): monitoreo iba a la mitad de mandar a cubrir el Portón cuando se publica. Sigue con su
 # texto viejo, que no marca la cobertura; la segunda migración lo espera y la marca. Y quien manda entre una y otra ya la marca solo.
 PUESTO="$(ls supabase/migrations/*_el_turno_dice_su_puesto_[12].sql 2>/dev/null)"
@@ -285,5 +315,28 @@ if [ -n "$PUESTO" ]; then
   # Contraprueba: si la segunda no esperara a lo que venía de antes, esa cobertura quedaría sin marcar o el envío fallaría.
   awk '/^-- .* 1\. Que termine/ { salta = 1 } /^-- .* 2\. Quién/ { salta = 0 } !salta' $(echo $PUESTO | cut -d' ' -f2) > "$TMP/sin_espera.sql"
   envio_a_la_mitad $(echo $PUESTO | cut -d' ' -f1) "$TMP/sin_espera.sql"; t "ENVIO contraprueba: si la segunda no lo esperara, no quedaría así ($SALE)" "$([ "$SALE" != "marcada en su puesto y va g3 " ] && echo 1)"
+fi
+# C11 y C17 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md (reglas base 27 y 33): antes de publicar entró, con 3 horas de atraso, que g3 recibió el Portón y lo
+# entregó una hora después. Mientras se publica, g1 entrega Garita y g3 recibe la Caseta sin señal. Ninguna acta falla ni se queda sin anotar, cada estancia
+# queda con la hora de sus actas, y volver a correr esa corrección no cambia nada.
+ESTANCIA="$(ls supabase/migrations/*_la_estancia_guarda_la_hora_del_toque.sql 2>/dev/null)"
+if [ -n "$ESTANCIA" ]; then
+  firma() { haz "$1: select r_id from public.record_handover(gen_random_uuid(), prueba.u(''$2''), ''$3'', ''[]''::jsonb, p_lat => 14.6, p_lng => -90.5, p_happened_at => now() - interval ''$4 minutes'', p_clock => ''{\"age_s\": $(($4 * 60))}'')"; }
+  # Lo que dice cada estancia contra sus actas: "bien" si empieza y termina a la hora en que se tocaron.
+  estancias() { b -c "select concat_ws(' ', count(*), 'estancias,', count(*) filter (where s.since is distinct from coalesce(h.happened_at, h.created_at) or z.id is not null and s.ended_at is distinct from greatest(coalesce(z.happened_at, z.created_at), s.since)), 'con otra hora,',
+      (select count(*) from public.post_handovers x where x.kind = 'reception' and x.post_id is not null and not exists (select 1 from public.post_stays y where y.reception_id = x.id)), 'sin anotar')
+    from public.post_stays s join public.post_handovers h on h.id = s.reception_id left join public.post_handovers z on z.id = s.ended_ref and s.reason in ('delivered', 'moved', 'renewed')"; }
+  foto() { b -c "select md5(string_agg(s::text, '|' order by s.id)) from public.post_stays s"; }
+  nueva $N; for x in $SIGUEN; do [ "$x" = "$ESTANCIA" ] && break; aplica "$x"; done
+  b -c "delete from public.guard_sites where guard_id = prueba.u('g3') and site_id <> prueba.u('porton-sitio')" > /dev/null
+  firma g3 porton reception 180; firma g3 porton delivery 120; antes="$(estancias)"
+  ( b -1 -f "$ESTANCIA" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+  for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+  firma g1 garita delivery 0 & firma g3 caseta reception 30 & wait; cayo=""; [ "$(cat "$TMP/publica.rc")" = 0 ] || cayo="$(grep -m1 ERROR "$TMP/publica")"
+  sale="$(estancias)"; foto="$(foto)"
+  t "C17 la estancia guarda la hora del toque: con guardas firmando mientras se publica, ninguna acta falla ni se pierde, y todas dicen su hora (antes: $antes; ahora: $sale)$cayo $(errores)" \
+    "$([ -z "$cayo$(errores)" ] && [[ "$antes" != *" 0 con otra hora"* ]] && [[ "$sale" = *" 0 con otra hora, 0 sin anotar" ]] && echo 1)"
+  sed -n '/^-- Las estancias que ya existen/,$p' "$ESTANCIA" > "$TMP/corrige.sql"; b -1 -f "$TMP/corrige.sql" > "$TMP/publica" || cayo="$(grep -m1 ERROR "$TMP/publica")"
+  t "C11 volver a corregir las estancias que ya existían no cambia ninguna $cayo" "$([ -z "$cayo" ] && grep -q '^update' "$TMP/corrige.sql" && [ "$(foto)" = "$foto" ] && echo 1)"
 fi
 echo "INFORME:$r"

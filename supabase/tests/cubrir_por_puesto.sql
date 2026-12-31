@@ -62,7 +62,7 @@ end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid();
-  uid uuid; x record; al public.alerts%rowtype; al2 public.alerts%rowtype; j jsonb; n int; r text := ''; ca uuid; cb uuid;
+  uid uuid; x record; tk record; al public.alerts%rowtype; al2 public.alerts%rowtype; j jsonb; n int; r text := ''; ca uuid; cb uuid;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Caso Abierto');
   foreach uid in array array[adm, sup] loop
@@ -309,6 +309,29 @@ begin
   perform public.record_handover(gen_random_uuid(), x.porton, 'reception', '[]'::jsonb, p_lat => 14.9, p_lng => -90.5);
   reset role;
   r := pg_temp.t(r, 'K5h inició en el sitio y recibe con ubicación lejos: la cobertura termina', pg_temp.libre(uid));
+
+  -- ===== C14 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: mandan a D a la Garita y después entra que C la había recibido antes =====
+  for tk in select * from (values ('en camino', false), ('ya cubriendo', true)) q(caso, llego) loop
+    x := pg_temp.sitio(co, sup, 40, true);
+    perform private.start_tick();
+    j := pg_temp.cierra(adm, x.s, x.a);
+    select id into ca from public.alerts where site_id = x.s and guard_id = x.a;
+    perform pg_temp.como(sup);
+    uid := public.site_cover_open(p_site => x.s, p_covered_by => x.d, p_until => now() + interval '4 hours', p_note => 'Va D',
+                                  p_eta => now() + interval '10 minutes', p_post => x.garita);
+    if tk.llego then perform pg_temp.como(x.d); perform public.shift_cover_arrive(uid, 14.6, -90.5); end if;
+    reset role;
+    n := (pg_temp.libre(uid))::int;
+    perform pg_temp.como(x.c);
+    perform public.record_handover(gen_random_uuid(), x.garita, 'reception', '[]'::jsonb, p_happened_at => now() - interval '30 minutes', p_clock => '{"age_s": 1800}');
+    reset role;
+    r := pg_temp.t(r, 'C14 D ' || tk.caso || ' y entra que C ya lo había recibido 30 min antes: D queda libre y avisado, y la roja deja de sonar ['
+        || coalesce((select string_agg(o.title, ', ') from public.push_outbox o where o.user_id = x.d and o.dedupe_key like 'cover_off:%'), 'sin aviso') || ']',
+      n = 0 and pg_temp.libre(uid) and pg_temp.motor(ca) = 'por_decidir'
+      and exists (select 1 from public.push_outbox o where o.user_id = x.d and o.dedupe_key like 'cover_off:%')
+      and (select g.since = now() - interval '30 minutes' from private.post_people(x.garita) g where g.guard_id = x.c and g.counts)
+      and not exists (select 1 from private.post_people(x.garita) g where g.guard_id = x.d));
+  end loop;
 
   raise exception E'\nINFORME:%', r;
 end $$;

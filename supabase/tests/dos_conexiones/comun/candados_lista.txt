@@ -2,6 +2,8 @@
 # duena: el texto de cada función dueña de un candado; cambiarla es cambiar el diseño.
 # mide: el guion no puede saberlo leyendo; el espía lo midió al ejecutar (C133). Uno nuevo es rojo hasta medirlo.
 # segunda: toma dos alertas en la misma acción (sin orden escrito todavía). resumen: junta el resumen de un turno con una alerta sin tener el puesto.
+# Lo que empieza en note_send es lo mismo de siempre entrando por la puerta del cuaderno (docs/disenos/la-puerta-del-cuaderno.md). Sus avisos salen de report_rejected_op y
+# report_op_saved en la misma llamada. El segundo aviso se pide sin esperar: si está ocupado cede la puerta entera, y el teléfono la manda otra vez (C35).
 duena private.cover_lock a1a95867f81258669bc99517a4fcba7a
 duena private.next_case_no 247f076a06b5d90ea4744cecd556f503
 duena private.post_person_lock 99de1ff420416a3d3d4863d651ae2b82
@@ -12,6 +14,10 @@ duena private.sites_lock bf1a3cef1c570ebf8144897298a08f69
 mide candado: alert_ladder_tick > alert_commit > cover_lock
 mide candado: cover_cant_arrive > alert_commit > cover_lock
 mide candado: cover_delay > cover_link > alert_commit > cover_lock
+mide candado: note_send > note_do > cover_cant_arrive > alert_commit > cover_lock
+mide candado: note_send > note_do > cover_delay > cover_link > alert_commit > cover_lock
+mide candado: note_send > note_do > shift_cover_arrive > cover_keep > alert_commit > cover_lock
+mide candado: note_send > note_do > shift_cover_arrive > cover_keep > cover_lock
 mide candado: relief_decide > relief_stay_open > cover_lock
 mide candado: relief_decide > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: relief_decide > shift_cover_do > cover_lock
@@ -33,6 +39,7 @@ mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post�
 mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post» > trg_guard_site_keep_post > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_lock
+mide persona: note_send > note_do > rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide persona: rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide puesto: alert_ladder_tick > alert_commit > cover_lock
 mide puesto: case_reopen > cover_lock
@@ -47,6 +54,14 @@ mide puesto: guard_beat_ticket > guard_beat_store > beat_settle > cover_arrive_l
 mide puesto: la app: update profiles > «trg_account_deactivated» > on_account_deactivated > close_duty_on_deactivation > duty_end > posts_lock
 mide puesto: la app: update sites > «trg_sites_off_keep_post» > trg_site_off_keep_post > cover_lock
 mide puesto: my_cover_off_close > cover_lock
+mide puesto: note_send > note_do > cover_cant_arrive > alert_commit > cover_lock
+mide puesto: note_send > note_do > cover_cant_arrive > cover_lock
+mide puesto: note_send > note_do > cover_delay > cover_lock
+mide puesto: note_send > note_do > record_verification > register_verification_do > cover_lock
+mide puesto: note_send > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
+mide puesto: note_send > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
+mide puesto: note_send > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|update shift_coverages
+mide puesto: note_send > note_do > shift_cover_arrive > cover_arrive_lock > sites_lock
 mide puesto: record_verification > register_verification_do > cover_lock
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
 mide puesto: record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
@@ -93,6 +108,7 @@ mide sitio: return_site > return_site|update sites
 mide sitio: save_site > save_site|update sites
 mide sitio: set_client_sites > set_client_sites|update sites
 mide sitio: set_sites_order > set_sites_order|update sites
+mide turnos: note_send > note_do > shift_cover_arrive > cover_keep > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: relief_decide > site_cover_open > shift_cover_do > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: relief_decide > site_cover_open > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
 mide turnos: shift_cover_arrive > cover_keep > «trg_shifts_write_lock» > trg_shift_write_lock > shift_write_lock
@@ -147,10 +163,13 @@ segunda public.case_reopen
 segunda public.photo_submit
 segunda public.record_verification
 segunda public.relief_decide
+segunda public.report_op_saved
+segunda public.report_rejected_op
 segunda public.set_company_module
 resumen public.case_close
 resumen public.close_shift_absence
 resumen public.mark_arrival
+resumen public.note_send
 resumen public.phone_grant_decide
 resumen public.record_verification
 resumen public.register_verification

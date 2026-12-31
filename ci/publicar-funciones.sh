@@ -16,8 +16,9 @@ for d in supabase/functions/*/; do
   [ -f "${d}index.ts" ] || continue
   n=$(basename "$d")
   flag=""
-  # Sin verificación de JWT: las abre gente sin cuenta (enlace de garita, invitación del condómino).
-  case "$n" in gate-link|resident-invite) flag="--no-verify-jwt" ;; esac
+  # Sin verificación de JWT: las abre gente sin cuenta (enlace de garita, invitación del condómino)
+  # o un teléfono con la app cerrada, con su llave del cuaderno (note-photo).
+  case "$n" in gate-link|resident-invite|note-photo) flag="--no-verify-jwt" ;; esac
   if [ "${SOLO_LISTAR:-}" = 1 ]; then
     echo "supabase functions deploy $n --project-ref $REF${flag:+ $flag}"
   else
