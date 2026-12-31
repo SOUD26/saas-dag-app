@@ -53,7 +53,7 @@ const _notShown = <String, Set<String>>{
 /// Código con más de un guardado escrito, que en cada toque hace uno solo: dónde → (qué guardados, por qué es uno solo).
 const _oneOfThem = <String, (List<String>, String)>{
   'screens/admin/admin_access.dart build': (['grantPermission', 'revokePermission'], 'la casilla se marca o se desmarca'),
-  'screens/admin/admin_shifts.dart _save': (['insertShifts', 'updateShift'], 'crea o cambia, según venga un turno'),
+  'screens/admin/shift_form.dart _save': (['insertShifts', 'updateShift'], 'crea o cambia, según venga un turno'),
   'screens/sites/relief_card.dart _decide': (['relief_decide', 'relief_decide'], 'el segundo sale solo si la base rechazó el primero'),
   'screens/sites/site_alerts_card.dart _open': (
     ['alert_respond', 'alertArrive', 'showCoverWait', 'coverFromAlert'],

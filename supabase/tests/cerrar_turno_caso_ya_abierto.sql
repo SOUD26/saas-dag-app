@@ -104,6 +104,7 @@ begin
     al.severity = 'orange' and al2.severity = 'red' and al2.title = 'Puesto sin guarda' and al2.detail like '%Nadie tiene el puesto%'
     and pg_temp.sonidos(al.id) = n + 1 and j ->> 'alert' = 'red');
   perform pg_temp.recibe(x.c, x.p);
+  update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
   perform private.start_tick();
   r := pg_temp.t(r, 'O2 lo recibe un tercero: se resuelve, y a los 30 min no nace "El puesto sigue sin guarda"',

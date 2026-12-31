@@ -27,6 +27,7 @@ import '../../push/notice_router.dart';
 import '../../push/push.dart' show ensureAlarmReady;
 import '../../push/push_status.dart';
 import '../../panic/panic_sms.dart';
+import '../../util/clock.dart' show fmtAt, fmtSpan;
 import '../../supabase.dart';
 import '../../widgets/phone.dart';
 import 'guard_alert_chat.dart';
@@ -1037,7 +1038,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         GuardMainButton(label: 'Entregar el puesto', color: gNavy, onTap: _deliver),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-          child: Text('Su turno termina a las ${hhmm(end)}. Llame a su relevo y entregue el puesto.',
+          child: Text('Su turno termina ${fmtAt(end)}. Llame a su relevo y entregue el puesto.',
               textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: gSoft)),
         ),
       ];
@@ -1050,7 +1051,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           Icon(ok ? Icons.verified_user_rounded : Icons.schedule_rounded, color: ok ? gGreen : gSoft, size: 28),
           const SizedBox(width: 10),
           Expanded(
-            child: Text('${ok ? 'En su puesto · su' : 'Su'} turno termina a las ${hhmm(end)}',
+            child: Text('${ok ? 'En su puesto · su' : 'Su'} turno termina ${fmtAt(end)}',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           ),
         ]),
@@ -1150,7 +1151,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       final st = DateTime.tryParse(sh['starts_at'] as String? ?? '');
       final en = DateTime.tryParse(sh['ends_at'] as String? ?? '');
       if (st == null || en == null || st.isAfter(now) || !en.isAfter(now.add(const Duration(minutes: 15)))) continue;
-      final go = await askYesNo(context, 'Su turno termina a las ${hhmm(en.toLocal())}',
+      final go = await askYesNo(context, 'Su turno termina ${fmtAt(en.toLocal())}',
           sub: 'Si entrega ahora, el puesto queda sin guarda y su supervisor recibe un aviso. ¿Entregar de todos modos?',
           yes: 'Entregar', no: 'Seguir en el puesto', color: gRed);
       if (!go || !mounted) return;
@@ -1315,7 +1316,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             _ => s.unconfirmedMove?.text ?? 'Pendiente de enviar · el servidor aún no confirma su turno',
           }
         : (shift != null
-            ? 'Su turno: ${hhmm(DateTime.parse(shift['starts_at'] as String))} a ${hhmm(DateTime.parse(shift['ends_at'] as String))}'
+            ? 'Su turno: ${fmtSpan(DateTime.parse(shift['starts_at'] as String).toLocal(), DateTime.parse(shift['ends_at'] as String).toLocal())}'
             : 'Turno sin iniciar');
 
     final home = GuardPage(

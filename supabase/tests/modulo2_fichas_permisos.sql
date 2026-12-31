@@ -62,6 +62,7 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, client_id) values (s_site, c_company, 'Sitio fichas', 14.6, -90.5, c_client);
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s_site, c_company);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (u_sup, s_site, c_company);
+  insert into public.site_posts (company_id, site_id, name) values (c_company, s_site, 'Garita');
   insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (c_company, s_site, u_guard, now() - interval '1 hour', now() + interval '7 hours');
   select coalesce(max(id), 0) into v_max from public.audit_log;
   select count(*) into n from storage.buckets where id in ('avatars', 'logos', 'documents') and not public;

@@ -234,9 +234,15 @@ class AShift {
     this.coverArrivedAt,
     this.coverNoGps = false,
     this.doubleShift = false,
+    this.postId,
+    this.postName,
+    this.isCover = false,
   });
   final String id;
   final String siteId;
+  final String? postId; // el puesto que dice el turno; nulo solo en turnos viejos
+  final String? postName;
+  final bool isCover; // alguien tapando un hueco: no es el turno del puesto
   final String guardId;
   final DateTime startsAt;
   final DateTime endsAt;
@@ -274,12 +280,15 @@ class AShift {
         coverArrivedAt: r['cover_arrived_at'] == null ? null : DateTime.parse(r['cover_arrived_at'] as String),
         coverNoGps: r['cover_no_gps'] == true,
         doubleShift: r['double_shift'] == true,
+        postId: r['post_id'] as String?,
+        postName: r['post_name'] as String?,
+        isCover: r['is_cover'] == true,
       );
 }
 
 /// Columnas que el panel pide a la vista `shift_log`.
 const kShiftLogCols =
-    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift';
+    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift, post_id, post_name, is_cover';
 
 /// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
 const kShiftHistoryDays = 30;
@@ -1150,32 +1159,57 @@ class ShiftError implements Exception {
   final String message;
 }
 
-ShiftError _shiftError(PostgrestException e) {
-  if (e.code == '23P01') {
-    return const ShiftError('Ese guarda ya tiene un turno que se cruza con ese horario.');
-  }
+/// Lo que la base rechazó, dicho a quien carga el turno. Si el turno cabe o no lo decide la base: aquí solo se explica.
+/// [rows] son los turnos completos como iban a quedar y [not] el turno que se está cambiando.
+Future<ShiftError> _shiftError(PostgrestException e, List<Map<String, dynamic>> rows, {String? not}) async {
+  final none = rows.length > 1 ? ' No se guardó ninguno.' : '';
+  if (e.code == '22023') return ShiftError('${e.message}$none');
+  if (e.code == '23P01') return ShiftError('${await _clashText(rows, not)}$none');
   if (e.code == '42501') {
     return const ShiftError('Su cuenta no tiene permiso para cambiar turnos de ese sitio. Si lo necesita, pídalo a quien le creó la cuenta.');
   }
   return const ShiftError('No se pudo guardar el turno.');
 }
 
+/// Con cuál turno choca. La base lo contesta con los permisos de quien pregunta: si no lo puede ver, no dice cuál es.
+Future<String> _clashText(List<Map<String, dynamic>> rows, String? not) async {
+  for (final r in rows) {
+    final found = await supabase.rpc('shift_clash', params: {
+      'p_guard': r['guard_id'], 'p_post': r['post_id'], 'p_from': r['starts_at'], 'p_to': r['ends_at'], 'p_not': not,
+    }) as List<dynamic>;
+    if (found.isEmpty) continue;
+    final x = Map<String, dynamic>.from(found.first as Map);
+    final who = x['guard_name'] ?? 'otro guarda', post = x['post_name'] ?? 'otro puesto';
+    final span = fmtSpan(gtLocal(DateTime.parse(x['starts_at'] as String)), gtLocal(DateTime.parse(x['ends_at'] as String)), day: true);
+    return x['same_post'] == true
+        ? '$post ya tiene a $who de $span. Cambie las horas o cancele ese turno primero.'
+        : '$who ya tiene turno en $post de $span. Cambie las horas o escoja a otro guarda.';
+  }
+  return 'Ese guarda ya tiene otro turno a esa hora en un sitio que usted no ve. Pregunte a la administración.';
+}
+
 Future<void> insertShifts(List<Map<String, dynamic>> rows) async {
   try {
     await supabase.from('shifts').insert(rows);
   } on PostgrestException catch (e) {
-    throw _shiftError(e);
+    throw await _shiftError(e, rows);
   }
 }
 
-Future<void> updateShift(String id, Map<String, dynamic> values) async {
+/// Cambia [values] del turno [x]. Si choca, se explica con el turno como iba a quedar, también si lo que cambia no son sus horas.
+Future<void> updateShift(AShift x, Map<String, dynamic> values) async {
   try {
     await supabase.from('shifts').update({
       ...values,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', id);
+    }).eq('id', x.id);
   } on PostgrestException catch (e) {
-    throw _shiftError(e);
+    final whole = {
+      'guard_id': x.guardId, 'post_id': x.postId,
+      'starts_at': x.startsAt.toUtc().toIso8601String(), 'ends_at': x.endsAt.toUtc().toIso8601String(),
+      ...values,
+    };
+    throw await _shiftError(e, [whole], not: x.id);
   }
 }
 

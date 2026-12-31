@@ -92,13 +92,13 @@ begin
   -- C10: el turno ya terminó.
   c := latido.caso(); perform latido.late(c);
   insert into public.post_handovers (company_id, site_id, post_id, actor_id, kind) values (c.co, c.s, c.po, c.g, 'delivery');
-  update public.shifts set ends_at = now() - interval '31 minutes' where id = c.sh; b := gen_random_uuid(); j := latido.late(c, b);
+  update public.shifts set starts_at = now() - interval '8 hours', ends_at = now() - interval '31 minutes' where id = c.sh; b := gen_random_uuid(); j := latido.late(c, b);
   r := pg_temp.t(r, 'C10 turno cerrado: contesta off_turn y no se guarda ' || j::text, j = '{"ok": true, "stored": false, "off_turn": true}' and not exists (select 1 from public.guard_beats where id = b));
 
   -- C11: el turno se cierra con un latido pendiente.
   c := latido.caso(); perform pg_temp.frena(true); perform latido.late(c); perform pg_temp.frena(false);
   insert into public.post_handovers (company_id, site_id, post_id, actor_id, kind) values (c.co, c.s, c.po, c.g, 'delivery');
-  update public.shifts set ends_at = now() - interval '31 minutes' where id = c.sh;
+  update public.shifts set starts_at = now() - interval '8 hours', ends_at = now() - interval '31 minutes' where id = c.sh;
   select count(*) into n from public.alerts where company_id = c.co; select count(*) into m from public.shift_events where company_id = c.co;
   call private.beat_finish();
   r := pg_temp.t(r, 'C11 el reloj lo termina sin reabrir turno, puesto ni alerta', pg_temp.pendientes(c.g) = 0 and private.guard_duty_now(c.g) is null

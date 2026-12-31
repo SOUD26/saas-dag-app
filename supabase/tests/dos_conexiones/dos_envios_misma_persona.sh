@@ -141,8 +141,16 @@ for i in $(seq "$CRUCES"); do
 done
 fin "G $CRUCES veces dos administradores cargan a la vez 14 días al mismo guarda (lo que hace el panel): entra uno y el otro choca con la regla"
 
-# Varias personas en una sola orden, en orden contrario. $1 = horas que se suman a la segunda orden.
-varias() { echo "$ALTA $(turno "$1" "$2" "$3" $((10 + $6)) $((18 + $6))), $(turno "$1" "$2" "$4" $((10 + $6)) $((18 + $6))), $(turno "$1" "$2" "$5" $((10 + $6)) $((18 + $6)));"; }
+# Varias personas en una sola orden, en orden contrario, seguidas en el mismo puesto: cada una tiene siempre sus mismas dos horas.
+# $6 = horas que se suman a la segunda orden.
+varias() {
+  local quien de o=""
+  for quien in "$3" "$4" "$5"; do
+    case "$quien" in "$G") de=10;; "$G2") de=12;; *) de=14;; esac
+    o="$o$(turno "$1" "$2" "$quien" $((de + $6)) $((de + 2 + $6))),"
+  done
+  echo "$ALTA ${o%,};"
+}
 cero
 for i in $(seq "$CRUCES"); do
   limpia

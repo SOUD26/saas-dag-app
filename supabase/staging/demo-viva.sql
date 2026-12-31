@@ -80,7 +80,8 @@ begin
         quien := coalesce((select x from unnest(quienes) x where x <> quien order by x limit 1), quien);
         desde := sigue;
       end if;
-      if sigue + interval '48 hours' > p_ahora then -- si el reloj estuvo parado, no se inventa el pasado
+      if sigue + interval '48 hours' > p_ahora -- si el reloj estuvo parado, no se inventa el pasado
+         and private.post_hours(puesto.post_id, sigue, sigue + interval '24 hours') @> tstzrange(sigue, sigue + interval '24 hours') then
         insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
         values (md5('demo-estadia|' || puesto.post_id || '|' || sigue)::uuid, puesto.company_id, puesto.site_id, quien, puesto.post_id, sigue, sigue + interval '24 hours')
         on conflict do nothing;
@@ -149,6 +150,8 @@ begin
    cross join lateral (select ((p_ahora at time zone zona)::date + n) as dia from generate_series(-1, 1) n) d
    cross join lateral (select d.dia + case when g.de_noche then time '19:00' else time '07:00' end as empieza) h
    where not g.estadia and h.empieza at time zone zona <= p_ahora + interval '12 hours'
+     and private.post_hours(g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona)
+         @> tstzrange(h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona) -- el horario del puesto también manda
      and not exists (select 1 from demo.guardas() o where o.post_id = g.post_id and o.id <> g.id and not o.estadia
                         and (h.empieza + interval '12 hours') at time zone zona + o.llega <= p_ahora)
      -- Uno de antes del paso que canceló una persona sigue cancelado.

@@ -9,7 +9,7 @@ declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); adm2 uuid := gen_random_uuid(); sup uuid := gen_random_uuid();
   g uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); g3 uuid := gen_random_uuid();
-  s uuid := gen_random_uuid(); po uuid := gen_random_uuid();
+  s uuid := gen_random_uuid(); po uuid := gen_random_uuid(); po1 uuid := gen_random_uuid(); po2 uuid := gen_random_uuid();
   ka uuid := gen_random_uuid(); kb uuid := gen_random_uuid(); k2 uuid := gen_random_uuid(); k3 uuid := gen_random_uuid();
   tk text; tk2 text; tk3 text;
   r text := ''; n int; j jsonb; uid uuid; e text; ok boolean; al public.alerts%rowtype; pid uuid;
@@ -34,10 +34,10 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa LS', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s, co), (g3, s, co);
-  insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita LS');
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values
-    (co, s, g, now() - interval '1 hour 30 minutes', now() + interval '6 hours'),
-    (co, s, g2, now() - interval '1 hour 30 minutes', now() + interval '6 hours');
+  insert into public.site_posts (id, company_id, site_id, name) values (po, co, s, 'Garita LS'), (po1, co, s, 'Portón LS'), (po2, co, s, 'Bodega LS');  -- cada turno en el suyo (regla base 1)
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+    (co, s, po1, g, now() - interval '1 hour 30 minutes', now() + interval '6 hours'),
+    (co, s, po2, g2, now() - interval '1 hour 30 minutes', now() + interval '6 hours');
 
   -- Cada guarda pide su llave del teléfono (con sesión), como al abrir su pantalla
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
@@ -195,7 +195,7 @@ begin
        (select count(*) from public.company_phones where phone_key in (k3, kb) and status = 'approved') = 2 then 'ok' else 'FALLA' end;
 
   -- L16 el latido pone al día la preparación del teléfono registrado
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at) values (co, s, g3, now() - interval '1 hour', now() + interval '6 hours');
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (co, s, po, g3, now() - interval '1 hour', now() + interval '6 hours');
   set local role anon;
   perform public.guard_beat_ticket(tk3, gen_random_uuid(), now() - interval '2 minutes', 14.6, -90.5, 10::real, 60, false,
                                    listo || '{"notifications":false}'::jsonb, false, k3, '2811', null,

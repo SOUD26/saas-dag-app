@@ -83,8 +83,9 @@ begin
         'Ese aviso ya se cerró: Luis está en Garita. No tiene que hacer nada más.');
     end loop;
   end loop;
-  -- Le alargan el turno a Eva, que seguía en el puesto: nadie "recibió".
+  -- Le alargan el turno a Eva, que seguía en el puesto, y Nora entra después: nadie "recibió".
   x := pg_temp.puesto(co, portal, 'Caseta', eva, nora);
+  update public.shifts set starts_at = now() + interval '2 hours' where post_id = x.p and guard_id = nora;
   update public.shifts set ends_at = now() + interval '2 hours' where id = x.sh;
   foreach uid in array array[sup, adm] loop
     foreach q in array array[format('select public.relief_ack(%L)::text', x.p), format('select public.relief_decide(%L, %L)::text', x.p, 'stay')] loop

@@ -71,7 +71,8 @@ cruza "C23 Ana entrega mientras Beto recibe" "select est.recibe('Ana', 'Garita')
 cruza "C23 desactivan a Ana mientras recibe otro puesto" "select est.recibe('Ana', 'Garita')" "select est.recibe('Ana', 'Portón')" "select est.desactiva('Ana')" "nadie" "Ana tiene Portón"
 
 # Le asignan el puesto a quien ya había llegado sin que se supiera cuál (C48 de docs/disenos/quien-esta-en-el-puesto.md, reglas base 1 y 4).
-SIN="update public.shifts set post_id = null where id = est.i('turno'); update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Juan'); select est.va(30); select est.llega('Juan');"
+# Un turno sin puesto solo puede ser de los de antes (regla base 1): se carga como dato ya guardado.
+SIN="set session_replication_role = replica; update public.shifts set post_id = null where id = est.i('turno'); set session_replication_role = origin; update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Juan'); select est.va(30); select est.llega('Juan');"
 ASIGNA="update public.shifts set post_id = est.i('Portón') where id = est.i('turno');"
 LLEGO="select private.cover_arrival_tick()"
 cruza "C48 el reloj anota a Juan en Portón mientras él recibe Bodega" "$SIN $ASIGNA" "$LLEGO" "select est.recibe('Juan', 'Bodega')" "Juan tiene Bodega" -
@@ -80,8 +81,8 @@ cruza "C48 el reloj corre dos veces a la vez" "$SIN $ASIGNA" "$LLEGO" "$LLEGO" "
 cruza "C48 el reloj anota a Juan mientras vuelve a entrar su \"Llegué\"" "$SIN $ASIGNA" "$LLEGO" "select est.llega('Juan')" "Juan cubre Portón" -
 # C52: la primera de la fila tiene su candado tomado (su teléfono está a media acción y no termina). El reloj no la espera más de lo que tiene
 # para esperar (5 segundos en private.clock_lap; aquí medio): entra Juan, y ella en la pasada siguiente.
-arma "update public.shifts set post_id = null where id = est.i('turno'); update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Sahir'); select est.va(25); select est.llega('Sahir');
-  insert into est.quien values ('otro', gen_random_uuid()); insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (est.i('otro'), est.i('empresa'), est.i('Norte'), null, est.i('Eva'), est.hora(0), est.hora(120));
+arma "set session_replication_role = replica; update public.shifts set post_id = null where id = est.i('turno'); set session_replication_role = origin; update public.guard_sites set post_id = null where guard_id = est.i('Leo'); select est.va(20); select est.manda('Sahir'); select est.va(25); select est.llega('Sahir');
+  insert into est.quien values ('otro', gen_random_uuid()); set session_replication_role = replica; insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (est.i('otro'), est.i('empresa'), est.i('Norte'), null, est.i('Eva'), est.hora(0), est.hora(120)); set session_replication_role = origin;
   insert into public.site_posts (company_id, site_id, name) values (est.i('empresa'), est.i('Norte'), 'Rampa');
   insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind) values (est.i('empresa'), est.i('Norte'), est.i('Bodega'), est.i('Eva'), 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
   select est.ya('Josselyn', format('select public.shift_cover(%L, %L, null, ''prueba'', %L, false)', est.i('otro'), est.i('Juan'), reloj.now() + interval '15 minutes')); select est.va(30); select est.llega('Juan', null, est.i('otro'));

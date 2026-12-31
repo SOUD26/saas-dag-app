@@ -141,7 +141,7 @@ begin
     perform pg_temp.como(sup);
     perform public.site_cover_open(p_site => x.s, p_covered_by => x.c, p_until => now() + interval '4 hours', p_note => 'Va C', p_post => gen_random_uuid());
     n := 0;
-  exception when others then n := case when sqlerrm like '%no pertenece%' then 1 else 0 end;
+  exception when others then n := case when sqlerrm like '%no es de ese sitio%' then 1 else 0 end;
   end;
   reset role;
   r := pg_temp.t(r, 'K2d un puesto de otro sitio se rechaza', n = 1);
@@ -151,6 +151,7 @@ begin
   update public.post_handovers set kind = 'delivery' where site_id = x.s;  -- A entregó
   perform private.start_tick();
   perform pg_temp.recibe(x.c, x.garita);
+  update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
   perform private.start_tick();
   r := pg_temp.t(r, 'K3a a los 30 min no nace "El puesto sigue sin guarda" con C dentro; la falta de B sigue en su aviso',
@@ -209,6 +210,7 @@ begin
   x := pg_temp.sitio(co, sup, 20, false);
   perform private.start_tick();
   perform pg_temp.recibe(x.a, x.garita);
+  update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
   perform private.start_tick();
   r := pg_temp.t(r, 'K4h A recibe otra vez antes de los 30 min: la roja sale igual y dice que sigue él',

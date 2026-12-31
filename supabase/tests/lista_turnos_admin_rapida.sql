@@ -18,6 +18,7 @@ begin
     (g, co, 'guard', 'Guarda Turnos', null, 'guardaturnos');
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio Turnos', 14.6, -90.5, 100);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
+  insert into public.site_posts (company_id, site_id, name) values (co, s, 'Garita');
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, co, s, g, now() - interval '3 hours', now() + interval '5 hours');
   -- 3 verificaciones dentro de la ventana (1 con alerta), 1 fuera (antes de las 2 h previas)
