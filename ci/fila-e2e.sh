@@ -12,7 +12,7 @@
 # Uso: GH_TOKEN=... GITHUB_REPOSITORY=... GITHUB_RUN_ID=... bash ci/fila-e2e.sh
 set -uo pipefail
 YO="${GITHUB_RUN_ID:?}"
-NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba|matriz-roles'
+NOMBRES='ajustes-base|simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba|matriz-roles'
 MIO=""
 for _ in 1 2 3 4 5; do
   MIO=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${YO}" --jq .run_started_at 2>/dev/null) && [ -n "$MIO" ] && break
@@ -28,7 +28,7 @@ delante() {
   local filtro salida
   for filtro in "" "&status=queued" "&status=in_progress" "&status=waiting" "&status=pending"; do
     salida=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100${filtro}" \
-        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | .id" 2>/dev/null) || return 1
+        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | select(.name != \"ajustes-base\" or .head_branch != \"app-login\") | .id" 2>/dev/null) || return 1
     # Un 5xx puede devolver un JSON de error en vez de números: no cuenta como fila libre.
     [ -z "$salida" ] || ! grep -qvE '^[0-9]+$' <<< "$salida" || return 1
     [ -z "$salida" ] || echo "$salida"

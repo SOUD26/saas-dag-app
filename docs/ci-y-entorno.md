@@ -133,3 +133,11 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 - Si el staging contesta y rechaza una migración, `staging` falla y la real NO se toca (esa protección sigue).
 - Faltan llaves STAGING_* = error de configuración, frena (no se confunde con staging caído).
 - Al volver el staging, la siguiente publicación le aplica todo lo pendiente. `comparar-esquemas` y `build-staging` solo corren si el staging se aplicó.
+
+## Memoria de la base: cuánto aparta y cuántas conexiones abre la app (2026-12-30)
+- **Dueña:** `ci/ajustes-base/ajustes.sh`; los valores, en `ci/ajustes-base/valores.json`. Nunca se cambian desde el panel: el archivo dejaría de decir la verdad.
+- **Cómo:** el flujo `ajustes-base` corre al cambiar esa carpeta. Desde una rama `claude/**`, si el staging no está como dice el archivo, lo mide, lo cambia y lo vuelve a medir con SOS en medio de la carga; de la real solo lee. Al fusionar cambia la real y comprueba que vuelva a contestar; si no vuelve, sale en rojo.
+- **`shared_buffers` reinicia la base unos segundos:** se niega si hay alguien con puesto, un pánico abierto o una publicación en marcha. No ve a un guarda que inició turno y aún no recibe puesto, ni a quien solo tiene la app abierta: para ellos son segundos sin señal.
+- **Si las conexiones atrasan un pánico:** PR que solo ponga `db_pool` en 10, lo que Supabase abría solo (la API no acepta `null`). No reinicia y pasa también con gente de turno. Si no se puede esperar al PR, se pone 10 en el panel (Data API, "Pool size") y el PR va detrás: es la única vez que el panel va primero.
+- **Volver atrás la memoria:** `shared_buffers` en `null`, aparte, porque espera a que no haya nadie.
+- **Al subir de máquina:** `shared_buffers` en `null`, quitar `db_pool` del archivo y vaciar "Pool size" en el panel (Data API); es lo único que se toca ahí. Un valor fijo manda sobre el que Supabase calcula para la máquina nueva.
