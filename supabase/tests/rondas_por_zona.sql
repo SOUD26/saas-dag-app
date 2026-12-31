@@ -3,6 +3,7 @@
 -- relevo que hereda la ronda (+10 min), rotación, puesto sin guarda, alerta con zona y responsable,
 -- supervisor que cubre, quitar un puesto, pantallas viejas que no borran zonas.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/turnos.sql
 \ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -10,6 +11,7 @@ create function pg_temp.como(u uuid) returns void language sql as $f$
   select set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true) $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.le_toca(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
 end $f$;
@@ -161,9 +163,13 @@ begin
 
   -- ===== Rotación: Ana pasa de Fase 2 a Fase 3; hereda la ronda de Fase 3, no se lleva la de Fase 2 =====
   update public.patrol_rounds set status = 'cancelled' where site_id = s and status = 'pending';
+  set local session_replication_role = replica;
+  update public.shifts set cancelled = true where guard_id = g2;
+  set local session_replication_role = origin;
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   values (v, co, s, g2, f2, now() - interval '3 hours', now() + interval '5 hours');
   perform private.shift_apply(v, 'arrival', 'app', now() - interval '170 minutes', g2);
+  perform pg_temp.sigue_en(g2, f3, '0');  -- lo cambia quien manda
   perform pg_temp.como(g2);
   j := public.rotate_post(gen_random_uuid(), f2, '[]'::jsonb, f3, '[]'::jsonb);
   r := pg_temp.t(r, 'T0 Ana cambia de puesto (Fase 2 → Fase 3)', (j ->> 'delivered')::boolean);
@@ -196,7 +202,9 @@ begin
 
   -- ===== Supervisor que cubre Fase 2 hace la ronda con su usuario =====
   update public.post_handovers set created_at = now() - interval '1 hour' + case when kind = 'delivery' then interval '1 second' else interval '0' end where post_id = f2;
-  update public.shifts set ends_at = now() - interval '61 minutes' where id = v; -- el de g2 en Fase 2 ya terminó
+  set local session_replication_role = replica;
+  update public.shifts set cancelled = true where site_id = s and guard_id in (g2, g4);  -- Fase 2 queda con un solo turno, el que se cubre
+  set local session_replication_role = origin;
   insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
   values (sh, co, s, g4, f2, now() - interval '1 hour', now() + interval '6 hours');
   insert into public.shift_events (company_id, site_id, shift_id, guard_id, event, via, happened_at, covered_by,
@@ -278,6 +286,7 @@ begin
   insert into public.patrol_settings (site_id, company_id, enabled, enabled_at, every_minutes, window_minutes, by_zone) values (sz, co, true, now() - interval '1 hour', 720, 60, true);
   insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, points_total)
   values (co, sz, fz, true, now() - interval '50 minutes', now() + interval '10 minutes', 3) returning * into x;
+  perform pg_temp.le_toca(g4, fz);
   perform pg_temp.como(g4);
   perform public.record_handover(gen_random_uuid(), fz, 'reception', '[]'::jsonb, p_happened_at => now() - interval '40 minutes', p_clock => '{"age_s": 2400}');
   perform public.record_handover(gen_random_uuid(), fz, 'delivery', '[]'::jsonb, p_happened_at => now() - interval '20 minutes', p_clock => '{"age_s": 1200}');

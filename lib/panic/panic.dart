@@ -133,7 +133,9 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
   @override
   void dispose() {
     _releaseKey();
-    _removeCurtain();
+    _hold.removeListener(_pushCurtain);
+    // El botón se quita a media presión: la luz roja se apaga con él, pero en este mismo cuadro no se puede redibujar.
+    if (PanicCurtain.state.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => PanicCurtain.state.value = null);
     _hold.dispose();
     super.dispose();
   }
@@ -195,10 +197,9 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     }
   }
 
-  Future<void> _info(String title, String sub, {bool bad = false}) {
+  Future<void> _info(NavigatorState nav, String title, String sub, {bool bad = false}) {
     return showDialog<void>(
-      context: context,
-      useRootNavigator: true,
+      context: nav.context,
       builder: (ctx) => AlertDialog(
         title: Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: bad ? _red : Colors.green.shade800)),
         content: Text(sub, style: const TextStyle(fontSize: 19)),
@@ -207,37 +208,39 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     );
   }
 
+  /// Quien ya completó el gesto pidió auxilio: sale aunque el botón se quite de la pantalla mientras se lee la ubicación (la
+  /// preparación del teléfono se cierra sola al dar el último permiso). Por eso las ventanas cuelgan del navegador y no del botón.
   Future<void> _send() async {
+    final nav = Navigator.of(context, rootNavigator: true);
     final id = newId();
     final pos = await _quickPosition();
-    if (!mounted) return;
     if (widget.role == AppRole.guard) {
       final send = PanicContext.guardSend;
       // La pantalla dice lo que de verdad pasó: "enviando" hasta que el servidor conteste o Android confirme el SMS.
       final progress = ValueNotifier(PanicProgress.start(DateTime.now()));
       final sending = send == null ? Future<bool>.value(false) : send(id, pos, progress); // sale ya: no se espera a nadie
+      if (!nav.mounted) return;
       final cancelled = await showDialog<bool>(
-            context: context,
+            context: nav.context,
             barrierDismissible: false,
             barrierColor: Colors.transparent, // la luz roja de fondo se ve alrededor de la tarjeta
-            useRootNavigator: true,
             builder: (_) => _CancelWindowDialog(progress: progress),
           ) ==
           true;
       final started = await sending;
-      if (!mounted) return;
+      if (!nav.mounted) return;
       if (!started) {
-        await _info('No se pudo enviar', 'La app todavía estaba abriendo. Presione otra vez o llame a su supervisor.', bad: true);
+        await _info(nav, 'No se pudo enviar', 'La app todavía estaba abriendo. Presione otra vez o llame a su supervisor.', bad: true);
         return;
       }
       if (cancelled) {
         await PanicContext.guardCancel?.call(id);
-        if (mounted) await _info('Anotado: fue un error', progress.value.cancelledText);
+        if (nav.mounted) await _info(nav, 'Anotado: fue un error', progress.value.cancelledText);
         return;
       }
       final info = PanicContext.guardInfo?.call();
       await showEmergencyCalls(
-        context,
+        nav.context,
         queued: !progress.value.received,
         progress: progress,
         local: info?.local ?? const [],
@@ -251,7 +254,6 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
     try {
       // Nombre de quien envía: del servidor si contesta en 3 s; si no, lo guardado (el botón sirve sin señal).
       final ctx = await PanicOutbox.context();
-      if (!mounted) return;
       // Sale al instante (con cola y, en el teléfono, SMS de respaldo); luego 5 s para marcar "fue un error".
       // La misma pantalla viva del guarda: dice lo que el servidor contestó y lo que Android confirmó, nada más.
       final progress = ValueNotifier(PanicProgress.start(DateTime.now(), onlyWhileOpen: true));
@@ -262,25 +264,24 @@ class _PanicButtonState extends State<PanicButton> with SingleTickerProviderStat
         pos: pos,
         progress: progress,
       ));
-      if (!mounted) return;
+      if (!nav.mounted) return;
       final cancelled = await showDialog<bool>(
-            context: context,
+            context: nav.context,
             barrierDismissible: false,
             barrierColor: Colors.transparent,
-            useRootNavigator: true,
             builder: (_) => _CancelWindowDialog(progress: progress),
           ) ==
           true;
       if (cancelled) {
         unawaited(PanicOutbox.cancel(id)); // ya: el SMS no debe salir mientras se espera al servidor
-        if (mounted) await _info('Anotado: fue un error', progress.value.cancelledText);
+        if (nav.mounted) await _info(nav, 'Anotado: fue un error', progress.value.cancelledText);
         return;
       }
-      if (!mounted) return;
-      await showEmergencyCalls(context, queued: !progress.value.received, progress: progress, panicId: id);
+      if (!nav.mounted) return;
+      await showEmergencyCalls(nav.context, queued: !progress.value.received, progress: progress, panicId: id);
     } catch (e, st) {
       ErrorReporter.reportUnlessOffline(e, st, area: 'panico');
-      if (mounted) await _info('No se pudo enviar', 'Revise la señal e intente otra vez. Si es una emergencia, llame.', bad: true);
+      if (nav.mounted) await _info(nav, 'No se pudo enviar', 'Revise la señal e intente otra vez. Si es una emergencia, llame.', bad: true);
     }
   }
 
@@ -1456,9 +1457,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     Widget btn(String label, VoidCallback? onTap, {bool solid = true}) => _btn(row.tone, label, onTap, solid: solid);
     final step = _answers[e['id']];
     // Un botón que calla lleva debajo qué hace y qué no hace.
-    List<Widget> hush(String label, VoidCallback onTap) => [
+    List<Widget> hush(String label, VoidCallback onTap, {bool main = false}) => [
           btn(label, onTap, solid: false),
-          Padding(padding: const EdgeInsets.only(top: 4), child: big(PanicScreens.hushes(web: kIsWeb), wide ? 13 : 15, w: FontWeight.w600)),
+          Padding(padding: const EdgeInsets.only(top: 4), child: big(main ? PanicScreens.hushes(web: kIsWeb) : PanicScreens.alsoHushes(web: kIsWeb), wide ? 13 : 15, w: FontWeight.w600)),
         ];
     return PanicPage(
       tone: row.tone,
@@ -1532,7 +1533,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             solid: e['guard_cancel_at'] == null,
           ),
         // No atiende ni cierra: vuelve a los 2 minutos si nadie atiende.
-        if (!mine) ...hush(PanicScreens.hush(web: kIsWeb), () => _minimize(e)),
+        if (!mine) ...hush(PanicScreens.hush(web: kIsWeb), () => _minimize(e), main: true),
         if (mine && !_arrived.contains(e['id']) && !_remote)
           btn(_arriving ? 'LEYENDO GPS…' : view.arriveButton, () {
             if (!_arriving) _arrive(e);

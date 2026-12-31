@@ -1,13 +1,14 @@
--- Prueba: la cobertura del supervisor termina SOLA cuando el guarda inicia turno con GPS dentro del sitio.
+-- Prueba: la cobertura del supervisor termina SOLA cuando el guarda recibe el puesto. Iniciar turno no basta: todavía no lo tiene.
 -- Corre como cada rol y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
+\ir dos_conexiones/comun/turnos.sql
 do $$
 declare
   co uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid();
   g uuid := gen_random_uuid(); g2 uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
-  sh uuid := gen_random_uuid(); sh2 uuid;
+  sh uuid; sh2 uuid; p uuid := gen_random_uuid(); p2 uuid := gen_random_uuid();
   a1 uuid := gen_random_uuid();
   r text := ''; n int; j jsonb; uid uuid; v record;
 begin
@@ -26,11 +27,8 @@ begin
     (s, co, 'Casa', 14.6, -90.5, 100), (s2, co, 'Sitio sin turnos', 14.7, -90.6, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co), (sup, s2, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co), (g2, s2, co);
-  -- Casa no tiene puestos y el turno es de antes: hoy la base ya no deja cargarlo así.
-  set local session_replication_role = replica;
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
-  values (sh, co, s, g, now() - interval '1 hour', now() + interval '7 hours');
-  set local session_replication_role = origin;
+  insert into public.site_posts (id, company_id, site_id, name) values (p, co, s, 'Garita'), (p2, co, s2, 'Portón');
+  sh := pg_temp.con_turno(g, p, '-1 hour', '7 hours');
   insert into public.alerts (id, company_id, site_id, guard_id, source, severity, title, detail, created_at, kind)
   values (a1, co, s, g, 'relief', 'red', 'Puesto sin guarda', 'Nadie recibió', now() - interval '20 minutes', 'puesto_sin_guarda');
 
@@ -53,13 +51,19 @@ begin
        case when private.shift_state(sh) ->> 'state' = 'cubierto'
              and not exists (select 1 from public.shift_events where event = 'cover_ended' and shift_id = sh) then 'ok' else 'FALLA' end;
 
-  -- 3 el guarda inicia turno DENTRO del perímetro: la cobertura termina sola
+  -- 3 inicia turno DENTRO del perímetro: sigue cubierto. Recibe el puesto: la cobertura termina sola
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;
   perform * from public.record_verification(gen_random_uuid(), s, null, 'shift_start', 'password_fallback', null, null,
                                               14.6, -90.5, null, null, now());
   reset role;
-  r := r || ' | 3 cobertura cerrada sola: ' ||
+  r := r || ' | 3 iniciar turno todavía no la termina: ' ||
+       case when not exists (select 1 from public.shift_events where event = 'cover_ended' and shift_id = sh) then 'ok' else 'FALLA' end;
+  perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
+  reset role;
+  r := r || ' | 3 al recibir, cerrada sola: ' ||
        case when exists (select 1 from public.shift_events where event = 'cover_ended' and shift_id = sh and actor_id = g) then 'ok' else 'FALLA' end;
   r := r || ' | 3b el turno ya no sale cubierto (queda el estado real del guarda): ' ||
        case when private.shift_state(sh) ->> 'state' in ('en_puesto', 'tarde') then 'ok'
@@ -81,7 +85,7 @@ begin
   r := r || ' | 3f se le avisa a quien cubría, y a nadie más: ' ||
        case when n = 1 and exists (select 1 from public.push_outbox where body like '%queda libre%' and user_id = sup) then 'ok' else 'FALLA ' || n end;
   r := r || ' | 3g en el caso quedan llegada del supervisor, hora del guarda y cierre: ' ||
-       case when exists (select 1 from public.alert_messages where alert_id = a1 and body like '%Guarda Uno inició turno a las%la cobertura terminó sola%'
+       case when exists (select 1 from public.alert_messages where alert_id = a1 and body like '%Guarda Uno recibió Garita a las%la cobertura terminó sola%'
                           and body like '%llegó al sitio a las%')
              and exists (select 1 from public.audit_log where company_id = co and action = 'shift_cover_ended') then 'ok' else 'FALLA' end;
 
@@ -101,11 +105,11 @@ begin
   sh2 := public.site_cover_open(s2, null, now() + interval '4 hours', 'Nadie llegó al puesto', now() + interval '5 minutes');
   j := public.shift_cover_arrive(sh2, 14.7, -90.6);
   reset role;
+  perform pg_temp.con_turno(g2, p2, '0', '6 hours');  -- mientras cubre, le cargan el turno a quien va a llegar
   r := r || ' | 5 supervisor cubre sitio sin turnos: ' || case when private.shift_state(sh2) ->> 'state' = 'cubierto' then 'ok' else 'FALLA' end;
   perform set_config('request.jwt.claims', json_build_object('sub', g2, 'role', 'authenticated')::text, true);
   set local role authenticated;
-  perform * from public.record_verification(gen_random_uuid(), s2, null, 'shift_start', 'password_fallback', null, null,
-                                              14.7, -90.6, null, null, now());
+  perform public.record_handover(gen_random_uuid(), p2, 'reception', '[]'::jsonb);
   reset role;
   r := r || ' | 5b la cobertura termina y el turno de cobertura se cancela (no queda "sin llegada"): ' ||
        case when exists (select 1 from public.shift_events where event = 'cover_ended' and shift_id = sh2)

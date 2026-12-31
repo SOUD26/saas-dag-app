@@ -1,6 +1,7 @@
 -- Prueba: un solo caso por guarda y sitio para rondas no hechas, y avisos al guarda solo si le piden algo o lo
 -- afectan (Isaac 2026-12-18, tras #292–#298 y "Se cerró el caso #292" en el teléfono del guarda).
 -- Datos propios; termina con el INFORME.
+\ir dos_conexiones/comun/turnos.sql
 \ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -34,6 +35,7 @@ begin
   insert into public.site_posts (id, company_id, site_id, name, sort_order) values (po, co, s, 'Garita', 1);
   insert into public.patrol_points (id, company_id, site_id, name, code, sort_order) values
     (a, co, s, 'Portón', 'UNICOPUNTO0000001', 1), (b, co, s, 'Bodega', 'UNICOPUNTO0000002', 2);
+  perform pg_temp.le_toca(g, po);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po, 'reception', '[]'::jsonb);
   update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g;

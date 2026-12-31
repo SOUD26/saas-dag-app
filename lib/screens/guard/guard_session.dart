@@ -8,6 +8,7 @@ import '../../models/profile.dart';
 import '../../supabase.dart';
 import '../../util/orden.dart';
 import 'guard_store.dart';
+import 'my_entry.dart' show PostEntry;
 import 'plates.dart' show loadMyCountry;
 import 'shift_rules.dart' show loadDutyEnded, loadShiftRules;
 import 'readers.dart' show newId;
@@ -201,6 +202,20 @@ class GuardSession extends ChangeNotifier {
     if (p != null) return p;
     final all = posts;
     return all.isEmpty ? null : all.first;
+  }
+
+  /// La hora del servidor según este teléfono: la suya, corregida con la última diferencia que se midió.
+  DateTime serverNow() => DateTime.now().add(Duration(milliseconds: ((store.clockOffsetS ?? 0) * 1000).round()));
+
+  /// Qué puesto puede recibir en este sitio y desde cuándo. Vacío (`null`) si el servidor todavía no lo ha contestado.
+  List<PostEntry>? get entries => PostEntry.listOf(site, saidAt: store.contextAt);
+
+  /// El puesto que recibe al tocar el botón. Sin respuesta del servidor, el suyo de siempre: al recibir contesta él.
+  Map<String, dynamic>? get entryPost {
+    final all = entries;
+    if (all == null) return myPost;
+    final now = serverNow(), e = PostEntry.pick(all, now);
+    return e != null && e.canReceive(now) ? postById(e.postId) : null;
   }
 
   List<Map<String, dynamic>> get supervisors => [
@@ -507,6 +522,20 @@ class GuardSession extends ChangeNotifier {
     } catch (_) {
       return store.inside(id);
     }
+  }
+
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
+  /// Un envío puede terminar cuando la pantalla ya se cerró: lo guardado vale igual, pero no queda a quién avisarle.
+  @override
+  void notifyListeners() {
+    if (!_gone) super.notifyListeners();
   }
 
   bool _confirming = false;

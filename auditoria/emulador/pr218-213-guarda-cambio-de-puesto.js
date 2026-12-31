@@ -6,7 +6,7 @@
 // emuladores; lo que NO cubre este guion es la pantalla del segundo guarda, que es la misma app.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, resultados, entrar } = require('../pendientes')(aud);
   const t = require('../telefono')(aud);
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
@@ -66,7 +66,7 @@ module.exports = async (aud) => {
     await paso('213-G1 El administrador manda al guarda del teléfono a cubrir Garita: en su Inicio sale "Va a cubrir PRUEBA Pendientes" con "No puedo llegar"', [], async () => {
       t.entrar(yo.email); t.gps.en({ ...GEO, lat: GEO.lat + 0.1 });
       // Garita queda sola: Guarda Tres la recibe y la administración le cierra el turno (roja al instante).
-      await gc.iniciar(S.id); await gc.puesto(garita); await dormir(5000);
+      await entrar(admin, S, gc, garita); await dormir(5000);
       { const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: gc.id }); await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' }); }
       await esperar('hay roja en Garita', sinGuarda, { max: 600, cada: 6 }).catch(async (e) => { throw new Error(`${e.message} · puestos: ${JSON.stringify(await quien())} · alertas del sitio: ${JSON.stringify((await alertas(admin, S)).slice(0, 8).map((a) => `${a.severity}|${a.title}|${a.case_state}|${a.reviewed_at ? 'revisada' : ''}|${String(a.created_at).slice(11, 19)}`))}`); });
       await manda(ga.id);
@@ -124,22 +124,12 @@ module.exports = async (aud) => {
     t.gps.en(GEO); await reabrir();
 
     await paso('218-0 Dos guardas en turno: el del teléfono recibe Garita principal y el otro, Portón', [], async () => {
+      sql(`update public.shifts set cancelled = true where site_id = '${S.id}' and not cancelled`); // el turno con que Garita quedó sola
       for (const [g, p] of [[ga.id, garita], [gb.id, porton]]) turnos[g] = sql(`insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
         select company_id, id, '${p}', '${g}', now(), now() + interval '8 hours' from public.sites where id = '${S.id}' returning id`).split('\n')[0];
-      t.maestro(`
-- scrollUntilVisible: { element: "Iniciar turno", timeout: 30000 }
-- tapOn: "Iniciar turno"
-- repeat:
-    while: { notVisible: "(?s).*En turno.*" }
-    times: 24
-    commands:
-      - runFlow: { when: { visible: "(?s).*En qué puesto está.*" }, commands: [ { tapOn: "(?s).*Garita principal.*" } ] }
-      - runFlow: { when: { visible: "Entendido, las cumpliré" }, commands: [ { tapOn: "Entendido, las cumpliré" } ] }
-      - runFlow: { when: { visible: "Recibir el puesto" }, commands: [ { tapOn: "Recibir el puesto" } ] }
-      - runFlow: { when: { visible: "Aceptar" }, commands: [ { tapOn: "Aceptar" } ] }
-- extendedWaitUntil: { visible: "(?s).*En turno.*", timeout: 30000 }`);
+      t.iniciarTurno();
       await respira();
-      await gb.iniciar(S.id); await gb.puesto(porton); await gb.conSenal();
+      await entrar(admin, S, gb, porton); await gb.conSenal();
       const o = await debe('cada quien en su puesto', { 'Garita principal': ga.nombre, 'Portón': gb.nombre });
       t.foto('218-0-en-turno');
       return JSON.stringify(o);
@@ -218,20 +208,10 @@ module.exports = async (aud) => {
 
     await paso('193-9 Otro guarda recibe el mismo puesto: al del teléfono le dice "Ya no tiene el puesto" y quién lo recibió', [], async () => {
       await reabrir();
-      t.maestro(`
-- runFlow: { when: { visible: "(?s).*Iniciar turno.*" }, commands: [ { tapOn: "Iniciar turno" } ] }
-- repeat:
-    while: { notVisible: "(?s).*En turno.*" }
-    times: 24
-    commands:
-      - runFlow: { when: { visible: "(?s).*En qué puesto está.*" }, commands: [ { tapOn: "(?s).*Garita principal.*" } ] }
-      - runFlow: { when: { visible: "Entendido, las cumpliré" }, commands: [ { tapOn: "Entendido, las cumpliré" } ] }
-      - runFlow: { when: { visible: "Recibir el puesto" }, commands: [ { tapOn: "Recibir el puesto" } ] }
-      - runFlow: { when: { visible: "Aceptar" }, commands: [ { tapOn: "Aceptar" } ] }
-- extendedWaitUntil: { visible: "(?s).*En turno.*", timeout: 30000 }`);
+      t.iniciarTurno();
       await respira();
       await debe('el del teléfono tiene Garita', { 'Garita principal': ga.nombre });
-      await gc.iniciar(S.id); await gc.puesto(garita); await gc.conSenal();
+      await entrar(admin, S, gc, garita); await gc.conSenal();
       await debe('ahora la tiene Guarda Tres', { 'Garita principal': gc.nombre });
       const t9 = Date.now(); t.ver('Ya no tiene el puesto', 600); t.foto('193-9-ya-no-tiene-el-puesto');
       aud.anota(`  - el teléfono tardó ${Math.round((Date.now() - t9) / 1000)} s en decir "Ya no tiene el puesto" (app abierta, con señal)`);

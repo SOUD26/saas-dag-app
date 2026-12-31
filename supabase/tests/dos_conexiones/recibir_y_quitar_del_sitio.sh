@@ -4,7 +4,7 @@
 # El guarda toca "Recibir" en el mismo instante en que el administrador lo quita del sitio o apaga el sitio. Antes se
 # aceptaban los dos toques y quedaba el guarda en un puesto de un sitio al que ya no estaba asignado (o apagado).
 # Ahora los dos toman el mismo candado (las filas de los puestos del sitio) antes de mirar: el segundo espera al primero
-# y ve lo que dejó. Se acepta UNO de los dos, en cualquier orden, y nunca queda el guarda fantasma.
+# y ve lo que dejó. Nunca queda el guarda fantasma: o se acepta uno solo, o entra porque su turno le abre el sitio (V3).
 # También (W1 a W6): el "Llegué" de quien fue a cubrir, a la vez que lo quitan del sitio o apagan el sitio.
 # Uso: recibir_y_quitar_del_sitio.sh <url de la base de pruebas>   (la llama supabase/tests/replica/correr_todo.sh al final).
 # Escribe datos de verdad: SOLO en la réplica local de pruebas, nunca en staging ni en la base real.
@@ -33,6 +33,8 @@ sitio() {
   q -c "insert into public.sites (id, company_id, name, lat, lng, radius_m) values ('$S', '$CO', 'Portal ' || left('$S', 4), 14.6, -90.5, 100)" \
     -c "insert into public.site_posts (id, company_id, site_id, name, guards_required) values ('$GARITA', '$CO', '$S', 'Garita', 1)" \
     -c "insert into public.guard_sites (guard_id, site_id, company_id) values ('$G', '$S', '$CO')" >/dev/null
+  # Entra quien tiene turno: Beto tiene el suyo en Garita.
+  q -c "insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values ('$CO', '$S', '$GARITA', '$G', now() - interval '10 minutes', now() + interval '8 hours')" >/dev/null
 }
 # Una acción como una persona, en su propia conexión: la hace, espera $3 segundos sin confirmar y confirma.
 # Imprime "ok" o el mensaje del rechazo.
@@ -70,19 +72,23 @@ carrera() {
   como "$qs" "$segundo" 0 > "$TMP/b"
   wait
   local a b f
+  # A quien tiene turno en un sitio que no es de los suyos se lo abre el reloj de cada minuto (private.temp_assign_tick).
+  [ "$1$2" = adminquitar ] && q -c "select private.temp_assign_tick()" >/dev/null
   a="$(cat "$TMP/a")"; b="$(cat "$TMP/b")"; f="$(fantasma)"
   # El primero entra; el segundo esperó, vio lo que dejó el primero y se rechazó con un mensaje que se entiende.
   local bien=0
   if [ "$a" = "ok" ] && [ "$f" = "0" ]; then
     if [ "$1" = "recibir" ]; then echo "$b" | grep -q "Beto está en Garita" && bien=1
-    else echo "$b" | grep -qE "(Usted ya no tiene asignado el sitio .+|El sitio .+ fue desactivado)\. Llame a su supervisor para recibir nuevas instrucciones\." && bien=1; fi
+    # Su turno le abre el sitio: quitarlo de la lista no se lo cancela. Lo que importa es que no quede adentro sin asignación.
+    elif [ "$2" = quitar ]; then [ "$b" = ok ] && bien=1
+    else echo "$b" | grep -qE "El sitio .+ fue desactivado\. Llame a su supervisor para recibir nuevas instrucciones\." && bien=1; fi
   fi
   t "$3 [primero: $a | segundo: $(echo "$b" | cut -c1-110) | fantasmas: $f]" "$bien"
 }
 
 carrera recibir quitar "V1 recibe el puesto y, a la vez, lo quitan del sitio: entra la recepción y el quitar se rechaza"
 carrera recibir apagar "V2 recibe el puesto y, a la vez, apagan el sitio: entra la recepción y el apagado se rechaza"
-carrera admin quitar "V3 lo quitan del sitio y, a la vez, recibe el puesto: entra el quitar y la recepción se rechaza"
+carrera admin quitar "V3 lo quitan del sitio y, a la vez, recibe el puesto: su turno sigue cargado, así que entra y el sitio le queda abierto"
 carrera admin apagar "V4 apagan el sitio y, a la vez, recibe el puesto: entra el apagado y la recepción se rechaza"
 
 # ── "Llegué" de quien fue a cubrir, a la vez que lo quitan del sitio o apagan el sitio (revisión del PR 225, 3.ª vuelta) ──

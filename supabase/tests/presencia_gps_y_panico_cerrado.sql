@@ -77,11 +77,8 @@ begin
        case when (select reviewed_at is not null and review_note is not null from public.alerts where source = 'presence' and guard_id = g and title = 'Guarda sin ubicación')
             and (select no_gps_since is null from public.guard_presence where guard_id = g) then 'ok' else 'FALLA' end;
 
-  -- Otro guarda sigue en el puesto: aquí se prueba la alerta de este guarda. Si quedara vacío sería "Puesto sin guarda" (R19).
-  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = po;
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', otro, now() - interval '1 hour');
-  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)
-  values (otro, co, s, now(), now(), 14.6, -90.5, 80, true, ok_perms::jsonb);
+  -- Un puesto que no pide a nadie: aquí se prueba la alerta de este guarda. Si lo pidiera sería "Puesto sin guarda" (R19).
+  set local session_replication_role = replica; update public.site_posts set guards_required = 0 where id = po; set local session_replication_role = origin;
   -- G5 fuera del perímetro (latido a 11 km): a los 7 min naranja, a los 11 roja
   perform set_config('request.jwt.claims', json_build_object('sub', g, 'role', 'authenticated')::text, true);
   set local role authenticated;

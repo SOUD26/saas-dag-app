@@ -8,6 +8,7 @@ begin;
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
 
+\ir dos_conexiones/comun/turnos.sql
 -- >>> ÓRDENES DE ALERTAS (las usan también los demás archivos escalera_*.sql)
 create function pg_temp.t(r text, nombre text, cond boolean, sale text default null) returns text language sql as $f$
   select r || E'\n' || nombre || case when not coalesce(cond, false) and sale is not null then ' [' || sale || ']' else '' end || ': '
@@ -60,7 +61,9 @@ create function pg_temp.historia(a uuid, p text) returns boolean language sql st
 -- Lo del puesto vacío y de quien va a cubrirlo. El primer guarda entrega la Garita y nadie más la tiene.
 create function pg_temp.entrega(quien text default 'g1', puesto text default 'garita') returns text language sql as $f$
   select pg_temp.haz(quien || ': ' || prueba.recibe(puesto, 'entrega-' || quien || (select count(*) from prueba.nombres), 'delivery')) $f$;
+-- Recibe un puesto. Quien manda le da antes el turno (dos_conexiones/comun/turnos.sql): sin turno nadie recibe.
 create function pg_temp.recibe(quien text, puesto text default 'garita') returns text language sql as $f$
+  select pg_temp.dale_turno(prueba.u(quien), prueba.u(puesto));
   select pg_temp.haz(quien || ': ' || prueba.recibe(puesto, 'recibe-' || quien || (select count(*) from prueba.nombres))) $f$;
 -- El turno que alguien va a cubrir, y mandar a alguien (o cambiarlo) para dentro de tantos minutos.
 create function pg_temp.ida(p_puesto text default 'garita') returns uuid language sql stable as $f$

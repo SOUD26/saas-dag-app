@@ -5,7 +5,7 @@
 // en un mismo teléfono (los avisos del anterior dejan de llegar ahí). Tiempos reales.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo'), condomino = persona('resident'), cliente = persona('client');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -108,7 +108,7 @@ module.exports = async (aud) => {
     // ---------- Prueba fija de cierre: Sin señales y alarma que nadie responde ----------
     let roja = null, nace = 0;
     await paso('Cierre-3 Un guarda en turno deja de reportar: sale "Sin señales" y se ve en Alertas del supervisor y del administrador', [sup, adm], async () => {
-      await gc.iniciar(S.id); await gc.puesto(porton); await gc.conSenal();
+      await entrar(admin, S, gc, porton); await gc.conSenal();
       await dormir(70e3); gc.sinSenal(); const t0 = Date.now();
       const a = await esperar('sale Sin señales', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => /Sin señales/i.test(x.title) && new Date(x.created_at).getTime() > t0 - 1000), { max: 720, cada: 6 });
       const m = (new Date(a.created_at).getTime() - t0) / 60e3;
@@ -117,7 +117,7 @@ module.exports = async (aud) => {
       return `${a.severity} a los ${m.toFixed(1)} min de callar · ${a.title} · ${(a.detail || '').slice(0, 120)}`;
     });
     await paso('Cierre-2 Alarma roja que nadie responde durante 19 min (puesto que quedó solo): vuelve a sonar cada 5 min y sube sola; queda escrito a quién le sonó y cuándo', [sup, mon, adm], async () => {
-      await gb.iniciar(S.id); await gb.puesto(garita); await gb.conSenal(); await dormir(15e3);
+      await entrar(admin, S, gb, garita); await gb.conSenal(); await dormir(15e3);
       await gb.puesto(garita, 'delivery'); gb.sinSenal(); const t1 = Date.now();
       roja = await esperar('nace la roja', async () => (await alertas(admin, S, '&case_state=neq.closed')).find((x) => x.post_id === garita && /Puesto sin guarda/.test(x.title) && x.severity === 'red' && new Date(x.created_at).getTime() > t1 - 5000), { max: 480, cada: 5 });
       nace = new Date(roja.created_at).getTime();

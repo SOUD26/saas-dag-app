@@ -19,6 +19,6 @@ void main() {
 
   test('sin país conocido quedan los de Guatemala', () {
     expect(nationalEmergency.map((n) => n.phone), ['110', '122', '123', '125']);
-    expect(EmergencyRules.police.phone, '110');
+    expect(emergencyButtons().main.first.phone, '110');
   });
 }

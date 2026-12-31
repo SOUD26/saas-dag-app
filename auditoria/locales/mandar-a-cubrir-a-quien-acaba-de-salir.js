@@ -1,10 +1,9 @@
 // modo: simular
 // Mandar a cubrir un puesto solo a un guarda que hoy ya inició turno y ya salió de su puesto (lo entregó, o el
-// administrador le cerró el turno). Visto en el emulador: el servidor contesta "Este turno ya no se puede cubrir
-// (estado: terminado)" porque el turno de cobertura recién creado toma la llegada y la salida de su turno anterior.
+// administrador le cerró el turno). El servidor contestaba "Este turno ya no se puede cubrir (estado: terminado)", porque el
+// turno de cobertura recién creado tomaba la llegada y la salida del anterior (C36 de docs/disenos/entra-quien-tiene-turno.md).
 module.exports = async (aud) => {
-  aud.anota('**FALLA CONOCIDA (F2): Cubrir-1 y Cubrir-2 fallan hasta que entre el arreglo de mandar a cubrir (PR 224). No es un chequeo obligatorio.**');
-  const { dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, esperar, resultados } = require('../pendientes')(aud);
+  const { dormir, persona, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, esperar, resultados, leToca, entrar } = require('../pendientes')(aud);
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
   for (const g of [ga, gb, gc]) await g.preparar(admin);
@@ -12,6 +11,12 @@ module.exports = async (aud) => {
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal', 'Portón'], [ga.id, gb.id, gc.id], [yoSup.id]);
   const garita = S.puesto('Garita principal'), porton = S.puesto('Portón');
   const hasta = (m) => new Date(Date.now() + m * 60e3).toISOString();
+  // Entra a Portón en el último minuto y medio de un turno de una hora. Devuelve cómo esperar a que esa hora pase: mientras su turno
+  // no termine, mandarlo a otro puesto es cambiarlo de puesto, no mandarlo a cubrir.
+  const alFinal = async (g) => {
+    await leToca(admin, S, g, porton, 1 / 40, 60); const fin = Date.now() + 90e3; await entrar(admin, S, g, porton); await dormir(30e3);
+    return () => dormir(Math.max(5000, fin - Date.now() + 5000));
+  };
   const cerrarTurno = async (g, motivo) => {
     const v = await admin.rpc('duty_close_preview', { p_site: S.id, p_guard: g.id });
     if (!v) throw new Error(`no hay turno abierto de ${g.nombre}`);
@@ -23,7 +28,7 @@ module.exports = async (aud) => {
   try {
     await aud.entrar('company_admin');
     // Garita queda sola: Guarda Tres la recibe y el administrador le cierra el turno (roja al instante).
-    await gc.iniciar(S.id); await gc.puesto(garita); await dormir(5000);
+    await entrar(admin, S, gc, garita); await dormir(5000);
     await cerrarTurno(gc, 'Prueba de Claude: se fue sin entregar');
     await esperar('roja en Garita', roja, { max: 420, cada: 5 });
     await paso('Cubrir-0 (control) Mandar a Garita a un guarda que hoy no ha trabajado: se acepta', [], async () => {
@@ -32,13 +37,13 @@ module.exports = async (aud) => {
       return r;
     });
     await paso('Cubrir-1 Mandar a Garita a un guarda que inició turno hace un minuto en Portón y ya lo entregó: se acepta', [], async () => {
-      await ga.iniciar(S.id); await ga.puesto(porton); await dormir(30e3); await ga.puesto(porton, 'delivery'); await dormir(5000);
+      const termina = await alFinal(ga); await ga.puesto(porton, 'delivery'); await termina();
       const r = await manda(ga); if (r !== 'aceptado') throw new Error(r);
       const [p] = await ga.rpc('my_cover_pending', {}); await ga.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'Prueba de Claude: se libera' });
       return r;
     });
     await paso('Cubrir-2 Mandar a Garita a un guarda al que el administrador le cerró el turno de Portón hace un momento: se acepta', [], async () => {
-      await gb.iniciar(S.id); await gb.puesto(porton); await dormir(30e3); await cerrarTurno(gb, 'Prueba de Claude: lo mueven a otro puesto'); await dormir(5000);
+      const termina = await alFinal(gb); await cerrarTurno(gb, 'Prueba de Claude: lo mueven a otro puesto'); await termina();
       const r = await manda(gb); if (r !== 'aceptado') throw new Error(r);
       return r;
     });

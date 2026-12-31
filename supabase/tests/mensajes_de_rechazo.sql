@@ -107,14 +107,14 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id, active) values (beto, norte, co, false), (beto, sur, co, true);
   update public.sites set active = false where id = sur;
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values (gen_random_uuid(), co, portal, 'Torre', 1);
-  for x in select * from (values (norte, 'Reja', 'le quitaron el sitio', 'Usted ya no tiene asignado el sitio Norte.'), (sur, 'Muelle', 'apagaron el sitio', 'El sitio Sur fue desactivado.'),
-                                 (portal, 'Torre', 'nunca fue suyo', 'Este sitio no está entre los suyos.')) z(s, puesto, caso, texto) loop
+  for x in select * from (values (norte, 'Reja', 'le quitaron el sitio', 'No tiene turnos asignados en Norte. Por favor llame a su supervisor.'), (sur, 'Muelle', 'apagaron el sitio', 'El sitio Sur fue desactivado. Llame a su supervisor para recibir nuevas instrucciones.'),
+                                 (portal, 'Torre', 'nunca fue suyo', 'No tiene turnos asignados en Portal. Por favor llame a su supervisor.')) z(s, puesto, caso, texto) loop
     r := pg_temp.dice(r, 'C136 "Recibir", ' || x.caso,
       pg_temp.lee(beto, format('select public.record_handover(gen_random_uuid(), %L, %L, %L::jsonb)::text', (select sp.id from public.site_posts sp where sp.site_id = x.s and sp.name = x.puesto), 'reception', '[]')),
-      x.texto || ' Llame a su supervisor para recibir nuevas instrucciones.');
+      x.texto);
     r := pg_temp.dice(r, 'C136 iniciar turno, ' || x.caso,
       pg_temp.lee(beto, format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.6, -90.5, %L, null, now())::text', x.s, 'shift_start', 'password_fallback', 'x')),
-      x.texto || ' Llame a su supervisor para recibir nuevas instrucciones.');
+      x.texto);
   end loop;
 
   -- ══════════ C136. Aprobar o devolver un sitio que otro administrador ya resolvió ══════════

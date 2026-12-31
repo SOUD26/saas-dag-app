@@ -123,7 +123,7 @@ async function sitioDePrueba() {
       log(`- (se canceló un turno sobrante del guarda de prueba: ${v.notes || v.id})`);
     }
     const r = await api.rest('admin', 'shifts', { method: 'POST', body: {
-      company_id: api.COMPANY, site_id: SITE, guard_id: g, notes: 'E2E rondas por zona', starts_at: from, ends_at: to } });
+      company_id: api.COMPANY, site_id: SITE, post_id: z1.id, guard_id: g, notes: 'E2E rondas por zona', starts_at: from, ends_at: to } });
     shiftId = r[0].id;
   });
   await intento('asignar el guarda a la zona 1', () =>

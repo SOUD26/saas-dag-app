@@ -3,6 +3,7 @@
 -- aleatorio con garantía, validar o solo registrar GPS (medido al punto), vista del cliente resumen/detalle,
 -- fotos de ronda con conservación propia, rondas apagadas al crear un sitio.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/turnos.sql
 \ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -46,6 +47,7 @@ begin
   insert into public.patrol_points (id, company_id, site_id, name, code, sort_order) values
     (a, co, s, 'Portón', 'CONTRATOPUNTO0001', 1), (b, co, s, 'Bodega', 'CONTRATOPUNTO0002', 2),
     (c, co, s2, 'Piscina', 'CONTRATOPUNTO0003', 1), (d, co, s2, 'Parqueo', 'CONTRATOPUNTO0004', 2);
+  perform pg_temp.le_toca(g, po);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po, 'reception', '[]'::jsonb);
   update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g;
@@ -194,6 +196,7 @@ begin
   -- ===== Método foto =====
   perform pg_temp.como(adm);
   -- El guarda pasa al otro sitio: una persona tiene un solo puesto.
+  perform pg_temp.le_toca(g, po2);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po2, 'reception', '[]'::jsonb);
   update public.post_handovers set created_at = now() - interval '2 hours 30 minutes' where post_id = po2;
