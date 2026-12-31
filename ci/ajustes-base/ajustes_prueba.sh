@@ -8,7 +8,7 @@ m=GET; d=""; o=/dev/null; u=""
 while [ $# -gt 0 ]; do case "$1" in -X) m="$2"; shift ;; -o) o="$2"; shift ;; --data) d="$2"; shift ;; -m|-w|-H) shift ;; https:*) u="$1" ;; esac; shift; done
 echo "$m $u $d" >> "$J/pedidos"
 f="$J/pg"; case "$u" in */postgrest) f="$J/api" ;; esac
-[ "$m" = GET ] || { [ -e "$J/rechaza" ] && { echo '{"message":"no permitido"}' > "$o"; printf 403; exit 0; }; [ -e "$J/ignora" ] || { case "$m" in PUT) jq -c 'del(.restart_database)' <<< "$d" > "$f.n" ;; *) jq -c --argjson n "$d" '. + $n' "$f" > "$f.n" ;; esac; mv "$f.n" "$f"; }; }
+[ "$m" = GET ] || { [ -e "$J/rechaza" ] && { echo '{"message":"no permitido"}' > "$o"; printf 403; exit 0; }; case "$d" in *'"db_pool":null'*) echo '{"message":"expected number, received null"}' > "$o"; printf 400; exit 0 ;; esac; [ -e "$J/ignora" ] || { case "$m" in PUT) jq -c 'del(.restart_database)' <<< "$d" > "$f.n" ;; *) jq -c --argjson n "$d" '. + $n' "$f" > "$f.n" ;; esac; mv "$f.n" "$f"; }; }
 cat "$f" > "$o"; printf 200
 F
 chmod +x "$J/bin/curl"
@@ -24,8 +24,9 @@ de_cero; caso "aplica los dos en staging" 0 "$V" staging aplicar
 mira "le habla solo a staging, con reinicio" 'grep -q "PUT .*vculw.*restart_database" "$J/pedidos" && ! grep -q tkjga "$J/pedidos"'
 caso "repetir no cambia nada" 0 "$V" staging aplicar;  mira "sin PUT ni PATCH al repetir" '! grep -qE "^(PUT|PATCH)" "$J/pedidos"'
 de_cero; caso "la real, si no está en el archivo, no se toca" 0 "$V" real aplicar; mira "la real no recibió cambios" '! grep -qE "^(PUT|PATCH)" "$J/pedidos"'
-de_cero; echo '{"shared_buffers":"128MB","work_mem":"4MB"}' > "$J/pg"; echo '{"db_pool":5}' > "$J/api"; caso "null devuelve al automático" 0 '{"real":{"shared_buffers":null,"db_pool":null}}' real aplicar
-mira "quita solo lo suyo" '[ "$(cat "$J/pg")" = "{\"work_mem\":\"4MB\"}" ] && [ "$(jq .db_pool "$J/api")" = null ]'
+de_cero; echo '{"shared_buffers":"128MB","work_mem":"4MB"}' > "$J/pg"; echo '{"db_pool":5}' > "$J/api"; caso "volver atrás" 0 '{"real":{"shared_buffers":null,"db_pool":10}}' real aplicar
+mira "quita solo lo suyo" '[ "$(cat "$J/pg")" = "{\"work_mem\":\"4MB\"}" ] && [ "$(jq .db_pool "$J/api")" = 10 ]'
+de_cero; caso "db_pool en null: frena" 1 '{"real":{"shared_buffers":null,"db_pool":null}}' real aplicar; mira "sin cambiar nada a medias" '[ ! -s "$J/pedidos" ]'
 de_cero; caso "ver no cambia nada" 0 "$V" staging ver; mira "no imprime la clave" '! grep -q SECRETO "$J/sale" && ! grep -qE "^(PUT|PATCH)" "$J/pedidos"'
 de_cero; caso "3 conexiones: frena" 1 '{"real":{"db_pool":3}}' real aplicar; mira "sin pedir nada" '[ ! -s "$J/pedidos" ]'
 de_cero; caso "16MB: frena" 1 '{"real":{"shared_buffers":"16MB"}}' real aplicar

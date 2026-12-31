@@ -137,4 +137,5 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 ## Memoria de la base: cuánto aparta y cuántas conexiones abre la app (2026-12-30)
 - **Dueña:** `ci/ajustes-base/ajustes.sh`; los valores, en `ci/ajustes-base/valores.json`. Nunca se cambian desde el panel: el archivo dejaría de decir la verdad.
 - **Cómo:** el flujo `ajustes-base` corre al cambiar esa carpeta. Desde una rama `claude/**` mide el staging, lo cambia y lo vuelve a medir con SOS en medio de la carga; de la real solo lee. Al fusionar cambia la real, y se niega si hay alguien de turno, un pánico abierto o una publicación en marcha.
-- **Al subir de máquina, poner los dos valores en `null`:** un valor fijo manda sobre el que Supabase calcula para la máquina nueva.
+- **Volver atrás:** `shared_buffers` en `null` y `db_pool` en 10, lo que Supabase usaba solo (la API no acepta `null` en `db_pool`).
+- **Al subir de máquina:** `shared_buffers` en `null`, quitar `db_pool` del archivo y vaciar "Pool size" en el panel (Data API); es lo único que se toca ahí. Un valor fijo manda sobre el que Supabase calcula para la máquina nueva.

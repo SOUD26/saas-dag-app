@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Ajustes de memoria de la base (Isaac, 2026-12-30): cuánta memoria aparta Postgres (shared_buffers) y cuántas conexiones abre la
 # API de la app (db_pool). ÚNICO lugar que los cambia; los valores, en ci/ajustes-base/valores.json. Una base que no está en ese
-# archivo no se toca. Quitar un valor del archivo no lo devuelve: para volver al automático de Supabase se escribe null.
+# archivo no se toca. Quitar un valor del archivo no lo devuelve. Volver atrás: shared_buffers en null (automático) y db_pool en 10, que
+# es lo que Supabase abría solo; db_pool no acepta null por la API (contesta 400), y el automático solo vuelve vaciando el campo en el panel.
 # Por qué: la máquina gratis tiene 434 MB, Postgres apartaba 280 para una base de 80 y la API abría 10 conexiones de unos 18 MB.
-# AL SUBIR DE MÁQUINA hay que poner los dos en null: un valor fijo manda sobre el automático y la máquina nueva quedaría desaprovechada.
+# AL SUBIR DE MÁQUINA: shared_buffers en null, quitar db_pool de aquí y vaciar "Pool size" en el panel (Data API). Un valor fijo manda sobre el automático y la máquina nueva quedaría desaprovechada.
 # Uso: SUPABASE_ACCESS_TOKEN=... ajustes.sh staging|real ver|memoria|aplicar
 #   ver: lo que hay y lo pedido.  memoria: lo que dice la máquina.  aplicar: cambia solo lo distinto y comprueba. Reinicia la base si
 #   cambia shared_buffers (segundos). Prueba: ci/ajustes-base/ajustes_prueba.sh.
@@ -42,9 +43,9 @@ case "$QUE" in
         printf "%s memoria: total %d MB, disponible %d MB, prestada del disco %d MB, comprometida %d MB; paginas traidas %d, llevadas %d\n", b, t/1048576, d/1048576, (st-sf)/1048576, c/1048576, pi, po }' "$TMP/r" ;;
   aplicar)
     jq -e --arg b "$CUAL" '.[$b] == null or (.[$b] | type == "object" and (keys - ["shared_buffers","db_pool"] | length == 0)
-        and ((has("db_pool") | not) or .db_pool == null or (.db_pool | type == "number" and . >= 4 and . <= 20))
+        and ((has("db_pool") | not) or (.db_pool | type == "number" and . >= 4 and . <= 20))
         and ((has("shared_buffers") | not) or .shared_buffers == null or (.shared_buffers | type == "string" and test("^[0-9]+MB$") and (rtrimstr("MB") | tonumber) >= 96)))' "$VALORES" >/dev/null \
-      || { echo "::error::valores.json: solo shared_buffers (desde 96MB) y db_pool (4 a 20), o null"; exit 1; }
+      || { echo "::error::valores.json: solo shared_buffers (desde 96MB, o null = automático) y db_pool (4 a 20; no acepta null)"; exit 1; }
     for c in shared_buffers db_pool; do
       if ! jq -e --arg b "$CUAL" --arg c "$c" '.[$b] // {} | has($c)' "$VALORES" >/dev/null; then echo "$CUAL $c: no está en valores.json, no se toca"; continue; fi
       quiero=$(jq -c --arg b "$CUAL" --arg c "$c" '.[$b][$c]' "$VALORES"); habia=$(hay "$c")

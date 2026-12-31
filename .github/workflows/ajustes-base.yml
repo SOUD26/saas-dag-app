@@ -67,7 +67,7 @@ jobs:
         run: |
           set -o pipefail
           # Dos veces cada forma, y cada una recién reiniciada: así se compara lo mismo con lo mismo.
-          echo '{"staging":{"shared_buffers":null,"db_pool":null}}' > /tmp/automatico.json
+          echo '{"staging":{"shared_buffers":null,"db_pool":10}}' > /tmp/automatico.json # 10 = las que Supabase abría solo; la API no acepta null
           # 401 también sirve: lo dice la base al que entra sin cuenta. Lo que no sirve es que no conteste.
           contesta() { for i in $(seq 1 30); do case "$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$E2E_SUPABASE_URL/rest/v1/companies?select=id&limit=1" -H "apikey: $E2E_SUPABASE_KEY" || true)" in 200|401) return 0 ;; esac; sleep 10; done; echo "::error::El staging no volvió a contestar"; return 1; }
           fase() { # fase NOMBRE VALORES EXIGE
