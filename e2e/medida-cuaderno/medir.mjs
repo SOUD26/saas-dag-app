@@ -2,11 +2,11 @@
 // supabase/tests/dos_conexiones/vuelta_de_muchos.sh dentro de la base, aquí entrando como un teléfono: por la dirección pública, con la llave
 // del cuaderno y sin sesión. Pasa si el pánico y el "Voy" quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla
 // ningún latido; no se pierde ni se repite ninguna anotación; y todo sube en menos de 30 minutos.
-// Uso: node medir.mjs CASO.json RESULTADO.json   (entorno: API_URL, ANON_KEY, CLAVE, NOTAS, CADA). Lo lanza correr.sh, que prepara y cierra.
+// Uso: node medir.mjs CASO.json RESULTADO.json   (entorno: API_URL, ANON_KEY, CLAVE, NOTAS, CADA, MINUTOS). Lo lanza correr.sh, que prepara y cierra.
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 const { API_URL, ANON_KEY, CLAVE } = process.env;
-const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = 1800_000, PANICOS_MINIMO = 20;
+const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = +(process.env.MINUTOS || 30) * 60_000, PANICOS_MINIMO = 20;
 const { telefonos } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const inicio = Date.now(), hace = () => Date.now() - inicio;
