@@ -109,6 +109,29 @@ begin
   r := puerta.t(r, 'C17 decir una hora más vieja que la del contador no adelanta las 48', j ->> 'answer' = 'espera');
   k := gen_random_uuid(); j := puerta.manda(o.g, null, k, 'log', puerta.novedad(c, k), '50 hours', puerta.contador('50 hours'), c.g);
   r := puerta.t(r, 'C18 otra empresa no entrega lo de esta', j ->> 'answer' = 'espera' and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0');
+  -- El tope cuenta todo lo que deja un renglón, también lo que no se acepta: así se llena de verdad, por la puerta, con rechazos.
+  if to_regclass('private.note_inbox') is not null then
+    foreach e in array array['con la llave', 'con la sesión de otro'] loop
+      c := latido.caso(); juan := puerta.otro_guarda(c); beto := case when e = 'con la llave' then puerta.llave(c.g, gen_random_uuid(), '60 hours') end; n := 0;
+      for i in 1..1003 loop
+        k := gen_random_uuid();
+        j := case when i % 4 = 3 and e = 'con la llave'
+          then puerta.pide_foto(null, beto, k, 'photo', jsonb_build_object('path', o.co || '/' || o.s || '/' || k || '.jpg'), '50 hours', puerta.contador('50 hours'))
+          else puerta.manda(case when beto is null then juan end, beto, k, case when i % 4 = 0 then 'no existe' else 'log' end,
+            case when i % 4 = 1 then jsonb_build_object('p_body', repeat('x', 33000)) else puerta.novedad(c, k) end, '50 hours',
+            puerta.contador('50 hours') || case when i % 4 = 2 then jsonb_build_object('basura', repeat('x', 33000)) else '{}' end, c.g) end;
+        if j ->> 'answer' = 'no_aplicada' then n := n + 1; end if;
+      end loop;
+      execute 'select count(*) || '' '' || count(clock ->> ''basura'') || '' '' || count(coalesce(key_hash, delivered_by::text)) from private.note_inbox where person_id = $1' into q using c.g;
+      r := puerta.t(r, 'C17 1,003 rechazadas ' || e || ': las tres últimas ya no dejan renglón, y el reloj demasiado largo no se guarda (rechazadas ' || n || '; renglones, relojes largos y contados: ' || q || ')',
+        j ->> 'answer' = 'espera' and j ->> 'reason' = 'ya entraron demasiadas hoy' and q = '1000 0 1000');
+    end loop;
+    c := latido.caso(); juan := puerta.otro_guarda(c);
+    foreach e in array array['client', 'resident'] loop
+      k := gen_random_uuid(); j := puerta.manda(puerta.persona(c.co, e::public.app_role, 'Eva ' || e), null, k, 'log', puerta.novedad(c, k), '1 minute');
+      r := puerta.t(r, 'C17 ' || e || ', a su propio nombre: no, y no queda nada escrito', j ->> 'answer' = 'espera' and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0');
+    end loop;
+  end if;
   -- Quien entrega lo de otra persona: solo quien usa la app para trabajar, y hasta 1,000 en un día.
   foreach e in array array['client', 'resident', 'supervisor', 'company_admin'] loop
     k := gen_random_uuid(); j := puerta.manda(puerta.persona(c.co, e::public.app_role, 'Ana ' || e), null, k, 'log', puerta.novedad(c, k), '50 hours', puerta.contador('50 hours'), c.g);
@@ -116,7 +139,7 @@ begin
       j ->> 'answer' = case when e in ('client', 'resident') then 'espera' else 'por_revisar' end and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = case when e in ('client', 'resident') then '0' else '1' end);
   end loop;
   if to_regclass('private.note_inbox') is not null then
-    execute $x$ insert into private.note_inbox (id, person_id, company_id, kind, said_at, delivered_by) select gen_random_uuid(), $1, $2, 'log', now(), $3 from generate_series(1, 999) $x$ using c.g, c.co, juan;
+    execute $x$ insert into private.note_inbox (id, person_id, company_id, kind, said_at, delivered_by) select gen_random_uuid(), $1, $2, 'log', now(), $3 from generate_series(1, 1000) $x$ using c.g, c.co, juan;
   end if;
   k := gen_random_uuid(); j := puerta.manda(juan, null, k, 'log', puerta.novedad(c, k), '50 hours', puerta.contador('50 hours'), c.g);
   r := puerta.t(r, 'C17 después de 1,000 de otros en un día, espera sin escribir nada', j ->> 'answer' = 'espera' and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0');

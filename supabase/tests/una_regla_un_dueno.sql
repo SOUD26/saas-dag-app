@@ -561,7 +561,7 @@ create function pg_temp.puerta_sobra() returns text language sql as $f$
     'usa las llaves: ' || pg_temp.usan('(?i)private\."?note_keys', array['public.note_key_issue', 'private.note_key_owner', 'private.note_key_close', 'private.note_cleanup', 'public.phone_key_link']),
     'pide la hora: ' || pg_temp.usan('(?i)private\.note_hour\s*\(', array['private.note_read', 'private.note_open', 'public.note_key_issue', 'private.cover_beat_store', 'private.guard_beat_store',
       'private.panic_create', 'private.panic_position_set', 'private.panic_sms_note', 'private.track_store']),
-    'decide la puerta: ' || pg_temp.usan('(?i)private\.(note_key_owner|note_verdict|note_turn|note_photo_path|note_kinds|note_open|note_do)\s*\(', array['private.note_open', 'public.note_send', 'public.note_photo_open']),
+    'decide la puerta: ' || pg_temp.usan('(?i)private\.(note_key_owner|note_verdict|note_turn|note_photo_path|note_kinds|note_open|note_do)\s*\(', array['private.note_open', 'public.note_send', 'public.note_photo_open', 'public.note_key_issue']),
     'dice cuál es la anotación en curso: ' || pg_temp.usan('(?i)saas\.note', array['public.note_send', 'private.note_current']),
     'la pregunta: ' || pg_temp.usan('(?i)private\."?note_current', array['private.note_read', 'public.photo_submit']),
     'le pone la hora a un mensaje: ' || pg_temp.usan('(?i)private\."?note_said', array['public.alert_reply', 'public.fault_reply', 'public.case_consequence_answer']),

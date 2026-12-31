@@ -958,13 +958,13 @@ declare
   v_uid uuid := (select auth.uid());
   v_token text := encode(extensions.gen_random_bytes(32), 'hex');
 begin
-  if not coalesce(private.user_role()::text in ('guard', 'supervisor', 'company_admin'), false) then
+  if not exists (select 1 from private.note_kinds() k where private.user_role()::text = any (k.roles)) then
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   if p_phone_key is null or p_entered_at is null then
     raise exception 'falta el teléfono o la hora de entrada' using errcode = '22023';
   end if;
-  -- Una por entrada: nadie entra 50 veces en un día.
+  -- Una por entrada: nadie entra 50 veces en un día. Quien la pide sigue sin llave: esto nunca frena su entrada.
   if (select count(*) from private.note_keys k where k.person_id = v_uid and k.issued_at > now() - interval '24 hours') >= 50 then
     raise exception 'este usuario ya entró demasiadas veces hoy' using errcode = 'P0001';
   end if;
@@ -1124,6 +1124,8 @@ declare
   h record;
   t record;
   v_path text;
+  v_works boolean := exists (select 1 from private.note_kinds() k where private.user_role()::text = any (k.roles));  -- usa la app para trabajar
+  v_long boolean := coalesce(pg_column_size(p_data), 0) + coalesce(pg_column_size(p_clock), 0) > 32768;
 begin
   done := false;
   -- 1. De quién es.
@@ -1137,8 +1139,9 @@ begin
     v_person := coalesce(p_owner, v_uid);
     v_company := coalesce(private.user_company(), (select (private.gate_device()).company_id));
     -- Lo de otra persona solo lo entrega quien usa la app para trabajar, y de su misma empresa.
-    if v_person <> v_uid and not (exists (select 1 from public.profiles p where p.id = v_person and p.company_id = v_company)
-         and exists (select 1 from private.note_kinds() k where private.user_role()::text = any (k.roles))) then
+    -- Un cliente o un condómino tampoco deja nada a su propio nombre. La garita no tiene perfil: entrega solo lo suyo.
+    if v_person <> v_uid and not (v_works and exists (select 1 from public.profiles p where p.id = v_person and p.company_id = v_company))
+       or private.user_role() is not null and not v_works then
       v_company := null;
     end if;
     if v_company is null then answer := 'espera'; reason := 'no autorizado'; return; end if;
@@ -1163,9 +1166,11 @@ begin
   if not private.note_turn(v_company) then
     answer := 'otra_vez'; reason := 'hay muchas subiendo a la vez'; wait_s := 5 + floor(random() * 16)::int; return;
   end if;
-  -- 4. Ya estaba.
-  insert into private.note_inbox (id, person_id, company_id, kind, said_at, clock) values (p_id, v_person, v_company, left(p_kind, 40), p_said, p_clock)
-  on conflict (id) do nothing;
+  -- 4. Ya estaba. Con qué llave vino o quién lo entregó se escribe al crear el renglón, y así cuenta en el tope aunque después no se acepte.
+  insert into private.note_inbox as n (id, person_id, company_id, kind, said_at, clock, key_hash, delivered_by)
+  values (p_id, v_person, v_company, left(p_kind, 40), p_said, case when not v_long then p_clock end, v_hash, case when v_uid <> v_person then v_uid end)
+  on conflict (id) do update set key_hash = excluded.key_hash, delivered_by = excluded.delivered_by
+   where n.person_id = excluded.person_id and coalesce(n.answer, 'espera') not in ('aplicada', 'no_aplicada', 'por_revisar');
   select * into note from private.note_inbox n where n.id = p_id for update;
   if note.person_id <> v_person then
     note := null; answer := 'no_aplicada'; reason := 'ese registro es de otra persona'; return;
@@ -1174,15 +1179,14 @@ begin
     answer := note.answer; reason := note.reason; done := true; return;
   end if;
   if t.kind is null then answer := 'no_aplicada'; reason := 'esta app mandó algo que el sistema no conoce'; return; end if;
-  if pg_column_size(p_data) > 32768 then answer := 'no_aplicada'; reason := 'lo anotado es demasiado largo'; return; end if;
+  if v_long then answer := 'no_aplicada'; reason := 'lo anotado es demasiado largo'; return; end if;
   -- 5. La hora: siempre la del primer envío.
   select * into h from private.note_hour(note.said_at, note.clock, null, note.arrived_at);
   if t.bucket is not null and note.photo_path is null then
     v_path := private.note_photo_path(p_id, p_kind, p_data, v_person, v_company);
     if v_path is null then answer := 'no_aplicada'; reason := 'esa foto es de otro registro'; return; end if;
   end if;
-  update private.note_inbox n set sure = h.sure, key_hash = v_hash, delivered_by = case when v_uid <> v_person then v_uid end,
-    photo_bucket = coalesce(n.photo_bucket, t.bucket), photo_path = coalesce(n.photo_path, v_path)
+  update private.note_inbox n set sure = h.sure, photo_bucket = coalesce(n.photo_bucket, t.bucket), photo_path = coalesce(n.photo_path, v_path)
    where n.id = p_id returning n.* into note;
   -- 6. Si vale para esa hora. Lo de quien no volvió lo entrega otro a las 48 horas, y nunca se aplica solo.
   if p_key is not null then
