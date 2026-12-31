@@ -1,10 +1,16 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 13, 31 de diciembre de 2026. **La parte 2 ya está publicada (PR 317) con la versión 12.** Esta versión no cambia nada de la base ni de la puerta: dice qué dio la medida en staging, corrige lo que se exige con ella y escribe cómo vuelve el teléfono, que se construye en la parte 3.
+Parte 2 de la comunicación madre. Versión 14, 31 de diciembre de 2026. **La parte 2 ya está publicada (PR 317) con la versión 12.** La versión 13 agregó lo que dio la medida en staging y cómo vuelve el teléfono. La 14 pone al día lo que cambia el botón "Aplicar" (`docs/disenos/aplicar-lo-que-no-entro.md`), que manda en eso.
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 12 a la 13.** Sale de la medida en staging:
+**Qué cambia de la versión 13 a la 14.** Lo decide `docs/disenos/aplicar-lo-que-no-entro.md`; aquí solo se deja de decir lo de antes:
+
+- **MA1.** En `private.note_verdict`, un "no" de la base a lo del guarda contesta `por_revisar`: ya no espera en el teléfono ni se descarta.
+- **MA2.** La pregunta que quedaba abierta está contestada: un inicio sin asignación espera el toque.
+- **MA3.** La constancia de la hora lleva cuándo llegó la anotación, no cuándo se guardó.
+
+**Qué cambió de la versión 12 a la 13.** Sale de la medida en staging:
 
 - **MD1. La medida no pasa en la máquina gratis, ni con 100 teléfonos ni con 10, y la causa es la memoria de esa máquina.** Está medida, no deducida ("La medida del freno").
 - **MD2. Los 100 teléfonos se siguen exigiendo, en dos momentos.** Para empezar la parte 3, en una base local con el tamaño de la máquina de 2 GB: ya pasó. En staging, con esa máquina de verdad, antes del primer cliente. **Es aflojar lo que pedía la versión 12** (staging antes de la parte 3), y ahí se dice por qué.
@@ -211,14 +217,14 @@ R27 de `una_regla_un_dueno.sql` queda igual. Se suma R29, con estas listas: si o
 
 ### Qué contesta: `private.note_verdict`
 
-Copia lo que hoy hace el teléfono, código por código, según el grupo de la clase. C7 los compara con el código del teléfono.
+La columna de quien cubre copia lo que hoy hace el teléfono, código por código. Lo del guarda cambió con el botón "Aplicar": la regla completa, con lo que se hizo en el momento, está en `docs/disenos/aplicar-lo-que-no-entro.md`, "Qué queda en la lista". C7 compara la tabla con el código.
 
 | Código | Lo del guarda | "Llegué", "No puedo llegar", "Voy tarde" |
 |---|---|---|
 | Sin error | `aplicada` | `aplicada` |
-| 42501, P0001 | `espera`: se queda, se reintenta sin plazo y **no suena nada** (R12) | `no_aplicada`, se le dice a la persona, no suena nada |
-| 22023, 22P02, 23503 | `no_aplicada`, con la naranja "No se guardó" | `no_aplicada`, igual |
-| 23505, 23514 | `no_aplicada`, con la naranja "No se guardó" | `otra_vez`, sin sonar |
+| 42501, P0001 | `por_revisar`, y **no suena nada**. Iniciar o moverse de puesto en el momento: `no_aplicada` | `no_aplicada`, se le dice a la persona, no suena nada |
+| 22023, 22P02, 23503 | `por_revisar`, con la naranja "No se guardó". Iniciar o moverse de puesto en el momento: `no_aplicada`, igual | `no_aplicada`, igual |
+| 23505, 23514 | Lo mismo que la fila de arriba | `otra_vez`, sin sonar |
 | 57014 y clases 08, 25, 53, 57 y 58 | Falla la llamada entera. El teléfono no recibió respuesta y la conserva | Igual |
 | Cualquier otro | `otra_vez`. A los 10 minutos, la naranja "Todavía no se guarda" | `otra_vez`, sin sonar |
 
@@ -450,7 +456,7 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 
 - **"Voy" con más de 30 minutos y "fue un error" que se reintenta** (filas del pánico en la tabla de errores, y T7). Van en la parte 5, por el carril del pánico. Ahí `public.panic_coming` y `public.panic_guard_cancel` recibirán la hora del toque. Un "Voy" que entra tarde queda anotado con su hora, **no pone a nadie "en camino ahora" ni calla nada.**
 - **El botón "Aplicar"** (N3), que Isaac ya aprobó (regla base 33): lo ven el supervisor del sitio y administración, primero corrigen la causa y después lo tocan. Entra a nombre de su dueño y con su hora, queda quién lo tocó y la marca "inicio sin asignación" para el administrador. Se construye en la parte 3. Esta parte ya le deja lo que necesita: la anotación completa, su hora, su motivo y quién la entregó.
-- **Una pregunta que "Aplicar" sí abre y se contesta en la parte 3:** un inicio sin asignación hoy espera sin sonar y entra solo al asignarlo (R12). Con "Aplicar", ¿sigue entrando solo o espera el toque?
+- **Un inicio sin asignación ya no entra solo al asignarlo: espera el toque.** Era la pregunta abierta de esta parte. La contesta `docs/disenos/aplicar-lo-que-no-entro.md` e Isaac dijo que sí el 31 de diciembre.
 - **Que el latido le cueste menos a la base.** La medida mostró que casi todo su tiempo es la pregunta "¿cómo está este turno?" (`private.shift_facts`), que se hace unas 8 veces por latido y se prepara de cero cada vez. Baja el tiempo, no la memoria, y toca turnos: va en su propio diseño.
 
 ## Respuesta a las revisiones
