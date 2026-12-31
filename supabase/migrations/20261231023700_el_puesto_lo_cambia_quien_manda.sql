@@ -3,6 +3,8 @@
 -- barrera: quita líneas de private.relief_check: hasta cuándo le toca a quien tiene el puesto lo dice private.post_people; aquí se volvía a contar.
 -- barrera: quita líneas de private.start_tick: la hora de entrada es la del turno entero y sale de private.shift_facts, no de cada parte.
 
+-- La columna shifts.part_of nace al final, con la tabla de turnos tomada poco rato: lo que la lee se escribe antes, sin que la base la busque todavía.
+set local check_function_bodies = off;
 
 -- Quién puede cambiar a un guarda de puesto en este sitio.
 CREATE OR REPLACE FUNCTION private.can_assign_post(p_site uuid)
@@ -16,18 +18,6 @@ AS $function$
 $function$;
 
 insert into public.permissions (key, label, module, description, grantable_to) values ('puestos.asignar', 'Asignar y cambiar puestos', 'Turnos', 'Cambiar a un guarda de puesto, o intercambiar a dos, dentro de un sitio.', '{monitoreo}');
-
--- Para intercambiar a dos guardas en una sola orden: se revisa al final de la orden, no fila por fila. Dos encimados siguen sin entrar.
-alter table public.shifts drop constraint shifts_post_no_overlap;
-alter table public.shifts add constraint shifts_post_no_overlap EXCLUDE USING gist (post_id WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE (((NOT cancelled) AND (NOT is_cover) AND (post_id IS NOT NULL))) deferrable initially immediate;
-
--- Un turno que cambia de puesto a la mitad queda en partes: lo que ya pasó sigue en su puesto, y de ahí en adelante es del nuevo.
--- Todas las partes, también la primera, dicen cuál es la primera. Vacío: el turno está entero.
-alter table public.shifts add column part_of uuid references public.shifts (id);
-create index shifts_part_of on public.shifts (part_of, starts_at) where part_of is not null;
-
-comment on column public.shifts.part_of is 'La primera parte de un turno que cambió de puesto a media jornada. Vacío: el turno está entero. Solo la llena private.shifts_to_post.';
-
 
 CREATE OR REPLACE FUNCTION private.shift_fits()
  RETURNS trigger
@@ -477,8 +467,7 @@ begin
   return null;
 end $function$;
 
-drop trigger trg_shift_row_snapshot_upd on public.shifts;
-create trigger trg_shift_row_snapshot_upd after update of site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled on public.shifts for each row execute function private.shift_row_snapshot();
+
 
 CREATE OR REPLACE FUNCTION private.site_punctuality(p_site uuid)
  RETURNS jsonb
@@ -543,61 +532,6 @@ create function private.moved_from_post(p_guard uuid, p_post uuid) returns boole
   select exists (select 1 from public.shifts n join public.shifts o on o.part_of = n.part_of and o.starts_at < n.starts_at
                   where n.guard_id = p_guard and not n.cancelled and n.starts_at <= now() and n.ends_at > now() and o.post_id = p_post and n.post_id <> p_post)
 $f$;
-
-
--- Un turno, un renglón, aunque haya cambiado de puesto: el de su última parte, con la hora a la que empezó.
-create or replace view public.shift_log with (security_invoker = on) as
- SELECT s.id AS shift_id,
-    s.company_id,
-    s.site_id,
-    s.guard_id,
-    (q.st ->> 'scheduled'::text)::timestamp with time zone AS starts_at,
-    s.ends_at,
-    s.grace_minutes,
-    s.cancelled,
-    s.notes,
-    (q.st ->> 'arrived_at'::text)::timestamp with time zone AS arrived_at,
-        CASE
-            WHEN (q.st ->> 'arrived_at'::text) IS NULL THEN NULL::integer
-            WHEN COALESCE((q.st ->> 'stayed'::text)::boolean, false) THEN 0
-            ELSE GREATEST(0::numeric, ceil(EXTRACT(epoch FROM ((q.st ->> 'arrived_at'::text)::timestamp with time zone) - ((q.st ->> 'scheduled'::text)::timestamp with time zone)) / 60::numeric))::integer
-        END AS late_minutes,
-    COALESCE(c.checks, 0::bigint) AS checks,
-    GREATEST(COALESCE(c.flags, 0::bigint), COALESCE(c.alerts, 0::bigint)) AS flags,
-        CASE private.shift_state_name(q.st, s.cancelled, s.starts_at, s.ends_at, s.grace_minutes, now())
-            WHEN 'cancelado'::text THEN 'cancelado'::text
-            WHEN 'programado'::text THEN 'programado'::text
-            WHEN 'esperando'::text THEN 'por_iniciar'::text
-            WHEN 'sin_llegada'::text THEN 'sin_llegada'::text
-            WHEN 'ausente'::text THEN 'ausente'::text
-            WHEN 'falta'::text THEN 'falta'::text
-            WHEN 'falta_justificada'::text THEN 'falta_justificada'::text
-            WHEN 'cubierto'::text THEN 'cubierto'::text
-            WHEN 'cubierto_camino'::text THEN 'cubierto_camino'::text
-            WHEN 'reloj_revisar'::text THEN 'reloj_revisar'::text
-            WHEN 'tarde'::text THEN 'tarde'::text
-            WHEN 'tarde_visto'::text THEN 'tarde'::text
-            ELSE 'a_tiempo'::text
-        END AS status,
-    q.st ->> 'covered_by_name'::text AS covered_by_name,
-    (q.st ->> 'covered_from'::text)::timestamp with time zone AS covered_from,
-    q.st ->> 'cover_note'::text AS cover_note,
-    (q.st ->> 'cover_arrived_at'::text)::timestamp with time zone AS cover_arrived_at,
-    (q.st ->> 'double_of'::text) IS NOT NULL AS double_shift,
-    COALESCE((q.st ->> 'cover_no_gps'::text)::boolean, false) AS cover_no_gps,
-    s.post_id,
-    sp.name AS post_name,
-    s.is_cover,
-    private.shift_moved(s.id) AS moved
-   FROM public.shifts s
-     LEFT JOIN public.site_posts sp ON sp.id = s.post_id
-     LEFT JOIN private.shift_snapshots n ON n.shift_id = s.id
-     CROSS JOIN LATERAL ( SELECT COALESCE(n.facts, private.shift_facts(s.id)) AS st
-         OFFSET 0) q
-     LEFT JOIN LATERAL private.shift_log_counts(s.guard_id, s.site_id, (q.st ->> 'scheduled'::text)::timestamp with time zone, s.ends_at) c(checks, flags, alerts) ON true
-  WHERE NOT (EXISTS ( SELECT 1
-           FROM public.shifts k
-          WHERE k.part_of = s.part_of AND k.id <> s.id AND NOT k.cancelled AND (s.cancelled OR k.starts_at > s.starts_at)));
 
 
 CREATE OR REPLACE FUNCTION private.post_need(p_post uuid, p_ask text DEFAULT 'alert'::text)
@@ -1534,3 +1468,87 @@ revoke all on function private.shift_parts(uuid) from public, anon;
 grant execute on function private.shift_parts(uuid) to authenticated, service_role;  -- la llama private.shift_facts con los permisos de quien mira la lista: ve solo sus turnos
 grant execute on function private.shift_moved(uuid) to authenticated, service_role;  -- la lee la lista de turnos, public.shift_log
 grant execute on function public.post_move(uuid, uuid, boolean, text) to authenticated;
+
+-- ───────────────────────── La tabla de turnos, al final ─────────────────────────
+-- Todo lo de arriba no la necesitaba. Aquí se toma poco rato y sin formarse: 2 segundos, y si no se puede, se suelta y se vuelve a intentar.
+do $$
+begin
+  for i in 1..30 loop
+    begin
+      set local lock_timeout = '2s';
+      lock table public.shifts in access exclusive mode;
+      set local lock_timeout = 0;
+      return;
+    exception when lock_not_available then perform pg_sleep(0.5); end;
+  end loop;
+  raise exception 'La tabla de turnos estuvo ocupada todo el tiempo: no se cambió nada. Vuelva a publicar.' using errcode = '55P03';
+end $$;
+
+-- Para intercambiar a dos guardas en una sola orden: se revisa al final de la orden, no fila por fila. Dos encimados siguen sin entrar.
+alter table public.shifts drop constraint shifts_post_no_overlap;
+alter table public.shifts add constraint shifts_post_no_overlap EXCLUDE USING gist (post_id WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE (((NOT cancelled) AND (NOT is_cover) AND (post_id IS NOT NULL))) deferrable initially immediate;
+
+-- Un turno que cambia de puesto a la mitad queda en partes: lo que ya pasó sigue en su puesto, y de ahí en adelante es del nuevo.
+-- Todas las partes, también la primera, dicen cuál es la primera. Vacío: el turno está entero.
+alter table public.shifts add column part_of uuid references public.shifts (id);
+create index shifts_part_of on public.shifts (part_of, starts_at) where part_of is not null;
+
+comment on column public.shifts.part_of is 'La primera parte de un turno que cambió de puesto a media jornada. Vacío: el turno está entero. Solo la llena private.shifts_to_post.';
+
+drop trigger trg_shift_row_snapshot_upd on public.shifts;
+create trigger trg_shift_row_snapshot_upd after update of site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled on public.shifts for each row execute function private.shift_row_snapshot();
+
+-- Un turno, un renglón, aunque haya cambiado de puesto: el de su última parte, con la hora a la que empezó.
+create or replace view public.shift_log with (security_invoker = on) as
+ SELECT s.id AS shift_id,
+    s.company_id,
+    s.site_id,
+    s.guard_id,
+    (q.st ->> 'scheduled'::text)::timestamp with time zone AS starts_at,
+    s.ends_at,
+    s.grace_minutes,
+    s.cancelled,
+    s.notes,
+    (q.st ->> 'arrived_at'::text)::timestamp with time zone AS arrived_at,
+        CASE
+            WHEN (q.st ->> 'arrived_at'::text) IS NULL THEN NULL::integer
+            WHEN COALESCE((q.st ->> 'stayed'::text)::boolean, false) THEN 0
+            ELSE GREATEST(0::numeric, ceil(EXTRACT(epoch FROM ((q.st ->> 'arrived_at'::text)::timestamp with time zone) - ((q.st ->> 'scheduled'::text)::timestamp with time zone)) / 60::numeric))::integer
+        END AS late_minutes,
+    COALESCE(c.checks, 0::bigint) AS checks,
+    GREATEST(COALESCE(c.flags, 0::bigint), COALESCE(c.alerts, 0::bigint)) AS flags,
+        CASE private.shift_state_name(q.st, s.cancelled, s.starts_at, s.ends_at, s.grace_minutes, now())
+            WHEN 'cancelado'::text THEN 'cancelado'::text
+            WHEN 'programado'::text THEN 'programado'::text
+            WHEN 'esperando'::text THEN 'por_iniciar'::text
+            WHEN 'sin_llegada'::text THEN 'sin_llegada'::text
+            WHEN 'ausente'::text THEN 'ausente'::text
+            WHEN 'falta'::text THEN 'falta'::text
+            WHEN 'falta_justificada'::text THEN 'falta_justificada'::text
+            WHEN 'cubierto'::text THEN 'cubierto'::text
+            WHEN 'cubierto_camino'::text THEN 'cubierto_camino'::text
+            WHEN 'reloj_revisar'::text THEN 'reloj_revisar'::text
+            WHEN 'tarde'::text THEN 'tarde'::text
+            WHEN 'tarde_visto'::text THEN 'tarde'::text
+            ELSE 'a_tiempo'::text
+        END AS status,
+    q.st ->> 'covered_by_name'::text AS covered_by_name,
+    (q.st ->> 'covered_from'::text)::timestamp with time zone AS covered_from,
+    q.st ->> 'cover_note'::text AS cover_note,
+    (q.st ->> 'cover_arrived_at'::text)::timestamp with time zone AS cover_arrived_at,
+    (q.st ->> 'double_of'::text) IS NOT NULL AS double_shift,
+    COALESCE((q.st ->> 'cover_no_gps'::text)::boolean, false) AS cover_no_gps,
+    s.post_id,
+    sp.name AS post_name,
+    s.is_cover,
+    private.shift_moved(s.id) AS moved
+   FROM public.shifts s
+     LEFT JOIN public.site_posts sp ON sp.id = s.post_id
+     LEFT JOIN private.shift_snapshots n ON n.shift_id = s.id
+     CROSS JOIN LATERAL ( SELECT COALESCE(n.facts, private.shift_facts(s.id)) AS st
+         OFFSET 0) q
+     LEFT JOIN LATERAL private.shift_log_counts(s.guard_id, s.site_id, (q.st ->> 'scheduled'::text)::timestamp with time zone, s.ends_at) c(checks, flags, alerts) ON true
+  WHERE NOT (EXISTS ( SELECT 1
+           FROM public.shifts k
+          WHERE k.part_of = s.part_of AND k.id <> s.id AND NOT k.cancelled AND (s.cancelled OR k.starts_at > s.starts_at)));
+set local check_function_bodies = on;
