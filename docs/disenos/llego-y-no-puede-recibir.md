@@ -51,7 +51,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 ## Qué más cambia
 
 - Columna `public.sites.relief_early_min`, y su campo en `lib/screens/sites/site_form.dart`
-- Restricción `shift_events_event_check`: acepta `early_ok`
+- Tabla `public.shift_events`, solo su restricción `shift_events_event_check`: acepta `early_ok`
 - `private.post_entry`: quien tiene el sí entra antes de las 2 horas
 - Filas `llego_sin_turno` en `private.alert_kinds` y `public.alert_rules`
 - Fila `no_entry_tick` en `private.clock_steps`: corre con los demás relojes de cada minuto
