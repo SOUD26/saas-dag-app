@@ -282,4 +282,7 @@ do $$ declare t uuid; begin
   perform pg_temp.di('C40 un turno viejo sin puesto, cancelado, muestra lo mismo que antes', pg_temp.va_asi(t) like '%llegó 12:00, entregó 14:00%', pg_temp.va_asi(t));
 end $$;
 
-select renglon from informe order by n;
+-- correr_todo.sh solo da por buena una prueba que dice INFORME.
+\pset format unaligned
+\pset tuples_only on
+select 'INFORME:' || E'\n' || string_agg(renglon, E'\n' order by n) from informe;
