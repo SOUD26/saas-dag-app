@@ -1,0 +1,1 @@
+closed_at=is.null&order=attended_at.desc.nullsfirst,created_at.desc.nullslast&limit=100

@@ -4,6 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../supabase.dart';
 import '../../theme.dart';
 import '../../widgets/load_state.dart';
 import '../../widgets/time_field.dart';
@@ -173,6 +174,7 @@ class _SiteFormPageState extends State<SiteFormPage> {
         return 'La fecha de capacitación no puede ser futura.';
       }
     }
+    if (_canSetRelief && !_reliefOk) return 'El relevo puede recibir desde 10 hasta 120 minutos antes de su hora.';
     if (_s.roundsRequired && _s.roundsEvery < 15) return 'Indique cada cuánto se hacen las rondas.';
     return null;
   }
@@ -203,6 +205,10 @@ class _SiteFormPageState extends State<SiteFormPage> {
       _error = null;
     });
     try {
+      if (_canSetRelief && _relief != _s.reliefEarly) {
+        await supabase.rpc('set_site_relief_early', params: {'p_site': _s.id, 'p_minutes': _relief});
+        _s.reliefEarly = _relief!;
+      }
       final id = await saveSite(_s.id, _s.toPayload(assignGuards: widget.asAdmin), submit: submit);
       await _saveRegion(id);
       if (!mounted) return;
@@ -227,6 +233,11 @@ class _SiteFormPageState extends State<SiteFormPage> {
       });
     }
   }
+
+  /// El margen del relevo (regla base 27): solo la administración, y en un sitio que ya existe.
+  bool get _canSetRelief => widget.asAdmin && !_isNew;
+  int? get _relief => int.tryParse(_ctl(_s, 'relief', '${_s.reliefEarly}').text.trim());
+  bool get _reliefOk => (_relief ?? 0) >= 10 && _relief! <= 120;
 
   /// Provincia del sitio: la escrita (o la encontrada) se guarda aparte; si falla, el sitio queda
   /// guardado igual y la lista de Sitios la vuelve a buscar.
@@ -980,6 +991,19 @@ class _SiteFormPageState extends State<SiteFormPage> {
           title: const Text('Control de visitas'),
           subtitle: const Text('Módulo de pago: solo funciona si la empresa lo tiene activo.'),
         ),
+        if (_canSetRelief)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: TextField(
+              controller: _ctl(_s, 'relief', '${_s.reliefEarly}'),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Minutos antes para el relevo',
+                helperText: 'El relevo puede recibir desde estos minutos antes de su hora (de 10 a 120).',
+                helperMaxLines: 3,
+              ),
+            ),
+          ),
         const ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.menu_book_rounded, color: AppColors.navy),

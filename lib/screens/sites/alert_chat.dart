@@ -24,6 +24,7 @@ import 'case_panel.dart';
 import '../supervisor/cover_arrive.dart' show coverArrive;
 import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'call_confirm.dart';
+import 'no_entry_actions.dart';
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -191,7 +192,7 @@ PhotoLink? _photoShown(PhotoLink? photo, CasePart part) =>
 Future<(Map<String, dynamic>?, List<Map<String, dynamic>>)> _loadTalk(String alertId) async {
   final aF = runOnce(supabase
       .from('alerts')
-      .select('id, title, guard_id, first_response_at, resolved_at, resolved_name, resolved_note, case_note, case_state, case_outcome, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
+      .select('id, kind, title, guard_id, shift_id, first_response_at, resolved_at, resolved_note, closed_name, closed_role, case_note, case_state, case_outcome, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
       .eq('id', alertId)
       .maybeSingle());
   final rowsF = runOnce(supabase
@@ -242,13 +243,12 @@ Widget _photoThumb(BuildContext context, PhotoLink p) {
 
 Widget alertStatusPill(Map<String, dynamic>? alert, {AlertReturn? back}) {
   final state = alert?['case_state'] as String?;
-  final resolved = state == 'closed' || (state == null && alert?['resolved_at'] != null);
   // Lo dice el servidor: ni una nota del sistema ni lo que escribe quien pidió auxilio cuentan como atención.
   final attended = alert?['first_response_at'] != null;
   final take = AlertTake.of(alert);
   final how = alert?['source'] == 'panic' ? panicCase(alert!) : null;
   final alone = AlertCard.parse(alert?['alert_card']).unattended;
-  final (String, Color) s = resolved
+  final (String, Color) s = caseClosed(alert)
       ? (alert?['case_outcome'] == 'fault' ? ('Cerrada · Falta', AppColors.danger) : ('Cerrada', kOk))
       : AlertCard.parse(alert?['alert_card']).fault.pending
       ? ('Por revisar', kOrange)
@@ -333,7 +333,7 @@ class _AlertChatState extends State<AlertChat> {
 
   Widget _body(BuildContext context) {
     final me = supabase.auth.currentUser?.id;
-    final resolved = _alert?['resolved_at'] != null;
+    final over = alertOver(_alert);
     final unread = AlertLive.instance.unreadOf(widget.alertId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -361,10 +361,10 @@ class _AlertChatState extends State<AlertChat> {
                 minimumSize: const Size(0, 50), backgroundColor: unread > 0 ? AppColors.danger : null),
             onPressed: () =>
                 openAlertChat(context, widget.alertId, title: widget.title, site: widget.site, onChanged: widget.onChanged),
-            icon: Icon(resolved ? Icons.forum_rounded : Icons.reply_rounded),
+            icon: Icon(over ? Icons.forum_rounded : Icons.reply_rounded),
             label: Text(unread > 0
                 ? 'Abrir y responder ($unread nuevo${unread == 1 ? '' : 's'})'
-                : (resolved ? 'Abrir conversación' : 'Responder')),
+                : (over ? 'Abrir conversación' : 'Responder')),
           ),
         ],
       ],
@@ -597,16 +597,10 @@ class _AlertChatPageState extends State<AlertChatPage> {
     }
   }
 
-  /// Lo que se escribió al cerrar, con un solo punto al final aunque la persona ya lo haya puesto.
-  static String _closeNote(Map<String, dynamic>? a) {
-    final note = ((a?['case_note'] as String?) ?? (a?['resolved_note'] as String?) ?? '').trim();
-    return note.isEmpty || RegExp(r'[.!?…]$').hasMatch(note) ? note : '$note.';
-  }
-
   bool _isNew(Map<String, dynamic> m, String? me) {
     if (m['author_id'] == me) return false;
     // Caso cerrado: nada queda "NUEVO" (#39).
-    if (_alert?['case_state'] == 'closed' || _alert?['resolved_at'] != null) return false;
+    if (caseClosed(_alert)) return false;
     final at = DateTime.tryParse((m['created_at'] as String?) ?? '');
     if (at == null) return false;
     return _cut == null || at.isAfter(_cut!);
@@ -617,7 +611,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
     final a = _alert;
     final site = widget.site ?? (a?['sites'] as Map?)?['name'] as String?;
     final title = widget.title ?? (a == null ? 'Alerta' : AlertCard.parse(a['alert_card']).title((a['title'] as String?) ?? 'Alerta'));
-    final resolved = a?['case_state'] == 'closed' || a?['resolved_at'] != null;
+    final over = alertOver(a);
+    final fault = AlertCard.parse(a?['alert_card']).fault;
+    final ended = endedText(a, hint: fault.pending ? fault.hint : null);
     final me = supabase.auth.currentUser?.id;
     Widget body(BuildContext context) {
       final firstNew = _msgs.indexWhere((m) => _isNew(m, me));
@@ -637,6 +633,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               StaleStrip.card(since: part.state.at, what: what, onRetry: () => _case.retry([part])),
               const SizedBox(height: 8),
             ],
+          if (NoEntryActions.on(a)) NoEntryActions(key: ValueKey('${a!['shift_id']}'), alert: a, guardName: _loc?['guard_name'] as String?, onDone: _acted),
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
@@ -647,7 +644,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
             const SizedBox(height: 8),
           ],
           // La última ubicación del guarda solo dice algo mientras la alerta sigue abierta; si no, la del sitio.
-          if (!resolved && a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
+          if (!over && a?['source'] == 'presence' && _loc?['lat'] is num && _loc?['lng'] is num) ...[
             LocationButton(lat: (_loc!['lat'] as num).toDouble(), lng: (_loc!['lng'] as num).toDouble()),
             const SizedBox(height: 4),
             Text(
@@ -687,20 +684,16 @@ class _AlertChatPageState extends State<AlertChatPage> {
             alertChatBubble(context, _msgs[i],
                 last: i == _msgs.length - 1, isNew: _isNew(_msgs[i], me), mine: me != null && _msgs[i]['author_id'] == me, photo: _photoShown(_photo, _photoPart)),
           ],
-          if (resolved)
+          if (ended != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                  'Este caso está cerrado'
-                  '${a?['resolved_name'] is String ? ' por ${a!['resolved_name']}' : ''}'
-                  '${_closeNote(a).isEmpty ? '.' : ': ${_closeNote(a)}'} '
-                  'Un caso cerrado solo se cambia reabriéndolo desde administración.',
+              child: Text(ended,
                   style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600)),
             ),
         ],
       );
     }
-    final canWrite = _case.state.at != null && _aboutPerson(a) && !resolved;
+    final canWrite = _case.state.at != null && _aboutPerson(a) && !over;
     // "Voy a cubrir" sale según la alerta, tenga o no guarda con quien conversar.
     final canCover = _case.state.at != null && alertOffersCover(a, _role);
     // Con alguien en camino no se ofrece cubrir: solo cambiar a quien va (pide confirmar con el nombre).

@@ -7,7 +7,7 @@ module.exports = async (aud) => {
   const { execFileSync, spawn } = require('child_process');
   const { randomUUID } = require('crypto');
   const { http } = require('../../e2e/api');
-  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, esperar, resultados } = require('../pendientes')(aud);
+  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, esperar, resultados, entrar } = require('../pendientes')(aud);
   const admin = persona('company_admin'), supervisor = persona('supervisor'), g = guarda(1);
   await g.preparar(admin);
   const S = await sitio(admin, 'PRUEBA Pendientes', ['Garita principal'], [g.id], [(await supervisor.ya()).id]);
@@ -20,7 +20,7 @@ module.exports = async (aud) => {
   const pendientes = () => Number(sql(`select count(*) from public.guard_beats where guard_id = '${g.id}' and not settled`));
   try {
     await aud.entrar('company_admin');
-    await g.iniciar(S.id); await g.puesto(S.puesto('Garita principal')); await g.latido();
+    await entrar(admin, S, g, S.puesto('Garita principal')); await g.latido();
     const desde = sql('select now()');
     await paso('Latido-1 Con el candado de la persona ocupado, el teléfono recibe que su latido quedó guardado', [], async () => {
       const otra = spawn('psql', [process.env.E2E_DB_URL, '-qAt', '-c', `begin; select private.post_person_lock('${g.id}'); select pg_sleep(8); commit;`]);

@@ -578,7 +578,7 @@ class _CasePanelState extends State<CasePanel> {
         .from('alerts')
         .select('id, guard_id, case_state, case_outcome, fault_type, case_note, closed_at, closed_name, closed_role, '
             'escalated_at, escalated_name, escalated_auto, changed_at, changed_name, '
-            'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
+            'change_reason, reopen_count, alert_admin_only, alert_own_panic, resolved_at, source, source_id, kind, title, detail, created_at, photo_path, case_no, alert_card, alert_view_role')
         .eq('id', widget.alertId)
         .maybeSingle());
     final evF = runOnce(supabase
@@ -820,7 +820,7 @@ class _CasePanelState extends State<CasePanel> {
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
       _ when pending => ('Por revisar', kOrange, Icons.fact_check_rounded),
-      'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (passedLabel(a), kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => ('Abierto', AppColors.navy, Icons.folder_open_rounded),
     };
@@ -934,7 +934,7 @@ class _CasePanelState extends State<CasePanel> {
                 ? null
                 : () => _act(() => closeCaseFlow(context, widget.alertId, hasGuard: hasGuard, rule: rule, suggest: looks, warning: card.closeWarning)),
             icon: const Icon(Icons.task_alt_rounded),
-            label: Text(!rule.clears ? 'Reportar lo que vi' : looks || pending ? 'Confirmar falta o justificar' : 'Cerrar el caso con resultado'),
+            label: Text(!rule.clears ? 'Reportar lo que vi' : looks || pending ? 'Confirmar falta o justificar' : a['kind'] == 'llego_sin_turno' ? 'Cerrar aviso' : 'Cerrar el caso con resultado'),
           ),
         if (canEscalate) ...[
           const SizedBox(height: 6),

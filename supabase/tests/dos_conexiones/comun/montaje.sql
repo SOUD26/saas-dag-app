@@ -21,9 +21,14 @@ create function cruces.soy(p uuid) returns void language sql as
 $$ select set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true) $$;
 -- El turno de quien todavía no ha llegado (solo para "marca").
 create function cruces.tarde(c cruces.caso) returns uuid language sql as $$ select md5(c.sh::text || 'tarde')::uuid $$;
+-- El tercer puesto, que es de Luis (solo para "mueve").
+create function cruces.patio(c cruces.caso) returns uuid language sql as $$ select md5(c.s::text || 'patio')::uuid $$;
 -- Un sitio con dos puestos: en Garita el titular no llegó y Beto va en camino a cubrirla; en Fase 1 está Ana, que recibió.
+-- Entra quien tiene turno: Nuevo es el siguiente de Garita y ya está en su margen para relevar. Con "rota" o "cuaderno", Ana es quien
+-- sigue en Garita después de él: por eso puede pasarse mientras esté sola.
 create function cruces.montar(p_pareja text, p_n int) returns void language plpgsql as $$
-declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_sh uuid;
+declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_sh uuid; v_luis uuid;
+  v_rota boolean := p_pareja ~ '(rota|cuaderno)';
 begin
   insert into public.companies (id, name) values (v_co, 'Cruces ' || p_pareja);
   insert into public.clients (company_id, name) values (v_co, 'Cliente');
@@ -44,8 +49,15 @@ begin
     insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (c.sup, c.s, v_co), (c.sup2, c.s, v_co);
     insert into public.guard_sites (guard_id, site_id, company_id) values (c.titular, c.s, v_co), (c.ana, c.s, v_co), (c.nuevo, c.s, v_co);
     insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values
-      (c.sh, v_co, c.s, c.p1, c.titular, now() - interval '1 hour', now() + interval '7 hours'),
-      (c.sh_ana, v_co, c.s, c.p2, c.ana, now() - interval '1 hour', now() + interval '7 hours');
+      (c.sh, v_co, c.s, c.p1, c.titular, now() - interval '1 hour', now() + interval '25 minutes'),
+      (c.sh_ana, v_co, c.s, c.p2, c.ana, now() - interval '1 hour', now() + case when v_rota then interval '85 minutes' when p_pareja ~ ':primero' then interval '25 minutes' else interval '7 hours' end);
+    if p_pareja !~ 'recibe_otro' or p_pareja ~ ':primero' then
+      insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+      values (v_co, c.s, case when p_pareja ~ ':primero' then c.p2 else c.p1 end, c.nuevo, now() + interval '25 minutes', now() + case when v_rota then interval '85 minutes' else interval '8 hours' end);
+    end if;
+    if v_rota then
+      insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (v_co, c.s, c.p1, c.ana, now() + interval '85 minutes', now() + interval '8 hours');
+    end if;
     insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
     values (v_co, c.s, c.p1, c.titular, 'relief', gen_random_uuid(), 'red', 'Puesto sin guarda', 'prueba', 'puesto_sin_guarda');
     if p_pareja ~ '^estricto:' then  -- con inicio estricto, para recibir hay que haber iniciado turno: Ana y Nuevo ya lo hicieron
@@ -121,11 +133,14 @@ begin
       insert into public.sites (id, company_id, name, lat, lng, radius_m) values (c.s2, v_co, 'Norte ' || k, 14.6, -90.5, 100);
       insert into public.site_posts (id, company_id, site_id, name, guards_required) values (v_q, v_co, c.s2, 'Caseta', 1);
       insert into public.guard_sites (guard_id, site_id, company_id) values (c.ana, c.s2, v_co), (c.nuevo, c.s2, v_co);
-      update public.company_shift_rules set strict_start = false where company_id = v_co;  -- este puesto lo tenía de antes
-      perform cruces.soy(c.ana);
-      perform public.record_handover(gen_random_uuid(), v_q, 'reception', '[]'::jsonb);
+      perform set_config('session_replication_role', 'replica', true);  -- este puesto lo tenía de antes: se recibió cuando nadie preguntaba por el turno
+      insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) values (gen_random_uuid(), v_co, c.s2, v_q, c.ana, 'reception', now(), now());
+      perform hechos.recarga(v_co);
+      perform set_config('session_replication_role', 'origin', true);
+      if p_pareja ~ 'recibe_otro' and p_pareja !~ ':primero' then  -- el turno de allá es de Nuevo
+        insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (v_co, c.s2, v_q, c.nuevo, now() - interval '5 minutes', now() + interval '8 hours');
+      end if;
       if p_pareja ~ '^estricto:' then  -- y Nuevo ya inició su turno también allá
-        update public.company_shift_rules set strict_start = true where company_id = v_co;
         perform set_config('session_replication_role', 'replica', true);
         insert into public.shift_verifications (id, company_id, site_id, guard_id, kind, method, within_perimeter, location_state, created_at)
         values (gen_random_uuid(), v_co, c.s2, c.nuevo, 'shift_start', 'password_fallback', true, 'confirmed', now());
@@ -146,7 +161,7 @@ begin
         update public.post_handovers set created_at = now() - interval '7 hours', happened_at = now() - interval '7 hours' where actor_id = c.ana;
         perform hechos.recarga(v_co);
         insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-        values (v_co, c.s, c.p2, c.nuevo, now() - interval '20 minutes', now() + interval '8 hours');
+        values (v_co, c.s, c.p2, cruces.persona(v_co, 'guard', 'Luis'), now() - interval '20 minutes', now() + interval '8 hours');
       end if;
       perform set_config('session_replication_role', 'origin', true);
     end if;
@@ -164,23 +179,22 @@ begin
       perform set_config('session_replication_role', 'origin', true);
     end if;
     if p_pareja ~ '^numera_sup:' then  -- en vez de Beto va una supervisora: al recibir otro, su cobertura termina y toca las dos alertas
-      if p_pareja ~ 'inicia' then  -- iniciar turno solo termina una cobertura donde no hay puestos que recibir
-        perform set_config('session_replication_role', 'replica', true);
-        update public.site_posts set active = false where site_id = c.s;
-        update public.shifts set post_id = null where site_id = c.s;
-        update public.alerts set post_id = null where site_id = c.s;
-        perform set_config('session_replication_role', 'origin', true);
-      end if;
       perform cruces.soy(c.sup2);
       perform public.shift_cover(c.sh, c.sup2, null, 'voy', now() + interval '10 minutes', true);
     end if;
-    if p_pareja ~ '(^|:)marca(:|$)' then  -- Nuevo entra a Fase 1 y no ha llegado: su aviso está abierto, y Ana sigue en el puesto
-      update public.shifts set starts_at = now() - interval '9 hours', ends_at = now() - interval '25 minutes' where id = c.sh_ana;  -- el turno de Ana termina cuando empieza el de Nuevo
+    if p_pareja ~ '(^|:)marca(:|$)' then  -- Luis entra a Fase 1 y no ha llegado: su aviso está abierto, y Ana sigue en el puesto
+      v_luis := cruces.persona(v_co, 'guard', 'Luis'); insert into public.guard_sites (guard_id, site_id, company_id) values (v_luis, c.s, v_co);
+      update public.shifts set starts_at = now() - interval '9 hours', ends_at = now() - interval '25 minutes' where id = c.sh_ana;  -- el turno de Ana termina cuando empieza el de Luis
       insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
-      values (cruces.tarde(c), v_co, c.s, c.p2, c.nuevo, now() - interval '25 minutes', now() + interval '7 hours');
+      values (cruces.tarde(c), v_co, c.s, c.p2, v_luis, now() - interval '25 minutes', now() + interval '7 hours');
       insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
-      values (v_co, c.s, c.p2, c.nuevo, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba', 'no_inicio_turno')
+      values (v_co, c.s, c.p2, v_luis, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba', 'no_inicio_turno')
       on conflict do nothing;
+    end if;
+    if p_pareja ~ '(^|:)mueve(:|$)' then  -- Luis tiene turno en Patio y no ha llegado: la orden lo intercambia con Ana
+      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (cruces.patio(c), v_co, c.s, 'Patio', 1);
+      insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+      values (v_co, c.s, cruces.patio(c), cruces.persona(v_co, 'guard', 'Luis'), now() - interval '1 hour', now() + interval '7 hours');
     end if;
     if p_pareja ~ '(relojes|pendiente)' then  -- Beto reportó una ubicación falsa y lo que va después de guardar quedó pendiente
       insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, accuracy_m, is_mocked, settled)
@@ -192,7 +206,7 @@ end $$;
 -- Quién toca cada puerta (nulo = un reloj del servidor).
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
   select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'atrasa', 'cierra_aviso', 'latido', 'panico_suelto') then c.beto
-              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro', 'inicia_tarde') then c.nuevo when p = 'marca' then c.sup
+              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro') then c.nuevo when p = 'inicia_tarde' then (select x.guard_id from public.shifts x where x.id = cruces.tarde(c)) when p = 'marca' then c.sup
               when p in ('entrega', 'rota', 'cuaderno') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
 -- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
 -- El envío de Beto a Garita: él no puede leer shift_events, la app se lo da en public.my_cover_off.
@@ -235,6 +249,7 @@ begin
     when 'recibe' then perform public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb);
     when 'entrega' then perform public.record_handover(gen_random_uuid(), c.p2, 'delivery', '[]'::jsonb);
     when 'rota' then perform public.rotate_post(gen_random_uuid(), c.p2, '[]'::jsonb, c.p1, '[]'::jsonb);
+    when 'mueve' then perform public.post_move(c.sh_ana, cruces.patio(c), true);
     when 'cuaderno' then  -- lo mismo que "rota", guardado en el teléfono. Si espera más de un segundo cede la llamada entera y el teléfono la repite: eso no es un choque
       begin
         perform public.note_send(gen_random_uuid(), 'rotate', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb), now());
@@ -243,7 +258,7 @@ begin
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
         values (c.co, c.s, case when current_setting('cruces.lado', true) = 'b' then c.p2 else c.p1 end, case when current_setting('cruces.lado', true) = 'b' then c.ana else c.nuevo end, now() + interval '1 day', now() + interval '32 hours');
-    when 'cambia_turno' then update public.shifts set guard_id = case when c.pareja ~ 'visto' then c.beto else c.nuevo end, ends_at = ends_at + interval '1 hour' where id = c.sh;
+    when 'cambia_turno' then update public.shifts set guard_id = c.beto, ends_at = ends_at - interval '5 minutes' where id = c.sh;
     when 'se_va' then perform public.shift_cover_leave(c.sh);
     when 'cambia_sitio' then perform public.shift_cover_arrive(c.sh2, 14.7, -90.6);
     when 'cruza' then perform public.shift_cover_arrive(c.sh_ana, 14.6, -90.5);

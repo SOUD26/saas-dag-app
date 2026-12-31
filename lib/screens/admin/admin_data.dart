@@ -237,12 +237,14 @@ class AShift {
     this.postId,
     this.postName,
     this.isCover = false,
+    this.moved = false,
   });
   final String id;
   final String siteId;
   final String? postId; // el puesto que dice el turno; nulo solo en turnos viejos
   final String? postName;
   final bool isCover; // alguien tapando un hueco: no es el turno del puesto
+  final bool moved; // cambió de puesto a media jornada: [id] y [postId] son los de lo que falta
   final String guardId;
   final DateTime startsAt;
   final DateTime endsAt;
@@ -283,12 +285,13 @@ class AShift {
         postId: r['post_id'] as String?,
         postName: r['post_name'] as String?,
         isCover: r['is_cover'] == true,
+        moved: r['moved'] == true,
       );
 }
 
 /// Columnas que el panel pide a la vista `shift_log`.
 const kShiftLogCols =
-    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift, post_id, post_name, is_cover';
+    'shift_id, company_id, site_id, guard_id, starts_at, ends_at, grace_minutes, cancelled, notes, arrived_at, late_minutes, flags, status, covered_by_name, covered_from, cover_note, cover_arrived_at, cover_no_gps, double_shift, post_id, post_name, is_cover, moved';
 
 /// Cuántos días hacia atrás muestran el Historial de turnos y la bitácora de cada guarda.
 const kShiftHistoryDays = 30;

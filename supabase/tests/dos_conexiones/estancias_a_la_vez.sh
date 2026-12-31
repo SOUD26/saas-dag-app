@@ -12,6 +12,11 @@ DB="${1:?falta la url de la base}"
 cd "$RAIZ"; . "$COMUN/base_antes.sh"
 copia estancias_vez "$COMUN/reloj.sql" "$COMUN/estancias.sql"; BASE="$COPIA"
 c() { psql "$BASE" -qAtX -v ON_ERROR_STOP=1 "$@" 2>&1; }
+# La puerta (private.entry_gate) queda abierta en esta copia. Aquí se miden los candados del puesto y de la persona, y ella solo lee: no toma ninguno.
+# Con ella cerrada no se podría armar lo peor, que es una persona recibiendo dos puestos en el mismo segundo. Los cruces con turno, y con la puerta
+# puesta, están en candado_del_puesto.sh, cambiar_de_puesto_a_la_vez.sh y recibir_y_quitar_del_sitio.sh.
+c -c "create or replace function private.entry_gate(p_guard uuid, p_site uuid, p_post uuid, p_at timestamptz) returns uuid language sql stable as 'select null::uuid'" > "$TMP/puerta"
+[ -s "$TMP/puerta" ] && mala "no se pudo abrir la puerta: $(head -1 "$TMP/puerta")"
 # Un mundo nuevo y lo que pasa antes, guardado de verdad.
 arma() { local e; e="$(c -1 -c "select est.mundo()" -c "$1" -c "delete from est.quien where k = 'ahora'")" || r="$r"$'\n'"no se pudo armar el caso ($(grep -m1 ERROR <<< "$e")): FALLA"; }
 # Un lado: toca, avisa que terminó y tarda en guardar. A las 12:50 del reloj de prueba.

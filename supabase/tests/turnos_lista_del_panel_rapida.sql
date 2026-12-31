@@ -10,7 +10,7 @@ declare
   g uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); sa uuid := gen_random_uuid();
   s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid();
   sh uuid := gen_random_uuid(); shb uuid := gen_random_uuid(); shc uuid := gen_random_uuid(); shd uuid := gen_random_uuid();
-  ev uuid := gen_random_uuid(); cv uuid := gen_random_uuid();
+  ev uuid := gen_random_uuid(); ac uuid := gen_random_uuid(); cv uuid := gen_random_uuid();
   r text := ''; n int; m int; k int; t text; u uuid; bad text := '';
 begin
   insert into public.companies (id, name) values (co, 'Empresa Lista A'), (co2, 'Empresa Lista B');
@@ -50,9 +50,15 @@ begin
   r := r || ' | 2 sin hechos, el estado sale de la hora (' || t || '): ' ||
        case when t = 'ausente,sin_llegada,por_iniciar,programado' then 'ok' else 'FALLA' end;
 
-  -- 3 llegada SIN número de turno (la app vieja): se reconoce por guarda, sitio y hora, y refresca el turno A
-  insert into public.shift_events (id, company_id, site_id, guard_id, event, via, happened_at)
-  values (ev, co, s, g, 'arrival', 'app', now() - interval '40 minutes');
+  -- 3 llegada SIN número de turno (la app vieja): se reconoce por el puesto que recibió en horas del turno, y refresca el turno A
+  set local session_replication_role = replica;
+  insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
+  select ac, co, s, x.post_id, 'reception', g, now() - interval '40 minutes', now() - interval '40 minutes' from public.shifts x where x.id = sh;
+  insert into public.post_stays (company_id, site_id, post_id, guard_id, reception_id, since, known_since)
+  select co, s, x.post_id, g, ac, now() - interval '40 minutes', now() - interval '40 minutes' from public.shifts x where x.id = sh;
+  set local session_replication_role = origin;
+  insert into public.shift_events (id, company_id, site_id, guard_id, event, via, happened_at, source_id)
+  values (ev, co, s, g, 'arrival', 'app', now() - interval '40 minutes', ac);
   select status into t from public.shift_log where shift_id = sh;
   r := r || ' | 3 llegada tarde sin número de turno (' || t || '): ' || case when t = 'tarde' then 'ok' else 'FALLA' end;
 

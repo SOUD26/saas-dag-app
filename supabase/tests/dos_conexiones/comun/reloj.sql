@@ -4,9 +4,10 @@ create schema reloj;
 grant usage on schema reloj to public;
 create function reloj.now() returns timestamptz language sql stable as $$
   select coalesce(nullif(current_setting('reloj.t', true), '')::timestamptz, pg_catalog.now()) $$;
--- La hora que avanza dentro de una misma transacción: la de la prueba más lo que lleva de verdad.
+-- La hora que avanza dentro de una misma transacción: la de la prueba más lo que lleva de verdad. Nunca suma 20 segundos, para no pasarse
+-- de minuto, y siempre avanza: con un tope fijo, en una máquina lenta dos toques seguidos quedaban con la misma hora.
 create function reloj.clock() returns timestamptz language sql volatile as $$
-  select reloj.now() + least(pg_catalog.clock_timestamp() - pg_catalog.now(), interval '20 seconds') $$;
+  select reloj.now() + make_interval(secs => 20 * e / (20 + e)) from (select extract(epoch from pg_catalog.clock_timestamp() - pg_catalog.now())::float8) x(e) $$;
 do $$
 declare
   r record;

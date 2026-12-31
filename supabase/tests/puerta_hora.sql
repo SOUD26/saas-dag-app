@@ -3,6 +3,7 @@
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
 \ir dos_conexiones/comun/puerta.sql
+\ir dos_conexiones/comun/turnos.sql
 do $$
 declare
   c latido.caso; h latido.caso; r text := ''; e text; j jsonb; k uuid; k2 uuid; k3 uuid; al uuid; pt uuid; cod text; n int; q text; ses text; d jsonb; v timestamptz; x record; antes int;
@@ -58,7 +59,7 @@ begin
 
   -- ── C4: un cambio de puesto son tres escrituras ──
   foreach q in array array['segura', 'dudosa', 'directo'] loop
-    c := latido.caso(); k := gen_random_uuid(); k2 := gen_random_uuid(); insert into public.site_posts (id, company_id, site_id, name) values (k2, c.co, c.s, 'Portón');
+    c := latido.caso(); k := gen_random_uuid(); k2 := gen_random_uuid(); insert into public.site_posts (id, company_id, site_id, name) values (k2, c.co, c.s, 'Portón'); perform pg_temp.sigue_en(c.g, k2, '10 minutes');
     d := case q when 'segura' then puerta.contador('10 minutes') else jsonb_build_object('good_at', now() - interval '5 minutes') end;
     if q = 'directo' then perform puerta.como(c.g); perform public.rotate_post(k, c.po, '[]', k2, '[]', true, c.sh, null, null, now() - interval '10 minutes', d); execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
     else perform puerta.manda(c.g, null, k, 'rotate', jsonb_build_object('p_client_id', k, 'p_from_post', c.po, 'p_from_items', '[]'::jsonb, 'p_to_post', k2, 'p_to_items', '[]'::jsonb, 'p_orders_seen', true, 'p_shift_id', c.sh), '10 minutes', d); end if;

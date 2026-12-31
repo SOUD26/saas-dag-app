@@ -9,9 +9,7 @@ begin;
 create temp table orden_pedido (archivo text, tabla text, forma text, columna text, desempate text) on commit drop;
 insert into orden_pedido values
   ('lib/legal/terms_status_panel.dart', 'terms_acceptances', 'primeroLoMasNuevo', 'accepted_at', ''),
-  ('lib/panic/panic.dart', 'panic_events', 'primeroLoMasNuevo', 'created_at', ''),
-  ('lib/panic/panic.dart', 'panic_events', 'primeroLoMasNuevo', 'created_at', ''),
-  ('lib/panic/panic.dart', 'panic_events', 'primeroLoMasNuevo', 'created_at', ''),
+  ('lib/panic/panic.dart', 'panic_events', 'primeroLoPendiente', 'attended_at', 'created_at'),
   ('lib/panic/panic.dart', 'panic_responders', 'primeroLoMasViejo', 'responded_at', 'user_name'),
   ('lib/panic/panic.dart', 'site_emergency_numbers', 'ordenDeLaEmpresa', 'sort_order', 'id'),
   ('lib/panic/panic_track.dart', 'panic_events', 'primeroLoMasNuevo', 'created_at', ''),

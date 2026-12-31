@@ -23,7 +23,7 @@ class PanicOpenBanner extends StatelessWidget {
   /// Primero los que nadie atiende, luego en camino, luego con ayuda en el sitio; dentro de cada grupo, el más nuevo.
   static List<Map<String, dynamic>> sortForBanner(Iterable<Map<String, dynamic>> open) {
     int rank(Map<String, dynamic> e) => e['help_arrived_at'] != null ? 2 : (e['attended_at'] != null ? 1 : 0);
-    final l = [for (final e in open) if (e['closed_at'] == null) e];
+    final l = [...open];
     l.sort((a, b) {
       final r = rank(a).compareTo(rank(b));
       return r != 0 ? r : '${b['created_at']}'.compareTo('${a['created_at']}');

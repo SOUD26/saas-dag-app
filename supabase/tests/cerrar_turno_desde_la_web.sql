@@ -1,7 +1,7 @@
 -- Prueba (contrato de turnos R15): el administrador cierra desde la web el turno de un guarda que se fue sin entregar.
 -- Antes no existía: el puesto seguía "ocupado" hasta vencer. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 \ir replica/con_telefono.sql
-\ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -11,6 +11,7 @@ begin
 end $f$;
 create function pg_temp.acta(u uuid, p uuid, k text) returns void language plpgsql as $f$
 begin
+  if k = 'reception' then perform pg_temp.dale_turno(u, p); end if;
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, k, '[]'::jsonb);
   execute 'reset role';
@@ -55,8 +56,7 @@ begin
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) select x, s, co from unnest(array[a, b, c, d, e, f]) x;
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values
-    (garita, co, s, 'Garita', 1), (entrada, co, s, 'Entrada', 2), (porton, co, s, 'Portón', 1), (patio, co, s, 'Patio', 1);
-  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
+    (garita, co, s, 'Garita', 1), (entrada, co, s, 'Entrada', 1), (porton, co, s, 'Portón', 1), (patio, co, s, 'Patio', 1);
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (sha, co, s, garita, a, now() - interval '3 hours', now() + interval '5 hours');
 
@@ -164,21 +164,9 @@ begin
   r := pg_temp.t(r, 'L3 entregó mientras el administrador escribía: no se toca nada y se le dice',
     not (j ->> 'closed')::boolean and not exists (select 1 from public.post_holder_ends x where x.reception_id = rb));
 
-  -- ===== Puesto de 2 y queda otro =====
-  perform pg_temp.acta(b, entrada, 'reception');
-  perform pg_temp.acta(c, entrada, 'reception');
-  j := pg_temp.cierra(adm, s, c, 'Se fue sin entregar');
-  r := pg_temp.t(r, 'D1 queda otro guarda: sin roja, y el caso amarillo queda abierto para decidir la falta',
-    (j ->> 'closed')::boolean and not (j ->> 'empty')::boolean
-    and not exists (select 1 from public.alerts x where x.post_id = entrada and x.title = 'Puesto sin guarda')
-    and (select count(*) from public.alerts x where x.post_id = entrada and x.guard_id = c and x.title = 'No entregó el puesto'
-          and x.severity = 'yellow' and x.reviewed_at is null and x.case_state <> 'closed') = 1
-    and exists (select 1 from private.post_guards(entrada) g where g.guard_id = b and g.counts));
-
   -- ===== Un guarda fantasma (vencido y mudo) no tapa la roja =====
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at)
   values (co, s, patio, 'reception', f, now() - interval '5 days');
-  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = patio;
   perform pg_temp.acta(e, patio, 'reception');
   j := pg_temp.cierra(adm, s, e, 'Se fue sin entregar');
   r := pg_temp.t(r, 'F1 con un fantasma en el puesto la roja SÍ sale', (j ->> 'empty')::boolean

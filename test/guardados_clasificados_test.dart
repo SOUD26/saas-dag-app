@@ -11,7 +11,7 @@ import 'package:saas_dag_app/screens/sites/site_parts.dart';
 /// Lo que se guarda y el panel no muestra: motivo → nombres. Todo lo que envía `lib/` está en [kSaves], aquí, o es de solo lectura.
 const _notShown = <String, Set<String>>{
   'Lo manda el teléfono del guarda por su cola: al panel de otra persona le llega por el aviso en vivo o la vuelta de minuto': {
-    'add_log_entry', 'alert_reply', 'case_consequence_answer', 'fault_reply', 'gate_register_entry', 'gate_register_exit', 'guard_beat',
+    'add_log_entry', 'alert_reply', 'case_consequence_answer', 'fault_reply', 'gate_register_entry', 'gate_register_exit', 'guard_beat', 'guard_no_entry',
     'guard_clock_check', 'guard_phone_claim', 'guard_return_answer', 'patrol_guard_state', 'patrol_missed_seen', 'patrol_photo', 'patrol_scan',
     'photo_cannot_leave', 'photo_guard_tasks', 'photo_postpone', 'photo_submit', 'record_handover', 'record_location_evidence',
     'record_verification', 'register_entry', 'register_exit', 'report_clock_jump', 'report_op_saved', 'report_rejected_op', 'rotate_post',
@@ -35,10 +35,11 @@ const _notShown = <String, Set<String>>{
     'implement_types', 'patrol_point_locate', 'patrol_regenerate_code', 'phone_decide', 'save_patrol_points', 'save_patrol_post_settings',
     'save_patrol_settings', 'save_photo_points', 'save_photo_settings', 'save_site_emergency', 'save_site_survey', 'set_company_shift_rules',
     'set_cover_arrival_minutes', 'set_monitoring', 'set_phones_required', 'set_profile_grace', 'set_site_alert_steps',
-    'set_site_alert_timing', 'set_site_entry_mode', 'set_site_mode', 'set_site_phones_policy', 'set_site_photo_retention',
+    'set_site_alert_timing', 'set_site_entry_mode', 'set_site_mode', 'set_site_phones_policy', 'set_site_relief_early', 'set_site_photo_retention',
     'set_site_vehicle_doc_rule', 'set_supervisor_idle_minutes', 'set_time_format', 'site_entry_qr_new', 'visitor_companies',
   },
   'La provincia y el orden de los sitios los pide la lista de Sitios, que es donde se cambian': {'set_site_region', 'set_sites_order'},
+  'Deja entrar a un guarda antes de su hora: el panel lo muestra cuando él recibe, y eso llega con el aviso en vivo': {'shift_early_ok'},
   'Novedades, fotos y visitas tienen su propia tarjeta': {
     'clear_entry_photos', 'novelty_set_visible', 'photo_request', 'review_photo_misses',
   },

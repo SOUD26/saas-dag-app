@@ -7,7 +7,7 @@ import 'package:saas_dag_app/widgets/top_layer.dart';
 /// Franja roja fija de pánico abierto (Isaac, 2026-12-21: en Alertas del administrador el pánico se perdía
 /// entre el texto y había que buscarlo).
 void main() {
-  Map<String, dynamic> panic(String id, {String? attended, String? role = 'supervisor', String? arrived, bool closed = false, String at = '2026-12-21T21:45:00Z'}) => {
+  Map<String, dynamic> panic(String id, {String? attended, String? role = 'supervisor', String? arrived, String at = '2026-12-21T21:45:00Z'}) => {
         'id': id,
         'sender_name': 'Isaac Guarda',
         'created_at': at,
@@ -17,7 +17,6 @@ void main() {
         'attended_role': attended == null ? null : role,
         'help_arrived_at': arrived == null ? null : at,
         'help_arrived_name': arrived,
-        'closed_at': closed ? at : null,
         'sites': {'name': 'Casa'},
       };
 
@@ -43,10 +42,9 @@ void main() {
     expect(line(panic('a', attended: 'X', role: null)), 'X lo atiende');
   });
 
-  test('primero el que nadie atiende; el cerrado no sale', () {
+  test('primero el que nadie atiende, después el que va en camino y al final el que ya tiene ayuda', () {
     final l = PanicOpenBanner.sortForBanner([
       panic('llegó', attended: 'S', arrived: 'S', at: '2026-12-21T21:50:00Z'),
-      panic('cerrado', closed: true, at: '2026-12-21T21:55:00Z'),
       panic('camino', attended: 'S', at: '2026-12-21T21:52:00Z'),
       panic('viejo', at: '2026-12-21T21:40:00Z'),
       panic('nuevo', at: '2026-12-21T21:45:00Z'),
@@ -75,7 +73,7 @@ void main() {
   });
 
   testWidgets('sin pánicos abiertos no hay franja', (t) async {
-    await pump(t, PanicOpenBanner.sortForBanner([panic('a', closed: true)]));
+    await pump(t, PanicOpenBanner.sortForBanner(const []));
     expect(find.textContaining('PÁNICO'), findsNothing);
     expect(find.text('Abrir'), findsNothing);
   });

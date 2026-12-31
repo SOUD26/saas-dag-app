@@ -7,7 +7,7 @@
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
   const crypto = require('crypto');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -213,7 +213,7 @@ module.exports = async (aud) => {
     const turno = async (g, post, de, a, gracia) => (await admin.post('shifts', { company_id, site_id: S.id, guard_id: g.id, post_id: post, notes: 'Prueba de Claude', grace_minutes: gracia, starts_at: new Date(de).toISOString(), ends_at: new Date(a).toISOString() }))[0];
     let entrega = 0;
     await paso('210-6 Un guarda entrega el puesto sin relevo: la roja "Puesto sin guarda" nace entre 5 y 6 min después', [adm, sup], async () => {
-      await ga.iniciar(S.id); await ga.puesto(garita); await ga.conSenal();
+      await entrar(admin, S, ga, garita); await ga.conSenal();
       await ga.rpc('add_log_entry', { p_id: uuid(), p_site_id: S.id, p_post_id: garita, p_category: 'novedad', p_body: 'Prueba de Claude: portón con ruido', p_happened_at: new Date().toISOString(), p_device_id: null }).catch((e) => aud.anota(`  - anotación del guarda: ${String(e.message).slice(0, 160)}`));
       await dormir(20e3);
       await ga.puesto(garita, 'delivery'); entrega = Date.now(); ga.sinSenal();

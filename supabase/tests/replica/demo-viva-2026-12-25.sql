@@ -49,7 +49,8 @@ begin
     join public.profiles p on p.id = g.id and p.active
    cross join lateral (select ((p_ahora at time zone zona)::date + n) as dia from generate_series(-1, 2) n) d
    cross join lateral (select d.dia + case when g.de_noche then time '19:00' else time '07:00' end as empieza) h
-  on conflict do nothing;
+   where not exists (select 1 from public.shift_clash(g.id, g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona, null))
+  on conflict (id) do nothing;
 
   -- El relevo. Manda quién tiene el puesto ahora, no lo que ya se anotó: a cada puesto le toca el inventado del último turno que ya
   -- llegó. Si lo tiene, nada. Si está vacío o lo tiene el inventado anterior, lo recibe. Si lo tiene una persona, es de ella.
