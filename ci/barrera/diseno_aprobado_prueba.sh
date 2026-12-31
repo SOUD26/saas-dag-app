@@ -140,6 +140,9 @@ rojo "C35 un color casi invisible" "B(color: Colors.black)" "B(color: Colors.bla
 rojo "C36 colores invertidos en una condición" "c = grave ? Colors.red : Colors.green;" "c = grave ? Colors.green : Colors.red;"
 rojo "C36 un texto dentro de un if" "C([if (x) Text('Sí llegó')])" "C([if (x) Text('No llegó')])"
 rojo "C36 un texto dentro de un switch" "f(e) => switch (e) { 1 => Text('Abierta'), _ => Text('x y') };" "f(e) => switch (e) { 1 => Text('Cerrada'), _ => Text('x y') };"
+rojo "C36 la comparación que decide un margen" "P(padding: EdgeInsets.all(n > 5 ? 8 : 0))" "P(padding: EdgeInsets.all(n > 9 ? 8 : 0))"
+rojo "C36 comparar contra un color, fuera de un if" "F(c == Colors.red)" "F(c == Colors.green)"
+rojo "C36 comparar contra un ícono" "F(x == Icons.add)" "F(x == Icons.edit)"
 rapido "C37 un margen y un ícono razonables dentro de una pieza" "W build(BuildContext c) => Card(child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.add, size: 20)));" "W build(BuildContext c) => Card(child: Padding(padding: EdgeInsets.all(12), child: Icon(Icons.add, size: 24)));"
 
 echo "--- 1.ª revisión: el orden no se borra"

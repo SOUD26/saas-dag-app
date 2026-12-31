@@ -7,7 +7,7 @@ Es rápido si CADA archivo de regla que toca cumple todo:
   - quitando comentarios y espacios, es la misma lista de piezas de código, y cada pieza que cambia es:
     un texto de pantalla (no vacío, fuera de botones, sin intercambiarse con otro; lo que va en `${…}` no cambia),
     una medida dentro de un rango y en una pieza de pantalla, un ícono, un grosor de letra o un color sólido;
-  - y lo cambiado no está dentro de una condición (`?`, `if`, `switch`, `&&`, `||`).
+  - y lo cambiado es el valor entero de un argumento, y no está dentro de una condición (`?`, `if`, `switch`, `&&`, `||`).
 
 LÍMITE: no sabe qué significa un texto. Cambiar un mensaje por uno falso pasa; lo mira quien revisa.
 """
@@ -148,7 +148,10 @@ def _de_aspecto(a, b, p, i, hay_gravedad):
     """True si cambiar la pieza `i` de `a` a `b` es solo texto o aspecto."""
     antes = [x[1] for x in p[max(0, i - 2):i]]
     nombres, condicion = _llamadas(p, i)
-    if a[0] != b[0] or condicion:
+    # Lo cambiado tiene que ser el valor entero del argumento: en `n > 5` o `c == Colors.red` es regla, no aspecto.
+    inicio = i - 2 if a[0] == "nombre" else i
+    entero = inicio > 0 and p[inicio - 1][1] in ("(", ",", ":") and i + 1 < len(p) and p[i + 1][1] in (",", ")", "]", "}")
+    if a[0] != b[0] or condicion or not entero:
         return False
     llamada, abre = nombres[0] if nombres else ("", 0)
     clave = antes[0] if len(antes) == 2 and antes[1] == ":" else None

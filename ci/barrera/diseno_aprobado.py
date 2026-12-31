@@ -29,7 +29,7 @@ QUÉ COMPRUEBA:
   3. Cada objeto que tocan las migraciones (lo dice `.github/scripts/candado-objetos.py`, el único lector) está nombrado
      en dueña, qué se borra o qué más cambia. Lo que el diseño dice que se borra se borra, o se reescribe, en este PR.
   4. El comentario es de ESTE PR, de alguien con permiso, no dice nada más, y aprueba el texto actual del diseño.
-  5. Todo se programó después de la primera aprobación de una versión completa, y cada objeto, después de la primera que
+  5. Todo se programó después de que todos los diseños tuvieran una versión completa aprobada, y cada objeto, después de la primera que
      ya lo nombraba. Un comentario editado cuenta desde que se editó.
 
 QUÉ NO PUEDE VER, y queda como revisión obligatoria del revisor: la lista está en docs/contrato-y-revision.md, sección 9.
@@ -207,7 +207,7 @@ def leer_comentario(numero, carpeta):
     raise SystemExit("::error::GitHub no entregó el comentario de aprobación; repetir el chequeo.")
 
 
-def revisar_aprobacion(lineas, rutas, tocados, tocan, o):
+def revisar_aprobacion(lineas, rutas, tocan, o):
     ids = list(dict.fromkeys(COMENTARIO.findall(" ".join(lineas))))
     if not ids:
         return ['"Diseño aprobado": falta el enlace al comentario del revisor en GitHub (…/pull/N#issuecomment-…).']
@@ -231,10 +231,10 @@ def revisar_aprobacion(lineas, rutas, tocados, tocan, o):
                 aprobadas.append((hora(c["updated_at"]), m.group(1), m.group(2), nombra(texto)))
     faltan = [f"Ningún comentario enlazado aprueba el diseño como está ahora. El revisor comenta solo este renglón, sin nada más: "
               f"Diseño: PASA {r} {huellas[r]}" for r in rutas if not any(h == huellas[r] and x == r for _, x, h, _ in aprobadas)]
-    return faltan or ([] if o.numero in YA_PROGRAMADOS else revisar_orden(aprobadas, tocados, tocan, o))
+    return faltan or ([] if o.numero in YA_PROGRAMADOS else revisar_orden(aprobadas, tocan, o))
 
 
-def revisar_orden(aprobadas, tocados, tocan, o):
+def revisar_orden(aprobadas, tocan, o):
     """Nada se programó antes de estar aprobados todos los diseños, ni un objeto antes de la primera versión que ya lo
     nombraba. No cuenta lo anterior a un commit en que la rama quedó sin código de regla, salvo que se llegue a ello
     por otro camino que no pase por ese commit."""
@@ -300,7 +300,7 @@ def main():
         rutas_sql = [os.path.join(o.raiz, t) for t in filter(es_migracion, tocados)]
         tocan = {n for r in rutas_sql if os.path.isfile(r) for n in objetos(open(r, encoding="utf-8", errors="replace").read())}
         fallas = [f for t in textos for f in revisar_texto(t, o.raiz, regla)] or revisar_alcance(textos, tocados, tocan)
-        fallas += revisar_aprobacion(lineas, rutas, tocados, tocan, o)
+        fallas += revisar_aprobacion(lineas, rutas, tocan, o)
     for f in fallas:
         print(f"::error::{f}")
     if fallas:
