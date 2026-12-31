@@ -71,8 +71,8 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 
 | Quién | Cuándo | Texto |
 |---|---|---|
-| Guarda | Le avisaron al supervisor | Debajo del motivo: "Ya le avisamos que usted está aquí." |
-| Guarda | Está en el sitio y no hay señal | "No hay señal. Apenas vuelva, le avisamos que usted está aquí." |
+| Guarda | Ya se avisó | Debajo del motivo: "Ya le avisamos a su supervisor que usted está aquí." Sin supervisor dice "a monitoreo", y si tampoco hay, "a la administración" |
+| Guarda | Está en el sitio y no hay señal | "No hay señal. Cuando la señal vuelva, la app le avisa sola a su supervisor que usted está aquí." Sin supervisor, igual que arriba |
 | Guarda | Sitio con QR, el GPS no lo pone adentro | Botón "Avisar que ya llegué", y debajo "Escanee el QR de la entrada" |
 | Guarda | No pudo leer el QR | "No se pudo avisar. Sin leer el QR de la entrada no se puede avisar que usted está aquí. Llame a su supervisor." |
 | Guarda | Lo autorizan | "Ya puede recibir su puesto. Sahir lo autorizó a entrar antes de su hora. Abra la app y toque «Recibir Garita»." |
@@ -87,6 +87,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | Quien autoriza | Sin permiso | "Usted no puede asignar puestos en este sitio. Llame a la administración." |
 | Administrador | Ficha del sitio | "Minutos antes para el relevo", y debajo "El relevo puede recibir desde estos minutos antes de su hora (de 10 a 120)." |
 | Administrador | Escribe menos de 10 o más de 120 | "El relevo puede recibir desde 10 hasta 120 minutos antes de su hora." |
+| Quien no es administración | Intenta cambiar ese margen | "Este margen solo lo cambia la administración." |
 
 ## Casos
 
