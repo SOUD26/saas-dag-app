@@ -652,7 +652,7 @@ create function pg_temp.sueltan_telefono() returns text language sql as $f$
 create function pg_temp.reporte_con_horas(codigo text) returns boolean language sql as $f$
   select x !~ '\mpublic\.post_stays\M' or x ~ '\minterval\M|\mnow\s*\(|\mends_at\M' or x ~ '\mand\s+(s\.)?(reception_id|cover_event)\s+is\s'
     from (select split_part(lower(pg_temp.limpio(codigo)), 'public.shift', 1) as x) f $f$;
--- R31: funciones que cambian el puesto de un turno ya guardado o escriben de qué turno es una parte.
+-- R32: funciones que cambian el puesto de un turno ya guardado o escriben de qué turno es una parte.
 create function pg_temp.mueven_turno() returns text language sql as $f$
   select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname)
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -772,7 +772,7 @@ declare
     'private.cover_was_first', 'private.post_need', 'private.post_stay_open', 'private.post_stay_place', 'private.shift_at_post',
     'private.shift_cover_do', 'private.shift_cover_refusal', 'private.shift_double', 'private.shift_for', 'private.start_tick',
     'public.close_shift_absence', 'public.cover_cant_arrive', 'public.site_cover_shifts',
-    -- El cambio de puesto (R31) mueve turnos: tiene que mirar de qué puesto son.
+    -- El cambio de puesto (R32) mueve turnos: tiene que mirar de qué puesto son.
     'private.cover_now', 'private.shift_move_block', 'public.post_move'];
   -- R21: la otra mitad. Funciones que miran hechos del turno o coberturas y toman el sitio del turno (sh.) o del hecho (e., m., o.): solo para quien va en
   -- camino, para el momento de llegar o para contar el turno. El sitio de quien ya llegó lo dice private.cover_place.
