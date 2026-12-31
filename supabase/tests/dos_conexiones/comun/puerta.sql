@@ -75,3 +75,34 @@ create function puerta.modulos(p_co uuid) returns void language sql as $f$
   insert into public.company_modules (company_id, module, enabled) select p_co, key, true from public.modules where not always_on
     on conflict (company_id, module) do update set enabled = true $f$;
 create function puerta.constancias(p_ref uuid) returns int language sql as $f$ select count(*)::int from private.note_receipts where ref_id = p_ref $f$;
+-- "Aplicar", "Dejarlo sin aplicar" y la lista, con la sesión de p_u (docs/disenos/aplicar-lo-que-no-entro.md).
+create function puerta.toca(p_u uuid, p_sql text, p_id uuid, p_why text default null) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform puerta.como(p_u);
+  begin
+    if p_why is null then execute p_sql into j using p_id; else execute p_sql into j using p_id, p_why; end if;
+  exception when undefined_function then j := '{"answer":"no existe"}';
+    when query_canceled or others then j := jsonb_build_object('answer', 'error', 'code', sqlstate, 'message', sqlerrm); end;
+  execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
+  return j;
+end $f$;
+create function puerta.aplica(p_u uuid, p_id uuid) returns jsonb language sql as $f$ select puerta.toca(p_u, 'select public.note_apply($1)', p_id) $f$;
+create function puerta.deja(p_u uuid, p_id uuid, p_why text) returns jsonb language sql as $f$ select puerta.toca(p_u, 'select public.note_leave($1, $2)', p_id, p_why) $f$;
+-- Los renglones que ve p_u, por id. Con p_turno, los de ese turno; con p_hechos, los resueltos.
+create function puerta.lista(p_u uuid, p_turno uuid default null, p_hechos boolean default false) returns jsonb language plpgsql as $f$
+declare j jsonb;
+begin
+  perform puerta.como(p_u);
+  begin
+    execute 'select coalesce(jsonb_object_agg(t.id, to_jsonb(t)), ''{}'') from public.notes_to_review(null, $1, $2) t' into j using p_turno, p_hechos;
+  exception when undefined_function then j := null; end;
+  execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
+  return j;
+end $f$;
+-- Lo que manda el teléfono al iniciar turno y al firmar un acta.
+create function puerta.inicio(c latido.caso, p_id uuid) returns jsonb language sql as $f$
+  select jsonb_build_object('p_client_id', p_id, 'p_site_id', c.s, 'p_kind', 'shift_start', 'p_method', 'password_fallback', 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10,
+    'p_fallback_reason', 'prueba', 'p_phone_key', c.k, '_label', 'Inicio de turno') $f$;
+create function puerta.acta(c latido.caso, p_id uuid, p_kind text) returns jsonb language sql as $f$
+  select jsonb_build_object('p_client_id', p_id, 'p_post_id', c.po, 'p_kind', p_kind, 'p_items', '[]'::jsonb, 'p_orders_seen', true, 'p_phone_key', c.k, '_label', 'Relevo') $f$;

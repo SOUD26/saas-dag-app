@@ -13,6 +13,7 @@ import 'shift_day.dart';
 import 'shift_face_photo.dart';
 import 'shift_form.dart';
 import '../sites/close_duty.dart' show ShiftClosureSection;
+import '../sites/notes_review.dart' show ShiftUnassignedMark;
 import '../supervisor/shift_cover.dart';
 import 'coverage_page.dart';
 import '../../util/clock.dart';
@@ -519,6 +520,7 @@ Future<void> showShiftSheet(
               if (x.coveredFrom != null) row('Desde', fmtTime(x.coveredFrom!)),
               if (x.coverNote != null && x.coverNote!.isNotEmpty) row('Motivo', x.coverNote!),
             ],
+            ShiftUnassignedMark(shiftId: x.id),
             ShiftEntryScans(shiftId: x.id), // también si no contó: por ejemplo, llegó y ya cubría otro
             if (x.arrivedAt != null) ShiftFacePhoto(shiftId: x.id),
             const SizedBox(height: 16),

@@ -49,24 +49,33 @@ for v in record register; do for q in se_va manda; do m "$q:r5$v"
 # 7. Le quitan el sitio a la supervisora que va en camino: su ida termina y la alerta vuelve a sonar. Por las dos fichas.
 m manda:quita_sup1; o quita_sup1_va c.sup2 "select public.shift_cover(c.sh, c.sup2, null, 'voy', $eta, true)"; o quita_sup_sitio c.adm "select public.set_site_supervisors(c.s, array[c.sup])"
 m manda:quita_sup2; o quita_sup2_va c.sup2 "select public.shift_cover(c.sh, c.sup2, null, 'voy', $eta, true)"; o quita_sup_persona c.adm "select public.set_supervisor_sites(c.sup2, '{}'::uuid[])"
-# 8. Lo mismo por la puerta del cuaderno (docs/disenos/la-puerta-del-cuaderno.md): lo que el teléfono tenía guardado pide los mismos candados.
+# 8. Lo mismo por la puerta del cuaderno (docs/disenos/la-puerta-del-cuaderno.md): lo que el teléfono tenía guardado pide los mismos candados. Y otra vez
+#    cuando no entró solo y lo aplica la administración (docs/disenos/aplicar-lo-que-no-entro.md).
 x "create function cruces.entro(j jsonb) returns void language plpgsql as \$\$ begin if j ->> 'answer' is distinct from 'aplicada' then raise exception 'la puerta contestó %', j; end if; end \$\$"
 psql "$D" -qAt -c 'grant execute on function cruces.entro(jsonb) to authenticated'
-puerta() { echo "select cruces.entro(public.note_send(gen_random_uuid(), '$1', $2, ${3:-now()}, ${4:-null}))"; }
+entra() { # nombre, quién lo hizo, clase, datos, (opcional) hora y reloj
+  if [ $via = nota ]; then o "nota_$1" "$2" "select cruces.entro(public.note_send(gen_random_uuid(), '$3', $4, ${5:-now()}, ${6:-null}))"; return; fi
+  local id; id="$(cat /proc/sys/kernel/random/uuid)"
+  x "insert into private.note_inbox (id, person_id, company_id, site_id, kind, said_at, clock, at, sure, answer, body) select '$id', $2, c.co, c.s, '$3', ${5:-now()}, ${6:-null}, ${5:-now()}, true, 'por_revisar', $4 $C"
+  o "aplica_$1" c.adm "select cruces.entro(public.note_apply('$id'))"; }
 inicio="jsonb_build_object('p_client_id', gen_random_uuid(), 'p_site_id', c.s, 'p_kind', 'shift_start', 'p_method', 'password_fallback', 'p_lat', 14.6, 'p_lng', -90.5, 'p_fallback_reason', 'x')"
 llave() { x "insert into private.panic_tickets (token_hash, guard_id, company_id) select encode(extensions.digest('$1', 'sha256'), 'hex'), c.beto, c.co $C"; }
 llegue() { echo "jsonb_build_object('p_shift', $1, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 5, 'p_is_mocked', false, 'p_ticket', '$2', 'p_entry', jsonb_build_object('id', gen_random_uuid()))"; }
-m llega:n1; llave n1; o nota_llega c.beto "$(puerta cover_arrive "$(llegue c.sh n1)")"
-m no_llega:n2; o nota_no_llega c.beto "$(puerta cover_cant "jsonb_build_object('p_shift', c.sh, 'p_reason', 'averia')")"
-m atrasa:n3; o nota_atrasa c.beto "$(puerta cover_delay "jsonb_build_object('p_id', gen_random_uuid(), 'p_shift', c.sh, 'p_eta', now() + interval '20 minutes', 'p_note', 'Hay tráfico')")"
-m rota:n4; o nota_rota "cruces.quien(c, 'rota')" "$(puerta rotate "jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb)")"
-for q in se_va manda; do m "$q:n5"
+for via in nota aplica; do
+# "Llegué" no se deja aplicar (private.note_can) y su llave no se guarda. Aquí se le deja, solo en esta copia, para medir también ese camino.
+[ $via = nota ] || x "do \$\$ begin execute replace(pg_get_functiondef('private.note_can'::regproc), 'p_kind is distinct from ''cover_arrive''', 'true'); end \$\$"
+m llega:${via}1; llave ${via}1; entra llega c.beto cover_arrive "$(llegue c.sh ${via}1)"
+m no_llega:${via}2; entra no_llega c.beto cover_cant "jsonb_build_object('p_shift', c.sh, 'p_reason', 'averia')"
+m atrasa:${via}3; entra atrasa c.beto cover_delay "jsonb_build_object('p_id', gen_random_uuid(), 'p_shift', c.sh, 'p_eta', now() + interval '20 minutes', 'p_note', 'Hay tráfico')"
+m rota:${via}4; entra rota "cruces.quien(c, 'rota')" rotate "jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb)"
+for q in se_va manda; do m "$q:${via}5"
   x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C; select hechos.recarga(c.co) $C"
-  o nota_inicia_$q c.titular "$(puerta verification "$inicio")"; done
-m abre:n6; o n6a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C) or guard_id in (select nuevo $C)"
-o nota_abre c.sup2 "$abre c.beto)"; llave n6
-T="$(psql "$D" -qAt -c "select clock_timestamp()")"; sleep 0.3; o nota_reemplaza c.sup2 "$abre c.nuevo)"
-S="$(psql "$D" -qAt -c "select t.id from public.shifts t, cruces.caso c where c.pareja = 'abre:n6' and t.site_id = c.s and t.notes like 'Cobertura:%'")"
-o nota_llego_antes c.beto "$(puerta cover_arrive "$(llegue "'$S'" n6)" "'$T'::timestamptz" "jsonb_build_object('age_s', extract(epoch from clock_timestamp() - '$T'::timestamptz), 'sent', now())")"
+  entra inicia_$q c.titular verification "$inicio"; done
+m abre:${via}6; o ${via}6a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C) or guard_id in (select nuevo $C)"
+o ${via}_abre c.sup2 "$abre c.beto)"; llave ${via}6
+T="$(psql "$D" -qAt -c "select clock_timestamp()")"; sleep 0.3; o ${via}_reemplaza c.sup2 "$abre c.nuevo)"
+S="$(psql "$D" -qAt -c "select t.id from public.shifts t, cruces.caso c where c.pareja = 'abre:${via}6' and t.site_id = c.s and t.notes like 'Cobertura:%'")"
+entra llego_antes c.beto cover_arrive "$(llegue "'$S'" ${via}6)" "'$T'::timestamptz" "jsonb_build_object('age_s', extract(epoch from clock_timestamp() - '$T'::timestamptz), 'sent', now())"
+done
 # 6. El reloj completo quita un permiso vencido.
 m estricto:relojes:r6; o reloj_reglas "" "select private.shift_rules_tick()"

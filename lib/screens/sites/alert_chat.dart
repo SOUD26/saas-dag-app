@@ -25,6 +25,7 @@ import '../supervisor/cover_arrive.dart' show coverArrive;
 import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'call_confirm.dart';
 import 'no_entry_actions.dart';
+import 'notes_review.dart' show NotesReviewButton;
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -634,6 +635,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               const SizedBox(height: 8),
             ],
           if (NoEntryActions.on(a)) NoEntryActions(key: ValueKey('${a!['shift_id']}'), alert: a, guardName: _loc?['guard_name'] as String?, onDone: _acted),
+          if (NotesReviewButton.on(a)) NotesReviewButton(alert: a!, onDone: _acted),
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),

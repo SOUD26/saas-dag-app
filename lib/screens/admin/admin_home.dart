@@ -26,6 +26,7 @@ import 'supervisors_status_card.dart';
 import '../../modules.dart';
 import 'monitor_settings_card.dart';
 import '../sites/site_data.dart' show kOrange, sevColor;
+import '../sites/notes_review.dart' show NotesReviewRow;
 import '../sites/photo_reports.dart' show PhotoOverviewCard;
 import '../sites/post_state.dart';
 import '../sites/site_detail.dart';
@@ -458,6 +459,7 @@ class _Dashboard extends StatelessWidget {
         // Si a quien mira este panel le suenan las alarmas aquí (el súper administrador no está en la cadena de avisos).
         if (!d.isSuper) const PushStatusBanner(),
         PhonesRequestBanner(key: cardKey('aviso-telefonos', d.companyId), companyId: d.companyId),
+        NotesReviewRow(key: cardKey('por-revisar', d.companyId), companyId: d.companyId),
         LayoutBuilder(
           builder: (context, c) {
             const gap = 12.0;
