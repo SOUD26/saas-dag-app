@@ -482,7 +482,7 @@ begin
   select degrees into x from private.track_heading(h); v := x.degrees::text;
   perform pg_temp.releva(f, 'reception', '2 hours', '0');
   j := pg_temp.camino(adm, q); select degrees into x from private.track_heading(h);
-  r := pg_temp.t(r, 'C543 el relevo se supo tarde: lo del anterior ya no se ve, ni en el camino ni en la flecha', n = 3 and v is not null and jsonb_array_length(j) = 1 and jsonb_array_length(j #> '{0,puntos}') = 1 and x.degrees is null
+  r := pg_temp.t(r, 'C543 (y C3 de la-estancia-guarda-la-hora-del-toque) el relevo se supo tarde: lo del anterior ya no se ve, ni en el camino ni en la flecha', n = 3 and v is not null and jsonb_array_length(j) = 1 and jsonb_array_length(j #> '{0,puntos}') = 1 and x.degrees is null
     and pg_temp.lugar(e, adm) ->> 'estado' = 'fuera_de_turno');
   insert into private.guard_track (id, guard_id, company_id, site_id, reception_id, happened_at, lat, lng, accuracy_m, net)
   select gen_random_uuid(), e.g, e.co, e.s, h, now() - interval '118 min' + make_interval(secs => i2), 14.6 + 500 / 111194.93, -90.5, 80, 'con' from generate_series(1, 50) i2;
@@ -491,7 +491,8 @@ begin
   r := pg_temp.t(r, 'C543 ni en las zonas, y en la vuelta de cada hora se borra sin pasar al resumen', v = 'sin_datos' and pg_temp.hay(e) = 1 and not exists (select 1 from private.site_track_month where site_id = e.s));
   e := pg_temp.nueva(); f := pg_temp.guarda(e, 'Beto'); perform pg_temp.releva(e, 'reception', '3 hours'); perform pg_temp.late(e, '170 min'); perform pg_temp.dice(e, pg_temp.lee('100 min', 0), pg_temp.lee('50 min', 0));
   perform pg_temp.releva(f, 'reception', '4 hours', '1 hour'); perform private.track_cleanup_tick();
-  r := pg_temp.t(r, 'C543 el toque del otro es anterior al suyo: lo suyo se queda hasta que se supo', pg_temp.hay(e) = 1);
+  r := pg_temp.t(r, 'C543 (y C4 de la-estancia-guarda-la-hora-del-toque) el toque del otro es anterior al suyo: el que lo tiene es él, y lo suyo se queda', pg_temp.hay(e) = 2
+    and exists (select 1 from public.post_stays s2 where s2.guard_id = e.g and s2.ended_at is null) and not exists (select 1 from public.post_stays s2 where s2.guard_id = f.g and s2.ended_at is null));
 
   -- C544: la lectura llega antes que su recibo
   e := pg_temp.nueva(); a := pg_temp.lee('50 min', 0); v := pg_temp.dice(e, a); n := pg_temp.hay(e);

@@ -209,6 +209,21 @@ begin
     exists (select 1 from public.audit_log l where l.company_id = co and l.action = 'shift_cover_ended_without_site'
                and l.actor = adm and l.target_user = beto and l.detail like 'Sur · Beto dejó de cubrir Entrada%'));
 
+  -- ══════════ C15 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: se fue sin decirlo y el sistema lo da por ido ══════════
+  x := pg_temp.sitio(co, 'Loma', 'Verja', sup1, 14.67, fijo);
+  v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'voy'));
+  v := v || ' / ' || pg_temp.dice_como(beto, format('select public.shift_cover_arrive(%L, 14.67, -90.5)', x.sh));
+  perform pg_temp.hace_una_hora(x.sh);
+  delete from public.guard_presence where guard_id = beto;
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, outside_since, lat, lng)
+  values (beto, co, x.s, now(), now(), now() - interval '50 minutes', 14.9, -90.5);
+  perform private.relief_tick();
+  r := pg_temp.t(r, '[' || modo || '] ' || 'C15 salió hace 50 minutos y se le da por ido: sus horas cuentan hasta que salió, y la roja nace en esa misma vuelta, sin sumarle otra espera  [' || v || ']',
+    not pg_temp.cubre(x.sh, beto)
+    and exists (select 1 from public.post_stays t where t.post_id = x.p and t.guard_id = beto and t.ended_at = now() - interval '50 minutes' and t.known_end = now())
+    and exists (select 1 from public.alerts a where a.post_id = x.p and a.severity = 'red' and a.resolved_at is null
+                   and a.detail like 'Verja: Beto lo cubría y ya no está desde las ' || private.hora(co, now() - interval '50 minutes') || '%'));
+
   -- ══════════ E. Lo mismo, apagando el sitio ══════════
   x := pg_temp.sitio(co, 'Este', 'Reja', sup1, 14.64, fijo);
   v := pg_temp.dice_como(sup1, format('select public.shift_cover(%L, %L, null, %L, now() + interval ''10 minutes'')', x.sh, beto, 'voy'));

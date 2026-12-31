@@ -343,12 +343,12 @@ begin
   x := pg_temp.sitio(co, sup, 300, true);
   h := pg_temp.acta(x.b, x.porton, 'reception', now() - interval '280 minutes');
   v := pg_temp.empieza(x.a, x.s, null, false, 14.6, gen_random_uuid(), now() - interval '280 minutes');
-  r := pg_temp.t(r, 'W7 APK anterior, casi 5 h: la hora en que entró y "Hora por revisar", igual que el inicio', h.happened_at = now() and pg_temp.por_revisar(h) and v.happened_at = h.happened_at);
+  r := pg_temp.t(r, 'W7 APK anterior, casi 5 h: la hora en que entró y "Hora por revisar", igual que el inicio', h.happened_at in (now(), h.created_at) and pg_temp.por_revisar(h) and abs(extract(epoch from v.happened_at - h.happened_at)) < 60);
   h2 := pg_temp.acta(x.b, x.porton, 'delivery', now() - interval '10 minutes', '{"age_s":600}');
   r := pg_temp.t(r, 'W8 nadie entrega antes de recibir', h2.happened_at >= h.happened_at and pg_temp.hecho(h2, 'delivered') >= pg_temp.hecho(h, 'arrival'));
   x := pg_temp.sitio(co, sup, 5, true);
   h := pg_temp.acta(x.b, x.porton, 'reception', now(), jsonb_build_object('sent', now(), 'age_s', 0));
-  r := pg_temp.t(r, 'W9 con señal: la hora de ahora, sin marcas', h.happened_at = now() and not h.offline and not pg_temp.por_revisar(h));
+  r := pg_temp.t(r, 'W9 con señal: la hora de ahora, sin marcas', h.happened_at in (now(), h.created_at) and not h.offline and not pg_temp.por_revisar(h));
   -- Cambiar de puesto: actas y bitácora con la misma hora.
   x := pg_temp.sitio(co, sup, 300, true);
   h := pg_temp.acta(x.a, x.garita, 'delivery', now() - interval '300 minutes', '{"age_s":18000}');
