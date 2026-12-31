@@ -30,7 +30,7 @@ fallas=0
 gt() { date -u -d "2026-12-$1 $2:00 UTC + 6 hours" +%s; }   # día y hora de Guatemala
 dice() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FALLA: $1 -> [$2], se esperaba [$3]"; fallas=1; fi; }
 limpio() { : > "$T/corridas"; : > "$T/lanzadas"; }
-D="auditoria-local auditoria-emulador"   # los diarios con base propia: a cualquier hora, una vez al día
+D="auditoria-local auditoria-emulador"   # los diarios con base propia: una vez al día, de noche
 diarios() { local f; for f in $D; do hubo $f "$1" "$2"; done; }
 hubo() { echo "$(( $(wc -l < "$T/corridas") + 100 )) $1 $(gt "$2" "$3") ${4:-app-login} ${5:-success} no" >> "$T/corridas"; }   # flujo día hora [rama] [resultado]
 # Un despertar entero, como en noche.yml: queda anotado como corrida, lanza y, si quedó revisada, corre el paso que avisa.
@@ -72,15 +72,19 @@ limpio; for f in simulacro maestro-guarda; do hubo $f 27 01:23; done; hubo matri
 dice "una cancelada no cuenta como corrida" "$(despierta 27 05:10)" "1 "
 limpio; dice "el día antes de la primera noche no acusa" "$(despierta 25 10:23)" "0 "
 
-# Los diarios: a cualquier hora, una vez al día, y un rojo de la anterior se avisa.
+# Los diarios: una vez al día, de noche; de día solo si pasaron dos noches sin lanzarse. Un rojo de la anterior se avisa.
 lanzados() { grep '^auditoria-' "$T/lanzadas" | paste -sd' '; }
-limpio; despierta 27 14:00 > /dev/null; dice "de día también lanza los diarios" "$(lanzados)" "$D"
-despierta 27 18:00 > /dev/null; dice "no los repite el mismo día" "$(lanzados)" ""
-despierta 28 11:00 > /dev/null; dice "al día siguiente los vuelve a lanzar" "$(lanzados)" "$D"
+limpio; diarios 27 00:00; despierta 27 14:00 > /dev/null; dice "de día no lanza los diarios" "$(lanzados)" ""
+despierta 27 23:23 > /dev/null; dice "de noche sí" "$(lanzados)" "$D"
+despierta 28 00:23 > /dev/null; dice "no los repite la misma noche" "$(lanzados)" ""
 dice "sin rojo anterior no avisa" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
+limpio; diarios 26 00:00; despierta 27 14:00 > /dev/null; dice "una sola noche perdida no los lanza de día" "$(lanzados)" ""
+despierta 28 14:00 > /dev/null; dice "con dos noches perdidas los lanza a la hora que sea" "$(lanzados)" "$D"
+despierta 28 18:00 > /dev/null; dice "y no los repite ese día" "$(lanzados)" ""
+limpio; despierta 27 14:00 > /dev/null; dice "si nunca corrieron, los lanza" "$(lanzados)" "$D"
 limpio; hubo auditoria-local 26 10:00 app-login failure; hubo auditoria-emulador 26 10:00
-despierta 27 14:00 > /dev/null; dice "avisa la diaria que salió en rojo" "$(grep -x 'rojas=.*' "$T/salida")" "rojas=auditoria-local"
-despierta 27 18:00 > /dev/null; dice "y la avisa una sola vez" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
+despierta 27 23:23 > /dev/null; dice "avisa la diaria que salió en rojo" "$(grep -x 'rojas=.*' "$T/salida")" "rojas=auditoria-local"
+despierta 28 00:23 > /dev/null; dice "y la avisa una sola vez" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
 
 # GitHub no contesta: nunca verde, y ese despertar no cuenta como revisión.
 limpio; dice "GitHub caído de noche no pasa por bueno" "$(CAIDO=. despierta 27 00:23)" "1 "

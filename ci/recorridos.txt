@@ -2,7 +2,7 @@
 # Columnas: grupo | tema | recorrido | motivo (solo en "diario" y "falla"). ci/recorridos-prueba.sh falla si falta uno.
 #   turnos, cubrir, alertas, panico = en CADA pull request que toque su tema (un grupo es un trabajo del CI; los de un grupo
 #                                      van uno tras otro, cada uno con base nueva)
-#   diario = una vez al día, lo lanza ci/noche.sh a cualquier hora (auditoria-local y auditoria-emulador)
+#   diario = una vez al día, lo lanza ci/noche.sh de noche (auditoria-local y auditoria-emulador)
 #   falla  = sale en rojo contra lo publicado por algo sin arreglar: no corre solo, se corre a mano. Al arreglarlo, pasa arriba.
 # Tope (Isaac, 2026-12-29): la entrega no espera más de 5 minutos extra. Medido el 29 dic: los grupos tardan 17 a 34 min y
 # corren a la vez que las pruebas SQL (33 a 56 min). Si las SQL bajan de 35 min, los recorridos pasan a ser la espera.
