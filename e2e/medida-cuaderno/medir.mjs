@@ -38,15 +38,22 @@ function cuaderno(t) {
   return notas;
 }
 let subidas = 0, reintentos = 0, repetidasAProposito = 0;
+// Cuándo manda cada teléfono (docs/disenos/la-puerta-del-cuaderno.md, "Cómo vuelve el teléfono"): el primer envío, en un momento al azar de la
+// primera pasada; sin respuesta, espera una pasada, después dos, después cuatro, hasta 5 minutos, siempre con una parte al azar.
+const PASADA = 45_000, ESPERA_MAXIMA = 300_000;
+const trasSilencio = (veces) => Math.min(PASADA * 2 ** (veces - 1), ESPERA_MAXIMA) * (0.5 + Math.random() / 2);
 // Un teléfono: de una en una y en orden. "Otra vez" espera lo que le digan; sin respuesta, la misma anotación con el mismo id. No se rinde.
 async function sube(t) {
+  let callada = 0;
+  await espera(Math.random() * PASADA);
   for (const n of cuaderno(t)) {
     for (;;) {
       if (hace() > TOPE) return;
       const manda = () => rpc("note_send", { p_id: n.id, p_kind: n.kind, p_data: n.data, p_said: new Date(n.dicho).toISOString(),
         p_clock: { age_s: Math.round((Date.now() - n.dicho) / 1000) }, p_key: t.llave });
       const r = await manda();
-      if (!r.ok) { anota("anotación", r.motivo); reintentos++; await espera(3000); continue; }
+      if (!r.ok) { anota("anotación", r.motivo); reintentos++; await espera(trasSilencio(++callada)); continue; }
+      callada = 0;
       if (["aplicada", "no_aplicada", "por_revisar"].includes(r.dato?.answer)) {
         subidas++;
         // Una de cada 20: la respuesta se perdió en el camino y el teléfono la manda otra vez.
