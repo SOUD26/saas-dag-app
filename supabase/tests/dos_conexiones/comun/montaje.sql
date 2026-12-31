@@ -21,6 +21,8 @@ create function cruces.soy(p uuid) returns void language sql as
 $$ select set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true) $$;
 -- El turno de quien todavía no ha llegado (solo para "marca").
 create function cruces.tarde(c cruces.caso) returns uuid language sql as $$ select md5(c.sh::text || 'tarde')::uuid $$;
+-- El tercer puesto, que es de Luis (solo para "mueve").
+create function cruces.patio(c cruces.caso) returns uuid language sql as $$ select md5(c.s::text || 'patio')::uuid $$;
 -- Un sitio con dos puestos: en Garita el titular no llegó y Beto va en camino a cubrirla; en Fase 1 está Ana, que recibió.
 create function cruces.montar(p_pareja text, p_n int) returns void language plpgsql as $$
 declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_sh uuid;
@@ -182,6 +184,11 @@ begin
       values (v_co, c.s, c.p2, c.nuevo, 'late_start', md5(cruces.tarde(c)::text || '|late')::uuid, 'orange', 'El guarda no ha iniciado su turno', 'prueba', 'no_inicio_turno')
       on conflict do nothing;
     end if;
+    if p_pareja ~ '(^|:)mueve(:|$)' then  -- Luis tiene turno en Patio y no ha llegado: la orden lo intercambia con Ana
+      insert into public.site_posts (id, company_id, site_id, name, guards_required) values (cruces.patio(c), v_co, c.s, 'Patio', 1);
+      insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+      values (v_co, c.s, cruces.patio(c), cruces.persona(v_co, 'guard', 'Luis'), now() - interval '1 hour', now() + interval '7 hours');
+    end if;
     if p_pareja ~ '(relojes|pendiente)' then  -- Beto reportó una ubicación falsa y lo que va después de guardar quedó pendiente
       insert into public.guard_beats (id, guard_id, company_id, site_id, happened_at, accuracy_m, is_mocked, settled)
       values (gen_random_uuid(), c.beto, v_co, c.s, now() - interval '3 minutes', 5, true, false);
@@ -235,6 +242,7 @@ begin
     when 'recibe' then perform public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb);
     when 'entrega' then perform public.record_handover(gen_random_uuid(), c.p2, 'delivery', '[]'::jsonb);
     when 'rota' then perform public.rotate_post(gen_random_uuid(), c.p2, '[]'::jsonb, c.p1, '[]'::jsonb);
+    when 'mueve' then perform public.post_move(c.sh_ana, cruces.patio(c), true);
     when 'cuaderno' then  -- lo mismo que "rota", guardado en el teléfono. Si espera más de un segundo cede la llamada entera y el teléfono la repite: eso no es un choque
       begin
         perform public.note_send(gen_random_uuid(), 'rotate', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb), now());

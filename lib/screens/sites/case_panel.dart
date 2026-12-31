@@ -820,7 +820,7 @@ class _CasePanelState extends State<CasePanel> {
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
       _ when pending => ('Por revisar', kOrange, Icons.fact_check_rounded),
-      'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (passedLabel(a), kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => ('Abierto', AppColors.navy, Icons.folder_open_rounded),
     };

@@ -132,7 +132,7 @@ void main() {
         'alert_respond', 'alert_arrive', 'alert_case_open', 'case_change', 'case_close', 'case_consequence_set', 'case_escalate',
         'case_reopen', 'review_alert', 'reopen_alert', 'review_verification', 'reopen_verification', 'phone_grant_decide',
         'novelty_to_incident', 'shift_cover', 'site_cover_open', 'shift_cover_arrive', 'shift_cover_leave', 'cover_delay',
-        'cover_cant_arrive', 'relief_decide', 'mark_arrival', 'mark_late_seen', 'shift_clock_review', 'duty_close_by_admin',
+        'cover_cant_arrive', 'post_move', 'relief_decide', 'mark_arrival', 'mark_late_seen', 'shift_clock_review', 'duty_close_by_admin',
         'close_shift_absence', 'shifts',
       ],
       ['alerts', 'shift_verifications']: ['presence_justification_confirm'],
@@ -571,6 +571,13 @@ void main() {
       await tapText(t, 'Guarda Uno');
       asked.take();
       await tapText(t, 'Cancelar turno');
+      expect(find.text('¿Cancelar este turno?'), findsOneWidget);
+      expect(find.textContaining('Guarda Uno · Sitio Uno'), findsOneWidget);
+      await tapText(t, 'No, dejarlo');
+      expect(asked.take(), isEmpty, reason: 'un toque solo no cancela');
+      await tapText(t, 'Cancelar turno');
+      await tapText(t, 'Sí, cancelar');
+      expect(find.text('Turno cancelado. Queda en el historial.'), findsOneWidget);
       expect(asked.take(), _sorted(['shifts', 'alerts', 'guard_sites', 'rpc/post_states', 'shift_log', 'shift_verifications']));
       expect(find.text('Guarda Uno'), findsNothing, reason: 'ya no está entre los próximos');
       await tapText(t, 'Historial');

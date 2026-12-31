@@ -20,6 +20,14 @@ class ShiftPlan {
 
   Duration get lasts => to.difference(from);
 
+  /// A qué hora sale: la primera vez que llega esa hora después de entrar (7 PM a 11 PM son 4 horas, no 28). Con [keepDay] se
+  /// respeta el día que ya tiene la salida: lo escogió la persona, o el turno dura más de un día.
+  static DateTime exitAt(DateTime from, DateTime to, int hour, int minute, {required bool keepDay}) {
+    final day = keepDay ? to : from;
+    final t = DateTime.utc(day.year, day.month, day.day, hour, minute);
+    return t.isAfter(from) ? t : t.add(const Duration(days: 1));
+  }
+
   /// Hasta 24 horas se repite al día siguiente; uno largo trabaja y libra lo mismo (7 y 7).
   static int proposedEvery(Duration lasts) =>
       lasts <= const Duration(hours: 24) ? 1 : 2 * (lasts.inMinutes / Duration.minutesPerDay).ceil();
@@ -85,8 +93,12 @@ class _ShiftDialogState extends State<_ShiftDialog> {
   late DateTime _from, _to; // hora de Guatemala
   int _times = 1;
   int? _every; // nulo = lo que se propone
+  bool _exitDay = false; // el día de salida lo escogió la persona
   bool _busy = false;
   String? _error;
+
+  /// Ya cambió de puesto a media jornada: lo trabajado no se toca y solo queda la hora de salida (la base también lo exige).
+  bool get _onlyEnd => widget.existing?.moved ?? false;
 
   ShiftPlan get _plan => ShiftPlan(_from, _to, every: _every ?? ShiftPlan.proposedEvery(_to.difference(_from)), times: _times);
 
@@ -138,7 +150,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
   }
 
   void _pickSite(String? v) {
-    setState(() {
+    _edit(() {
       _siteId = v;
       _postId = null;
       _posts = const [];
@@ -157,17 +169,29 @@ class _ShiftDialogState extends State<_ShiftDialog> {
       firstDate: start ? DateTime(at.year - 1) : DateTime(_from.year, _from.month, _from.day),
       lastDate: DateTime(at.year + 2),
     );
-    if (p != null) setState(() => _set(start, DateTime.utc(p.year, p.month, p.day, at.hour, at.minute)));
+    if (p == null) return;
+    _edit(() {
+      if (!start) _exitDay = true;
+      _set(start, DateTime.utc(p.year, p.month, p.day, at.hour, at.minute));
+    });
   }
 
   Future<void> _pickTime(bool start) async {
     final at = start ? _from : _to;
     final p = await showTimePicker(context: context, initialTime: TimeOfDay(hour: at.hour, minute: at.minute));
     if (p == null) return;
-    var t = DateTime.utc(at.year, at.month, at.day, p.hour, p.minute);
-    if (!start && !t.isAfter(_from)) t = t.add(const Duration(days: 1)); // sale al día siguiente (turno nocturno)
-    setState(() => _set(start, t));
+    _edit(() => _set(
+        start,
+        start
+            ? DateTime.utc(at.year, at.month, at.day, p.hour, p.minute)
+            : ShiftPlan.exitAt(_from, _to, p.hour, p.minute, keepDay: _exitDay || _to.difference(_from) > const Duration(hours: 24))));
   }
+
+  /// Cambiar un dato quita el rechazo anterior: ya no habla de lo que está en pantalla.
+  void _edit(VoidCallback change) => setState(() {
+        _error = null;
+        change();
+      });
 
   /// Al mover la entrada, la salida se mueve igual: el turno sigue durando lo mismo (12 horas mientras no se cambie).
   void _set(bool start, DateTime t) {
@@ -209,7 +233,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
       if (x == null) {
         await insertShifts([for (final r in rows) {'company_id': widget.companyId, ...r}]);
       } else {
-        await updateShift(x, rows.first);
+        await updateShift(x, _onlyEnd ? {'ends_at': rows.first['ends_at']} : rows.first);
       }
       await widget.reload();
       if (!mounted) return;
@@ -238,7 +262,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
           flex: 3,
           child: OutlinedButton(
             style: smallOutline(),
-            onPressed: _busy ? null : () => _pickDay(start),
+            onPressed: _busy || start && _onlyEnd ? null : () => _pickDay(start),
             child: Text('${start ? 'Entra' : 'Sale'}: ${fmtDayShort(at)}'),
           ),
         ),
@@ -247,7 +271,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
           flex: 2,
           child: OutlinedButton(
             style: smallOutline(),
-            onPressed: _busy ? null : () => _pickTime(start),
+            onPressed: _busy || start && _onlyEnd ? null : () => _pickTime(start),
             child: Text(timeOf(at)),
           ),
         ),
@@ -270,7 +294,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             : (_postsState.waiting ? 'Buscando los puestos del sitio' : (_posts.isEmpty ? 'Este sitio todavía no tiene puestos' : null)),
       ),
       items: [for (final p in _posts) DropdownMenuItem(value: p.$1, child: Text(p.$2))],
-      onChanged: _busy || _posts.isEmpty ? null : (v) => setState(() => _postId = v),
+      onChanged: _busy || _onlyEnd || _posts.isEmpty ? null : (v) => _edit(() => _postId = v),
     );
   }
 
@@ -285,7 +309,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             for (final n in const [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 21, 28])
               DropdownMenuItem(value: n, child: Text(n == 1 ? 'Una sola vez' : '$n veces')),
           ],
-          onChanged: _busy ? null : (v) => setState(() => _times = v ?? 1),
+          onChanged: _busy ? null : (v) => _edit(() => _times = v ?? 1),
         ),
         if (_times > 1) ...[
           const SizedBox(height: 12),
@@ -294,7 +318,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             initialValue: plan.every,
             decoration: const InputDecoration(labelText: 'Cada cuántos días'),
             items: [for (final n in days) DropdownMenuItem(value: n, child: Text(n == 1 ? 'Cada día' : 'Cada $n días'))],
-            onChanged: _busy ? null : (v) => setState(() => _every = v),
+            onChanged: _busy ? null : (v) => _edit(() => _every = v),
           ),
         ],
       ],
@@ -317,14 +341,19 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_onlyEnd) ...[
+                const Text('Este turno ya cambió de puesto a media jornada: aquí solo se cambia la hora de salida, o se cancela lo que falta.',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 14),
+              ],
               DropdownButtonFormField<String>(
                 initialValue: _guardId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Guarda'),
                 items: [for (final g in guards) DropdownMenuItem(value: g.id, child: Text(g.name))],
-                onChanged: _busy
+                onChanged: _busy || _onlyEnd
                     ? null
-                    : (v) => setState(() {
+                    : (v) => _edit(() {
                           _guardId = v;
                           _proposePost();
                         }),
@@ -335,7 +364,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Sitio'),
                 items: [for (final s in sites) DropdownMenuItem(value: s.id, child: Text(s.name))],
-                onChanged: _busy ? null : _pickSite,
+                onChanged: _busy || _onlyEnd ? null : _pickSite,
               ),
               const SizedBox(height: 12),
               _post(),

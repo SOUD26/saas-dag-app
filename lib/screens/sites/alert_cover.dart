@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_card.dart';
+import '../../alerts/alert_return.dart' show alertOver;
 import 'alert_attend.dart';
 import '../supervisor/shift_cover.dart' show coverReplaceLabel, showSiteCoverPicker;
 
@@ -15,15 +16,13 @@ import '../supervisor/shift_cover.dart' show coverReplaceLabel, showSiteCoverPic
 /// título. Tres respuestas: sí, no, y vacío si la fila llegó sin el dato. Con vacío no se ofrece ni cubrir ni ir: se vuelve a pedir la alerta.
 bool? alertNeedsCover(Map<String, dynamic>? a) => AlertCard.parse(a?['alert_card']).needsCover;
 
-bool _open(Map<String, dynamic>? a) => a?['resolved_at'] == null && a?['case_state'] != 'closed';
-
 /// ¿Se le ofrece cubrir a quien mira esta alerta? Tenga o no guarda la alerta: lo que falta es gente en el puesto.
 /// Estas pantallas solo las abren la administración, el supervisor y monitoreo; [role] decide cómo se llama el botón.
 /// A la administración y al supervisor, "Voy a cubrir"; a monitoreo, "Mandar a alguien" (no sale de su puesto: manda a un
 /// guarda; Isaac, 23 dic). No en una alerta cerrada, ni si ya hay alguien en camino a cubrir o cubriendo. Si quien iba no llegó,
 /// no puede o pidió otra hora, sí: se manda a otro. Si de verdad se puede lo decide el servidor al abrir.
 bool alertOffersCover(Map<String, dynamic>? a, String role) =>
-    alertNeedsCover(a) == true && _open(a) && !_covered(a) && !alertOffersReplace(a, role);
+    alertNeedsCover(a) == true && !alertOver(a) && !_covered(a) && !alertOffersReplace(a, role);
 
 bool _covered(Map<String, dynamic>? a) => AlertTake.of(a)?.phase == TakePhase.covered;
 
