@@ -673,7 +673,7 @@ create function pg_temp.mueven_turno() returns text language sql as $f$
 create function pg_temp.entran() returns text language sql as $f$
   select nullif(concat_ws('; ',
     'decide quién entra: ' || pg_temp.usan('private\.(guard_slots|post_held_at)\s*\(', array['private.post_entry', 'private.handover_displace']),
-    'le pregunta a la dueña sin pasar por la puerta: ' || pg_temp.usan('private\.post_entry\s*\(', array['private.entry_gate', 'public.guard_context', 'public.guard_no_entry']),
+    'le pregunta a la dueña sin pasar por la puerta: ' || pg_temp.usan('private\.post_entry\s*\(', array['private.entry_gate', 'public.guard_context', 'public.guard_no_entry', 'public.shift_early_ok']),
     'usa la puerta: ' || pg_temp.usan('private\.entry_gate\s*\(', array['private.submit_handover_do', 'private.register_verification_do']),
     'lee cómo era un turno: ' || pg_temp.usan('private\.shift_was\M', array['private.guard_slots', 'private.shift_was_write']),
     'da la entrada a un sitio: ' || pg_temp.usan('(?i)insert\s+into\s+(public\.)?(guard_temp_assignments|guard_sites)\M', array['private.site_access_give', 'public.save_site', 'private.guard_site_put']),

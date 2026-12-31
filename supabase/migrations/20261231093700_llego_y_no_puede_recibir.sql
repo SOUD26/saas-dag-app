@@ -130,6 +130,10 @@ create function private.waiting_since(p_guard uuid, p_site uuid) returns timesta
 $f$;
 revoke all on function private.waiting_since(uuid, uuid) from public, anon, authenticated;
 
+-- Cuánto dura un aviso que nadie atiende. Lo que entra más tarde que eso ya no se avisa.
+create function private.no_entry_lasts() returns interval language sql immutable set search_path to '' as $f$ select interval '12 hours' $f$;
+revoke all on function private.no_entry_lasts() from public, anon, authenticated;
+
 create function public.guard_no_entry(p_client_id uuid, p_site_id uuid, p_lat double precision default null, p_lng double precision default null,
   p_accuracy_m real default null, p_happened_at timestamptz default null, p_clock jsonb default null, p_entry jsonb default null) returns jsonb language plpgsql security definer set search_path to '' as $f$
 declare
@@ -149,7 +153,7 @@ begin
     return jsonb_build_object('ok', false, 'code', e.code, 'say', e.say, 'told', null);
   end if;
   if e.code = 'early_relief' then return jsonb_build_object('ok', false, 'code', e.code, 'say', e.say, 'told', null); end if;
-  if e.code = 'not_needed' or v_at <= now() - interval '12 hours' then
+  if e.code = 'not_needed' or v_at <= now() - private.no_entry_lasts() then
     insert into public.site_log (id, company_id, site_id, post_id, author_name, category, body, happened_at)
     values (p_client_id, st.company_id, st.id, e.post_id, 'Sistema', 'relevo', me.full_name || ' llegó a ' || st.name || ' a ' || private.when_text(st.company_id, v_at, v_at) || '. ' || e.say, v_at) on conflict (id) do nothing;
     return jsonb_build_object('ok', false, 'code', e.code, 'say', e.say, 'told', null);
@@ -175,19 +179,28 @@ grant execute on function public.guard_no_entry(uuid, uuid, double precision, do
 
 -- Dejarlo entrar antes de su hora: el sí del supervisor de la regla base 5.
 create function public.shift_early_ok(p_shift uuid) returns text language plpgsql security definer set search_path to '' as $f$
-declare sh public.shifts%rowtype; v_done text; v_uid uuid := (select auth.uid());
+declare sh public.shifts%rowtype; e record; v_name text; v_post text; v_holder text; v_new boolean; v_uid uuid := (select auth.uid());
 begin
   select * into sh from public.shifts where id = p_shift and not cancelled and not is_cover and ends_at > now();
   if sh.id is null then raise exception 'Ese turno ya no existe o ya terminó.' using errcode = '22023'; end if;
   if not private.can_assign_post(sh.site_id) then raise exception 'Usted no puede asignar puestos en este sitio. Llame a la administración.' using errcode = '42501'; end if;
-  v_done := (select p.full_name from public.profiles p where p.id = sh.guard_id) || ' ya puede recibir ' || (select sp.name from public.site_posts sp where sp.id = sh.post_id) || '. Le avisamos a su teléfono.';
+  select p.full_name into v_name from public.profiles p where p.id = sh.guard_id;
+  select sp.name into v_post from public.site_posts sp where sp.id = sh.post_id;
   -- De uno en uno: dos que autorizan a la vez dejan un solo sí y un solo aviso.
   perform private.post_person_lock(sh.guard_id);
-  if exists (select 1 from public.shift_events e where e.shift_id = sh.id and e.event = 'early_ok' and e.guard_id = sh.guard_id) then return v_done; end if;
-  perform private.shift_apply(sh.id, 'early_ok', 'manual', clock_timestamp(), v_uid);
-  perform private.push_enqueue(sh.guard_id, sh.company_id, 'aviso', 'Ya puede recibir su puesto', (select p.full_name from public.profiles p where p.id = v_uid) || ' lo autorizó a entrar antes de su hora. Abra la app y toque «Recibir ' ||
-    (select sp.name from public.site_posts sp where sp.id = sh.post_id) || '».', 'early_ok:' || sh.id || ':' || sh.guard_id, jsonb_build_object('site_id', sh.site_id), interval '2 hours');
-  return v_done;
+  v_new := not exists (select 1 from public.shift_events x where x.shift_id = sh.id and x.event = 'early_ok' and x.guard_id = sh.guard_id);
+  if v_new then perform private.shift_apply(sh.id, 'early_ok', 'manual', clock_timestamp(), v_uid); end if;
+  -- El sí sirve para un puesto vacío. Si mientras tanto lo recibió otro, la puerta sigue diciendo que no: se deshace, no se le avisa y se dice por qué.
+  select x.ok, x.from_at into e from private.post_entry(sh.guard_id, sh.site_id, clock_timestamp()) x where x.post_id = sh.post_id;
+  if e.ok is distinct from true then
+    select p.full_name into v_holder from private.post_guards(sh.post_id) g join public.profiles p on p.id = g.guard_id where g.counts and g.guard_id <> sh.guard_id limit 1;
+    v_holder := coalesce(v_holder, 'otro guarda');
+    raise exception '%', v_name || ' todavía no puede recibir ' || v_post || ': lo tiene ' || v_holder || '.' || coalesce(' Puede recibir desde ' || private.when_text(sh.company_id, e.from_at, now()) || '.', '')
+      || ' Si hace falta antes, ' || v_holder || ' tiene que entregar primero; después toque otra vez «Dejarlo entrar ya». No le avisamos nada a ' || v_name || '.' using errcode = '22023';
+  end if;
+  if v_new then perform private.push_enqueue(sh.guard_id, sh.company_id, 'aviso', 'Ya puede recibir su puesto', (select p.full_name from public.profiles p where p.id = v_uid) || ' lo autorizó a entrar antes de su hora. Abra la app y toque «Recibir ' ||
+    v_post || '».', 'early_ok:' || sh.id || ':' || sh.guard_id, jsonb_build_object('site_id', sh.site_id), interval '2 hours'); end if;
+  return v_name || ' ya puede recibir ' || v_post || '. Le avisamos a su teléfono.';
 end $f$;
 revoke all on function public.shift_early_ok(uuid) from public, anon;
 grant execute on function public.shift_early_ok(uuid) to authenticated;
@@ -196,7 +209,7 @@ grant execute on function public.shift_early_ok(uuid) to authenticated;
 create function private.no_entry_tick() returns int language plpgsql security definer set search_path to '' as $f$
 declare r record; n int := 0;
 begin
-  for r in select a.id from public.alerts a where a.kind = 'llego_sin_turno' and a.case_state = 'open' and a.resolved_at is null and a.created_at <= now() - interval '12 hours' loop
+  for r in select a.id from public.alerts a where a.kind = 'llego_sin_turno' and a.case_state = 'open' and a.resolved_at is null and a.created_at <= now() - private.no_entry_lasts() loop
     perform private.alert_expire(r.id, 'Pasaron 12 horas y no recibió ningún puesto. Nadie marcó qué se hizo.');
     n := n + 1;
   end loop;

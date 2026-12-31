@@ -136,6 +136,23 @@ do $$ declare t uuid; begin
   perform pg_temp.es('C7 un turno cancelado no', pg_temp.pide('Sahir', format('select public.shift_early_ok(%L)', t)), 'Ese turno ya no existe o ya terminó.');
 end $$;
 
+-- C17 (reglas base 1 y 5): el sí de antes de hora es para un puesto vacío
+do $$ declare t uuid; c_no constant text := 'Ana todavía no puede recibir Garita: lo tiene Beto. Puede recibir desde las 4:30 PM. Si hace falta antes, Beto tiene que entregar primero; después toque otra vez «Dejarlo entrar ya». No le avisamos nada a Ana.'; begin
+  perform est.mundo(false); t := pg_temp.turno('Ana', 'Garita', 300, 600); perform pg_temp.avisa('Ana'); perform est.va(5);
+  perform pg_temp.turno('Beto', 'Garita', -60, 300);
+  perform pg_temp.es('C17 mientras tanto Beto recibe Garita', pg_temp.toca('Beto', 'Garita'), 'entra');
+  perform est.va(10);
+  perform pg_temp.es('C17 quien autoriza lee quién lo tiene, desde qué hora y qué hacer', pg_temp.pide('Sahir', format('select public.shift_early_ok(%L)', t)), c_no);
+  perform pg_temp.es('C17 no queda autorizada y a Ana no le llega nada', (select count(*) from public.shift_events e where e.shift_id = t and e.event = 'early_ok') || ' ' || pg_temp.enviados('early_ok'), '0 nadie');
+  perform est.pide('Beto', format('select r_id from public.record_handover(gen_random_uuid(), %L, ''delivery'', ''[]'')', est.i('Garita'))); perform est.va(11);
+  perform pg_temp.es('C17 Beto entrega: ahora sí', pg_temp.pide('Sahir', format('select public.shift_early_ok(%L)', t)), 'Ana ya puede recibir Garita. Le avisamos a su teléfono.');
+  perform est.va(12); perform pg_temp.toca('Beto', 'Garita'); perform est.va(13);
+  perform pg_temp.es('C17 ya la habían autorizado y Beto volvió a recibir: tampoco se le dice que sí', pg_temp.pide('Josselyn', format('select public.shift_early_ok(%L)', t)), c_no);
+  perform pg_temp.es('C17 y a Ana le había llegado un solo aviso', pg_temp.enviados('early_ok'), 'Ana aviso');
+  perform est.pide('Beto', format('select r_id from public.record_handover(gen_random_uuid(), %L, ''delivery'', ''[]'')', est.i('Garita'))); perform est.va(14);
+  perform pg_temp.es('C17 Beto entrega y Ana entra', pg_temp.toca('Ana', 'Garita'), 'entra');
+end $$;
+
 -- C8 (regla base 27)
 do $$ begin
   perform est.mundo(); perform pg_temp.turno('Juan', 'Garita', 120, 360); perform pg_temp.toca('Leo', 'Garita');
