@@ -354,7 +354,7 @@ Las tres que cierran llaman a `private.note_key_close`, la única que escribe el
 
 ## Qué se borra
 
-- La firma de hoy de `public.photo_cleanup_done`, de tres listas: queda una sola, de cuatro. De reglas repetidas no se borra nada en la base, porque hoy no existe esta puerta.
+- Nada en este cambio: la puerta ya está publicada y la firma vieja que sobraba se quitó con ella (PR 317).
 - En la parte 3, no en este PR: las dos listas de códigos del teléfono, cuando el cuaderno empiece a usar la puerta. Hasta entonces nadie las repite, porque nadie la llama.
 
 ## Mensajes

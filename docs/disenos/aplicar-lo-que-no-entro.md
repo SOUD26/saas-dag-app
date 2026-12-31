@@ -140,7 +140,7 @@ La línea en el caso cerrado la escribe `public.note_apply`. Cuál es la alerta 
 - `private.note_open`: escribe el sitio y el teléfono al crear el renglón
 - `private.note_cleanup`: no borra el renglón de lo que aplicó una persona. A los 90 días le quita lo anotado, que ya está en su registro, y queda quién, qué clase, cuándo y quién lo aplicó
 - `private.post_entry`: entrega aparte el hecho, sin el consejo para el guarda
-- `private.note_read` y `private.note_take`: la constancia de la hora lleva cuándo **llegó** la anotación, no cuándo se guardó. `private.note_judged` decide con ella quién llegó después de quién: sin esto, un relevo aplicado horas más tarde se juzgaba con la hora de quien tocó "Aplicar". Lo encontró A6 al programarlo. Lo que entra al primer envío llega y se guarda a la vez, así que para eso no cambia nada. **Sí cambia para lo que recibió `otra_vez` y entró solo después:** su constancia dice ahora cuándo llegó la primera vez, que es lo cierto (A43)
+- `private.note_read` y `private.note_take`: la constancia de la hora lleva cuándo **llegó** la anotación, no cuándo se guardó. `private.note_judged` decide con ella quién llegó después de quién: sin esto, un relevo aplicado horas más tarde se juzgaba con la hora de quien tocó "Aplicar". Lo encontró C6 al programarlo. Lo que entra al primer envío llega y se guarda a la vez, así que para eso no cambia nada. **Sí cambia para lo que recibió `otra_vez` y entró solo después:** su constancia dice ahora cuándo llegó la primera vez, que es lo cierto (C43)
 - `public.note_apply` y `public.note_leave`: nuevas, las dos acciones
 - `public.notes_to_review`: nueva, la lista. Sin sitio, todos los que puede ver quien pregunta; con un turno, lo de ese turno; con una empresa, solo los de ella, para el súper administrador, que las ve de una en una. Solo lectura
 - `public.notes_review_count`: nueva, solo el número, para la fila del inicio, también por empresa. Se pide al abrir el inicio y al salir de la lista, nunca en la recarga de cada pocos segundos: esto no urge y no debe sumarle carga a la base
@@ -187,63 +187,63 @@ El guarda no lee nada nuevo en este paso. Lo que verá en su teléfono va en el 
 
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
-| A1 | Beto inicia y recibe sin señal, sin turno: quedan por revisar, completos, con la marca, y no se mueve ningún puesto ni suena nada | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A2 | Le cargan el turno de esas horas: no entra solo, tampoco si el teléfono lo repite | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A3 | Tocan "Aplicar": entra a nombre de Beto, con su hora de las 6:00, y queda quién, con qué papel y cuándo | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A4 | Tocan sin corregir la causa: no entra, sigue en la lista y no queda nada a medias | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A5 | Se aplica tres días después: la hora es la del toque, la misma que habría salido el primer día | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A6 | La hora no se pudo comprobar: entra y queda "Hora por revisar". No saca a quien ya está | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A7 | Inicio, recepción, dos novedades y entrega: entran en su orden, y el puesto queda libre al final | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A8 | Ana tenía Garita a esa hora: no entra, dice quién la tenía, y Ana no pierde nada | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A9 | Recibir en el momento y con señal, rechazado: `no_aplicada`, no llega a la lista. A los 5 minutos y un segundo, sí | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A10 | Una novedad rechazada en el momento sí queda en la lista | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A11 | Cada código suena o calla igual que antes de este cambio, comparado aparte con la lista del guarda y con la de "Llegué" | `supabase/tests/puerta_respuestas.sql` |
-| A12 | "Llegué" con el turno ya cancelado: ni a la lista ni cuenta | `supabase/tests/puerta_respuestas.sql` |
-| A13 | Cada papel de la tabla, y otra empresa: ve y aplica solo quien dice la tabla | `supabase/tests/aplicar_quien_puede.sql` |
-| A14 | Un supervisor que cubre monitoreo no ve los de un sitio que no es suyo | `supabase/tests/aplicar_quien_puede.sql` |
-| A15 | Una empresa con un solo administrador y un sitio sin supervisor: él ve, aplica y deja sin aplicar. Si era algo suyo, queda escrito que lo aplicó quien lo anotó | `supabase/tests/aplicar_quien_puede.sql` |
-| A16 | El teléfono dice un sitio de otra empresa: lo ve solo la administración de Beto | `supabase/tests/aplicar_quien_puede.sql` |
-| A17 | El supervisor no puede dejar sin aplicar. Administración sí, con motivo, y sin motivo no | `supabase/tests/aplicar_quien_puede.sql` |
-| A18 | La lista no trae número de documento, llave del pánico ni llave del cuaderno | `supabase/tests/aplicar_quien_puede.sql` |
-| A19 | Lo dejado sin aplicar sigue completo y se puede aplicar después | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A20 | La cuenta de Beto está desactivada: no entra, lo dice, y no se pierde | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A21 | Un ingreso de la garita: se aplica a nombre de la garita | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A22 | Una foto por revisar: al aplicar queda en su registro. Si falta su registro, no entra y lo dice | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A23 | Tenía el aviso "No se guardó": al aplicar se cierra solo, con quién lo aplicó. Los avisos de otros no se tocan | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A24 | Un "Llegué" que quedó por revisar por la llave: nadie puede aplicarlo, dice por qué, y administración lo deja sin aplicar. No mueve el puesto ni la cobertura | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A25 | Pasan 91 días: lo pendiente y lo dejado sin aplicar siguen completos, porque son la única copia. De lo aplicado a mano queda quién, qué y cuándo | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A26 | Dos personas aplican el mismo a la vez: entra una sola vez y la otra lee quién fue | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
-| A27 | Se aplica mientras el teléfono manda el mismo: una sola vez | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
-| A28 | Se aplica mientras alguien pide auxilio: el pánico no espera ni se corta | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
-| A29 | La marca la ve administración en el turno. El supervisor no | `supabase/tests/aplicar_quien_puede.sql` |
-| A30 | El guarda o la garita siguen usando la cola de hoy: nada cambia para ellos | `supabase/tests/puerta_clases.sql` |
-| A31 | A 360 y 1280 píxeles se leen completos el motivo y los botones. Sin nada por revisar, la fila no sale | `test/notes_review_test.dart` |
-| A32 | Se corta la conexión a la mitad: dice cuántos entraron y los demás siguen | `test/notes_review_test.dart` |
-| A33 | De punta a punta en la web: Sahir ve lo de Beto y no puede cargar el turno; Josselyn lo carga; Sahir aplica; Josselyn ve la marca | `auditoria/locales/aplicar-lo-que-no-entro.js` |
-| A34 | Un cruce (40P01) o un código desconocido: `otra_vez`, no llega a la lista. 57014 y las clases 08, 25, 53, 57 y 58: falla la llamada entera | `supabase/tests/puerta_respuestas.sql` |
-| A35 | Al aplicar no hay lugar en el freno, o la base corta la llamada: el renglón queda igual y al repetir entra una sola vez | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A36 | La pantalla repite sola hasta 3 veces y después lo dice | `test/notes_review_test.dart` |
-| A37 | La alerta de que no inició sigue abierta: al aplicar se cierra como si hubiera entrado tarde. Con el puesto todavía vacío, sigue | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A38 | El caso ya estaba cerrado con falta: no se reabre, la falta no cambia, queda la línea escrita y nada suena | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A39 | "Puesto sin guarda" abierta: solo menos de 5 minutos con hora comprobada, se cierra; más, o sin comprobar, queda por decidir | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A40 | La versión del guarda, rechazada: el supervisor no la ve, no la cuenta ni la aplica. La administración la lee y sabe qué hacer. De una falta que no existe, la lee solo la administración | `supabase/tests/aplicar_quien_puede.sql` |
-| A41 | La administración la dejó sin aplicar: el supervisor ve el motivo y no la aplica. La administración sí, y el motivo se sigue viendo | `supabase/tests/aplicar_quien_puede.sql` |
-| A42 | Se aplica una visita: el número de documento queda solo en su registro. La que falta lo conserva | `supabase/tests/aplicar_quien_puede.sql` |
-| A43 | Recibió `otra_vez` y entró sola 3 horas después: su constancia dice cuándo llegó la primera vez | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C1 | Beto inicia y recibe sin señal, sin turno: quedan por revisar, completos, con la marca, y no se mueve ningún puesto ni suena nada | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C2 | Le cargan el turno de esas horas: no entra solo, tampoco si el teléfono lo repite | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C3 | Tocan "Aplicar": entra a nombre de Beto, con su hora de las 6:00, y queda quién, con qué papel y cuándo | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C4 | Tocan sin corregir la causa: no entra, sigue en la lista y no queda nada a medias | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C5 | Se aplica tres días después: la hora es la del toque, la misma que habría salido el primer día | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C6 | La hora no se pudo comprobar: entra y queda "Hora por revisar". No saca a quien ya está | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C7 | Inicio, recepción, dos novedades y entrega: entran en su orden, y el puesto queda libre al final | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C8 | Ana tenía Garita a esa hora: no entra, dice quién la tenía, y Ana no pierde nada | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C9 | Recibir en el momento y con señal, rechazado: `no_aplicada`, no llega a la lista. A los 5 minutos y un segundo, sí | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C10 | Una novedad rechazada en el momento sí queda en la lista | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C11 | Cada código suena o calla igual que antes de este cambio, comparado aparte con la lista del guarda y con la de "Llegué" | `supabase/tests/puerta_respuestas.sql` |
+| C12 | "Llegué" con el turno ya cancelado: ni a la lista ni cuenta | `supabase/tests/puerta_respuestas.sql` |
+| C13 | Cada papel de la tabla, y otra empresa: ve y aplica solo quien dice la tabla | `supabase/tests/aplicar_quien_puede.sql` |
+| C14 | Un supervisor que cubre monitoreo no ve los de un sitio que no es suyo | `supabase/tests/aplicar_quien_puede.sql` |
+| C15 | Una empresa con un solo administrador y un sitio sin supervisor: él ve, aplica y deja sin aplicar. Si era algo suyo, queda escrito que lo aplicó quien lo anotó | `supabase/tests/aplicar_quien_puede.sql` |
+| C16 | El teléfono dice un sitio de otra empresa: lo ve solo la administración de Beto | `supabase/tests/aplicar_quien_puede.sql` |
+| C17 | El supervisor no puede dejar sin aplicar. Administración sí, con motivo, y sin motivo no | `supabase/tests/aplicar_quien_puede.sql` |
+| C18 | La lista no trae número de documento, llave del pánico ni llave del cuaderno | `supabase/tests/aplicar_quien_puede.sql` |
+| C19 | Lo dejado sin aplicar sigue completo y se puede aplicar después | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C20 | La cuenta de Beto está desactivada: no entra, lo dice, y no se pierde | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C21 | Un ingreso de la garita: se aplica a nombre de la garita | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C22 | Una foto por revisar: al aplicar queda en su registro. Si falta su registro, no entra y lo dice | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C23 | Tenía el aviso "No se guardó": al aplicar se cierra solo, con quién lo aplicó. Los avisos de otros no se tocan | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C24 | Un "Llegué" que quedó por revisar por la llave: nadie puede aplicarlo, dice por qué, y administración lo deja sin aplicar. No mueve el puesto ni la cobertura | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C25 | Pasan 91 días: lo pendiente y lo dejado sin aplicar siguen completos, porque son la única copia. De lo aplicado a mano queda quién, qué y cuándo | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C26 | Dos personas aplican el mismo a la vez: entra una sola vez y la otra lee quién fue | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
+| C27 | Se aplica mientras el teléfono manda el mismo: una sola vez | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
+| C28 | Se aplica mientras alguien pide auxilio: el pánico no espera ni se corta | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
+| C29 | La marca la ve administración en el turno. El supervisor no | `supabase/tests/aplicar_quien_puede.sql` |
+| C30 | El guarda o la garita siguen usando la cola de hoy: nada cambia para ellos | `supabase/tests/puerta_clases.sql` |
+| C31 | A 360 y 1280 píxeles se leen completos el motivo y los botones. Sin nada por revisar, la fila no sale | `test/notes_review_test.dart` |
+| C32 | Se corta la conexión a la mitad: dice cuántos entraron y los demás siguen | `test/notes_review_test.dart` |
+| C33 | De punta a punta en la web: Sahir ve lo de Beto y no puede cargar el turno; Josselyn lo carga; Sahir aplica; Josselyn ve la marca | `auditoria/locales/aplicar-lo-que-no-entro.js` |
+| C34 | Un cruce (40P01) o un código desconocido: `otra_vez`, no llega a la lista. 57014 y las clases 08, 25, 53, 57 y 58: falla la llamada entera | `supabase/tests/puerta_respuestas.sql` |
+| C35 | Al aplicar no hay lugar en el freno, o la base corta la llamada: el renglón queda igual y al repetir entra una sola vez | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C36 | La pantalla repite sola hasta 3 veces y después lo dice | `test/notes_review_test.dart` |
+| C37 | La alerta de que no inició sigue abierta: al aplicar se cierra como si hubiera entrado tarde. Con el puesto todavía vacío, sigue | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C38 | El caso ya estaba cerrado con falta: no se reabre, la falta no cambia, queda la línea escrita y nada suena | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C39 | "Puesto sin guarda" abierta: solo menos de 5 minutos con hora comprobada, se cierra; más, o sin comprobar, queda por decidir | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| C40 | La versión del guarda, rechazada: el supervisor no la ve, no la cuenta ni la aplica. La administración la lee y sabe qué hacer. De una falta que no existe, la lee solo la administración | `supabase/tests/aplicar_quien_puede.sql` |
+| C41 | La administración la dejó sin aplicar: el supervisor ve el motivo y no la aplica. La administración sí, y el motivo se sigue viendo | `supabase/tests/aplicar_quien_puede.sql` |
+| C42 | Se aplica una visita: el número de documento queda solo en su registro. La que falta lo conserva | `supabase/tests/aplicar_quien_puede.sql` |
+| C43 | Recibió `otra_vez` y entró sola 3 horas después: su constancia dice cuándo llegó la primera vez | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 
-A1, A3 y A23 salen en rojo con la base de hoy.
+C1, C3 y C23 salen en rojo con la base de hoy.
 
 ## Reglas que toca
 
 | Regla | Qué cumple | Casos |
 |---|---|---|
-| Base 33 | El botón, sus dos papeles, la hora, la marca y la lista | A1 a A8, A13, A29 |
-| Base 3, 4 y 5 | Quién entra lo sigue diciendo `private.post_entry` | A4, A8 |
-| Base 27 y P7 | Vale con su hora. Nunca saca a quien ya está por una hora sin comprobar | A5, A6 |
-| Base 36 | La marca no es una falta, aplicar no cambia una falta ya decidida, y la versión del guarda la lee solo la administración | A29, A38, A40 |
-| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | A1, A10, A25 |
-| R12 | Sin asignación no entra. Cambia que ya no espera en el teléfono, sino en la lista | A1, A2 |
-| R17 y R19 | La llegada a un turno cancelado no cuenta. El puesto solo más de 5 minutos queda por decidir | A12, A39 |
+| Base 33 | El botón, sus dos papeles, la hora, la marca y la lista | C1 a C8, C13, C29 |
+| Base 3, 4 y 5 | Quién entra lo sigue diciendo `private.post_entry` | C4, C8 |
+| Base 27 y P7 | Vale con su hora. Nunca saca a quien ya está por una hora sin comprobar | C5, C6 |
+| Base 36 | La marca no es una falta, aplicar no cambia una falta ya decidida, y la versión del guarda la lee solo la administración | C29, C38, C40 |
+| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C1, C10, C25 |
+| R12 | Sin asignación no entra. Cambia que ya no espera en el teléfono, sino en la lista | C1, C2 |
+| R17 y R19 | La llegada a un turno cancelado no cuenta. El puesto solo más de 5 minutos queda por decidir | C12, C39 |
 
 ## Decidido por Claude
 
