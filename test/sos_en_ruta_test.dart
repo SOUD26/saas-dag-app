@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:saas_dag_app/auth/auth_gate.dart' show sosGate;
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart' show PanicProgress;
@@ -14,6 +13,7 @@ import 'package:saas_dag_app/panic/panic_sms.dart';
 import 'package:saas_dag_app/panic/panic_track.dart';
 import 'package:saas_dag_app/panic/sos_nav_item.dart';
 import 'package:saas_dag_app/place.dart';
+import 'package:saas_dag_app/push/phone_setup.dart';
 import 'package:saas_dag_app/push/push.dart' show NoLocationNotice;
 import 'package:saas_dag_app/theme.dart';
 import 'package:saas_dag_app/widgets/app_nav.dart';
@@ -206,7 +206,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       var taps = 0;
-      await tester.pumpWidget(MaterialApp(home: NoLocationNotice(onTap: () => taps++, child: const Scaffold(body: Text('panel')))));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [NoLocationNotice(onTap: () => taps++), const Text('panel')]))));
       expect(find.text(NoLocationNotice.text), findsOneWidget);
       expect(find.text('panel'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -232,17 +232,17 @@ void main() {
     });
 
     test('el administrador pasa por la misma puerta de permisos que el supervisor: ubicación, SMS y "todo el tiempo"', () {
-      final gate = sosGate(const SizedBox());
-      final src0 = File('lib/auth/auth_gate.dart').readAsStringSync();
-      expect(gate.needsLocation, isTrue, reason: 'sin esto su SOS sale sin ubicación y sin SMS de respaldo');
-      expect(gate.sos, isTrue);
-      expect(gate.locationOptional, isFalse, reason: 'al supervisor la ubicación le sigue siendo obligatoria');
-      expect(sosGate(const SizedBox(), locationOptional: true).needsLocation, isTrue, reason: 'al administrador también se le pide');
-      expect(RegExp(r'AdminHome\(profile: profile\)\)\), locationOptional: true\)').hasMatch(src0), isTrue,
+      for (final role in [AppRole.supervisor, AppRole.companyAdmin]) {
+        expect(PhoneSetup.asks(role), containsAll([SetupItem.location, SetupItem.sms, SetupItem.alwaysLocation]),
+            reason: 'sin esto su SOS sale sin ubicación y sin SMS de respaldo');
+      }
+      expect(PhoneSetup.requires(AppRole.supervisor), contains(SetupItem.location), reason: 'al supervisor la ubicación le sigue siendo obligatoria');
+      expect(PhoneSetup.requires(AppRole.companyAdmin), isNot(contains(SetupItem.location)),
           reason: 'el administrador entra aunque la niegue: si no entra, no oye el pánico de sus guardas');
-      final src = File('lib/auth/auth_gate.dart').readAsStringSync();
-      expect(RegExp(r'AppRole\.companyAdmin\) return sosGate\(').hasMatch(src), isTrue);
-      expect(RegExp(r'AppRole\.supervisor\) return sosGate\(').hasMatch(src), isTrue);
+      final src = _src('lib/auth/auth_gate.dart');
+      for (final home in ['AdminHome', 'SupervisorHome', 'MonitorHome']) {
+        expect(RegExp('return PanicHost\\(.*child: gate\\(terms\\($home\\(').hasMatch(src), isTrue, reason: 'la misma puerta, y el pánico por fuera');
+      }
     });
   });
 

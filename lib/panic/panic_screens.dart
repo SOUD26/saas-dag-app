@@ -203,9 +203,12 @@ abstract final class PanicScreens {
   /// El botón que solo calla. En la web no es un teléfono.
   static String hush({required bool web}) => 'SOLO CALLAR ESTE ${_device(web).toUpperCase()}';
 
-  /// Debajo de cada botón que calla sin atender.
+  /// Debajo de "SOLO CALLAR": el texto completo, una sola vez por pantalla.
   static String hushes({required bool web}) =>
       'Calla solo este ${_device(web)}; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar.';
+
+  /// Debajo de los otros botones que también callan.
+  static String alsoHushes({required bool web}) => 'También calla solo este ${_device(web)}; no atiende el pánico.';
 
   /// Mientras suena, debajo de quién y dónde. En la web no hay app que abrir.
   static String ringing(PanicEye eye, {required bool web}) =>

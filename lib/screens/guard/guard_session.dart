@@ -509,6 +509,20 @@ class GuardSession extends ChangeNotifier {
     }
   }
 
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
+  /// Un envío puede terminar cuando la pantalla ya se cerró: lo guardado vale igual, pero no queda a quién avisarle.
+  @override
+  void notifyListeners() {
+    if (!_gone) super.notifyListeners();
+  }
+
   bool _confirming = false;
 
   Future<SyncResult> sync() async {

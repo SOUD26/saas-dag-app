@@ -19,10 +19,11 @@ Lo decide `lib/auth/auth_gate.dart`, en este orden:
 | El perfil no existe o está inactivo | `NoAccessScreen` | tabla `profiles` |
 | Sin señal | Abre con la ficha guardada en el teléfono (`profile_cache.dart`), con SOS; si no hay ninguna, `NoAccessScreen` con las llamadas de emergencia | teléfono |
 | Rol `super_admin` | `SuperHome` | — |
-| Rol `company_admin` | `AdminHome` (con `PushGate` + `PanicHost`) | — |
-| Rol `supervisor` | `SupervisorHome` (con `PushGate` + `PanicHost`) | — |
-| Rol `monitoreo` | `MonitorHome` (con `PushGate` + `PanicHost` sin botón) | — |
-| Rol `guard` | `GuardHome` (con `PushGate`) | — |
+| Rol `company_admin` | `AdminHome` (`PanicHost` por fuera, `PushGate` por dentro). Si falta un permiso obligatorio, "Preparar este teléfono" sale encima de su app, con SOS | permisos del teléfono (`push/phone_setup.dart`) |
+| Rol `supervisor` | `SupervisorHome` (`PanicHost` por fuera, `PushGate` por dentro). Si falta un permiso obligatorio, "Preparar este teléfono" sale encima de su app, con SOS | permisos del teléfono (`push/phone_setup.dart`) |
+| Rol `monitoreo` | `MonitorHome` (`PanicHost` sin botón por fuera, `PushGate` por dentro). Si falta un permiso obligatorio, "Preparar este teléfono" sale encima de su app, sin SOS | permisos del teléfono (`push/phone_setup.dart`) |
+| Rol `guard` | `GuardHome` (con `PushGate`). Teléfono nunca preparado: "Preparar este teléfono" encima, con SOS y "Llamar a mi supervisor". Ya preparado y pierde un permiso: sigue en su app, con una franja fija arriba (ARREGLAR y LLAMAR A MI SUPERVISOR) | permisos del teléfono (`push/phone_setup.dart`) |
+| Después de un SOS (guarda, supervisor, administrador) | Números de emergencia: Policía, Bomberos y Mi supervisor en grande; el resto en "Más números", sin repetir | `countries`, contactos del sitio (`panic/emergency_calls.dart`) |
 | Chat de un caso (guarda) | `guard/guard_alert_chat.dart` | Mensajes de supervisor, monitoreo y administración con burbujas y respuestas rápidas. Mientras está abierto se actualiza solo: suscripción en vivo a los mensajes de ESE caso (se cierra al salir), recarga al volver a la app y cada 30 s de respaldo; lo que el guarda escribió sin señal se conserva hasta que sube | RPC `guard_alert_threads`; tabla `alert_messages` (Realtime filtrado por `alert_id`) |
 | Rol `client` | `ClientHome` | — |
 | Rol `resident` | `ResidentHome` | — |
