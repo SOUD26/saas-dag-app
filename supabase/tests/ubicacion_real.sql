@@ -127,7 +127,7 @@ begin
   end loop;
   for i in 1..2 loop
     perform private.presence_tick(); perform private.patrol_tick(); perform private.relief_tick(); perform private.start_tick(); perform private.shift_rules_tick();
-    perform private.post_release_tick(); perform private.alert_ladder_tick(); perform private.track_cleanup_tick();
+    perform private.post_absent_tick(); perform private.alert_ladder_tick(); perform private.track_cleanup_tick();
     if i = 1 then
       if con and (select count(*) from private.guard_track g where g.company_id = e.co) < 15 then raise exception 'la jornada con recorrido no guardó lecturas'; end if;
       perform private.duty_end(h[4], 'admin_closed', adm, now(), 'Cerrado por la administración', 'lo cerró la administración');
@@ -532,9 +532,9 @@ begin
   r := pg_temp.t(r, 'C553 siguió reportando sin lecturas: "Su turno terminó", nunca "Está dentro"', j ->> 'frase' = 'Su turno terminó a las ' || private.hora(e.co, now() - interval '1 hour') || ' y no ha entregado el puesto. Si salió del sitio, ya no se guarda dónde está. Llámelo.');
   delete from private.guard_track where guard_id = e.g; j := pg_temp.lugar(e, adm);
   r := pg_temp.t(r, 'C553 lo mismo si no hay ni una lectura', j ->> 'estado' = 'sin_lecturas' and j ->> 'frase' like 'Su turno terminó%');
-  insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at) values (e.co, e.s, e.p, h, e.g, 'abandoned', now() - interval '5 min');
+  insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at) values (e.co, e.s, e.p, h, e.g, 'admin_closed', now() - interval '5 min');
   v := pg_temp.dice(e, pg_temp.lee('30 min', 400), pg_temp.lee('29 min', 0));
-  r := pg_temp.t(r, 'C553 el sistema libera el puesto después: nada cambia  [' || v || ']', v = 'descartada,guardada');
+  r := pg_temp.t(r, 'C553 administración le cierra el turno después: nada cambia  [' || v || ']', v = 'descartada,guardada');
 
   e := pg_temp.nueva(); perform pg_temp.turno(e, '13 hours', '1 hour'); perform pg_temp.turno(e, '1 hour', '-11 hours'); perform pg_temp.releva(e, 'reception', '13 hours'); perform pg_temp.late(e, '12 hours');
   v := pg_temp.dice(e, pg_temp.lee('10 min', 400));

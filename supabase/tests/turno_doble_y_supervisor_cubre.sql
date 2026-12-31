@@ -950,6 +950,8 @@ begin
   -- S11: la tarjeta de relevo ("Voy a cubrir yo") es la misma cobertura: cuenta al llegar, no al tocarla
   foreach v in array array['con turno de B', 'sin turno de B'] loop
     x := pg_temp.sitio(co, sup, 20, false);
+    -- A cumplió hace 20 min y sigue ahí: su teléfono reporta.
+    insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (x.a, co, x.s, now(), now(), true);
     if v = 'sin turno de B' then update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b; end if;
     update public.site_posts set cover_from = '00:00', cover_to = '00:00' where id = x.garita;  -- 24 h (hasta las 23:59 no pide guarda en el último minuto del día)
     perform private.relief_tick();

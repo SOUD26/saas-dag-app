@@ -2,6 +2,7 @@
 # Prueba con DOS CONEXIONES A LA VEZ del CANDADO DEL PUESTO (docs/disenos/candado-del-puesto.md, C101 a C116, C121, C127, C128, C130,
 # C131, C138, C139 y C145). Cada caso, en orden fijo: la primera persona toca y tarda 1,2 s en guardar; la segunda toca en ese
 # hueco. Se mide si la segunda ESPERÓ (más de 600 ms) o no (menos de 300 ms), qué leyó, y cómo quedó todo.
+# Y C17 de docs/disenos/ningun-reloj-saca-del-puesto.md: dos ausencias y dos relojes a la vez.
 # No basta con contar choques: quitar un candado también da "cero choques", y las dos personas quedan en el mismo puesto.
 # Uso: candado_del_puesto.sh <url de la base de pruebas>. Escribe datos de verdad: SOLO en la réplica local de pruebas.
 #   SOLO="c101 c105"  solo esos casos     VER=1  imprime lo que contestó cada lado
@@ -86,8 +87,10 @@ c116() { local p
   di "C116 el reloj de los permisos encuentra ocupado un puesto del sitio: no espera, no se queda con ningún candado y lo hace en la siguiente pasada" "$([ "$A$B" = okok ] && no_espero && [ "$RB" = "0 0" ] && [ "$a1" = 1 ] && [ "$(v "$p")" = 0 ] && echo 1)" "$RB, antes $a1, después $(v "$p")"
   solo recibe:reloj_fuera; dos c.ana "$(hace entrega)" "" "select private.cover_left_check(c.p1)::text || ' ' || $SIN_CANDADOS"; a1="$(fines sh)"; q -c "select private.cover_left_check(c.p1) $(DE)" >/dev/null
   di "C116 el reloj de quien salió y no volvió, igual" "$([ "$A$B" = okok ] && no_espero && [ "$RB" = "0 0" ] && [ "$a1$(fines sh)" = 01 ] && echo 1)" "$RB, fines $a1 y $(fines sh)"
-  solo libera:uno; dos "" "select private.posts_lock(array[c.p2])" "" "select (private.post_release_tick() is not null)::text || ' ' || $SIN_CANDADOS"; a1="$(en_acta)"; q -c "select private.post_release_tick()" >/dev/null
-  di "C116 el reloj que libera el puesto de quien se fue, igual" "$([ "$A$B" = okok ] && no_espero && [ "$RB" = "true 0" ] && [ "$a1$(en_acta)" = 01 ] && echo 1)" "$RB, cierres $a1 y $(en_acta)"; }
+  solo ausente:uno; dos "" "select private.posts_lock(array[c.p2])" "" "select private.post_absent_tick()::text || ' ' || $SIN_CANDADOS"; a1="$(notas)"; q -c "select private.post_absent_tick()" >/dev/null
+  di "C116 el reloj que anota al que se fue sin entregar, igual" "$([ "$A$B" = okok ] && no_espero && [ "$RB" = "0 0" ] && [ "$a1$(notas)" = 01 ] && echo 1)" "$RB, notas $a1 y $(notas)"; }
+# Cuántas veces quedó escrito que alguien se fue sin entregar, en los puestos de ese sitio.
+notas() { v "(select count(*) from public.site_log l where l.site_id = c.s and l.body like '%no entregó y%su turno sigue abierto.')"; }
 en_acta() { v "(select count(*) from public.post_holder_ends x join public.post_handovers h on h.id = x.reception_id where h.post_id = c.p2 and h.actor_id = c.ana)"; }
 c121() { local p="(select count(*) from public.guard_temp_assignments g where g.site_id = c.s and g.guard_id = c.beto and g.ended_at is null)"
   monta estricto:manda:t; q -c "begin; select cruces.soy(c.beto) $(DE); set local role authenticated; $(hace llega) $(DE); commit" >/dev/null
@@ -122,10 +125,19 @@ c130() { local visto="select public.relief_ack(c.p2)"
   di "C130 Visto y después el reloj: el reloj no espera y queda un solo tramo" "$([ "$A$B" = okok ] && no_espero && [ "$(tramos)" = 1 ] && echo 1)" "tramos $(tramos)"
   solo visto:e; dos "" "select private.relief_tick()" c.sup "$visto"
   di "C130 el reloj y después Visto: espera, sin error y un solo tramo, visto por él" "$([ "$A$B" = okok ] && espero && [ "$(tramos)" = 1 ] && [ "$(v "(select bool_and(x.acked_by = c.sup) from public.shift_coverages x where x.post_id = c.p2 and x.ended_at is null)")" = t ] && echo 1)" "tramos $(tramos)"; }
-c131() { solo libera:cierra_turno; dos c.adm "$(hace cierra_turno)" "" "select private.post_release_tick()" ; q -c "select private.post_release_tick()" >/dev/null
-  di "C131 el administrador le cierra el turno y el reloj libera ese puesto: un solo cierre y el reloj no espera" "$([ "$A$B" = okok ] && no_espero && [ "$(en_acta)" = 1 ] && echo 1)" "cierres $(en_acta)"
-  solo libera:cierra_turno; dos "" "select private.post_release_tick()" c.adm "$(hace cierra_turno)" "select private.next_case_no(c.co) $(DE)"
-  di "C131 el reloj, con la numeración ya tomada, libera y el administrador le cierra el turno: un solo cierre, sin error técnico" "$([ "$A" = ok ] && [[ "$B" != *deadlock* && "$B" != *duplicate* ]] && [ "$(en_acta)" = 1 ] && echo 1)" "cierres $(en_acta)"; }
+c131() { solo ausente:cierra_turno; dos c.adm "$(hace cierra_turno)" "" "select private.post_absent_tick()" ; q -c "select private.post_absent_tick()" >/dev/null
+  di "C131 el administrador le cierra el turno y el reloj anota al ausente: un solo cierre, el reloj no espera y no anota a quien ya no lo tiene" "$([ "$A$B" = okok ] && no_espero && [ "$(en_acta)$(notas)" = 10 ] && echo 1)" "cierres $(en_acta), notas $(notas)"
+  solo ausente:cierra_turno; dos "" "select private.post_absent_tick()" c.adm "$(hace cierra_turno)" "select private.next_case_no(c.co) $(DE)"
+  di "C131 el reloj, con la numeración ya tomada, lo anota y el administrador le cierra el turno: una nota y un solo cierre, sin error técnico" "$([ "$A" = ok ] && [[ "$B" != *deadlock* && "$B" != *duplicate* ]] && [ "$(en_acta)$(notas)" = 11 ] && echo 1)" "cierres $(en_acta), notas $(notas)"; }
+# C17 de docs/disenos/ningun-reloj-saca-del-puesto.md: Ana, en Fase 1, y el titular, en Garita, se fueron hace horas sin entregar.
+dos_ausentes() { solo "ausente:$1"; q -c "begin; set local session_replication_role = replica; insert into public.post_handovers (company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select c.co, c.s, c.p1, c.titular, 'reception', now() - interval '40 hours', now() - interval '40 hours' $(DE); update public.shifts set starts_at = now() - interval '40 hours', ends_at = now() - interval '30 hours' where id = (select sh $(DE)); insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m, outside_since) select c.titular, c.co, c.s, now() - interval '3 hours', now() - interval '3 hours', 14.6, -90.5, false, 400, now() - interval '5 hours' $(DE); select hechos.recarga(c.co) $(DE); commit" >/dev/null; }
+c17() { local r="select private.post_absent_tick()" n
+  dos_ausentes 17a; dos "" "$r" "" "$r"; n="$(notas)"; q -c "$r" >/dev/null
+  di "C17 dos ausentes y dos relojes a la vez: el segundo no espera, cada uno queda escrito una sola vez y los dos siguen con su puesto" "$([ "$A$B" = okok ] && no_espero && [ "$RA$RB" = 20 ] && [ "$n$(notas)" = 22 ] && [ "$(v "(select count(*) from public.post_stays s where s.site_id = c.s and s.ended_at is null and s.reception_id is not null)")" = 2 ] && echo 1)" "$RA y $RB, notas $n y $(notas)"
+  dos_ausentes 17b; dos c.nuevo "$(hace recibe)" "" "$r"; q -c "$r" >/dev/null
+  di "C17 reciben el puesto del ausente y pasa el reloj: no espera, gana quien recibe y del que ya no lo tiene no se escribe nada" "$([ "$A$B" = okok ] && no_espero && [ "$RB" = 1 ] && [ "$(en_puesto p1)" = Nuevo ] && [ "$(notas)" = 1 ] && echo 1)" "$RB, en el puesto $(en_puesto p1), notas $(notas)"
+  dos_ausentes 17c; dos "" "$r" c.nuevo "$(hace recibe)"
+  di "C17 pasa el reloj y en ese segundo reciben: espera a que quede escrito y gana quien recibe" "$([ "$A$B" = okok ] && espero && [ "$(en_puesto p1)" = Nuevo ] && [ "$(notas)" = 2 ] && echo 1)" "en el puesto $(en_puesto p1), notas $(notas)"; }
 nuevo_sitio() { echo "select (public.save_site(null, jsonb_build_object('name', '$1', 'lat', 14.6, 'lng', -90.5, 'radius_m', 100, 'assign_guards', true, 'posts', jsonb_build_array(jsonb_build_object('name', 'Entrada', 'cover_from', '00:00', 'cover_to', '00:00', 'shift_hours', 12, 'guards_required', 1, 'guards', jsonb_build_array(c.nuevo)))), false) is not null)"; }
 c138() { monta ficha:nueva; dos c.adm "$(nuevo_sitio Uno)" c.adm "$(nuevo_sitio Dos)"
   local n; n="$(v "(select count(distinct s.name) || ' ' || count(distinct sp.id) || ' ' || count(distinct (g.guard_id, g.site_id)) from public.sites s left join public.site_posts sp on sp.site_id = s.id left join public.guard_sites g on g.site_id = s.id and g.active where s.company_id = c.co and s.name in ('Uno', 'Dos'))")"
@@ -159,7 +171,7 @@ c145() { local ev="(select e.id from public.shift_events e where e.event = 'cove
 corre() { (trap - EXIT; $1) > "$TMP/caso.$1" 2>&1; }
 TODOS="c101 c102 c103 c104 c105 c106 c107 c108 c109 c110 c111 c112 c113 c114 c115 c121 c127 c128 c138 c139 c145"
 # Estos relojes recorren TODOS los sitios de la base: van de a uno, para que no se midan con los casos de los demás a medias.
-SOLOS="c116 c130 c131"
+SOLOS="c116 c130 c131 c17"
 n=0; for x in ${SOLO:-$TODOS}; do n=$((n+1)); corre $x & [ $((n % 3)) = 0 ] && wait; done; wait
 [ -n "${SOLO:-}" ] || for x in $SOLOS; do corre $x; done
 for x in ${SOLO:-$TODOS $SOLOS}; do r="$r"$'\n'"$(cat "$TMP/caso.$x")"; [ -s "$TMP/caso.$x" ] || r="$r"$'\n'"$x no contestó: FALLA"; done

@@ -265,6 +265,14 @@ begin
   return null;
 end $f$;
 -- Avisos nuevos (desde pg_temp.marca) a esa persona con ese título. Con quien = null, a cualquiera.
+-- Pasan p_min minutos y quien cubre sigue ahí: su teléfono reporta cada 10.
+create function pg_temp.pasan_reportando(p_site uuid, u uuid, co uuid, p_sup boolean, p_min int) returns void language plpgsql as $f$
+begin
+  for i in 1..p_min / 10 loop
+    perform pg_temp.telefono(u, p_site, co, p_sup, null, 0);
+    perform pg_temp.atras(p_site, 10);
+  end loop;
+end $f$;
 create function pg_temp.marca() returns void language plpgsql as $f$
 begin
   create temp table if not exists visto35 (id uuid) on commit drop;
@@ -1522,7 +1530,7 @@ begin
       pasos := coalesce(pg_temp.manda(sup, x.s, x.garita, case when es_sup then null else x.pedro end), '');
       select o.event_id, o.shift_id into ev, sh2 from private.post_on_way(x.s, x.garita) o;
       pasos := pasos || case when pg_temp.llega(q, sh2) like '%"ok": true%' then '' else 'no llegó' end;
-      perform pg_temp.atras(x.s, 70);
+      perform pg_temp.pasan_reportando(x.s, q, co, es_sup, 70);
       perform pg_temp.telefono(q, x.s, co, es_sup, case when i not in (3, 4) then 7 end, case when i in (3, 4) then 32 else 0 end);
       -- e, f: salió y VOLVIÓ antes de que el relevo reciba: vuelve a contar y queda libre como cualquiera que ya está ahí.
       if i > 4 then perform pg_temp.telefono(q, x.s, co, es_sup, null, 0); end if;
@@ -1570,7 +1578,7 @@ begin
       pasos := coalesce(pg_temp.manda(sup, x.s, x.garita, case when es_sup then null else x.pedro end), '');
       select o.event_id, o.shift_id into ev, sh2 from private.post_on_way(x.s, x.garita) o;
       pasos := pasos || case when pg_temp.llega(q, sh2) like '%"ok": true%' then '' else 'no llegó' end;
-      perform pg_temp.atras(x.s, 70);
+      perform pg_temp.pasan_reportando(x.s, q, co, es_sup, 70);
       perform pg_temp.telefono(q, x.s, co, es_sup, 7, 0);
       pasos := pasos || coalesce(pg_temp.recibe(b1, x.garita), '');
       sigue := private.cover_open(ev);
