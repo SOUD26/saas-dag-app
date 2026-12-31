@@ -105,7 +105,9 @@ void main() {
 
   Future<void> open(WidgetTester t, [AppRole role = AppRole.supervisor]) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    Ritmo.time = PanicHost.time = t.binding.clock.now;
+    // El reloj de las pruebas empieza en otro año: avanza como él, pero desde hoy, que es la fecha de los pánicos de [ago].
+    final today = DateTime.now(), start = t.binding.clock.now();
+    Ritmo.time = PanicHost.time = () => today.add(t.binding.clock.now().difference(start));
     addTearDown(() => Ritmo.time = PanicHost.time = DateTime.now);
     t.view.physicalSize = const Size(720, 3200);
     t.view.devicePixelRatio = 2;

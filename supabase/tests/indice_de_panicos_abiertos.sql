@@ -1,5 +1,6 @@
 -- La única pregunta de pánicos, contra la base (docs/disenos/una-sola-pregunta-de-panicos.md):
---   C21: con 20,000 cerrados y 2 o 500 abiertos, cada quien recibe los suyos, la base usa panic_events_unclosed_idx y no lee los 500.
+--   C21: con 20,000 cerrados y 2 o 500 abiertos, cada quien recibe los suyos, la base usa panic_events_unclosed_idx y no lee los 500. Igual con 300 sin
+--        atender: lee los 100 primeros y para, sin ordenar nada (ni "Incremental Sort", que lee todos los que empatan).
 --   C26: con 150 atendidos sin cerrar, el que el servidor reabre viene de primero aunque sea el más viejo.
 -- La consulta no se copia aquí: es la de test/fixtures/consulta_de_panicos.txt, y test/una_sola_pregunta_de_panicos_test.dart comprueba que
 -- la app manda esa misma. Se deshace sola (INFORME). Esperado: todo "ok".
@@ -42,8 +43,11 @@ begin
     (de_otra, otra, ajeno, beto, 'Beto', 'guard', now(), now(), null, null),
     (viejo, co, casa, beto, 'Beto', 'guard', now() - interval '11 hours', now() - interval '11 hours', null, null);
 
-  foreach vuelta in array array[1, 2, 3] loop
-    if vuelta > 1 then  -- 150 abiertos, y después 500
+  foreach vuelta in array array[1, 2, 3, 4] loop
+    if vuelta = 4 then  -- y 300 que nadie atiende, más nuevos que el reabierto
+      insert into public.panic_events (id, company_id, site_id, sender_id, sender_name, sender_role, created_at, happened_at)
+        select gen_random_uuid(), co, casa, beto, 'Beto', 'guard', now() - g * interval '1 minute', now() - g * interval '1 minute' from generate_series(1, 300) g;
+    elsif vuelta > 1 then  -- 150 abiertos, y después 500
       insert into public.panic_events (id, company_id, site_id, sender_id, sender_name, sender_role, created_at, happened_at, attended_at, attended_by)
         select gen_random_uuid(), co, casa, beto, 'Beto', 'guard', now() - g * interval '1 minute', now() - g * interval '1 minute', now() - g * interval '1 minute', marco
           from generate_series(1, case vuelta when 2 then 150 else 350 end) g;
@@ -59,6 +63,10 @@ begin
       if vuelta = 1 then
         r := r || format(E'\nC21 %s recibe los suyos y ninguno ajeno: %s', nombre,
           case when ids = case when u = ana then array[viejo] else array[viejo, de_norte] end then 'ok' else 'FALLA ' || coalesce(ids::text, 'nada') end);
+      elsif vuelta = 4 then
+        r := r || format(E'\nC21 con 300 sin atender, a %s le llegan los 100 más nuevos: %s', nombre,
+          case when ids = (select array_agg(id order by created_at desc) from (select id, created_at from public.panic_events
+            where company_id = co and closed_at is null and attended_at is null order by created_at desc limit 100) x) then 'ok' else 'FALLA' end);
       else
         r := r || format(E'\nC26 con %s sin cerrar, el reabierto le viene de primero a %s: %s', case vuelta when 2 then 150 else 500 end, nombre,
           case when ids[1] = viejo and cardinality(ids) = 100 then 'ok' else 'FALLA ' || coalesce(ids[1]::text, 'nada') end);
@@ -66,7 +74,7 @@ begin
       select coalesce(sum((n ->> 'Actual Rows')::numeric * (n ->> 'Actual Loops')::numeric + coalesce((n ->> 'Rows Removed by Filter')::numeric, 0)), 0)::int
         into leidas from jsonb_path_query(plan, 'strict $.**?(@."Relation Name" == "panic_events")') n;
       r := r || format(E'\nC21 vuelta %s, %s: usa panic_events_unclosed_idx y leyó %s filas: %s', vuelta, nombre, leidas,
-        case when plan::text like '%panic_events_unclosed_idx%' and plan::text not like '%"Sort"%' and leidas <= 110 then 'ok' else 'FALLA ' || jsonb_path_query_array(plan, 'strict $.**."Node Type"')::text end);
+        case when plan::text like '%panic_events_unclosed_idx%' and not jsonb_path_exists(plan, 'strict $.**."Node Type" ? (@ like_regex "Sort")') and leidas <= 110 then 'ok' else 'FALLA ' || jsonb_path_query_array(plan, 'strict $.**."Node Type"')::text end);
     end loop;
   end loop;
   raise exception E'INFORME:%', r;

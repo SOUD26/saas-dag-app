@@ -752,7 +752,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     final all = [..._first, for (final e in _beyond) if (!ids.contains(e['id'])) e];
     // Uno recién contestado aquí: esta respuesta salió antes, así que de ese no dice nada.
     final told = {for (final e in all) if (!_taken.contains(e['id'])) e['id'] as String: e};
-    final parts = panicParts(told.values, me: _me, now: DateTime.now());
+    final parts = panicParts(told.values, me: _me, now: PanicHost.time());
     _rows = parts.waiting;
     _decide(told: told);
     _keepMine(parts.mine, told);
@@ -944,7 +944,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     } else if (e['attended_by'] == _me) {
       // Quedó, desde aquí o desde otro teléfono: su pantalla es "ayuda en camino", hasta que deja de ser reciente.
       _left.remove(id);
-      panicIsFresh(e, DateTime.now()) ? _takeMine(e) : _mine.remove(id);
+      panicIsFresh(e, PanicHost.time()) ? _takeMine(e) : _mine.remove(id);
       return;
     } else {
       what = PanicFact.other;
