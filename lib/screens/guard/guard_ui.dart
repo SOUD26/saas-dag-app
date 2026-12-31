@@ -775,6 +775,29 @@ class OpenTurnBanner extends StatelessWidget {
       );
 }
 
+/// Quien manda lo pasó a otro puesto de su sitio: uno solo, sin escoger. Sigue aquí hasta que lo reciba.
+class PostMovedBanner extends StatelessWidget {
+  const PostMovedBanner({super.key, required this.from, required this.to, required this.onMove});
+  final String from;
+  final Map<String, dynamic> to; // {id, name, orders}
+  final void Function(Map<String, dynamic> to) onMove;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = '${to['name'] ?? 'otro puesto'}';
+    return Column(children: [
+      GuardAlertBanner(
+        level: GuardAlertLevel.orange,
+        icon: Icons.swap_horiz_rounded,
+        title: 'Su puesto ahora es $name',
+        sub: 'Entregue $from y reciba $name.',
+      ),
+      GuardMainButton(label: 'Cambiar a $name', onTap: () => onMove(to)),
+      const SizedBox(height: 12),
+    ]);
+  }
+}
+
 /// Ya no tiene el puesto: la razón de verdad (`guard_duty_ended`), con el puesto y la hora.
 class DutyEndedBanner extends StatelessWidget {
   const DutyEndedBanner({super.key, required this.ended});

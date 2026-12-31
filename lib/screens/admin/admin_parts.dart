@@ -68,6 +68,7 @@ const kSaves = <String, Set<AdminPart>>{
   'shift_cover_leave': _duty,
   'cover_delay': _duty,
   'cover_cant_arrive': _duty,
+  'post_move': _duty,
   'relief_decide': _duty,
   'mark_arrival': _duty,
   'mark_late_seen': _duty,

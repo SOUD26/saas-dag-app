@@ -83,8 +83,9 @@ begin
       if sigue + interval '48 hours' > p_ahora -- si el reloj estuvo parado, no se inventa el pasado
          and private.post_hours(puesto.post_id, sigue, sigue + interval '24 hours') @> tstzrange(sigue, sigue + interval '24 hours') then
         insert into public.shifts (id, company_id, site_id, guard_id, post_id, starts_at, ends_at)
-        values (md5('demo-estadia|' || puesto.post_id || '|' || sigue)::uuid, puesto.company_id, puesto.site_id, quien, puesto.post_id, sigue, sigue + interval '24 hours')
-        on conflict do nothing;
+        select md5('demo-estadia|' || puesto.post_id || '|' || sigue)::uuid, puesto.company_id, puesto.site_id, quien, puesto.post_id, sigue, sigue + interval '24 hours'
+         where not exists (select 1 from public.shift_clash(quien, puesto.post_id, sigue, sigue + interval '24 hours', null)) -- lo que cargó una persona manda
+        on conflict (id) do nothing;
       end if;
       sigue := sigue + interval '24 hours';
     end loop;
@@ -156,7 +157,9 @@ begin
                         and (h.empieza + interval '12 hours') at time zone zona + o.llega <= p_ahora)
      -- Uno de antes del paso que canceló una persona sigue cancelado.
      and not exists (select 1 from public.shifts x where x.id = md5('demo|' || g.id || '|' || d.dia)::uuid and x.cancelled and x.notes is distinct from demo.despues())
-  on conflict do nothing;
+     -- Lo que cargó una persona manda.
+     and not exists (select 1 from public.shift_clash(g.id, g.post_id, h.empieza at time zone zona, (h.empieza + interval '12 hours') at time zone zona, null))
+  on conflict (id) do nothing;
   perform demo.estadias(p_ahora);
 
   -- El relevo. Manda quién tiene el puesto ahora, no lo que ya se anotó: a cada puesto le toca el inventado del último turno que ya
