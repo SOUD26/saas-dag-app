@@ -81,7 +81,7 @@ No cambia quién puede cargar turnos ni a quién le suena una alerta. Un turno v
 - Índice `shifts_covers_idx`: las coberturas en curso de un puesto, para que la alerta no recorra los turnos
 - `public.shift_clash`: nueva, explica con qué turno choca
 - Restricción `shifts_post_id_fkey`: un puesto con turnos no se puede borrar. Hoy, al borrarlo, el turno se queda sin puesto. La app nunca borra puestos, los apaga
-- Disparador `trg_site_post_shifts`: llama a `private.post_keeps_shifts`
+- Disparador `trg_site_post_shifts`, en `public.site_posts`: llama a `private.post_keeps_shifts`
 - Permisos de `public.shifts`: la app escribe las mismas columnas que hoy usa; se le quitan `is_cover`, `company_id` al cambiar, `created_by` y `created_at`
 - Leen `is_cover` en vez de la nota: `private.alert_who_goes`, `private.cover_arrived_apply`, `private.cover_keep`, `private.cover_leave`, `private.cover_not_yours`, `private.cover_release`, `private.cover_stand_down`, `private.post_need`, `private.shift_cover_do`, `public.site_cover_open` y `public.site_cover_options`
 - Usan `private.late_key` en vez de armar la llave: `private.start_tick`, `private.start_ends`, `private.case_missing_guard`, `private.shift_end_close`, `private.shift_events_from_alert` y `public.close_shift_absence`
