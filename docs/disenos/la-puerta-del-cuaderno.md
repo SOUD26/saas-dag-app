@@ -6,8 +6,8 @@ Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turno
 
 **Qué cambia de la versión 12 a la 13.** Sale de la medida en staging:
 
-- **MD1. La medida de 100 teléfonos no pasa en la máquina gratis, y la causa es la memoria de esa máquina.** Está medida, no deducida ("La medida del freno").
-- **MD2. Se exige en dos momentos.** Con 10 teléfonos, para empezar la parte 3. Con 100, en la máquina de 2 GB, antes del primer cliente. Es aflojar lo que pedía la versión 12, y ahí se dice por qué.
+- **MD1. La medida no pasa en la máquina gratis, ni con 100 teléfonos ni con 10, y la causa es la memoria de esa máquina.** Está medida, no deducida ("La medida del freno").
+- **MD2. Los 100 teléfonos se siguen exigiendo, en dos momentos.** Para empezar la parte 3, en una base local con el tamaño de la máquina de 2 GB: ya pasó. En staging, con esa máquina de verdad, antes del primer cliente. **Es aflojar lo que pedía la versión 12** (staging antes de la parte 3), y ahí se dice por qué.
 - **MD3. "Si no pasa, bajan el 4 y el 2" no era la salida.** El freno contesta desde adentro de la base, y lo que se llena es antes.
 - **MD4. Cómo vuelve el teléfono:** repartido, y cada vez más despacio si nadie contesta.
 
@@ -255,29 +255,31 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 
 ### La medida del freno (C22)
 
-**Qué se exige.** Los teléfonos suben a la vez lo que guardaron, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. **Esos límites no cambian con la cantidad de teléfonos ni con la máquina.**
+**Qué se exige.** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. **La carga y los límites son los de la versión 12.** Cambia dónde y cuándo:
 
-| Cuándo | Con qué | Qué frena si no pasa |
+| Cuándo | Dónde | Si no pasa |
 |---|---|---|
-| Antes de programar la parte 3 | 10 teléfonos con 200 anotaciones, en staging, con la máquina de hoy | La parte 3 no empieza |
-| Antes del primer cliente | 100 teléfonos con 200 anotaciones, en staging con una máquina igual a la que tendrá la real (2 GB) | No entra el primer cliente |
+| Antes de programar la parte 3 | Base local con el tamaño de la máquina de 2 GB: 2 procesadores, 5 conexiones y 128 MB apartados, como la real | La parte 3 no empieza |
+| Antes del primer cliente | Staging, por internet, con la misma máquina de 2 GB que tendrá la real | No entra el primer cliente |
 
-**Lo medido:**
+**Lo medido, todo por la dirección pública:**
 
-| Dónde | Teléfonos | Resultado |
+| Dónde | Teléfonos y anotaciones | Resultado |
 |---|---|---|
-| Base local, por dentro | 100, todos de una empresa | Pasa. 20,000 anotaciones en 182 segundos, una vez cada una; el peor pánico, 56 milésimas |
-| Base local, por la dirección pública | 100 | Pasa. 20,000 en 124 segundos; el peor pánico, 154 milésimas |
-| Staging, máquina gratis | 10, con 30 anotaciones | Pasa. 300 en 24 segundos; el peor pánico, 404 milésimas |
-| Staging, máquina gratis | 30, con 30 | No pasa. Una vez subió todo en 63 segundos, con el peor "Voy" en 7 segundos; otras dos se atoró antes del minuto y medio |
-| Staging, máquina gratis | 100, con 30 | No pasa. 69 de 3,000 en 7 minutos, y casi ningún pánico recibe respuesta |
-| Staging, máquina gratis | 100, sin nada que subir | No pasa. 95 de cada 100 pánicos en 6.5 segundos, y falla un latido |
+| Local, tamaño de 2 GB | 100 con 200 | **Pasa.** 20,000 en 145 segundos, una vez cada una; el peor pánico, 73 milésimas; el peor "Voy", 50; ningún latido falló de 245. Toda la base y sus servicios usaron unos 620 MB |
+| Staging, máquina gratis | 10 con 30 | Pasa una vez: 300 en 24 segundos |
+| Staging, máquina gratis | 10 con 200 | **No pasa.** Se atora al primer minuto y no se suelta: 517 de 2,000 en 19 minutos, y la mayoría de los pánicos sin respuesta |
+| Staging, máquina gratis | 30 con 30 | No pasa, tres veces |
+| Staging, máquina gratis | 100 con 30 | No pasa. 69 de 3,000 en 7 minutos |
+| Staging, máquina gratis | 100 sin nada que subir | No pasa. 95 de cada 100 pánicos en 6.5 segundos, y falla un latido |
 
-**La causa es la memoria.** La máquina gratis tiene 406 MB. En reposo ya tiene 473 MB pasados al disco. Con 100 teléfonos el procesador pasa 8 de cada 10 momentos esperando a que la memoria vaya y venga del disco, y nada le quita procesador desde afuera. Sin filas por candados: la misma consulta que tarda milésimas tarda segundos. Se ve en `ci/staging-maquina.mjs`, corrida 52950582225.
+**La causa es la memoria.** La máquina gratis tiene 406 MB, y en reposo ya tiene 473 pasados al disco. En las medidas que se atoran, el procesador pasa 8 de cada 10 momentos esperando a que la memoria vaya y venga del disco, y nadie le quita procesador desde afuera. No hay filas por candados: lo que tarda milésimas en local tarda segundos ahí. Se ve con `ci/staging-maquina.mjs`, corridas 52950582225 y 52953446732.
 
-**Por qué no se arregla con el 4 y el 2.** `private.note_turn` contesta cuando la llamada ya tiene una de las 5 conexiones, y son las conexiones las que se llenan. Además, 100 teléfonos sin nada que subir ya la pasan: ahí el freno ni participa.
+**Por qué no se arregla con el 4 y el 2.** `private.note_turn` contesta cuando la llamada ya tiene una de las 5 conexiones, y son las conexiones las que se llenan. Además, 100 teléfonos sin nada que subir ya pasan a esa máquina de su límite: ahí el freno ni participa.
 
-**Por qué se empieza la parte 3 sin los 100.** Nada de la parte 3 le devuelve memoria a esa máquina, y la máquina de 2 GB está decidida para el primer cliente. Hoy se usan pocos teléfonos a la vez, todos de prueba. Esperar los 100 en la gratis es esperar algo que ningún código da. **Lo que no se afloja:** ningún cliente entra sin los 100 en verde.
+**Por qué la parte 3 no espera a staging.** En la gratis no pasa ni con 10 teléfonos: esperar ahí es esperar algo que ningún código de la parte 3 da. La máquina de 2 GB ya está decidida para el primer cliente. **Lo que no se afloja:** ningún cliente entra sin los 100 en verde en la nube.
+
+**Lo que esto deja dicho de hoy:** mientras la máquina sea la gratis, muchos teléfonos subiendo a la vez pueden atorar la base y dejar un pánico sin respuesta. Es otra razón para que el teléfono no insista ("Cómo vuelve el teléfono") y para el segundo camino del pánico, que es otra tarea.
 
 ### Cómo vuelve el teléfono (parte 3)
 
@@ -439,7 +441,7 @@ Una migración: agrega tablas, columnas y funciones, y cambia las que están en 
 - La foto pedida va con el id de su anotación. Si dos guardas contestan el mismo pedido, vale la del primero que llega completo; la del segundo queda `aplicada` y su foto se borra a los 90 días.
 - La foto pasa por `note-photo` (V1), y el mensaje tardío dice a qué hora se escribió (V3).
 - El freno: 4 y 2.
-- La medida se exige con 10 teléfonos ahora y con 100 antes del primer cliente (MD2).
+- La medida de 100 teléfonos se exige en una base local del tamaño de 2 GB para la parte 3, y en la nube antes del primer cliente (MD2).
 - El ritmo con que vuelve el teléfono (MD4).
 
 La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a quién le suena ni quién responde`.
@@ -480,4 +482,4 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 
 ## Qué no se comprobó
 
-Las fotos se probaron contra un Storage local, no en staging, y nada en un teléfono. Que 100 teléfonos pasen con 2 GB no está medido: se mide antes del primer cliente. Que el Storage de la nube se porte igual que el local se deduce de que es el mismo programa. Que la memoria segura funcione igual en los teléfonos reales (Redmi, Huawei, Samsung) se comprueba en la parte 3.
+Las fotos se probaron contra un Storage local, no en staging, y nada en un teléfono. Que 100 teléfonos pasen en la nube con 2 GB no está medido: la base local imita la memoria, los procesadores y las conexiones, pero no el disco, la red ni la velocidad de esos procesadores, y corre sin los avisos en vivo. Se mide antes del primer cliente. Que el Storage de la nube se porte igual que el local se deduce de que es el mismo programa. Que la memoria segura funcione igual en los teléfonos reales (Redmi, Huawei, Samsung) se comprueba en la parte 3.
