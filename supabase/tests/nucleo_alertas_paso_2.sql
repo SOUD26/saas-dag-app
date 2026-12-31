@@ -131,7 +131,7 @@ begin
   perform pg_temp.as_user(adm);
   j := public.alert_catalog();
   reset role;
-  r := pg_temp.t(r, 'T1 el admin lee el catálogo (27 tipos visibles)', jsonb_array_length(j) = 27);
+  r := pg_temp.t(r, 'T1 el admin lee el catálogo (28 tipos visibles)', jsonb_array_length(j) = 28);
   r := pg_temp.t(r, 'T2 rojas: 8 min el supervisor y 10 monitoreo, piso 5 (el súper admin también), salvo el pánico y "Guarda no responde"',
                  (select bool_and((s ->> 'minutes')::numeric = case s ->> 'step' when '1' then 8 else 10 end and (s ->> 'floor_min')::numeric = 5 and (s ->> 'super_floor_min')::numeric = 5)
                     from jsonb_array_elements(j) e, jsonb_array_elements(e -> 'steps') s
