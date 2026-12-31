@@ -27,6 +27,10 @@ o la app (`REGLAS`; de la app solo queda fuera el tema de colores, `ASPECTO`):
      cambia o borra una función, política, restricción o disparador.
   6. "Qué se borró": qué copias de la regla se quitaron, o "Nada: motivo".
 Además, ese PR agrega o cambia un archivo de prueba que exista, salvo que "Función dueña" diga "Ninguna: motivo".
+Y si cambia una regla (mismo caso), un renglón o párrafo de "Reglas del contrato" dice cuál regla base toca ("regla base N"
+o "reglas base N y M"; no hay regla 0 ni tope escrito, la página crece) o "Sin regla base: motivo". Ahí no valen "No toca ninguna" ni
+"Función dueña: Ninguna". Se libran los PR que solo tocan Condominios (de una migración lo decide lo que toca, con
+`.github/scripts/candado-objetos.py`, no su nombre).
 
 LÍMITE: comprueba la forma (que las listas existan, que cada punto lleve su marca, que la prueba nombrada exista),
 NO que sean verdad ni que estén completas. Un enlace inventado con buena forma, una marca puesta donde no corresponde
@@ -42,6 +46,7 @@ Uso: descripcion_pr.py --descripcion <archivo.md | evento.json> --archivos <list
      [--raiz <carpeta del repositorio>]   (donde se busca que exista la prueba nombrada; por defecto, la actual)
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -92,6 +97,26 @@ FILA = re.compile(r"^\s*\|(.+)\|\s*$")
 CASILLA = re.compile(r"^\[[ xX]\]\s*")
 RUTA = re.compile(r"[\w.\-]+(?:/[\w.\-*]+)+")
 UN_PR = re.compile(r"\bpr\s*#?\d+|#\d+|/pull/\d+")
+REGLA_BASE = re.compile(r"\breglas? base #?\s*(\d+(?:\s*(?:,|y|e|a)\s*\d+)*)")  # no hay regla 0
+SIN_REGLA_BASE = re.compile(r"sin regla base\s*:(.*)")
+CARPETAS_DE_CONDOMINIOS = ("lib/condominio/", "supabase/functions/condo")
+
+
+def _candado_objetos():
+    """El dueño de "de quién es una migración" (CLAUDE.md, Módulos separados)."""
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.github/scripts/candado-objetos.py")
+    spec = importlib.util.spec_from_file_location("candado_objetos", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def solo_condominios(ruta, raiz):
+    if not (ruta.startswith("supabase/migrations/") and ruta.endswith(".sql")):
+        return ruta.startswith(CARPETAS_DE_CONDOMINIOS)
+    candado, archivo = _candado_objetos(), os.path.join(raiz, ruta)
+    nombres = candado.objetos(open(archivo, encoding="utf-8", errors="replace").read()) if os.path.isfile(archivo) else []
+    return bool(nombres) and all(map(candado.es_de_condominios, nombres))
 
 
 def llano(texto):
@@ -208,8 +233,13 @@ def es_prueba(ruta, raiz):
     return ruta_de_prueba(ruta) and os.path.isfile(os.path.join(raiz, ruta))
 
 
+def filas_de_tabla(renglones):
+    """Los renglones de una tabla, sin la cabecera ni la raya."""
+    return [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
+
+
 def revisar_contrato(renglones, raiz):
-    filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
+    filas = filas_de_tabla(renglones)
     lista, _ = renglones_de_lista([r for r in renglones if not FILA.match(r)])
     def nombra_prueba(renglon):
         return any(es_prueba(p, raiz) for p in RUTA.findall(renglon.replace("\\", "/")))
@@ -220,7 +250,7 @@ def revisar_contrato(renglones, raiz):
         lista = lista[1:]
     if ninguna and not filas and not lista:
         return [] if palabras(ninguna.group(1)) >= 3 else ['Reglas del contrato: "No toca ninguna" tiene que decir por qué (No toca ninguna: motivo).']
-    que = "no nombra un archivo de prueba que exista en el repositorio (su ruta completa, p. ej. `supabase/tests/turnos.sql`)"
+    que = "no nombra un archivo de prueba que exista en el repositorio (su ruta completa, p. ej. `supabase/tests/una_regla_un_dueno.sql`)"
     if not filas and not lista:
         return [] if nombra_prueba(" ".join(renglones)) else [
             f'Reglas del contrato: {que}. Si no toca ninguna regla, la sección empieza por "No toca ninguna: motivo".']
@@ -307,7 +337,7 @@ def revisar_duena(renglones, raiz, regla_en_la_base, existe=True):
             return ['Función dueña: "Ninguna" no vale: una migración de este PR crea, cambia o borra una función, política, '
                     "restricción o disparador. Nombre la dueña de esa regla."]
         return [] if palabras(motivo) >= 3 else ['Función dueña: "Ninguna" tiene que decir por qué (Ninguna: motivo).']
-    filas = [f.group(1) for f in map(FILA.match, renglones) if f and not re.match(r"^[\s|:\-]+$", f.group(1))][1:]
+    filas = filas_de_tabla(renglones)
     lista, suelto = renglones_de_lista([r for r in renglones if not FILA.match(r)])
     if suelto:
         return [f'Función dueña: hay texto fuera de la lista ("{muestra(suelto[0])}…"). Cada regla va en su renglón con su '
@@ -345,6 +375,27 @@ def revisar_prueba_nueva(descripcion, tocados, raiz):
         return []
     return ["El PR cambia código donde viven reglas y no agrega ni cambia ninguna prueba. Suma la prueba de lo que cambia (la que "
             "sale en rojo sin el arreglo); si es de turnos, alertas o pánico y es un recorrido, anótalo en ci/recorridos.txt."]
+
+
+def revisar_regla_base(renglones, tocados, raiz):
+    """Quien cambia una regla dice cuál regla base toca, o por qué ninguna. Que cada renglón nombre una prueba que
+    exista ya lo mira `revisar_contrato`; que sea verdad lo mira el revisor."""
+    de_reglas = [t for t in tocados if toca_reglas([t])]
+    if all(solo_condominios(t, raiz) for t in de_reglas):
+        return []
+    lista, suelto = renglones_de_lista([r for r in renglones if not FILA.match(r)])
+    numeros = []
+    for r in filas_de_tabla(renglones) + lista + suelto:
+        t = llano(r.replace("*", "").replace("`", "").replace("|", " "))
+        numeros += [int(n) for lote in REGLA_BASE.findall(t) for n in re.findall(r"\d+", lote)]
+        sin = SIN_REGLA_BASE.search(t)
+        if sin and palabras(RUTA.sub(" ", sin.group(1))) >= 3:
+            return []
+    if numeros and all(numeros):
+        return []
+    return ['Reglas del contrato: este PR cambia una regla. Hay que decir cuál ("regla base 17: '
+            '`supabase/tests/una_regla_un_dueno.sql`") o, si ninguna de las reglas base la trata, "Sin regla base: motivo" '
+            "con su prueba."]
 
 
 def revisar(descripcion, raiz=".", con_regla=False, regla_en_la_base=False):
@@ -386,6 +437,7 @@ def main():
     fallas = revisar(descripcion, o.raiz, con_regla, cambia_regla_en_la_base(tocados, o.raiz))
     if con_regla:
         fallas += revisar_prueba_nueva(descripcion, tocados, o.raiz)
+        fallas += revisar_regla_base(secciones(descripcion).get("contrato") or [], tocados, o.raiz)
     for f in fallas:
         print(f"::error::Descripción del PR: {f}")
     if fallas:

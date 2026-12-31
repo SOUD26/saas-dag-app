@@ -14,8 +14,8 @@ name: barrera
 #   7. Descripción del PR (salvo que el PR solo toque pruebas o documentos): trae las reglas del contrato con su prueba, los
 #      supuestos y lo decidido por Claude (cada punto con su marca) y los otros arreglos del mismo tema. Comprueba que
 #      las listas existan, no que sean verdad: eso sigue siendo del revisor.
-#   8. Diseño aprobado: un PR que toca la base, el servidor o la app trae su diseño (docs/disenos/), aprobado por un revisor antes de
-#      programar, y el código no se sale de él. No ve quién lo aprobó: todos escriben con la misma cuenta.
+#   8. Diseño aprobado: un PR del carril rojo (ci/barrera/carril.py) trae sus diseños (docs/disenos/), aprobados por un revisor antes
+#      de programar, y el código no se sale de ellos. No ve quién lo aprobó: todos escriben con la misma cuenta.
 #   9. Bases de prueba: solo ci/supabase-local.sh las levanta; es quien cambia la dirección de la real que traen las
 #      migraciones. Levantadas de otra forma, sus relojes le llaman a la base real.
 # Cada guion tiene su prueba (ci/barrera/*_prueba.sh), que corre aquí primero: si la barrera se rompe, lo dice ella misma.
