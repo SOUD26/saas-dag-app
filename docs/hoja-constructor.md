@@ -3,8 +3,8 @@
 Construye Opus 5.6 y escribe en el mismo hilo la prueba de la falla que corrige. Sonnet hace las demás pruebas y lo sencillo; Haiku solo busca y lee (Isaac, 2026-12-29).
 
 ## Leer completo antes de empezar
-1. `reglas-base.md` (manda sobre todo; dónde está: `CLAUDE.md`, "Reglas de Seguridad").
-2. El contrato del módulo que toca: turnos, rondas o alertas. Entero, no un recorte.
+1. `reglas-base.md` (manda sobre todo; dónde está: `CLAUDE.md`, "Reglas de Seguridad"). Del historial (`reglas-base-historial.md`), solo el número que toca, si necesita la cita o el estado.
+2. El contrato del módulo que toca: turnos, rondas o alertas. Entero, no un recorte. Lo marcado "Pendiente de Isaac: no es regla" no se programa.
 3. `CLAUDE.md` y solo los `docs/` que su índice señale para la tarea.
 
 ## Orden de trabajo

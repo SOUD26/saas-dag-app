@@ -23,7 +23,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - Viven en la carpeta del proyecto y no aquí, porque este repo es público. Quien no la tenga se las pide a Isaac antes de tocar una de estas reglas.
 - `CLAUDE.md` y `docs/` cuentan cómo funciona el código y no copian esas reglas: las citan como "regla base N". Si una línea de aquí dice otra cosa, manda la página y la línea se corrige.
 - Cuando una regla cambia, se cambia allá y se borra lo viejo aquí. No se agrega una nota al lado de la línea vieja.
-- Que una regla valga no quiere decir que la app ya la cumpla: la página lo dice en cada una. Lo de su lista "Sin confirmar" no es regla y no se programa.
+- La página trae solo la regla vigente; citas, enlaces y estado en la app están en `reglas-base-historial.md`, al lado. Que una regla valga no quiere decir que la app ya la cumpla: mírelo allá. En los contratos, lo marcado "Pendiente de Isaac: no es regla" no se programa.
 
 ## Reglas que no se rompen
 - Vocabulario en pantalla: lo que en código/BD se llama `flagged`/`flag_reason` se muestra como **Alerta**. No renombrar lo interno.

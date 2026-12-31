@@ -7,7 +7,7 @@
 Revisa Fable los PR de base, alertas, pánico, turnos y teléfono, en un hilo aparte. Quien construyó nunca se revisa a sí mismo. Todo PR pasa por revisor salvo los que solo tocan pruebas o documentos, también los del carril rápido (sin diseño).
 
 ## Leer antes de empezar
-Solo el PR (diff y descripción), `reglas-base.md` y el contrato completo del módulo. No la explicación del hilo que construyó.
+Solo el PR (diff y descripción), `reglas-base.md` y el contrato completo del módulo; del historial, solo lo que haga falta para abrir una cita. Programar algo marcado "Pendiente de Isaac: no es regla" es NO PASA. No la explicación del hilo que construyó.
 
 **Cuándo:** mientras corren los chequeos de GitHub, sin esperar a que terminen (Isaac, 2026-12-30). Si hay algo que no pasa, avisarlo apenas se encuentre. Se fusiona solo con el PASA y los chequeos obligatorios en verde sobre el commit final.
 
