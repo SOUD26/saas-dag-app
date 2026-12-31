@@ -65,20 +65,17 @@ Future<bool> moveGuard(BuildContext context, Map<dynamic, dynamic> g, List<PostS
     final go = await _ask(context, '¿Pasar a $guard a ${to.name}?', moveNotice(guard: guard, from: from, to: to), yes: 'Cambiar', no: 'Cancelar');
     if (!go) return false;
     try {
-      Map r;
-      try {
-        r = await _move(shift, to.id, swap: false);
-      } on PostgrestException catch (e) {
-        if (e.code != 'PM001') rethrow;
+      var move = await _move(shift, to.id, swap: false);
+      if (move.taken case final taken?) {
         if (!context.mounted) return false;
-        final swap = await _ask(context, '${to.name} es de otro guarda', e.message, yes: 'Intercambiar', no: options.length == 1 ? 'Cancelar' : 'Escoger otro');
+        final swap = await _ask(context, '${to.name} es de otro guarda', taken, yes: 'Intercambiar', no: options.length == 1 ? 'Cancelar' : 'Escoger otro');
         if (!swap) {
           if (options.length == 1) return false;
           continue;
         }
-        r = await _move(shift, to.id, swap: true);
+        move = await _move(shift, to.id, swap: true);
       }
-      if (context.mounted) toast(context, moveResult(r, guard: guard, to: to.name));
+      if (context.mounted) toast(context, moveResult(move.reply, guard: guard, to: to.name));
       return true;
     } on PostgrestException catch (e) {
       // Lo que el servidor explica se lee tal cual, y con tiempo: dice qué hacer.
@@ -94,8 +91,16 @@ Future<bool> moveGuard(BuildContext context, Map<dynamic, dynamic> g, List<PostS
   return false;
 }
 
-Future<Map> _move(String shift, String post, {required bool swap}) async =>
-    await supabase.rpc('post_move', params: {'p_shift': shift, 'p_post': post, 'p_swap': swap}) as Map;
+/// [reply]: lo que contestó el servidor. [taken]: el puesto es de otro guarda (PM001) y esto le explica a la persona qué cambia si los intercambia.
+Future<({Map reply, String? taken})> _move(String shift, String post, {required bool swap}) async {
+  try {
+    final reply = await supabase.rpc('post_move', params: {'p_shift': shift, 'p_post': post, 'p_swap': swap}) as Map;
+    return (reply: reply, taken: null);
+  } on PostgrestException catch (e) {
+    if (swap || e.code != 'PM001') rethrow;
+    return (reply: const {}, taken: e.message);
+  }
+}
 
 Future<PostState?> _pick(BuildContext context, String guard, List<PostState> options) => showDialog<PostState>(
       context: context,
