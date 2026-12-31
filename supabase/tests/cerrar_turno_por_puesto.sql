@@ -1,6 +1,6 @@
 -- Prueba (contrato de turnos R15): el caso y su cierre van por PUESTO. Un sitio con Garita y Portón: lo que pasa en uno nunca
 -- apaga la alerta del otro, y la falta de quien se fue queda por decidir aunque llegue el relevo. Se deshace sola (INFORME).
-\ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -10,6 +10,7 @@ begin
 end $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.dale_turno(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
@@ -141,17 +142,6 @@ begin
   reset role;
   r := pg_temp.t(r, 'G3d el administrador la registra como falta', (select q.case_outcome = 'fault' and q.closed_by = adm from public.alerts q where q.id = ca));
 
-  -- Quedaba otro guarda en el puesto y después llega un tercero
-  x := pg_temp.sitio(co, sup, 60, false);
-  update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
-  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.garita;
-  perform pg_temp.recibe(x.c, x.garita);
-  j := pg_temp.cierra(adm, x.s, x.a);
-  select id into ca from public.alerts where site_id = x.s and guard_id = x.a;
-  perform pg_temp.recibe(x.d, x.garita);
-  r := pg_temp.t(r, 'G3e quedaba otro guarda y llega un tercero: la falta de A sigue por decidir',
-    pg_temp.motor(ca) = 'por_decidir' and not (j ->> 'empty')::boolean and j ->> 'alert' = 'open');
-
   -- Nadie atendió y ya había subido al administrador
   x := pg_temp.sitio(co, sup, 60, false);
   update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
@@ -281,6 +271,10 @@ begin
       ('hay un inventario en medio', false, false, 'inventory', 30, 'Guarda A, Guarda B'), ('quien lo tiene sí entrega', false, true, 'delivery', 30, 'Guarda A')) q(caso, cerrado, entrega, papel, hace, quien) loop
     x := pg_temp.sitio(co, sup, 60, false);
     insert into public.site_implements (company_id, site_id, post_id, type_id, label) select co, x.s, x.garita, id, 'Uno' from public.implement_types where tracking <> 'count' and not needs_weapon_license order by sort_order, name limit 1;
+    set local session_replication_role = replica;  -- a B lo releva C diez minutos antes de ahora
+    update public.shifts set ends_at = now() - interval '10 minutes' where site_id = x.s and guard_id = x.b;
+    set local session_replication_role = origin;
+    perform pg_temp.con_turno(x.c, x.garita, '-10 minutes', '7 hours');
     if tk.cerrado then j := pg_temp.cierra(adm, x.s, x.a); end if;
     perform pg_temp.acta(x.b, x.garita, 'reception', 40);
     perform pg_temp.acta(case tk.papel when 'inventory' then sup else x.a end, x.garita, tk.papel, tk.hace, case when tk.hace = 45 then 'damaged' else 'ok' end);

@@ -52,6 +52,8 @@ import 'guard_beat.dart';
 import 'track_notice.dart';
 import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
+import 'my_entry.dart';
+import 'no_entry_notice.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
@@ -78,6 +80,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _allThreads = false;
   bool _closing = false;
   bool _coverBusy = false;
+  int _entryTries = 0; // cuántas veces tocó "Revisar otra vez"
   Timer? _timer;
   StreamSubscription<dynamic>? _gpsWatch;
   GuardBeat? _beat;
@@ -588,87 +591,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     return here;
   }
 
-  /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
-  /// recibir igual (el saliente pudo irse sin entregar), pero se avisa antes a quién deja sin puesto.
-  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts) async {
-    final s = _s;
-    final occ = <String, Map<String, dynamic>>{};
-    try {
-      final rows = await supabase.rpc('post_occupancy', params: {'p_site': s?.siteId}).timeout(const Duration(seconds: 6));
-      for (final r in rows as List<dynamic>) {
-        final m = Map<String, dynamic>.from(r as Map);
-        occ[m['post_id'] as String] = m;
-      }
-    } catch (_) {
-      // Sin señal: se elige sin ver quién está.
-    }
-    if (!mounted) return null;
-    final me = supabase.auth.currentUser?.id;
-    List<Map<String, dynamic>> others(Map<String, dynamic>? o) => [
-          for (final g in (o?['guards'] as List<dynamic>? ?? const []))
-            if ((g as Map)['guard_id'] != me) Map<String, dynamic>.from(g),
-        ];
-    String? occText(Map<String, dynamic>? o) {
-      if (o == null) return null;
-      final cupo = (o['cupo'] as num?)?.toInt() ?? 1;
-      final all = [for (final g in (o['guards'] as List<dynamic>? ?? const [])) Map<String, dynamic>.from(g as Map)];
-      final names = all.map((g) => (g['guard_id'] == me ? 'usted' : '${g['name'] ?? 'Guarda'}')).join(', ');
-      if (all.isEmpty) return 'Libre · lleva $cupo ${cupo == 1 ? 'guarda' : 'guardas'}';
-      if (all.length < cupo) return '${all.length} de $cupo · $names';
-      return 'Completo · $names';
-    }
-
-    Map<String, dynamic>? chosen;
-    if (posts.length == 1) {
-      chosen = posts.first;
-    } else {
-      chosen = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (ctx) => guardFrame(
-          ctx,
-          Dialog(
-            insetPadding: const EdgeInsets.all(18),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const GuardTitle('¿En qué puesto está?'),
-                  for (final p in posts)
-                    GuardButton(
-                      icon: Icons.shield_rounded,
-                      label: p['name'] as String? ?? 'Puesto',
-                      sub: occText(occ[p['id']]),
-                      color: gNavy,
-                      height: 76,
-                      onTap: () => Navigator.of(ctx).pop(p),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    if (chosen == null || !mounted) return null;
-    final o = occ[chosen['id']];
-    final there = others(o);
-    final cupo = (o?['cupo'] as num?)?.toInt() ?? 1;
-    if (o != null && there.length >= cupo) {
-      final oldest = there.first; // la lista viene por hora de llegada: el que lleva más tiempo va primero
-      final who = there.map((g) => '${g['name'] ?? 'Otro guarda'}').join(', ');
-      final ok = await askYesNo(context, '${chosen['name']} está completo',
-          sub: '$who ya ${there.length == 1 ? 'lo tiene' : 'lo tienen'}. Lo correcto es que primero se lo entreguen. '
-              'Si lo recibe igual, ${oldest['name'] ?? 'el otro guarda'} queda sin puesto y su supervisor recibe un aviso.',
-          yes: 'Recibirlo igual',
-          no: 'Elegir otro',
-          color: gRed);
-      if (!ok) return null;
-    }
-    return chosen;
-  }
-
   /// Sin ubicación no se inicia el turno (decisión de Isaac, 2026-12-05): se explica qué falta y el botón lo arregla.
   Future<bool> _ensureGps() async {
     var g = await readGpsState();
@@ -695,7 +617,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (g.isOk) return true;
     if (mounted) {
       await showDone(context,
-          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí y toque "Iniciar turno".', color: gOrange, icon: Icons.location_off_rounded);
+          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí e intente recibir otra vez.', color: gOrange, icon: Icons.location_off_rounded);
     }
     return false;
   }
@@ -924,8 +846,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           title: 'Este sitio no tiene puestos', sub: 'Llame a su supervisor.', color: gOrange, icon: Icons.info_rounded);
       return;
     }
-    final post = await _choosePost(posts.length > 1 ? posts : [s.myPost ?? posts.first]);
-    if (post == null || !mounted) return;
+    // El puesto no se escoge: es el de su turno, el que contestó el servidor.
+    final post = s.entryPost;
+    if (post == null) return;
     final siteId = site['site_id'] as String;
 
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
@@ -1416,15 +1339,20 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty == null && s.dutyEnded != null) DutyEndedBanner(ended: s.dutyEnded!),
         // Salió sin entregar: su turno sigue abierto y se le dice cómo seguir.
         if (duty == null && s.staleReception) OpenTurnBanner(post: s.serverPostName),
-        // "Iniciar turno" siempre arriba: antes de los mensajes.
+        // Recibir su puesto, siempre arriba: antes de los mensajes.
         if (duty == null) ...[
           EntryQrNotice(siteId: s.siteId),
-          GuardMainButton(label: DutyEndedBanner.canTakeAnother(s.dutyEnded) ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: const Text('Recibir el puesto y revisar el equipo',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
-          ),
+          ReceivePost(
+              entries: s.entries,
+              people: CallPerson.of(site),
+              onReceive: _startShift,
+              onCall: _call,
+              onAgain: () async {
+                await s.refresh();
+                if (mounted) setState(() => _entryTries++);
+              },
+              notice: s.siteId == null ? null : NoEntryNotice(session: s, siteId: s.siteId!, tries: _entryTries),
+              now: s.serverNow),
         ],
         if (duty != null && s.moveTo != null) PostMovedBanner(from: duty['name'] as String? ?? 'su puesto', to: s.moveTo!, onMove: _rotate),
         ReturnQuestionBanner(session: s),
@@ -1599,7 +1527,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         color: const Color(0xFFFDECEA),
         border: gRed,
         child: const Text(
-            'Su inicio de turno no quedó registrado en el servidor. Toque "Iniciar turno" otra vez. '
+            'Su inicio de turno no quedó registrado en el servidor. Vuelva a recibir su puesto. '
             'Mientras tanto no está contado como de turno.',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
       );

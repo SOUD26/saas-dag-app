@@ -105,9 +105,9 @@ begin
     -- Lo que lee Sahir.
     perform pg_temp.cubriendo('Sahir'); perform pg_temp.cambia(c); perform est.va(35); a := pg_temp.franja('Sahir');
     perform pg_temp.di(format('C42 (regla base 5) cambiado el %s, la franja de Sahir dice Garita, Casa', c), a = 'Garita, Casa', a);
-    perform est.va(40); perform est.recibe('Leo', 'Garita'); a := est.pide('Sahir', 'select public.my_cover_off()::text');
-    perform pg_temp.di(format('C43 (regla base 28) cambiado el %s, Leo recibe Garita: Sahir queda libre y lee que ya no cubre Garita porque Leo recibió Garita', c),
-      pg_temp.cuentan('Garita') = 'Leo' and a like '%Usted ya no cubre Garita"%' and a like '%Leo recibió Garita a las 12:40 PM%' and a not like '%' || otro || '%', a);
+    perform est.va(40); perform est.entra('Beto', 'Garita'); a := est.pide('Sahir', 'select public.my_cover_off()::text');
+    perform pg_temp.di(format('C43 (regla base 28) cambiado el %s, Beto recibe Garita: Sahir queda libre y lee que ya no cubre Garita porque Beto recibió Garita', c),
+      pg_temp.cuentan('Garita') = 'Beto' and a like '%Usted ya no cubre Garita"%' and a like '%Beto recibió Garita a las 12:40 PM%' and a not like '%' || otro || '%', a);
     perform pg_temp.cubriendo('Sahir'); perform pg_temp.cambia(c); perform est.va(40);
     a := est.ya('Sahir', format('select public.shift_cover_leave(%L)', est.i('turno'))); b := pg_temp.cuentan('Garita');
     perform pg_temp.di(format('C44 (regla base 5) cambiado el %s, "Me voy" termina su cobertura de Garita, y la bitácora lo dice de Garita', c),
@@ -189,13 +189,13 @@ begin
     a = 'nadie/Juan' and b::int > 0 and pg_temp.cuentan('Portón') = 'Sahir', a || ' ' || b || ' ' || pg_temp.cuentan('Portón'));
 
   -- Mover no es cubrir: Ana tiene Garita con acta y le ponen Portón al turno.
-  perform est.mundo(); perform est.va(5); perform est.recibe('Ana', 'Garita'); perform est.va(10);
+  perform est.mundo(); perform est.va(5); perform est.entra('Ana', 'Garita'); perform est.va(10);
   insert into public.guard_sites (company_id, guard_id, site_id, post_id) values (est.i('empresa'), est.i('Ana'), est.i('Casa'), est.i('Portón'))
     on conflict (guard_id, site_id) do update set post_id = excluded.post_id, active = true;
   update public.shifts set post_id = est.i('Portón') where guard_id = est.i('Ana'); perform est.va(12);
   a := pg_temp.cuentan('Garita') || '/' || pg_temp.cuentan('Portón');
   perform pg_temp.di('C51 (regla base 25) a Ana, que tiene Garita, la mueven a Portón: Portón sigue sin guarda hasta que ella recibe', a = 'Ana/nadie', a);
-  perform est.recibe('Ana', 'Portón'); a := pg_temp.cuentan('Garita') || '/' || pg_temp.cuentan('Portón');
+  perform est.entra('Ana', 'Portón'); a := pg_temp.cuentan('Garita') || '/' || pg_temp.cuentan('Portón');
   perform pg_temp.di('C51 (regla base 25) y cuando recibe Portón cuenta ahí y Garita queda sola', a = 'nadie/Ana', a);
 
   -- El teléfono de un guarda enviado: a dónde cree que va.

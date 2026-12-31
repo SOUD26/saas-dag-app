@@ -4,7 +4,7 @@
 // Los pedidos se cuentan en el navegador, contra lo que pide el panel de esa misma persona sin nada abierto.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const MEDIR = 60; // segundos que se cuenta
   const TOPE = 1.5; // veces lo que pide el panel solo
@@ -100,8 +100,8 @@ module.exports = async (aud) => {
       await p.page.setViewportSize({ width: 1280, height: 2600 }); // el expediente entero a la vista
       await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
     }
-    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
-    await gb.iniciar(S.id); await gb.puesto(S.puesto('Portón')); await gb.conSenal();
+    await entrar(admin, S, ga, S.puesto('Garita principal')); await ga.conSenal();
+    await entrar(admin, S, gb, S.puesto('Portón')); await gb.conSenal();
     await dormir(15e3);
     const panel = await contar(todos);
 

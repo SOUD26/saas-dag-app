@@ -8,10 +8,9 @@ import 'package:saas_dag_app/panic/panic_alarm_rows.dart';
 /// alarma para atender; el servidor además rechaza el intento (`panico_propio_no_se_atiende.sql`).
 void main() {
   const me = 'sup-1';
-  Map<String, dynamic> panic(String id, {String? sender, bool closed = false, bool escalated = false}) => {
+  Map<String, dynamic> panic(String id, {String? sender, bool escalated = false}) => {
         'id': id,
         'sender_id': sender,
-        'closed_at': closed ? '2026-12-22T20:00:00Z' : null,
         'escalated_at': escalated ? '2026-12-22T20:00:00Z' : null,
       };
   List<String> ids(List<Map<String, dynamic>> rows) => [for (final e in rows) e['id'] as String];
@@ -30,9 +29,8 @@ void main() {
     expect(ids(panicAlarmRows([panic('mio', sender: me)], me: 'sup-2', adminWave: false)), ['mio']);
   });
 
-  test('lo de siempre no cambia: cerrado no se muestra y la administración espera a que suba', () {
+  test('lo de siempre no cambia: la administración espera a que suba', () {
     final rows = [
-      panic('cerrado', sender: 'g', closed: true),
       panic('sin-subir', sender: 'g'),
       panic('subido', sender: 'g', escalated: true),
     ];

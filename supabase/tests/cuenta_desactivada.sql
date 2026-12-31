@@ -1,7 +1,7 @@
 -- Prueba: desactivar la cuenta de un guarda en turno (prueba real de Isaac, 2026-12-18).
 -- Antes: la cuenta quedaba "Inactivo" pero el turno seguía abierto (Sitios "1 de 1 en turno"), sin "Puesto sin guarda",
 -- el teléfono seguía con sesión y su pánico se rechazaba. Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
-\ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -11,6 +11,7 @@ begin
 end $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.dale_turno(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
@@ -47,16 +48,13 @@ begin
   insert into public.device_tokens (user_id, company_id, token, session_id) values (sup, co, 'ficha-' || sup, sup);
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (b, s, co), (c, s, co), (d, s, co), (x, s2, co2);
   insert into public.site_posts (id, company_id, site_id, name, guards_required) values
-    (garita, co, s, 'Garita principal', 1), (entrada, co, s, 'Entrada', 2);
-  -- En estas pruebas el número es el cupo: guardas a la vez.
-  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
+    (garita, co, s, 'Garita principal', 1), (entrada, co, s, 'Entrada', 1);
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (sha, co, s, garita, a, now() - interval '1 hour', now() + interval '7 hours');
   insert into auth.sessions (user_id) values (a), (a), (b);
 
   perform pg_temp.recibe(a, garita);
   perform pg_temp.recibe(b, entrada);
-  perform pg_temp.recibe(c, entrada);
   r := pg_temp.t(r, 'D0 antes: A tiene la garita', exists (select 1 from private.post_holders(s) h where h.guard_id = a));
 
   -- ===== El administrador desactiva a A (en turno, solo en su puesto) =====
@@ -100,13 +98,6 @@ begin
   perform pg_temp.recibe(d, garita);
   r := pg_temp.t(r, 'D12 al llegar el relevo la roja se cierra sola',
     (select reviewed_at is not null from public.alerts where id = al.id));
-
-  -- Puesto con cupo 2: si queda otro guarda NO es "Puesto sin guarda".
-  update public.profiles set active = false where id = c;
-  r := pg_temp.t(r, 'D13 cupo 2 y queda otro guarda: sale del puesto pero sin roja',
-    not exists (select 1 from private.post_holders(s) h where h.guard_id = c)
-    and exists (select 1 from private.post_holders(s) h where h.guard_id = b)
-    and not exists (select 1 from public.alerts where post_id = entrada and title = 'Puesto sin guarda'));
 
   -- Guarda desactivado ANTES de esta corrección (sin disparador): la limpieza de la migración lo cierra igual.
   alter table public.profiles disable trigger trg_account_deactivated;

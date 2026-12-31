@@ -162,9 +162,11 @@ begin
       private.alert_kind_card(jsonb_populate_record(null::public.alerts, jsonb_build_object('source', t.source, 'title', t.title, 'kind', t.kind))) as sin) c
    where (c.j - 'since') is distinct from jsonb_build_object('kind', t.kind, 'needs_cover', t.cover, 'phone_grant', t.phone) or (c.sin ->> 'needs_cover')::boolean is distinct from t.cover_nosite;
   r := pg_temp.t(r, 'La lista con que se prueba la app dice lo que contesta la base (' || (select count(*) from prueba.titulos) || ' títulos)', v is null and (select count(*) from prueba.titulos) > 80, v);
-  select string_agg(k2.kind, ', ') into v from private.alert_kinds k2 where not exists (select 1 from prueba.titulos t where t.kind = k2.kind);
+  select string_agg(k2.kind, ', ' order by k2.kind) into v from private.alert_kinds k2 where not exists (select 1 from prueba.titulos t where t.kind = k2.kind);
   -- "sitio_sin_guarda" lleva el mismo título que "puesto_sin_guarda" (lo decide private.site_unguarded): por el título no se distinguen.
-  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título', v = 'sitio_sin_guarda', v);
+  -- "llego_sin_turno" nació después de que el hecho se guarda como dato: no hay alertas viejas suyas que llenar por el título. Su tarjeta la
+  -- compara hecho_antes_y_despues.sql (casos 421 a 426).
+  r := pg_temp.t(r, 'La lista tiene todos los hechos de la tabla que se distinguen por su título', v = 'llego_sin_turno, sitio_sin_guarda', v);
 
   -- La app instalada solo conoce "puesto_sin_guarda": con el nombre nuevo el administrador perdía a quién llamar y "Conversación del caso".
   select private.alert_kind_card(jsonb_populate_record(null::public.alerts, f || '{"kind": "sitio_sin_guarda"}'))

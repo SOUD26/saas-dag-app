@@ -1,5 +1,5 @@
 -- Prueba de COHERENCIA ENTRE ROLES (2026-12-19). Una sola foto de datos parecida a "Seguridad Guatemala" (no a una
--- empresa limpia): sin turnos programados, puesto de 24 h que pide 2 guardas, un guarda "fantasma" que recibió hace días
+-- empresa limpia): sin turnos programados, puesto de 24 h, un guarda "fantasma" que recibió hace días
 -- y nunca entregó, alertas viejas abiertas, otra cerrada, otra pasada al admin, notas del admin en el cuaderno del sitio,
 -- empresa en formato 12 h. Con esos datos compara lo que ve cada rol (guarda, supervisor, admin, monitoreo, cliente,
 -- condómino) con la VERDAD de la base, llamando a las mismas funciones y permisos que usan las pantallas.
@@ -10,7 +10,6 @@
 --   "PENDIENTE"  = falla REAL ya conocida, con su referencia. No rompe el chequeo. Cuando un PR la arregle, la línea pasa
 --                  a "FALLA: ya funciona..." a propósito: ese PR debe cambiar pend(...) por t(...) para que quede vigilada.
 -- Datos propios; se deshace sola (termina con el INFORME).
-\ir dos_conexiones/comun/cupo_de_dos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_client uuid default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -166,12 +165,10 @@ begin
   g_bod := pg_temp.mk('guard', co, 'Guarda Bodega');
   insert into public.sites (id, company_id, client_id, name, lat, lng, radius_m, status)
   values (casa, co, cl, 'Casa', 14.6, -90.5, 100, 'approved'), (bodega, co, null, 'Bodega', 14.7, -90.6, 100, 'approved');
-  -- Garita principal: 24 h (desde = hasta), turno de 8 h, pide 2 guardas. Sin turnos programados en toda la empresa.
+  -- Garita principal: 24 h (desde = hasta), turno de 8 h. Sin turnos programados en toda la empresa.
   delete from public.site_posts where site_id in (casa, bodega);
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, guards_required)
-  values (co, casa, 'Garita principal', '06:00', '06:00', 8, 2) returning id into garita;
-  -- En estas pruebas el número es el cupo: guardas a la vez.
-  update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = casa;
+  values (co, casa, 'Garita principal', '06:00', '06:00', 8, 1) returning id into garita;
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours, guards_required)
   values (co, bodega, 'Portón', '06:00', '06:00', 12, 1) returning id into porton;
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, casa, co);  -- Bodega NO es suya
@@ -218,7 +215,7 @@ begin
   -- Los relojes corren como en la real.
   perform private.shift_end_tick();
 
-  -- C27 de docs/disenos/quien-esta-en-el-puesto.md (regla base 1): P1 a P4, todos leen lo mismo de la Garita. P5 sigue pendiente: la tarjeta esconde la recepción vencida, como antes (paso 3).
+  -- C27 de docs/disenos/quien-esta-en-el-puesto.md (regla base 1): P1 a P5, todos leen lo mismo de la Garita.
   -- ===== P · Quién tiene el puesto (tarjeta = tablero = teléfono del guarda = reloj de alarmas) =====
   perform pg_temp.as_user(sup);
   select array_agg((g ->> 'guard_id')::uuid order by g ->> 'guard_id') into tarjeta
@@ -232,12 +229,11 @@ begin
   select array_agg(g order by g::text) into en_turno from unnest(array[g_real, g_fant]) g
    where private.guard_duty_now(g) is not null and not coalesce((private.guard_duty_now(g) ->> 'stale')::boolean, false);
 
-  r := pg_temp.t(r, 'P1 tarjeta de la Garita = solo el guarda real (el fantasma de hace 6 días no cuenta)', tarjeta = array[g_real]);
-  r := pg_temp.t(r, 'P2 "1 de 2" es verdad: cupo 2, 1 guarda', n = 2 and n2 = 1);
+  r := pg_temp.t(r, 'P1 tarjeta de la Garita = solo el guarda real (el fantasma de hace 6 días salió al recibir él)', tarjeta = array[g_real]);
+  r := pg_temp.t(r, 'P2 "1 de 1" es verdad: el puesto pide uno y hay uno', n = 1 and n2 = 1);
   r := pg_temp.t(r, 'P3 tablero del supervisor (on_duty) = tarjeta', tablero is not distinct from tarjeta);
   r := pg_temp.t(r, 'P4 teléfono de cada guarda ("En turno") = tarjeta', en_turno is not distinct from tarjeta);
-  r := pg_temp.pend(r, 'P5 el reloj de fin de turno (post_guards) ve los mismos guardas que la tarjeta',
-    alarma is not distinct from tarjeta, 'PR 162 unificó los relojes en post_guards; falta la tarjeta: site_on_duty esconde al vencido y aún lee post_holders (revisión del PR 162, F5 y F6)');
+  r := pg_temp.t(r, 'P5 el reloj de fin de turno (post_guards) ve los mismos guardas que la tarjeta', alarma is not distinct from tarjeta);
   r := pg_temp.t(r, 'P6 guarda real sin señales tras pasarse de horas y SIN otro guarda real: sale la roja "Puesto sin guarda"',
     exists (select 1 from public.alerts a where a.guard_id = g_real and a.title = 'Puesto sin guarda' and a.severity = 'red'));
   r := pg_temp.t(r, 'P7 sí sale el amarillo "No entregó el puesto" del guarda real (strict_end encendido)',

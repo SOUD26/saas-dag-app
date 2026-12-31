@@ -24,6 +24,7 @@ import 'case_panel.dart';
 import '../supervisor/cover_arrive.dart' show coverArrive;
 import '../supervisor/shift_cover.dart' show CoverWait, showCoverWait;
 import 'call_confirm.dart';
+import 'no_entry_actions.dart';
 import 'site_data.dart' show kOrange, kYellow;
 import 'site_location.dart' show LocationButton, SiteLocationButton;
 import '../../util/clock.dart';
@@ -191,7 +192,7 @@ PhotoLink? _photoShown(PhotoLink? photo, CasePart part) =>
 Future<(Map<String, dynamic>?, List<Map<String, dynamic>>)> _loadTalk(String alertId) async {
   final aF = runOnce(supabase
       .from('alerts')
-      .select('id, title, guard_id, first_response_at, resolved_at, resolved_note, closed_name, closed_role, case_note, case_state, case_outcome, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
+      .select('id, kind, title, guard_id, shift_id, first_response_at, resolved_at, resolved_note, closed_name, closed_role, case_note, case_state, case_outcome, company_id, site_id, post_id, source, source_id, cover_shift, response_kind, response_name, $attendColumns, sites(name), alert_card, alert_view_role')
       .eq('id', alertId)
       .maybeSingle());
   final rowsF = runOnce(supabase
@@ -632,6 +633,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
               StaleStrip.card(since: part.state.at, what: what, onRetry: () => _case.retry([part])),
               const SizedBox(height: 8),
             ],
+          if (NoEntryActions.on(a)) NoEntryActions(key: ValueKey('${a!['shift_id']}'), alert: a, guardName: _loc?['guard_name'] as String?, onDone: _acted),
           if (_loc?['phone'] is String && (_loc!['phone'] as String).isNotEmpty) ...[
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),

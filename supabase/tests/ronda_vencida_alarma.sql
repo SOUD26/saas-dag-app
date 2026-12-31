@@ -2,6 +2,7 @@
 -- El guarda ve la ronda no hecha mientras su alerta siga abierta; a la mitad sin ningún punto y al vencer sale el
 -- aviso tipo alarma 'patrol_alarm'; "vio el aviso" queda en la alerta sin contar como respuesta; la alerta llega
 -- al supervisor y, sin respuesta, pasa al admin (escalera de siempre). Datos propios; termina con el INFORME.
+\ir dos_conexiones/comun/turnos.sql
 \ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
@@ -36,6 +37,7 @@ begin
   insert into public.site_posts (id, company_id, site_id, name, sort_order) values (po, co, s, 'Garita', 1);
   insert into public.patrol_points (id, company_id, site_id, name, code, sort_order) values
     (a, co, s, 'Portón', 'VENCIDAPUNTO00001', 1), (b, co, s, 'Bodega', 'VENCIDAPUNTO00002', 2);
+  perform pg_temp.le_toca(g, po);
   perform pg_temp.como(g);
   perform public.record_handover(gen_random_uuid(), po, 'reception', '[]'::jsonb);
   update public.post_handovers set created_at = now() - interval '3 hours' where actor_id = g;

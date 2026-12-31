@@ -24,7 +24,7 @@ create function pg_temp.existe(f text) returns boolean language sql as $f$
 do $$
 declare
   co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); s2 uuid := gen_random_uuid(); ajeno uuid := gen_random_uuid();
-  garita uuid := gen_random_uuid();
+  garita uuid := gen_random_uuid(); porton uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid(); mon2 uuid := gen_random_uuid();
   a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); sinsitio uuid := gen_random_uuid(); baja uuid := gen_random_uuid();
   p1 uuid := gen_random_uuid(); p2 uuid := gen_random_uuid(); p3 uuid := gen_random_uuid(); p4 uuid := gen_random_uuid();
@@ -50,16 +50,16 @@ begin
     (s, co, 'Casa', 14.6, -90.5, 100), (s2, co, 'Bodega', 14.6, -90.5, 100), (ajeno, co, 'Sitio de otro', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (a, s2, co), (b, s, co), (baja, s, co);
-  insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 2);
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
-  values (co, s, a, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 1), (porton, co, s, 'Portón', 1);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, s, garita, a, now() - interval '1 hour', now() + interval '7 hours'), (co, s, porton, b, now() - interval '1 hour', now() + interval '7 hours');
   insert into private.panic_tickets (token_hash, guard_id, company_id) values
     (encode(extensions.digest(tk_a, 'sha256'), 'hex'), a, co),
     (encode(extensions.digest(tk_b, 'sha256'), 'hex'), b, co),
     (encode(extensions.digest(tk_baja, 'sha256'), 'hex'), baja, co);
-  -- B tiene el puesto recibido: es compañero de A en Casa.
+  -- B tiene Portón recibido: es compañero de A en Casa.
   perform pg_temp.como(b);
-  perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
+  perform public.record_handover(gen_random_uuid(), porton, 'reception', '[]'::jsonb);
   reset role;
 
   -- ===== 1. El pánico no depende de tener sitio elegido =====
@@ -78,6 +78,11 @@ begin
   v := pg_temp.code(format('select public.trigger_panic(%L, null)', gen_random_uuid()));
   reset role;
   r := pg_temp.t(r, 'C3 guarda sin NINGÚN sitio asignado: ya no se rechaza, va por la persona (regla N3)  [' || v || ']', v = 'sin error');
+  -- C25 de docs/disenos/entra-quien-tiene-turno.md: el pánico, reclamar el teléfono y cerrar sesión no preguntan si tiene turno.
+  r := pg_temp.t(r, 'C25 quien no tiene turno en ningún lado manda su SOS, y ningún paso del pánico ni de la sesión pregunta por el turno',
+    v = 'sin error' and not exists (select 1 from public.shifts x where x.guard_id = sinsitio)
+    and not exists (select 1 from pg_proc p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.proname ~ '(panic|phone_claim|sign_?out|logout|session)'
+                    and p.prosrc ~ '(post_entry|entry_gate|can_deliver)'));
 
   -- ===== 2. El carril propio del teléfono (llave, sin sesión) =====
   r := pg_temp.t(r, 'L0 existen panic_lane, panic_lane_state y panic_lane_info',

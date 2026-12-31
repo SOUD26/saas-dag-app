@@ -49,7 +49,7 @@ sos() { haz "$1: select public.trigger_panic(prueba.n(''$2''), prueba.u(''garita
 c1() {
   local a e; a="$(marca)"; e="$(vuelta reloj-urgente)$(vuelta reloj-minuto)"
   t "C1 una vuelta de cada reloj termina bien $e" "$([ -z "$e" ] && echo 1)"
-  t "C1 corrieron las doce y cada una dice cuándo terminó: faltan [$(sin_terminar "$a")]" "$([ -z "$(sin_terminar "$a")" ] && [ "$(b -c "select count(*) from private.clock_steps where done_at >= started_at")" = 12 ] && echo 1)"
+  t "C1 corrieron las trece y cada una dice cuándo terminó: faltan [$(sin_terminar "$a")]" "$([ -z "$(sin_terminar "$a")" ] && [ "$(b -c "select count(*) from private.clock_steps where done_at >= started_at")" = 13 ] && echo 1)"
 }
 # A quién se le avisó de un pánico o una alerta, y desde qué minuto. Lo que suena por sí solo es de los tres relojes que quedaron aparte.
 solos() { b -c "select private.panic_admin_tick()" -c "select private.panic_help_tick()" -c "select private.alert_ladder_tick()"; }
@@ -71,7 +71,7 @@ c3() {
   arma -c "create or replace function private.alert_number_last() returns trigger language plpgsql as \$\$ begin raise exception 'se rompió la numeración'; end \$\$" \
     -c "select prueba.cambia('relief_tick', 'insert into public.alerts (company_id, site_id, source, source_id, severity, title, detail, kind) values (prueba.u(''empresa''), prueba.u(''garita-sitio''), ''other'', gen_random_uuid(), ''orange'', ''Sin número'', ''prueba'', ''otro'');')"
   a="$(marca)"; e="$(vuelta reloj-minuto)"
-  t "C3 fallan dos y las otras siete terminan [$(sin_terminar "$a" reloj-minuto)]" "$([ "$(sin_terminar "$a" reloj-minuto)" = "photo_tick relief_tick" ] && echo 1)"
+  t "C3 fallan dos y las otras ocho terminan [$(sin_terminar "$a" reloj-minuto)]" "$([ "$(sin_terminar "$a" reloj-minuto)" = "photo_tick relief_tick" ] && echo 1)"
   t "C3 lo que hicieron las otras queda guardado, y de las que fallaron no queda nada a medias" \
     "$([ "$(b -c "select string_agg(step, ' ' order by step) from prueba.hizo")" = "cover_arrival_tick supervisor_idle_tick" ] && [ "$(b -c "select count(*) from public.alerts where title = 'Sin número'")" = 0 ] && echo 1)"
   t "C3 la vuelta termina en error con el nombre de las dos y su motivo, también la que falla al guardar: $(head -1 <<<"$e")" "$([[ "$e" == *ERROR*"photo_tick: se rompió la foto"* && "$e" == *"relief_tick: se rompió la numeración"* ]] && echo 1)"

@@ -21,6 +21,7 @@ Map<String, dynamic> ended(String reason, {Duration ago = const Duration(hours: 
       'post': 'Garita principal del centro comercial',
       'by': reason == 'displaced' ? 'Ciolyh Alejandra Pichardo Hernández' : null,
       'at': DateTime.now().subtract(ago).toIso8601String(),
+      if (reason == 'displaced') 'say': 'Ciolyh Alejandra Pichardo Hernández recibió Garita a las 2:00 PM. Llame a su supervisor.',
     };
 
 void main() {
@@ -138,14 +139,8 @@ void main() {
     Future<void> show(Map<String, dynamic> e) =>
         tester.pumpWidget(MaterialApp(home: Scaffold(body: DutyEndedBanner(ended: e))));
     await show(ended('displaced'));
-    expect(find.textContaining('Ciolyh Alejandra Pichardo Hernández lo recibió'), findsOneWidget);
-    expect(find.textContaining('Reciba otro puesto'), findsOneWidget);
+    expect(find.textContaining('Ciolyh Alejandra Pichardo Hernández recibió Garita a las 2:00 PM'), findsOneWidget);
     expect(find.textContaining('administración'), findsNothing);
-    // Lo abre en su siguiente turno: ya no se le pide recibir otro puesto, inicia turno normal.
-    await show(ended('displaced', ago: const Duration(hours: 20)));
-    expect(find.textContaining('Su turno anterior terminó ahí'), findsOneWidget);
-    expect(DutyEndedBanner.canTakeAnother(ended('displaced', ago: const Duration(hours: 20))), isFalse);
-    expect(DutyEndedBanner.canTakeAnother(ended('admin_closed')), isFalse);
     await show(ended('admin_closed'));
     expect(find.text('La administración cerró su turno'), findsOneWidget);
     await show(ended('abandoned'));

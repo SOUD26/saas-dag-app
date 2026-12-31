@@ -12,7 +12,7 @@ import 'cover_cant_arrive.dart' show tellCover;
 import 'cover_delay.dart' show coverDelayOptions;
 
 /// Mensaje en español de un error del servidor (las funciones del turno ya explican en claro).
-String _msg(Object e, String fallback) =>
+String serverSays(Object e, String fallback) =>
     e is PostgrestException && e.message.isNotEmpty && !e.message.startsWith('no autorizado') ? e.message : fallback;
 
 String _hm(DateTime d) {
@@ -33,6 +33,7 @@ String _hm(DateTime d) {
 /// se pregunta lo mismo, con el nombre: nadie reemplaza a otro sin enterarse.
 /// [fixedUntil] = mandar a alguien a ese puesto cae en el turno de un guarda que otra persona ya iba a cubrir (lo dice el
 /// servidor, `covers_until`): la cobertura dura lo que ese turno, así que se muestra esa hora y no se ofrece elegir otra.
+/// [guardId] = el guarda que sale ya escogido (el que llegó y no puede recibir).
 /// [onWay] = quien va ahora (`on_way`): si su hora ya se cambió una vez y la persona nueva llega más tarde, se avisa antes de guardar.
 Future<bool> showCoverDialog(BuildContext context,
     {String? shiftId,
@@ -43,6 +44,7 @@ Future<bool> showCoverDialog(BuildContext context,
     required bool inPerson,
     bool replace = false,
     Map<String, dynamic>? onWay,
+    String? guardId,
     DateTime? fixedUntil}) async {
   assert(shiftId != null || siteId != null);
   final open = shiftId == null;
@@ -62,11 +64,11 @@ Future<bool> showCoverDialog(BuildContext context,
     final m = await supabase.rpc('cover_arrival_minutes');
     if (m is num) arrivalMinutes = m.toInt();
   } catch (e) {
-    if (context.mounted) toast(context, _msg(e, 'No se pudo cargar la lista de guardas. Revise su conexión.'));
+    if (context.mounted) toast(context, serverSays(e, 'No se pudo cargar la lista de guardas. Revise su conexión.'));
     return false;
   }
   if (!context.mounted) return false;
-  String? who = !canGo && guards.isNotEmpty ? guards.first['id'] as String? : null; // null = yo
+  String? who = guards.any((g) => g['id'] == guardId) ? guardId : (!canGo && guards.isNotEmpty ? guards.first['id'] as String? : null); // null = yo
   var from = DateTime.now();
   var until = DateTime.now().add(const Duration(hours: 8));
   // El motivo vive en una variable y no en un controlador: la ventana sigue dibujándose unos instantes mientras se cierra,
@@ -238,7 +240,7 @@ Future<bool> showCoverDialog(BuildContext context,
                   }
                   if (ctx.mounted) Navigator.pop(ctx, true);
                 } catch (e) {
-                  if (ctx.mounted) setS(() => error = _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
+                  if (ctx.mounted) setS(() => error = serverSays(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
                 }
               },
               child: const Text('Guardar'),
@@ -323,7 +325,7 @@ Future<CoverWait> showCoverWait(BuildContext context,
   try {
     max = (await supabase.rpc('cover_arrival_minutes') as num).toInt();
   } catch (e) {
-    if (context.mounted) toast(context, _msg(e, 'No se pudo cargar hasta qué hora se puede esperar. Revise su conexión.'));
+    if (context.mounted) toast(context, serverSays(e, 'No se pudo cargar hasta qué hora se puede esperar. Revise su conexión.'));
     return CoverWait.none;
   }
   if (!context.mounted) return CoverWait.none;
@@ -402,7 +404,7 @@ Future<CoverWait> showCoverWait(BuildContext context,
                       if (ctx.mounted) {
                         setS(() {
                           busy = false;
-                          error = _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.');
+                          error = serverSays(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.');
                         });
                       }
                     }
@@ -501,7 +503,7 @@ Future<bool> showClockReviewDialog(BuildContext context,
           await supabase.rpc('shift_clock_review', params: {'p_shift': shiftId, 'p_decision': decision});
           if (ctx.mounted) Navigator.pop(ctx, true);
         } catch (e) {
-          if (ctx.mounted) toast(ctx, _msg(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
+          if (ctx.mounted) toast(ctx, serverSays(e, 'No se pudo guardar. Revise su conexión e intente de nuevo.'));
         }
       }
 
@@ -529,15 +531,15 @@ Future<bool> showClockReviewDialog(BuildContext context,
 
 /// Botón-atajo "Cubrir turno": busca los turnos que se pueden cubrir ahora (en el puesto, por llegar, sin llegada…) y abre
 /// el mismo diálogo. Se cubre un PUESTO: desde una alerta llega en [postId] y solo se ofrece ese; desde la ficha del sitio
-/// se elige. Devuelve true si se guardó.
-Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? postId}) async {
+/// se elige. Con [guardId] sale ya escogido ese guarda. Devuelve true si se guardó.
+Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? postId, String? guardId}) async {
   List<Map<String, dynamic>> shifts;
   List<Map<String, dynamic>> posts;
   bool mine;
   try {
     (:shifts, :posts, :mine) = await _coverOptions(siteId);
   } catch (e) {
-    if (context.mounted) toast(context, _msg(e, 'No se pudo cargar los turnos. Revise su conexión.'));
+    if (context.mounted) toast(context, serverSays(e, 'No se pudo cargar los turnos. Revise su conexión.'));
     return false;
   }
   if (!context.mounted) return false;
@@ -562,6 +564,7 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
         inPerson: mine,
         replace: way == _OnWay.replace,
         onWay: coverOnWay(post),
+        guardId: guardId,
         fixedUntil: DateTime.tryParse(post?['covers_until'] as String? ?? '')?.toLocal());
     if (ok && context.mounted) await _tellSent(context, siteId, postId: post?['id'] as String? ?? postId, name: post?['name'] as String?);
     return ok;
@@ -615,7 +618,8 @@ Future<bool> showSiteCoverPicker(BuildContext context, String siteId, {String? p
       guardName: (pick['guard'] as String?) ?? 'el guarda',
       inPerson: mine,
       replace: way == _OnWay.replace,
-      onWay: coverOnWay(pick));
+      onWay: coverOnWay(pick),
+      guardId: guardId);
   if (ok && context.mounted) await _tellSent(context, siteId, postId: pick['post_id'] as String?, name: pick['post'] as String?);
   return ok;
 }
@@ -633,6 +637,12 @@ Future<void> _tellSent(BuildContext context, String siteId, {String? postId, Str
   toast(context, o == null || until == null
       ? 'Quedó guardado. En la alerta se ve quién va y hasta qué hora se le espera.'
       : 'Se espera a ${o['name'] ?? 'quien va'} en ${name ?? 'el sitio'} hasta las ${_hm(until)}. Si a esa hora no llegó, la alerta vuelve y le suena ${alertToNext(o['next'] as String?)}.');
+}
+
+/// ¿Hay ahora un puesto de ese sitio que pide guarda? Es lo mismo que mira la ventana de cubrir al abrirse.
+Future<bool> siteAsksForGuard(String siteId) async {
+  final o = await _coverOptions(siteId);
+  return o.posts.isNotEmpty || o.shifts.isNotEmpty;
 }
 
 /// Qué se puede cubrir ahora en el sitio: turnos y puestos con una alerta de que les falta gente. [mine]: el sitio es de

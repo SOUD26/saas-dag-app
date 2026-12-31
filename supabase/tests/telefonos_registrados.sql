@@ -1,4 +1,5 @@
 -- Pruebas: teléfonos registrados + interruptor "Solo teléfonos de la empresa". Datos propios; se deshace sola (INFORME).
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -91,6 +92,8 @@ begin
     and exists (select 1 from public.audit_log where company_id = c1 and action = 'phones_required_set' and detail = 'true'));
 
   -- Interruptor encendido: inicio de turno.
+  insert into public.site_posts (company_id, site_id, name) values (c1, s1, 'Garita');
+  perform pg_temp.le_toca(u_guard, (select sp.id from public.site_posts sp where sp.site_id = s1 limit 1));
   perform pg_temp.as_user(u_guard);
   r := pg_temp.t(r, 'T9 teléfono pendiente: NO inicia turno (22023)',
     pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, %s, %s, 'x', null, now(), %L)$q$,

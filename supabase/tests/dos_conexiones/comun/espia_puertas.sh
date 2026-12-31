@@ -29,7 +29,7 @@ x "update public.shifts set cancelled = true where id in (select sh $C)"
 o relevo_sin_turno c.sup2 "select public.relief_decide(c.p1, 'supervisor', 'El relevo no llegó', true)"
 o relevo_reemplaza c.sup "select public.relief_decide(c.p1, 'supervisor', 'Voy yo', true)"
 # 3. Mandar sin turno, cambiarlo por otro, y el primero ya había llegado sin señal: se queda él.
-m abre:r3; o r3a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C)"
+m abre:r3; o r3a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C) or guard_id in (select nuevo $C)"
 abre="select public.site_cover_open(p_site => c.s, p_until => $hoy, p_note => 'va él', p_eta => $eta, p_post => c.p1, p_replace => true, p_covered_by =>"
 o abre_sin_turno c.sup2 "$abre c.beto)"; x "insert into private.panic_tickets (token_hash, guard_id, company_id) select encode(extensions.digest('r3', 'sha256'), 'hex'), c.beto, c.co $C"
 T="$(psql "$D" -qAt -c "select clock_timestamp()")"; sleep 0.3; o abre_reemplaza c.sup2 "$abre c.nuevo)"
@@ -63,7 +63,7 @@ m rota:n4; o nota_rota "cruces.quien(c, 'rota')" "$(puerta rotate "jsonb_build_o
 for q in se_va manda; do m "$q:n5"
   x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C; select hechos.recarga(c.co) $C"
   o nota_inicia_$q c.titular "$(puerta verification "$inicio")"; done
-m abre:n6; o n6a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C)"
+m abre:n6; o n6a c.beto "select public.cover_cant_arrive(c.sh, 'averia')"; x "update public.shifts set cancelled = true where id in (select sh $C) or guard_id in (select nuevo $C)"
 o nota_abre c.sup2 "$abre c.beto)"; llave n6
 T="$(psql "$D" -qAt -c "select clock_timestamp()")"; sleep 0.3; o nota_reemplaza c.sup2 "$abre c.nuevo)"
 S="$(psql "$D" -qAt -c "select t.id from public.shifts t, cruces.caso c where c.pareja = 'abre:n6' and t.site_id = c.s and t.notes like 'Cobertura:%'")"

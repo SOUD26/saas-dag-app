@@ -3,7 +3,7 @@
 // da uno solo y, a quien llega segundo, le dice quién lo abrió y a qué hora; el pánico suena a los mismos y sale con número.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2);
@@ -80,7 +80,7 @@ module.exports = async (aud) => {
     sup.frenar = false;
 
     await paso('249-4 Pánico de prueba: suena a supervisor y monitoreo, después al administrador, y el caso sale con número', [sup, mon, adm], async () => {
-      await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
+      await entrar(admin, S, ga, S.puesto('Garita principal')); await ga.conSenal();
       const id = uuid(), t0 = Date.now();
       await ga.rpc('trigger_panic', { p_id: id, p_site_id: S.id, p_lat: GEO.lat, p_lng: GEO.lng });
       for (const p of [sup, mon]) await ui.see(p, /PÁNICO|SOS DEL/, { timeout: 20000 });

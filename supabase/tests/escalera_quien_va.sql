@@ -7,6 +7,7 @@ begin;
 \ir dos_conexiones/comun/cupo_de_dos.sql
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
+\ir dos_conexiones/comun/turnos.sql
 \set ordenes `sed -n '/^-- >>> ÓRDENES DE ALERTAS/,/^-- <<< ÓRDENES DE ALERTAS/p' supabase/tests/escalera_de_alertas.sql`
 :ordenes
 
@@ -199,7 +200,7 @@ begin
       update public.profiles set phone = '+50255550100' where id = prueba.u('sup');
       insert into public.guard_sites (guard_id, site_id, company_id) values (prueba.u('g3'), prueba.u('garita-sitio'), prueba.u('empresa')), (prueba.u('g3'), prueba.u('porton-sitio'), prueba.u('empresa'));
       a := pg_temp.vacia(); perform pg_temp.manda('sup', 'g2', 20); perform pg_temp.minutos(2);
-      v := case q when 'va otro' then pg_temp.manda('sup', 'g3', 10) when 'ya tiene guarda' then pg_temp.recibe('g3')
+      v := case q when 'va otro' then pg_temp.manda('sup', 'g3', 10) when 'ya tiene guarda' then coalesce(pg_temp.pasa_turno(prueba.u('turno1'), prueba.u('g3'))::text, '') || pg_temp.recibe('g3')
                   else pg_temp.haz('datos: update public.guard_sites set active = false where guard_id = prueba.u(''g2'') and site_id = prueba.u(''garita-sitio'')') end;
       j := pg_temp.haz('g2: select public.my_cover_off()')::jsonb -> 0 -> 'my_cover_off';
       select o.title || '|' || o.body into v from public.push_outbox o where o.user_id = prueba.u('g2') and o.title like '%Ya no vaya%' order by o.created_at desc limit 1;
@@ -306,6 +307,7 @@ begin
       perform pg_temp.minutos(1); v := v || pg_temp.manda('mon', 'g2', 15); perform pg_temp.minutos(1);
       select count(*) into n from public.alerts z where z.post_id = prueba.u('garita') and z.attend_state = 'en_camino' and z.case_state = 'open';
       r := pg_temp.t(r, 'C130 mandan a uno a cubrir un puesto cuya alerta no ha pasado a administración: va en camino', v !~ 'ERROR' and n > 0, v || n);
+      perform pg_temp.dale_turno(prueba.u(q), prueba.u('garita'));
       v := pg_temp.haz(q || ': ' || prueba.inicia(q, 'garita-sitio', 'inicia-c130')) || pg_temp.recibe(q); perform pg_temp.minutos(1);
       select string_agg(concat_ws(' ', z.kind, z.case_state, z.attend_state, z.cover_state, z.attend_name), ' / ') into w from public.alerts z where z.post_id = prueba.u('garita');
       r := pg_temp.t(r, 'C130 ... otro recibe (' || q || '): resuelta o cerrada, nadie va en camino, ni en la tarjeta ni en los contactos',

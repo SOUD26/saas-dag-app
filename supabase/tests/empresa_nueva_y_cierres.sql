@@ -70,18 +70,18 @@ begin
   insert into public.site_posts (company_id, site_id, name, cover_from, cover_to, shift_hours)
   values (co, s2, 'Recepción', '07:00', '16:00', 8) returning id into pday;
   r := pg_temp.t(r, 'P1 puesto 24 h: necesita guarda a las 7:16 PM',
-    private.post_hours_now(p24, ('2026-12-18 19:16'::timestamp at time zone tz)));
+    private.post_needs_guard(p24, ('2026-12-18 19:16'::timestamp at time zone tz)));
   r := pg_temp.t(r, 'P2 puesto de 7 AM a 4 PM: a las 7:16 PM no necesita guarda',
-    not private.post_hours_now(pday, ('2026-12-18 19:16'::timestamp at time zone tz)));
+    not private.post_needs_guard(pday, ('2026-12-18 19:16'::timestamp at time zone tz)));
   r := pg_temp.t(r, 'P3 puesto de 7 AM a 4 PM: a las 10 AM sí',
-    private.post_hours_now(pday, ('2026-12-18 10:00'::timestamp at time zone tz)));
+    private.post_needs_guard(pday, ('2026-12-18 10:00'::timestamp at time zone tz)));
   update public.site_posts set cover_from = '18:00', cover_to = '06:00', days = '{5}' where id = pday;  -- solo viernes de noche
   r := pg_temp.t(r, 'P4 turno de noche que cruza la medianoche: el viernes 18/12 a las 11 PM sí',
-    private.post_hours_now(pday, ('2026-12-18 23:00'::timestamp at time zone tz)));
+    private.post_needs_guard(pday, ('2026-12-18 23:00'::timestamp at time zone tz)));
   r := pg_temp.t(r, 'P5 y el sábado a las 3 AM también (pertenece al viernes)',
-    private.post_hours_now(pday, ('2026-12-19 03:00'::timestamp at time zone tz)));
+    private.post_needs_guard(pday, ('2026-12-19 03:00'::timestamp at time zone tz)));
   r := pg_temp.t(r, 'P6 el sábado a las 11 PM no (sábado no está en sus días)',
-    not private.post_hours_now(pday, ('2026-12-19 23:00'::timestamp at time zone tz)));
+    not private.post_needs_guard(pday, ('2026-12-19 23:00'::timestamp at time zone tz)));
 
   -- Entrega sin relevo en el puesto de 24 h SIN turnos programados (lo que pasó en Casa el 18/12 a las 7:16 PM).
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
