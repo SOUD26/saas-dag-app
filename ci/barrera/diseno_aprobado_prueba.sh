@@ -92,7 +92,7 @@ echo "--- El carril rápido: solo textos y aspecto (lo decide el código, no la 
 cambio() { monta; g checkout -q -B solo base; mkdir -p "$R/$(dirname "$1")"
   printf '%s\n' "$2" > "$R/$1"; guarda 2026-01-01T09:10:00Z; g branch -f base
   printf '%s\n' "$3" > "$R/$1"; guarda 2026-01-01T12:00:00Z; }
-W=lib/screens/admin/admin_views.dart
+W=lib/screens/admin/client_form.dart
 rapido() { cambio "${4:-$W}" "$2" "$3"; caso "C22 $1: rápido" 0 "no aplica" "hola"; }
 rojo() { cambio "${4:-$W}" "$2" "$3"; caso "C23 $1: rojo" 1 "necesita la sección" "$NINGUNA"; }
 rapido "un texto de pantalla" "Text('Guardar')" "Text('Guardar cambios')"
@@ -100,7 +100,7 @@ rapido "un texto partido en dos renglones" "Text('Guardar')" "Text('Guardar '
   'cambios')"
 rapido "título y ayuda" "F(title: 'a', hintText: 'b')" "F(title: 'c', hintText: 'd')"
 rapido "solo el comentario del texto con dato" "Text('Hola \$nombre') // x" "Text('Buenas \$nombre') // y"
-rapido "márgenes y letra" "P(padding: EdgeInsets.all(8), s: S(fontSize: 12), b: SizedBox(width: 4))" "P(padding: EdgeInsets.all(12), s: S(fontSize: 14), b: SizedBox(width: 6))"
+rapido "márgenes y letra" "P(padding: EdgeInsets.all(8), s: TextStyle(fontSize: 12), b: SizedBox(width: 4))" "P(padding: EdgeInsets.all(12), s: TextStyle(fontSize: 14), b: SizedBox(width: 6))"
 rapido "color e ícono" "I(Icons.add, color: Colors.blue, c: Color(0xFF000000))" "I(Icons.edit, color: Colors.teal, c: Color(0xFF111111))"
 rojo "un nombre de función de la base" "rpc('a_uno')" "rpc('a_dos')"
 rojo "el dato que va dentro del texto" "Text('Hola \$nombre')" "Text('Hola \$otro')"
@@ -119,6 +119,42 @@ rojo "un archivo nativo" "val a = 1" "val a = 2" android/app/src/main/kotlin/X.k
 monta; g checkout -q -B solo base; echo "Text('a')" > "$R/lib/widgets/nuevo.dart"; guarda 2026-01-01T12:00:00Z
 caso "C24 un archivo nuevo de la app: rojo" 1 "necesita la sección" "$NINGUNA"
 cambio lib/condominio/x.dart "a();" "b();"; caso "C25 solo Condominios con «Ninguna: motivo»: como antes, libre" 0 "no aplica" "$NINGUNA"
+
+echo "--- 1.ª revisión (31 dic): solo lo nombrado va rápido, y «aspecto» no esconde ni invierte"
+for a in lib/widgets/app_nav.dart lib/place.dart lib/screens/sites/site_form.dart lib/screens/super/company_rules_card.dart lib/screens/admin/justifications_view.dart lib/widgets/qr_scan_page.dart lib/algo_nuevo.dart; do
+  rojo "C32 un texto en $a, que no está en la lista corta" "Text('a b')" "Text('c d')" "$a"
+done
+rojo "C33 un margen de 9000" "P(padding: EdgeInsets.fromLTRB(14, 0, 14, 14))" "P(padding: EdgeInsets.fromLTRB(9000, 0, 14, 14))"
+rojo "C33 un ícono de tamaño 0" "Icon(Icons.add, size: 25)" "Icon(Icons.add, size: 0)"
+rojo "C33 letra de tamaño 0" "TextStyle(fontSize: 14)" "TextStyle(fontSize: 0)"
+rojo "C33 una caja que aplasta a su hijo" "SizedBox(height: 40, child: b)" "SizedBox(height: 2, child: b)"
+rojo "C33 un tope llamado size" "traer(size: 50)" "traer(size: 20)"
+rojo "C34 un texto vacío" "Text('Pedir auxilio')" "Text('')"
+rojo "C34 el rótulo de un botón" "FilledButton(onPressed: f, child: Text('Confirmar'))" "FilledButton(onPressed: f, child: Text('Rectificar'))"
+rojo "C34 label:" "F(label: 'Confirmar')" "F(label: 'Rectificar')"
+rojo "C34 dos textos intercambiados" "C([Text('Confirmar'), Text('Rectificar')])" "C([Text('Rectificar'), Text('Confirmar')])"
+rojo "C34 un dato con título fuera de una pieza de pantalla" "crear(title: 'norte')" "crear(title: 'sur')"
+rojo "C35 color transparente por su número" "B(color: Color(0xFF0000FF))" "B(color: Color(0x000000FF))"
+rojo "C35 Color.fromARGB" "B(color: Color.fromARGB(255, 0, 0, 0))" "B(color: Color.fromARGB(0, 0, 0, 0))"
+rojo "C35 un color casi invisible" "B(color: Colors.black)" "B(color: Colors.black12)"
+rojo "C36 colores invertidos en una condición" "c = grave ? Colors.red : Colors.green;" "c = grave ? Colors.green : Colors.red;"
+rojo "C36 un texto dentro de un if" "C([if (x) Text('Sí llegó')])" "C([if (x) Text('No llegó')])"
+rojo "C36 un texto dentro de un switch" "f(e) => switch (e) { 1 => Text('Abierta'), _ => Text('x y') };" "f(e) => switch (e) { 1 => Text('Cerrada'), _ => Text('x y') };"
+rapido "C37 un margen y un ícono razonables dentro de una pieza" "W build(BuildContext c) => Card(child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.add, size: 20)));" "W build(BuildContext c) => Card(child: Padding(padding: EdgeInsets.all(12), child: Icon(Icons.add, size: 24)));"
+
+echo "--- 1.ª revisión: el orden no se borra"
+antes_en() { monta; g checkout -q -B solo base; mkdir -p "$R/$(dirname "$1")"; printf '%s\n' "$2" > "$R/$1"; guarda 2026-01-01T09:30:00Z
+  mkdir -p "$R/docs/disenos" "$R/supabase/tests" "$R/supabase/migrations"; printf '%s\n' "$DISENO" > "$R/$RUTA"; printf '%s\n' '-- C1 y C2' > "$R/supabase/tests/puesto.sql"; guarda 2026-01-01T10:00:00Z
+  comenta 1 2026-01-01T11:00:00Z "Diseño: PASA $RUTA $(huella)"; }
+antes_en supabase/migrations/2_b.sql "$SQL"; g mv supabase/migrations/2_b.sql supabase/migrations/3_b.sql; guarda 2026-01-01T12:00:00Z
+caso "C38 la migración escrita antes solo se renombra: frena" 1 "Se programó antes" "$APRUEBA"
+antes_en lib/panic/n.dart "regla();"; g mv lib/panic/n.dart lib/panic/m.dart; printf '%s\n' "$SQL" > "$R/supabase/migrations/2_b.sql"; guarda 2026-01-01T12:00:00Z
+caso "C38 el .dart del pánico escrito antes solo se renombra: frena" 1 "Se programó antes" "$APRUEBA"
+lateral() { antes_en supabase/migrations/2_b.sql "$SQL"; g checkout -q -b lado base; mkdir -p "$R/lib/widgets"; echo z > "$R/lib/widgets/z.dart"; guarda 2026-01-01T11:10:00Z; g rm -q lib/widgets/z.dart; guarda 2026-01-01T11:20:00Z; }
+lateral; g merge --no-edit solo; caso "C39 una rama lateral que pone y quita no borra la memoria: frena" 1 "Se programó antes" "$APRUEBA"
+lateral; g checkout -q solo; g merge --no-edit lado; caso "C39 la principal une la lateral: frena" 1 "Se programó antes" "$APRUEBA"
+monta; echo '# otro' > "$R/docs/disenos/otro.md"; guarda 2026-01-01T12:30:00Z
+caso "C40 un diseño tocado y no listado: frena" 1 "otro.md" "$APRUEBA"
 
 echo "--- La aprobación"
 con_comentario() { monta; comenta 1 "$1" "$2" "${3:-OWNER}"; }

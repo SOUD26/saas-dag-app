@@ -3,27 +3,33 @@
 construyó. Rápido (sin diseño previo) es solo textos y aspecto; todo lo demás, y ante la duda, rojo.
 
 Es rápido si CADA archivo de regla que toca cumple todo:
-  - es un `.dart` de `lib/` que ya existía y sigue existiendo, fuera de las partes delicadas (`DELICADO`);
-  - quitando comentarios y espacios, es la misma lista de piezas de código, y cada pieza que cambia es un texto de
-    pantalla (`Text('…')`, `title:`, `label:`…; lo que va en `${…}` no cambia), una medida (márgenes, letra,
-    redondeo), un ícono, un grosor de letra o un color (no en archivos que hablen de `severity`: ahí el color es regla).
+  - está en la lista corta `RAPIDOS` (lo nuevo y lo no nombrado, rojo), existía antes y sigue existiendo;
+  - quitando comentarios y espacios, es la misma lista de piezas de código, y cada pieza que cambia es:
+    un texto de pantalla (no vacío, fuera de botones, sin intercambiarse con otro; lo que va en `${…}` no cambia),
+    una medida dentro de un rango y en una pieza de pantalla, un ícono, un grosor de letra o un color sólido;
+  - y lo cambiado no está dentro de una condición (`?`, `if`, `switch`, `&&`, `||`).
 
-LÍMITE: no sabe qué significa un texto. Cambiar un mensaje fuera de las partes delicadas por uno falso pasa; lo mira
-quien revisa. Lo nuevo, lo borrado y lo movido va siempre en rojo.
+LÍMITE: no sabe qué significa un texto. Cambiar un mensaje por uno falso pasa; lo mira quien revisa.
 """
 import re
 
-# Partes donde hasta un texto va por el carril rojo: pánico, alertas, avisos, sesión, turnos y puestos, rondas,
-# llegada y GPS, cola sin señal, quién puede.
-DELICADO = re.compile(
-    r"^lib/(?:alerts|panic|push|auth|entry_qr|models|util|screens/(?:guard|gate|monitor|supervisor))/"
-    r"|(?:alert|panic|sos|shift|turno|post|puesto|guard|patrol|round|cover|relief|phone|session|access|permi|push|"
-    r"locat|gps|entry|duty|call|case|monitor|supervisor|auth|login|role|main|ronda|escalat|emergency|gate|terms|"
-    r"version|config|supabase|modules|vista_ven)[^/]*\.dart$")
-CLAVES_DE_TEXTO = {"title", "subtitle", "label", "labelText", "hintText", "helperText", "tooltip", "semanticLabel",
+# Pantallas y piezas sin turnos, alertas, pánico, GPS ni permisos. Sumar una es cambiar esta regla: se revisa como tal.
+RAPIDOS = frozenset((
+    "lib/widgets/brand.dart",
+    "lib/widgets/ring_avatar.dart",
+    "lib/screens/admin/client_form.dart",
+    "lib/screens/admin/profile_gaps_card.dart",
+    "lib/screens/super/company_form.dart",
+    "lib/screens/sites/visitor_companies.dart",
+))
+CLAVES_DE_TEXTO = {"title", "subtitle", "labelText", "hintText", "helperText", "tooltip", "semanticLabel",
                    "semanticsLabel", "emptyText"}
-MEDIDAS = {"fontSize", "size", "iconSize", "elevation", "spacing", "runSpacing", "letterSpacing", "thickness"}
-CAJAS = {"EdgeInsets", "BorderRadius", "Radius"}  # todo número dentro de `EdgeInsets.x(…)` es una medida
+# medida → (mínimo, máximo, piezas de pantalla donde vale)
+MEDIDAS = {"fontSize": (10, 40, ("TextStyle",)), "size": (14, 64, ("Icon",)), "iconSize": (14, 64, ("Icon", "IconButton")),
+           "elevation": (0, 24, ("Card", "Material")), "spacing": (0, 48, ("Wrap", "Row", "Column")),
+           "runSpacing": (0, 48, ("Wrap",)), "letterSpacing": (0, 4, ("TextStyle",)), "thickness": (1, 8, ("Divider",))}
+CAJAS = {"EdgeInsets": (0, 48), "BorderRadius": (0, 48), "Radius": (0, 48)}
+BOTON = re.compile(r"Button|Chip|MenuItem|Action|Segment|Tab$|Radio|Checkbox|Switch")
 PIEZA = re.compile(r"(?P<hueco>\s+|//[^\n]*)|(?P<bloque>/\*)|(?P<texto>r?(?:'''|\"\"\"|'|\"))|(?P<numero>0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)"
                    r"|(?P<nombre>[A-Za-z_$][\w$]*)|(?P<otro>.)", re.S)
 
@@ -95,9 +101,10 @@ def piezas(s):
     return salida
 
 
-def _llamada(p, i):
-    """El nombre antes del paréntesis que encierra la pieza `i` (`EdgeInsets` para `EdgeInsets.all(`), o ''."""
-    hondo = 0
+def _llamadas(p, i):
+    """Las llamadas que encierran la pieza `i`, de adentro hacia afuera: [(nombre completo, abre paréntesis)], y si en
+    el camino hay una condición (`?`, `if`, `switch`, `&&`, `||`)."""
+    nombres, condicion, hondo, hermanos = [], False, 0, False
     for j in range(i - 1, -1, -1):
         v = p[j][1]
         if v in (")", "]", "}"):
@@ -106,32 +113,64 @@ def _llamada(p, i):
             if hondo:
                 hondo -= 1
                 continue
-            if v != "(" or j < 1:
-                return ""
-            return p[j - 3][1] if j >= 3 and p[j - 2][1] == "." else p[j - 1][1]
-    return ""
+            hermanos = False
+            if v == "(" and j:
+                nombre = p[j - 1][1]
+                if j >= 3 and p[j - 2][1] == ".":
+                    nombre = p[j - 3][1] + "." + nombre
+                nombres.append((nombre, j))
+        elif not hondo:
+            if v in (",", ";"):
+                hermanos = True
+            elif not hermanos and (v in ("?", "if", "else", "switch", "case") or (v in ("&", "|") and j and p[j - 1][1] == v)):
+                condicion = True
+    return nombres, condicion
+
+
+def _con_hijo(p, abre):
+    """True si la llamada que abre en `abre` recibe `child:`."""
+    hondo = 0
+    for j in range(abre, len(p)):
+        v = p[j][1]
+        hondo += 1 if v in ("(", "[", "{") else -1 if v in (")", "]", "}") else 0
+        if not hondo:
+            return False
+        if hondo == 1 and v == "child":
+            return True
+    return False
+
+
+def _en_rango(valor, desde, hasta):
+    return not valor.lower().startswith("0x") and desde <= float(valor) <= hasta
 
 
 def _de_aspecto(a, b, p, i, hay_gravedad):
     """True si cambiar la pieza `i` de `a` a `b` es solo texto o aspecto."""
     antes = [x[1] for x in p[max(0, i - 2):i]]
-    if a[0] != b[0]:
+    nombres, condicion = _llamadas(p, i)
+    if a[0] != b[0] or condicion:
         return False
+    llamada, abre = nombres[0] if nombres else ("", 0)
+    clave = antes[0] if len(antes) == 2 and antes[1] == ":" else None
     if a[0] == "texto":
-        clave = len(antes) == 2 and antes[1] == ":" and antes[0] in CLAVES_DE_TEXTO
-        return a[2] == b[2] and (clave or antes == ["Text", "("])
+        pantalla = (clave in CLAVES_DE_TEXTO and llamada[:1].isupper()) or antes == ["Text", "("]
+        boton = any(BOTON.search(n) for n, _ in nombres)
+        return pantalla and not boton and a[2] == b[2] and re.search(r"[^\W_]|\$", b[1][1:-1]) is not None
     if a[0] == "numero":
-        llamada = _llamada(p, i)
-        if llamada == "Color":
-            return not hay_gravedad
-        if llamada in CAJAS:
-            return True
-        clave = antes[0] if len(antes) == 2 and antes[1] == ":" else None
-        return clave in MEDIDAS or (llamada == "SizedBox" and clave in ("width", "height"))
+        if llamada == "Color":  # `Color(0xAARRGGBB)` sólido; `Color.fromARGB` y compañía, rojo
+            return not hay_gravedad and re.fullmatch(r"0[xX][fF]{2}[0-9a-fA-F]{6}", b[1]) is not None
+        caja = CAJAS.get(llamada.split(".")[0])
+        if caja:
+            return _en_rango(b[1], *caja)
+        if llamada == "SizedBox" and clave in ("width", "height"):
+            return not _con_hijo(p, abre) and _en_rango(b[1], 2, 64)
+        desde, hasta, piezas_validas = MEDIDAS.get(clave, (0, -1, ()))
+        return llamada.split(".")[0] in piezas_validas and _en_rango(b[1], desde, hasta)
     if a[0] == "nombre" and len(antes) == 2 and antes[1] == ".":
         if antes[0] in ("Icons", "FontWeight"):
             return True
-        return antes[0] == "Colors" and not hay_gravedad and "transparent" not in (a[1], b[1])
+        translucido = any(x == "transparent" or re.fullmatch(r"(black|white)\d+", x) for x in (a[1], b[1]))
+        return antes[0] == "Colors" and not hay_gravedad and not translucido
     return False
 
 
@@ -139,14 +178,18 @@ def solo_aspecto(antes, despues):
     a, b = piezas(antes), piezas(despues)
     if len(a) != len(b):
         return False
-    hay_gravedad = "severity" in antes or "severity" in despues
-    return all(x == y or _de_aspecto(x, y, b, i, hay_gravedad) for i, (x, y) in enumerate(zip(a, b)))
+    hay_gravedad = "severity" in antes.lower() or "severity" in despues.lower()
+    cambiadas = [(i, x, y) for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    viejos = {x[1] for _, x, _ in cambiadas if x[0] == "texto"}
+    if any(y[0] == "texto" and y[1] in viejos for _, _, y in cambiadas):  # intercambiados
+        return False
+    return all(_de_aspecto(x, y, b, i, hay_gravedad) for i, x, y in cambiadas)
 
 
 def rapido(archivos, antes, despues):
     """`archivos`: los de regla que toca el PR. `antes`/`despues`: ruta → contenido, o None si no estaba o ya no está."""
     for ruta in archivos:
-        if not (ruta.startswith("lib/") and ruta.endswith(".dart")) or DELICADO.search(ruta):
+        if ruta not in RAPIDOS:
             return False
         viejo, nuevo = antes(ruta), despues(ruta)
         if viejo is None or nuevo is None or not solo_aspecto(viejo, nuevo):

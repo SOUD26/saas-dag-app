@@ -5,7 +5,7 @@
      SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
 
 ## Diseño aprobado
-<!-- Carril rojo (todo lo que no sea solo textos y aspecto fuera de las partes delicadas; lo decide `barrera` mirando el
+<!-- Carril rojo (todo lo que no sea solo textos y aspecto en las pocas pantallas que `carril.py` nombra; lo decide `barrera` mirando el
      código): la ruta de cada diseño (docs/disenos/<tema>.md) y el enlace a cada comentario del revisor que lo aprobó
      ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9. Carril rápido: "No aplica: motivo". -->
 

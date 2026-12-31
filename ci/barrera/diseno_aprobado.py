@@ -7,7 +7,7 @@ causa, porque el revisor veía el trabajo ya hecho. Aquí el diseño se revisa p
 El diseño de este candado, con sus casos (C1 a C20): docs/disenos/candado-del-diseno.md.
 
 A QUÉ PR APLICA (función `exige`): a todo el que toque la base, el servidor, el código nativo o la app. Quedan libres
-las pruebas, los documentos, el tema de colores y el carril rápido: solo textos y aspecto fuera de las partes delicadas.
+las pruebas, los documentos, el tema de colores y el carril rápido: solo textos y aspecto en las pocas pantallas que `carril.py` nombra.
 Lo decide `carril.py` mirando el código; lo que diga la descripción no libra a nadie. Los PR que solo tocan Condominios
 (`lib/condominio/`, `condo_*`) siguen como estaban: sin migración y con "Función dueña: Ninguna: motivo", libres.
 
@@ -236,18 +236,21 @@ def revisar_aprobacion(lineas, rutas, tocados, tocan, o):
 
 def revisar_orden(aprobadas, tocados, tocan, o):
     """Nada se programó antes de estar aprobados todos los diseños, ni un objeto antes de la primera versión que ya lo
-    nombraba. Se mira desde la última vez que la rama estuvo sin código de regla, y solo lo que el PR sigue trayendo."""
-    quedan = set(de_regla(tocados))
+    nombraba. No cuenta lo anterior a un commit en que la rama quedó sin código de regla, salvo que se llegue a ello
+    por otro camino que no pase por ese commit."""
+    padres = dict((x.split()[0], x.split()[1:]) for x in git(o.raiz, "log", "--format=%H %P", f"{o.base}..HEAD").split("\n") if x)
     primera, por_objeto = None, {}
-    for c in git(o.raiz, "log", "--reverse", "--topo-order", "--format=%H", f"{o.base}..HEAD").split():
+    pendientes, vistos = [git(o.raiz, "rev-parse", "HEAD")], set()
+    while pendientes:
+        c = pendientes.pop()
+        if c in vistos or c not in padres:
+            continue
+        vistos.add(c)
+        if not de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff", "--no-renames", "--name-only", f"{o.base}...{c}").split("\n")):
+            continue  # la rama estaba sin código de regla: por aquí no se mira más atrás
+        pendientes += padres[c]
         # `--cc`: de una unión solo lo que se escribió en ella; una unión limpia no trae nada.
         archivos = de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff-tree", "--cc", "--no-commit-id", "--name-only", "-r", c).split("\n"))
-        if not archivos:
-            continue
-        if not de_regla(git(o.raiz, "-c", "core.quotePath=off", "diff", "--no-renames", "--name-only", f"{o.base}...{c}").split("\n")):
-            primera, por_objeto = None, {}
-            continue
-        archivos = [a for a in archivos if a in quedan]
         if not archivos:
             continue
         cuando = hora(git(o.raiz, "show", "-s", "--format=%aI", c))
@@ -288,6 +291,9 @@ def main():
                   if r.endswith("/PLANTILLA.md") or not os.path.isfile(os.path.join(o.raiz, r))]
         fallas += [f"El diseño {r} ya estaba publicado: este PR tiene que traer el suyo (nuevo, o ese mismo cambiado) y su aprobación."
                    for r in rutas if r not in tocados and not fallas]
+        fallas += [f"El PR también cambia {a} y la sección no lo lista: cada diseño que se toca va listado y aprobado."
+                   for a in tocados if DISENO.fullmatch(a) and a not in rutas and not a.endswith("/PLANTILLA.md")
+                   and os.path.isfile(os.path.join(o.raiz, a))]
     if not fallas:
         textos = [open(os.path.join(o.raiz, r), encoding="utf-8", errors="replace").read() for r in rutas]
         regla = d.cambia_regla_en_la_base(tocados, o.raiz)

@@ -41,7 +41,7 @@ Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, por
 
 **Dos carriles (Isaac, 2026-12-31). Los decide `barrera` mirando el código, no quien construye:**
 - **Rojo** (diseño aprobado antes, revisor y todas las pruebas): toda migración, `supabase/`, `android/` y todo cambio de `lib/` que no sea del carril rápido.
-- **Rápido** (sin diseño): solo textos de pantalla, medidas, íconos, letra y colores en `.dart` que ya existían, fuera de las partes delicadas (pánico, alertas, avisos, sesión, turnos, puestos, rondas, llegada y GPS, app del guarda, garita, monitoreo y supervisor). La lista exacta y lo que cuenta como texto o aspecto están en `ci/barrera/carril.py`. **Ante la duda, rojo.** Las pruebas obligatorias corren igual.
+- **Rápido** (sin diseño): solo textos y aspecto en unas pocas pantallas sin turnos, alertas, pánico, GPS ni permisos. La lista de archivos y lo que cuenta como texto o aspecto están en `ci/barrera/carril.py`. Lo nuevo, lo no nombrado y **ante la duda, rojo**. Las pruebas obligatorias corren igual.
 - Decir "Ninguna: motivo" en "Función dueña" ya no libra del diseño. Excepción: los PR que solo tocan Condominios (`lib/condominio/`) siguen como antes.
 
 Una migración siempre pide diseño, aunque solo agregue una columna: basta uno de pocos renglones, con dueña "Ninguna: motivo".
@@ -53,9 +53,9 @@ Una migración siempre pide diseño, aunque solo agregue una columna: basta uno 
 4. Si al programar aparece algo que el diseño no dice, se detiene, cambia el diseño y pide otra aprobación. La descripción conserva el enlace de la primera y agrega la nueva. Un PASA se retira borrando o editando su comentario.
 5. El revisor del PR terminado (punto 2) compara el código con el diseño. No repite la discusión del diseño.
 
-**Juntar arreglos:** un PR puede traer varios diseños. La sección "Diseño aprobado" lista cada ruta con su comentario. Cada uno cumple todo por su cuenta, y no se programa nada hasta que estén aprobados todos.
+**Juntar arreglos:** un PR puede traer varios diseños. La sección "Diseño aprobado" lista cada ruta con su comentario, y todo diseño que el PR toca va listado. Cada uno cumple todo por su cuenta, y no se programa nada hasta que estén aprobados todos.
 
-**Si se programó antes de aprobar** (`barrera` lo dice): se quita ese código en un commit, de modo que la rama quede sin cambios en `supabase/`, `android/` ni `lib/`; se aprueba el diseño; y el código se vuelve a poner en commits nuevos. `barrera` cuenta desde la última vez que la rama estuvo sin código. No se reescribe la historia ni se toca la regla de GitHub. El revisor compara el diseño con el código, que ya pudo ver: si el diseño se acomodó a lo escrito, NO PASA.
+**Si se programó antes de aprobar** (`barrera` lo dice): se quita ese código en un commit, de modo que la rama quede sin cambios en `supabase/`, `android/` ni `lib/`; se aprueba el diseño; y el código se vuelve a poner en commits nuevos. `barrera` no mira lo anterior al commit en que la rama quedó sin código. No se reescribe la historia ni se toca la regla de GitHub. El revisor compara el diseño con el código, que ya pudo ver: si el diseño se acomodó a lo escrito, NO PASA.
 
 **Qué comprueba `barrera` sola** (`ci/barrera/diseno_aprobado.py`):
 - Este PR agrega o cambia el diseño, y trae causa, dueña, qué se borra y casos. El de otro PR ya publicado no sirve.
