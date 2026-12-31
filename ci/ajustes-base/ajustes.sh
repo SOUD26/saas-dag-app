@@ -49,7 +49,9 @@ case "$QUE" in
       if ! jq -e --arg b "$CUAL" --arg c "$c" '.[$b] // {} | has($c)' "$VALORES" >/dev/null; then echo "$CUAL $c: no está en valores.json, no se toca"; continue; fi
       quiero=$(jq -c --arg b "$CUAL" --arg c "$c" '.[$b][$c]' "$VALORES"); habia=$(hay "$c")
       if [ "$quiero" = "$habia" ]; then echo "$CUAL $c: ya está en $quiero"; continue; fi
-      if [ "$c" = shared_buffers ]; then pedir PUT config/database/postgres "{\"shared_buffers\":$quiero,\"restart_database\":true}"
+      if [ "$c" = shared_buffers ]; then # el PUT reemplaza todo lo puesto a mano: se manda lo que ya había con este valor cambiado, o sin él
+        pedir GET config/database/postgres
+        pedir PUT config/database/postgres "$(jq -c --argjson v "$quiero" 'del(.shared_buffers) + (if $v == null then {} else {shared_buffers: $v} end) + {restart_database: true}' "$TMP/r")"
       else pedir PATCH postgrest "{\"db_pool\":$quiero}"; fi
       ahora=$(hay "$c")
       [ "$ahora" = "$quiero" ] || { echo "::error::$CUAL $c: se pidió $quiero y quedó $ahora"; exit 1; }
