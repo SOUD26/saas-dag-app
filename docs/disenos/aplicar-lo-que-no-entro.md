@@ -2,7 +2,7 @@
 
 Primer paso de la parte 3 de "sin perder información" (regla base 33). Va antes de que cualquier teléfono use la puerta de `docs/disenos/la-puerta-del-cuaderno.md`, y después de "entra quien tiene turno" (PR 328) y "llegó y no puede recibir" (PR 329). Al publicarse, el guarda no nota nada: su teléfono empieza a usar la puerta en el paso siguiente, y hasta entonces la lista sale vacía y no se muestra.
 
-**Ya lo aprobó Isaac** (regla base 33, 30 dic): lo ven el supervisor del sitio y administración, primero corrigen la causa y después tocan, entra a nombre de su dueño y con su hora, no se salta ninguna regla, y queda quién lo tocó. **Falta mostrarle "Dejarlo sin aplicar"**, que no está en esa regla.
+**Ya lo aprobó Isaac** (regla base 33, 30 dic): lo ven el supervisor del sitio y administración, primero corrigen la causa y después tocan, entra a nombre de su dueño y con su hora, no se salta ninguna regla, y queda quién lo tocó. **Falta mostrarle tres cosas** antes de fusionar: "Dejarlo sin aplicar", que no está en esa regla; que un inicio sin asignación ya no entra solo; y que quien anotó algo puede aplicarlo él mismo.
 
 ## Causa raíz
 
@@ -31,19 +31,23 @@ La base ya no deja nada esperando en el teléfono por una regla que alguien tien
 
 | Qué era | Qué contesta | Suena |
 |---|---|---|
-| Un registro del guarda o de la garita que la base no acepta, por cualquier motivo | `por_revisar` | Lo mismo que hoy: naranja "No se guardó" con 22023, 22P02, 23503, 23505 y 23514; nada con 42501 y P0001 |
+| Un registro del guarda o de la garita con 42501, P0001, 22023, 22P02, 23503, 23505 o 23514: la base dijo que no | `por_revisar` | Lo mismo que hoy: naranja "No se guardó" con 22023, 22P02, 23503, 23505 y 23514; nada con 42501 y P0001 |
 | Iniciar, recibir, entregar o cambiar de puesto, si llegó tarde | `por_revisar` | Igual |
 | Lo mismo, pero en el momento y con señal | `no_aplicada` | Igual |
+| **Cualquier otro código**, por ejemplo dos que se cruzan (40P01) | `otra_vez`, sin cambio: el teléfono la conserva y la repite | A los 10 minutos, "Todavía no se guarda", como hoy |
+| **La base no puede contestar** (57014 y clases 08, 25, 53, 57 y 58) | Falla la llamada entera, sin cambio: no queda respuesta y el teléfono la conserva | Nada |
+| La llave no vale todavía, su dueño no ha entrado o pasó el tope del día | `espera`, sin cambio | Nada |
 | "Llegué", "No puedo llegar" y "Voy tarde" | Como hoy | Como hoy |
 | El teléfono repite uno que ya está en la lista | `por_revisar`, sin escribir ni sonar otra vez | Nada |
 
+- **Una falla pasajera nunca llega a la lista.** Solo queda por revisar lo que la base leyó y no aceptó.
 - **"En el momento" es una respuesta, no un registro.** Beto está ahí, lee por qué no puede recibir y qué hacer. Si le asignan el turno toca otra vez, y su hora cuenta desde que llegó (PR 329). Si cada toque quedara en la lista, tres intentos serían tres renglones de lo mismo. "Tarde" es lo que ya dice `private.note_hour`: más de 5 minutos.
-- **Lo de quien cubre no entra a la lista** porque ahí el "no" es definitivo: ya mandaron a otro o se canceló, y esa llegada no cuenta (contrato de turnos, R17, confirmado por Isaac). Queda anotada con su hora, como hoy. Si llegó "por revisar" por la llave del cuaderno, sí está en la lista.
+- **Lo de quien cubre no entra a la lista** porque ahí el "no" es definitivo: ya mandaron a otro o se canceló, y esa llegada no cuenta (contrato de turnos, R17, confirmado por Isaac). Queda anotada con su hora, como hoy. La única que sí llega a la lista es la que quedó por revisar por la llave del cuaderno, y tiene su propia salida (abajo).
 - **`no_aplicada` queda para lo que nadie puede corregir:** una clase que no existe, algo demasiado largo, o el registro o la foto de otra persona.
 
 ### La pregunta que la puerta dejó abierta
 
-**Un inicio sin asignación ya no entra solo al asignarlo: espera el toque.** La regla base 33 lo dice en ese orden, corregir y después tocar, y así siempre queda quién respondió por esa entrada. Es también lo más seguro: si entrara solo, cargarle un turno a Beto para mañana podría meter callado algo de ayer.
+**Un inicio sin asignación ya no entra solo al asignarlo: espera el toque.** La regla base 33 lo dice en ese orden, corregir y después tocar, y así siempre queda quién respondió por esa entrada. **Cambia algo de hoy, y por eso lo ve Isaac:** ahora entra solo al asignarlo (R12), y desde aquí alguien tiene que tocar. Hasta que toquen, ese turno sale sin llegada.
 
 Quién puede entrar y a qué hora no se decide aquí. Lo decide `private.post_entry` (PR 328) con la hora del toque. Si administración le carga a Beto el turno de esas horas, aunque ya hayan pasado, el mismo registro entra.
 
@@ -57,6 +61,7 @@ Una anotación por llamada, igual que la puerta y por el mismo camino:
 4. La guarda con `private.note_run`: entra como Beto, con la hora de su toque y el reloj del primer envío. Es la función que usa también `public.note_send`, así que pasa por las mismas reglas. **No hay otra forma de entrar.**
 5. Si entra, anota quién la tocó, con qué papel y a qué hora, en el renglón y en `audit_log`, y quita su aviso "No se guardó" si seguía abierto.
 6. Si no entra, se queda en la lista con el motivo nuevo. Nada queda a medias.
+7. Si no había lugar en el freno, o la base falló sin contestar, el renglón queda como estaba. La pantalla lo repite sola hasta 3 veces, esperando lo que le diga la base, o 5 segundos si no dijo nada. Si tampoco, lo dice y deja el botón. Repetir no duplica: el paso 1 lo frena.
 
 **La pantalla junta lo de una persona en un sitio** y tiene un solo botón, "Aplicar los 4". Los manda de uno en uno, en el orden en que Beto los hizo, porque la entrega necesita que antes entre la recepción. Uno que no entra no frena a los demás. Si se corta a la mitad, los que faltan siguen en la lista.
 
@@ -68,9 +73,10 @@ Una anotación por llamada, igual que la puerta y por el mismo camino:
 | Administración | Sí | Sí |
 | Monitoreo, y el supervisor que cubre monitoreo en un sitio que no es suyo | No | No |
 | Guarda, garita, cliente, condómino | No | No |
-| Quien la anotó | Lo suyo no: lo aplica otra persona | No |
 
-De quién es cada sitio lo contesta `private.photo_manages_site`, como en lo demás: `private.note_can` solo agrega que nadie aplica lo suyo y quién puede dejar sin aplicar. Lo que no dice de qué sitio es, o lo que dice uno de otra empresa, lo ve solo administración. El súper administrador puede lo mismo que administración, como en todo lo demás.
+De quién es cada sitio lo contesta `private.photo_manages_site`, como en lo demás: `private.note_can` solo agrega quién puede dejar sin aplicar, y que una llegada a cubrir no se aplica. Lo que no dice de qué sitio es, o lo que dice uno de otra empresa, lo ve solo administración. 
+
+**Quien lo anotó también puede aplicarlo**, si es supervisor de ese sitio o administrador: por ejemplo, el supervisor que cubrió un puesto. Prohibirlo dejaría esos registros sin salida en una empresa con un solo administrador o en un sitio sin otro supervisor. A cambio queda a la vista: "Lo aplicó Sahir, la misma persona que lo anotó", como el pánico que cierra el administrador único. No le da ventaja: pasa por las mismas reglas que si hubiera entrado solo. El súper administrador puede lo mismo que administración, como en todo lo demás.
 
 ### "Dejarlo sin aplicar": `public.note_leave`
 
@@ -84,16 +90,34 @@ La pone la puerta cuando rechaza un inicio o una recepción y `private.post_entr
 
 Quién, qué anotó, a qué hora, por qué no entró y qué le toca hacer. La hora sin comprobar lo dice, con las dos horas. De una visita se ve el nombre y la placa, **nunca el número de documento**. Una foto dice "Con foto" y se ve en su registro cuando entra, con los permisos de siempre.
 
-`private.note_fix` contesta qué corregir a partir de la causa, no del texto del error:
+`private.note_fix` contesta qué corregir. **No decide nada ni mira el texto del error:** le pregunta la causa a quien ya la decide, y escribe el consejo.
 
-| Causa | A administración | Al supervisor |
+| Causa | A quién se la pregunta | A administración | Al supervisor |
+|---|---|---|---|
+| Inicio o recepción sin turno a esa hora | `private.post_entry` | Botón "Cargar su turno", ya con el guarda, el sitio y el día | "Pídale a la administración que le cargue el turno de esa hora." Si puede gestionar turnos (`private.can_manage_shifts`), el mismo botón |
+| Otra persona tenía el puesto, o todavía no era su hora | `private.post_entry`, que ya dice quién y hasta cuándo | Lo que ella dijo, y "Si es un error, corrija los turnos. Si no, déjelo sin aplicar." | Lo que ella dijo, y "Avise a la administración." |
+| Su cuenta o el sitio están desactivados | El dato guardado en `profiles.active` y `sites.active` | "Actívelo para aplicar, o déjelo sin aplicar." | "Avise a la administración." |
+| Llegó por la llave y no se pudo comprobar | La respuesta de `private.note_key_owner`, ya escrita en el renglón | "No se pudo comprobar que lo hizo él en su turno. Llámelo y, si es suyo, aplíquelo." | Igual |
+| Una llegada a cubrir | `private.note_can` | "Esta llegada ya no se puede aplicar: necesitaba la comprobación de ese teléfono en el momento. Llame a Pedro y déjela sin aplicar con lo que le diga." | "Esta llegada ya no se puede aplicar. La revisa la administración." |
+| Cualquier otra, también un teléfono sin registrar | El motivo que dio la base al rechazarla | "No entró: teléfono no registrado. Corrija eso y toque Aplicar." | Igual |
+
+La marca "Inicio sin asignación" también la contesta `private.post_entry`, con su respuesta de que no tenía ningún turno.
+
+### Si por esa ausencia ya había una alerta o un caso
+
+"Aplicar" no agrega ninguna regla de alertas: pasa lo mismo que si el inicio hubiera entrado tarde solo.
+
+| Cómo estaba | Qué pasa al aplicar | Qué ve administración |
 |---|---|---|
-| No tenía turno a esa hora | Botón "Cargar su turno", ya con el guarda, el sitio y el día | "Pídale a la administración que le cargue el turno de esa hora". Si tiene la casilla de gestionar turnos, el mismo botón |
-| Otra persona tenía el puesto a esa hora | "Ana tenía Garita a esa hora. Si es un error, corrija los turnos. Si no, déjelo sin aplicar." | "Ana tenía Garita a esa hora. Avise a la administración." |
-| Teléfono sin registrar | "Apruebe ese teléfono en la ficha del sitio" | "Pídale a la administración que apruebe ese teléfono" |
-| Su cuenta o el sitio están desactivados | "Actívelo para aplicar, o déjelo sin aplicar" | "Avise a la administración" |
-| Llegó por la llave del cuaderno, sin causa que corregir | "No se pudo comprobar que lo hizo él en su turno. Llámelo y, si es suyo, aplíquelo" | Igual |
-| Cualquier otra | El motivo tal como lo dio la base, y "Corrija eso y toque Aplicar" | Igual |
+| La alerta de que no inició sigue abierta | Lo decide `private.late_start_close`, como hoy: la cierra si su puesto ya tiene quien lo cuide. Si sigue vacío, no la cierra | Cerrada, con "El guarda inició turno a las 6:00 AM". O abierta, con esa línea y "Su puesto sigue sin nadie que lo haya recibido" |
+| "Puesto sin guarda" sigue abierta | La recepción hace lo de siempre (contrato de turnos, R19): se cierra sola si la hora comprobada dice que el puesto no estuvo solo más de 5 minutos. Si lo estuvo, o la hora no se pudo comprobar, queda por decidir | Lo de siempre |
+| El caso ya se cerró, con falta o sin falta | **No se reabre y la falta no cambia:** la decide solo el administrador (regla base 36). En ese caso se escribe, sin sonar: "Beto sí inició a las 6:00 AM. El registro entró tarde y lo aplicó Sahir a las 6:40 PM." | Esa línea en el caso, y en "Resueltos" el botón "Ver el caso" |
+
+La línea en el caso cerrado la escribe `public.note_apply`. Cuál es la alerta de ese turno no se adivina: lo dice `private.late_key`, la misma llave con que nació.
+
+### La llegada a cubrir que quedó por revisar por la llave
+
+"Llegué" necesita la llave del pánico de ese teléfono, porque con ella cuenta después su silencio, y la puerta no la guarda nunca. **Así que esa llegada no se puede aplicar, y la pantalla no ofrece el botón.** La ven los dos papeles, para que se sepa que llegó, y administración la saca con "Dejarlo sin aplicar" después de hablar con esa persona. No mueve el puesto ni la cobertura: es de hace horas o días.
 
 ## Qué se borra
 
@@ -116,7 +140,7 @@ Quién, qué anotó, a qué hora, por qué no entró y qué le toca hacer. La ho
 - `lib/screens/admin/admin_shifts.dart`: la marca en el detalle del turno
 - `lib/screens/admin/shift_form.dart`: puede abrirse con el guarda, el sitio y el día ya puestos
 - `docs/disenos/la-puerta-del-cuaderno.md`, versión 14: la tabla de `private.note_verdict` y la pregunta abierta citan este diseño
-- `supabase/tests/una_regla_un_dueno.sql`: nadie más resuelve una anotación, ni entra a nombre de otro, ni decide de qué sitio es; cada una con su función plantada
+- `supabase/tests/una_regla_un_dueno.sql`: nadie más resuelve una anotación, ni entra a nombre de otro, ni decide de qué sitio es, y `private.note_fix` no lee turnos, puestos ni teléfonos por su cuenta; cada una con su función plantada
 - `supabase/tests/puerta_respuestas.sql`: los códigos que cambian de respuesta
 - `supabase/tests/dos_conexiones/comun/candados_lista.txt`: `public.note_apply`, con los mismos candados que `public.note_send`
 
@@ -136,6 +160,10 @@ Quién, qué anotó, a qué hora, por qué no entró y qué le toca hacer. La ho
 | Los dos | Ninguno, sin corregir la causa | "Todavía no pueden entrar: Beto no tiene turno en Casa a esa hora. Corrija eso primero." |
 | Los dos | Otra persona se adelantó | "Sahir ya lo aplicó a las 6:40 PM." |
 | Los dos | Sin señal a la mitad | "Se cortó la conexión. Entraron 2; los demás siguen en la lista. Toque Aplicar otra vez." |
+| Los dos | No había lugar, y ya repitió 3 veces | "El sistema está ocupado. Entraron 2; los demás siguen en la lista. Toque Aplicar en un minuto." |
+| Los dos | La base cortó la llamada, y ya repitió 3 veces | "El sistema no contestó. No se perdió nada: los que faltan siguen en la lista. Toque Aplicar otra vez." |
+| Los dos | En "Resueltos", si lo aplicó quien lo anotó | "Lo aplicó Sahir, la misma persona que lo anotó, a las 6:40 PM." |
+| Administración | En el caso ya cerrado | "Beto sí inició a las 6:00 AM. El registro entró tarde y lo aplicó Sahir a las 6:40 PM." |
 | Administración | "Dejarlo sin aplicar" | "No va a contar como hecho. Queda guardado con su motivo y lo puede aplicar después." |
 | Administración | Motivo corto | "Escriba por qué no se aplica (5 letras o más)." |
 | Los dos | No cargó la lista | "No se pudo cargar. Revise su conexión e intente de nuevo." Nunca una lista vacía |
@@ -158,11 +186,11 @@ El guarda no lee nada nuevo en este paso. Lo que verá en su teléfono va en el 
 | A8 | Ana tenía Garita a esa hora: no entra, dice quién la tenía, y Ana no pierde nada | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A9 | Recibir en el momento y con señal, rechazado: `no_aplicada`, no llega a la lista. A los 5 minutos y un segundo, sí | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A10 | Una novedad rechazada en el momento sí queda en la lista | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A11 | Cada código de error suena o calla igual que antes de este cambio | `supabase/tests/puerta_respuestas.sql` |
+| A11 | Cada código suena o calla igual que antes de este cambio, comparado aparte con la lista del guarda y con la de "Llegué" | `supabase/tests/puerta_respuestas.sql` |
 | A12 | "Llegué" con el turno ya cancelado: ni a la lista ni cuenta | `supabase/tests/puerta_respuestas.sql` |
 | A13 | Cada papel de la tabla, y otra empresa: ve y aplica solo quien dice la tabla | `supabase/tests/aplicar_quien_puede.sql` |
 | A14 | Un supervisor que cubre monitoreo no ve los de un sitio que no es suyo | `supabase/tests/aplicar_quien_puede.sql` |
-| A15 | Nadie aplica lo que anotó él mismo | `supabase/tests/aplicar_quien_puede.sql` |
+| A15 | Una empresa con un solo administrador y un sitio sin supervisor: él ve, aplica y deja sin aplicar. Si era algo suyo, queda escrito que lo aplicó quien lo anotó | `supabase/tests/aplicar_quien_puede.sql` |
 | A16 | El teléfono dice un sitio de otra empresa: lo ve solo la administración de Beto | `supabase/tests/aplicar_quien_puede.sql` |
 | A17 | El supervisor no puede dejar sin aplicar. Administración sí, con motivo, y sin motivo no | `supabase/tests/aplicar_quien_puede.sql` |
 | A18 | La lista no trae número de documento, llave del pánico ni llave del cuaderno | `supabase/tests/aplicar_quien_puede.sql` |
@@ -171,7 +199,7 @@ El guarda no lee nada nuevo en este paso. Lo que verá en su teléfono va en el 
 | A21 | Un ingreso de la garita: se aplica a nombre de la garita | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A22 | Una foto por revisar: al aplicar queda en su registro. Si falta su registro, no entra y lo dice | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A23 | Tenía el aviso "No se guardó": al aplicar se cierra solo, con quién lo aplicó. Los avisos de otros no se tocan | `supabase/tests/aplicar_lo_que_no_entro.sql` |
-| A24 | Un "Llegué" que quedó por revisar por la llave: sin la llave del pánico no entra y dice por qué | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| A24 | Un "Llegué" que quedó por revisar por la llave: nadie puede aplicarlo, dice por qué, y administración lo deja sin aplicar. No mueve el puesto ni la cobertura | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A25 | Pasan 91 días: lo pendiente, lo aplicado a mano y lo dejado sin aplicar siguen ahí | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 | A26 | Dos personas aplican el mismo a la vez: entra una sola vez y la otra lee quién fue | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
 | A27 | Se aplica mientras el teléfono manda el mismo: una sola vez | `supabase/tests/dos_conexiones/aplicar_a_la_vez.sh` |
@@ -181,6 +209,12 @@ El guarda no lee nada nuevo en este paso. Lo que verá en su teléfono va en el 
 | A31 | A 360 y 1280 píxeles se leen completos el motivo y los botones. Sin nada por revisar, la fila no sale | `test/notes_review_test.dart` |
 | A32 | Se corta la conexión a la mitad: dice cuántos entraron y los demás siguen | `test/notes_review_test.dart` |
 | A33 | De punta a punta en la web: Sahir ve lo de Beto y no puede cargar el turno; Josselyn lo carga; Sahir aplica; Josselyn ve la marca | `auditoria/locales/aplicar-lo-que-no-entro.js` |
+| A34 | Un cruce (40P01) o un código desconocido: `otra_vez`, no llega a la lista. 57014 y las clases 08, 25, 53, 57 y 58: falla la llamada entera | `supabase/tests/puerta_respuestas.sql` |
+| A35 | Al aplicar no hay lugar en el freno, o la base corta la llamada: el renglón queda igual y al repetir entra una sola vez | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| A36 | La pantalla repite sola hasta 3 veces y después lo dice | `test/notes_review_test.dart` |
+| A37 | La alerta de que no inició sigue abierta: al aplicar se cierra como si hubiera entrado tarde. Con el puesto todavía vacío, sigue | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| A38 | El caso ya estaba cerrado con falta: no se reabre, la falta no cambia, queda la línea escrita y nada suena | `supabase/tests/aplicar_lo_que_no_entro.sql` |
+| A39 | "Puesto sin guarda" abierta: solo menos de 5 minutos con hora comprobada, se cierra; más, o sin comprobar, queda por decidir | `supabase/tests/aplicar_lo_que_no_entro.sql` |
 
 A1, A3 y A23 salen en rojo con la base de hoy.
 
@@ -191,22 +225,23 @@ A1, A3 y A23 salen en rojo con la base de hoy.
 | Base 33 | El botón, sus dos papeles, la hora, la marca y la lista | A1 a A8, A13, A29 |
 | Base 3, 4 y 5 | Quién entra lo sigue diciendo `private.post_entry` | A4, A8 |
 | Base 27 y P7 | Vale con su hora. Nunca saca a quien ya está por una hora sin comprobar | A5, A6 |
-| Base 36 | La marca no es una falta | A29 |
+| Base 36 | La marca no es una falta, y aplicar no cambia una falta ya decidida | A29, A38 |
 | R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | A1, A10, A25 |
 | R12 | Sin asignación no entra. Cambia que ya no espera en el teléfono, sino en la lista | A1, A2 |
-| R17 | La llegada a un turno cancelado no cuenta | A12 |
+| R17 y R19 | La llegada a un turno cancelado no cuenta. El puesto solo más de 5 minutos queda por decidir | A12, A39 |
 
 ## Decidido por Claude
 
-**Cambia quién puede, así que Isaac lo ve antes de fusionar:**
-- "Dejarlo sin aplicar", solo para administración y con motivo.
+**Cambia quién puede o quién responde, así que Isaac lo ve antes de fusionar:**
+- "Dejarlo sin aplicar", solo para administración y con motivo;
+- quien anotó algo puede aplicarlo él mismo si es supervisor del sitio o administrador, y queda escrito;
+- un inicio sin asignación espera el toque aunque ya le hayan cargado el turno. Es el orden que dice la regla base 33, pero hoy entra solo (R12).
 
 **No cambia quién puede, a quién le suena ni quién responde:**
-- un inicio sin asignación espera el toque aunque ya le hayan cargado el turno: es la regla base 33 leída al pie de la letra;
 - lo rechazado en el momento y con señal, al iniciar o moverse de puesto, no va a la lista;
-- nadie aplica lo que anotó él mismo;
-- la lista no suena: solo se ve cuántos hay;
+- la lista no suena. **Isaac debe saberlo:** el número se ve al abrir el inicio, así que un registro que tampoco abrió su aviso puede pasar días sin que nadie lo mire;
 - un solo botón por persona y sitio, no uno por registro;
+- lo aplicado sobre un caso ya cerrado solo escribe una línea en él;
 - aplicar quita el aviso "No se guardó" con el nombre de quien lo aplicó.
 
 ## Lo que queda sin comprobar
