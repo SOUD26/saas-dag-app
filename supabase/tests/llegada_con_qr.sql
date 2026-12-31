@@ -478,7 +478,7 @@ begin
         if not b2 then
           r := pg_temp.t(r, 'K2 hora sin comprobar de antes de su turno: no entra' || c3, pg_temp.rechaza(x.b,
             format('select public.record_verification(gen_random_uuid(), %L, null, %L, %L, null, null, 14.6, -90.5, null, null, %L, null, 10, null, %L)', x.s, 'shift_start', 'password_fallback',
-              now() - make_interval(hours => n, mins => 1), ck), 'Su turno en Portón empieza a las %'));
+              now() - make_interval(hours => n, mins => 1), ck), 'Su turno en Portón empieza a la%'));  -- "a la" de 1:00 a 1:59, "a las" el resto del día
           ck := jsonb_build_object('sent', now(), 'good_at', now());
         end if;
         v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - case when b2 then make_interval(hours => n, mins => 1) else '0' end, ck); j := private.shift_state(t);

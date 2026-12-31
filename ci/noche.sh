@@ -14,7 +14,9 @@ ABRE=23; CIERRA=5   # hora de Guatemala (UTC-6 todo el año)
 PRUEBAS="simulacro:70 maestro-guarda:85 matriz-roles:35"
 # Solo a mano: usan la misma ventana, pero no se lanzan solas ni se echan de menos en la mañana.
 A_MANO="medida-cuaderno:60"
-# Recorridos de fallas ya corregidas: una vez al día, a cualquier hora. Traen su propia base, así que no hacen fila ni tienen minutos.
+# Recorridos de fallas ya corregidas: una vez al día, de noche, para no quitarles máquina a los PR (GitHub corre 20 trabajos a
+# la vez). Si pasan dos noches sin lanzarse (GitHub no despertó), se lanzan a la hora que sea: no se pierden callados.
+# Traen su propia base, así que no hacen fila ni tienen minutos.
 DIARIAS="auditoria-local auditoria-emulador"
 NACIO=$(date -u -d 2026-12-26T05:00:00Z +%s)   # primera noche con este horario: las anteriores no se revisan
 REVISION="Revisión de la mañana"               # nombre del paso de noche.yml que da la noche por revisada
@@ -64,13 +66,13 @@ ultima_diaria() { # cómo terminó la última corrida diaria de este flujo en es
   gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/$1.yml/runs" -f per_page=50 -f branch="$GITHUB_REF_NAME" -f status=completed \
     --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and (.display_title // "" | endswith("(diaria)")))][0].conclusion // ""'
 }
-# Los recorridos diarios, a cualquier hora (base propia: no estorban al staging). Al lanzar la de hoy se mira la anterior: si
-# salió en rojo se avisa, una vez al día.
-diarias() {
+# Los recorridos diarios (base propia: no estorban al staging). Al lanzar la de hoy se mira la anterior: si salió en rojo se
+# avisa, una vez al día.
+diarias() { # desde cuándo una corrida cuenta como ya lanzada
   local f hay antes rojas=""
   for f in $DIARIAS; do
-    hay=$(corridas "$f" $(( AHORA - 20 * 3600 )) "$AHORA") || sin_respuesta
-    if [ -n "$hay" ]; then echo "$f: ya se lanzó hoy."; continue; fi
+    hay=$(corridas "$f" "$1" "$AHORA") || sin_respuesta
+    if [ -n "$hay" ]; then echo "$f: no toca lanzarla."; continue; fi
     antes=$(ultima_diaria "$f") || sin_respuesta
     lanzar_flujo "$f" $(( AHORA - 60 )) -f "inputs[diaria]=true"
     [ -z "$antes" ] || [ "$antes" = success ] || rojas="$rojas $f"
@@ -96,10 +98,11 @@ lanzar)
       lanzar_flujo "$f" "$ABRIO"
       va=$(( va + m + 5 ))   # 5 min para cambiar de turno
     done
-    diarias
+    diarias "$ABRIO"
     exit 0
   fi
-  diarias
+  # De día, solo si no se lanzó ni anoche ni anteanoche.
+  diarias $(( ABRIO - 86400 ))
   echo "Son las $(hora "$AHORA") de Guatemala: de día no se lanzan pruebas del staging."
   [ "$ABRIO" -ge "$NACIO" ] || { echo "Anoche este horario todavía no existía."; exit 0; }
   hoy=$(corridas noche "$CERRO" "$AHORA") || sin_respuesta

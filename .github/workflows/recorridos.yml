@@ -3,7 +3,7 @@ name: recorridos
 # Los recorridos de fallas ya corregidas de turnos, alertas y pánico, en cada pull request y solo los del tema tocado.
 # Qué recorridos: ci/recorridos.txt. Qué tema toca un cambio: ci/recorridos-temas.sh. Cada recorrido con base local nueva:
 # nunca toca staging ni la real. Sin condiciones `if`: si no toca el tema lo decide ci/recorridos-correr.sh y lo dice.
-# Falta que Isaac los sume a la regla de la rama (ci/chequeos-obligatorios.txt, "pendiente:").
+# Los cuatro son obligatorios en la regla de la rama (ci/chequeos-obligatorios.txt).
 on:
   pull_request:
     branches: [app-login]
