@@ -66,12 +66,20 @@ jobs:
       - name: Medir, cambiar y volver a medir
         run: |
           set -o pipefail
-          medir() { bash ci/ajustes-base/ajustes.sh staging memoria; node ci/ajustes-base/carga.js "$1"; sleep 45; bash ci/ajustes-base/ajustes.sh staging memoria; }
-          contesta() { for i in $(seq 1 30); do curl -fsS -m 10 -o /dev/null -X POST "$E2E_SUPABASE_URL/rest/v1/rpc/app_min_build" -H "apikey: $E2E_SUPABASE_KEY" -H 'Content-Type: application/json' -d '{}' && return 0; sleep 10; done; echo "::error::El staging no volvió a contestar"; return 1; }
+          # Dos veces cada forma, y cada una recién reiniciada: así se compara lo mismo con lo mismo.
+          echo '{"staging":{"shared_buffers":null,"db_pool":null}}' > /tmp/automatico.json
+          # 401 también sirve: lo dice la base al que entra sin cuenta. Lo que no sirve es que no conteste.
+          contesta() { for i in $(seq 1 30); do case "$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$E2E_SUPABASE_URL/rest/v1/companies?select=id&limit=1" -H "apikey: $E2E_SUPABASE_KEY" || true)" in 200|401) return 0 ;; esac; sleep 10; done; echo "::error::El staging no volvió a contestar"; return 1; }
+          fase() { # fase NOMBRE VALORES EXIGE
+            VALORES="$2" bash ci/ajustes-base/ajustes.sh staging aplicar || return 1
+            sleep 40; contesta || return 1; sleep 20
+            bash ci/ajustes-base/ajustes.sh staging memoria || return 1
+            EXIGE="$3" node ci/ajustes-base/carga.js "$1" || return 1
+            bash ci/ajustes-base/ajustes.sh staging memoria
+          }
           {
-            medir "antes" &&
-            bash ci/ajustes-base/ajustes.sh staging aplicar && sleep 20 && contesta && sleep 60 &&
-            medir "después"
+            fase "automático 1" /tmp/automatico.json "" && fase "ajustado 1" ci/ajustes-base/valores.json 1 &&
+            fase "automático 2" /tmp/automatico.json "" && fase "ajustado 2" ci/ajustes-base/valores.json 1
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Apagar los relojes
         if: always()
