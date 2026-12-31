@@ -132,6 +132,16 @@ begin
                                  p_clock => jsonb_build_object('age_s', p_hace * 60));
   execute 'reset role';
 end $f$;
+-- "Entregar" que se tocó sin señal hace p_hace minutos y entra ahora.
+create function pg_temp.entrega(g uuid, p_a uuid, p_hace int) returns void language plpgsql as $f$
+begin
+  perform pg_temp.como(g);
+  perform public.record_handover(gen_random_uuid(), p_a, 'delivery', '[]'::jsonb, p_happened_at => now() - make_interval(mins => p_hace),
+                                 p_clock => jsonb_build_object('age_s', p_hace * 60));
+  execute 'reset role';
+  -- El acta se anota con la hora verdadera y esta prueba mide con la de inicio: sin esto, "a los 5 min" depende de lo que haya tardado.
+  update public.post_handovers set created_at = now() where actor_id = g and post_id = p_a and kind = 'delivery' and created_at > now();
+end $f$;
 do $$
 declare
   co uuid := gen_random_uuid(); sup uuid; adm uuid; x record; r text := ''; a1 public.alerts%rowtype; a2 public.alerts%rowtype; v text; u uuid;
@@ -1105,6 +1115,27 @@ begin
       (select count(*) from public.alerts a where a.post_id = x.p) = 1
       and (select count(*) from public.alert_messages m where m.alert_id = a2.id and m.body = 'El problema sigue y nadie lo está atendiendo: vuelve a sonar.') = 1);
   end loop;
+
+  -- ===== C9 y C13 de docs/disenos/la-estancia-guarda-la-hora-del-toque.md: lo que entra tarde =====
+  -- Entregó hace 6 horas sin señal y entra ahora. La recepción del relevo viene un minuto detrás, en otro teléfono.
+  x := pg_temp.sitio(co, sup); perform pg_temp.mueve(x.p, 'reception', x.a, 8 * 60); perform pg_temp.entrega(x.a, x.p, 6 * 60);
+  perform pg_temp.vuelta(x.s); n := pg_temp.abiertas(x.p); perform pg_temp.pasan(x.s, 1); perform pg_temp.recibe(x.b, x.p, 6 * 60);
+  perform pg_temp.vuelta(x.s); perform pg_temp.pasan(x.s, 10); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'C9 la entrega entra 6 horas después y el relevo un minuto detrás: no suena nada', n = 0
+    and not exists (select 1 from public.alerts a where a.post_id = x.p));
+  x := pg_temp.sitio(co, sup); perform pg_temp.mueve(x.p, 'reception', x.a, 8 * 60); perform pg_temp.entrega(x.a, x.p, 6 * 60);
+  perform pg_temp.pasan(x.s, 4); perform pg_temp.vuelta(x.s); n := pg_temp.abiertas(x.p); perform pg_temp.pasan(x.s, 2); perform pg_temp.vuelta(x.s);
+  a2 := pg_temp.roja(x.p);
+  r := pg_temp.t(r, 'C9 y si el relevo no entra: una roja a los 5 min de saberse, que dice la hora verdadera [' || n || ', ' || coalesce(a2.detail, 'nada') || ']',
+    n = 0 and pg_temp.abiertas(x.p) = 1 and a2.detail like '%se entregó a las ' || private.hora(co, (select h.happened_at from public.post_handovers h where h.post_id = x.p and h.kind = 'delivery')) || ' %'
+    and (select h.created_at - h.happened_at > interval '5 hours' from public.post_handovers h where h.post_id = x.p and h.kind = 'delivery'));
+  -- Suena la roja y, 70 minutos después, entra que B lo había recibido 10 minutos antes de que sonara.
+  x := pg_temp.sitio(co, sup); perform pg_temp.mueve(x.p, 'reception', x.a, 3 * 60); perform pg_temp.mueve(x.p, 'delivery', x.a, 20);
+  perform pg_temp.vuelta(x.s); a1 := pg_temp.roja(x.p); n := pg_temp.abiertas(x.p); perform pg_temp.pasan(x.s, 70); perform pg_temp.recibe(x.b, x.p, 80);
+  a2 := pg_temp.roja(x.p); perform pg_temp.vuelta(x.s);
+  r := pg_temp.t(r, 'C13 entra que ya lo había recibido antes de que sonara: esa alerta se cierra y no nace otra',
+    n = 1 and a1.id = a2.id and not private.relief_case_open(a2) and pg_temp.abiertas(x.p) = 0
+    and (select g.since = now() - interval '80 minutes' from private.post_people(x.p) g where g.guard_id = x.b and g.counts));
 
   raise exception E'\nINFORME:%', r;
 end $$;

@@ -43,6 +43,10 @@ create function pg_temp.late(p_quien text, p_sitio text, p_ultimo numeric, p_fue
   values (est.i(p_quien), est.i(p_sitio), est.i('empresa'), est.hora(p_ultimo), est.hora(p_ultimo), p_fuera is null, est.hora(p_fuera))
   on conflict (guard_id) do update set site_id = excluded.site_id, last_beat_at = excluded.last_beat_at, happened_at = excluded.happened_at,
     inside_site = excluded.inside_site, outside_since = excluded.outside_since $$;
+-- Lo que firmó sin señal en el minuto p_toque y entra ahora, por la misma puerta que usa el teléfono.
+create function pg_temp.tarde(p_quien text, p_puesto text, p_tipo text, p_toque numeric) returns text language sql as $$
+  select est.pide(p_quien, format('select ''entró'' from public.record_handover(gen_random_uuid(), %L, %L, ''[]'', p_happened_at => %L, p_clock => %L)', est.i(p_puesto), p_tipo, est.hora(p_toque),
+    jsonb_build_object('age_s', round((est.min() - p_toque) * 60), 'sent', reloj.now()))) $$;
 create function pg_temp.ronda() returns uuid language sql as $$
   insert into public.company_modules (company_id, module, enabled) values (est.i('empresa'), 'rondas', true) on conflict (company_id, module) do update set enabled = true;
   insert into public.patrol_settings (site_id, company_id, enabled, by_zone, every_minutes) values (est.i('Casa'), est.i('empresa'), true, false, 720) on conflict (site_id) do nothing;
@@ -125,6 +129,20 @@ begin
   perform pg_temp.di('C15 Ana lo volvió a recibir dos veces: lo tiene desde la primera, y la última acta es la de las 2:00',
     (select date_trunc('minute', g.held_since) = est.hora(0) and date_trunc('minute', g.since) = est.hora(120) from private.post_people(est.i('Garita')) g),
     (select concat_ws(' ', g.held_since, g.since) || ' ' || est.hay() from private.post_people(est.i('Garita')) g));
+
+  -- La estancia guarda la hora del toque (docs/disenos/la-estancia-guarda-la-hora-del-toque.md, C10): turno de 7 días con un día sin señal en medio.
+  perform est.mundo(); update public.shifts set ends_at = est.hora(7 * 1440) where id = est.i('turno');
+  perform est.recibe('Leo', 'Garita'); perform est.va(3 * 1440); perform pg_temp.late('Leo', 'Casa', 3 * 1440);
+  perform est.va(4 * 1440 - 1);
+  perform pg_temp.di('C10 (reglas base 3 y 27) un día entero sin señal: la estancia sigue abierta', est.hay() like 'Leo tiene Garita%' and est.hay() not like '%|%', est.hay());
+  perform est.va(4 * 1440); perform pg_temp.late('Leo', 'Casa', 4 * 1440);
+  perform pg_temp.di('C10 vuelve la señal: es la misma y única estancia, desde el primer día, y cuenta', (select count(*) from public.post_stays t where t.guard_id = est.i('Leo')) = 1
+      and (select date_trunc('minute', g.held_since) = est.hora(0) from private.post_people(est.i('Garita')) g) and (select g.counts from private.post_guards(est.i('Garita')) g), est.hay());
+  a := pg_temp.tarde('Leo', 'Garita', 'reception', 3.5 * 1440);
+  perform pg_temp.di('C10 si en medio volvió a recibir sin señal, se renueva sin hueco y lo tiene desde el primer día',
+    a = 'entró' and not exists (select 1 from private.post_empty(est.i('Garita')))
+      and (select date_trunc('minute', g.held_since) = est.hora(0) from private.post_people(est.i('Garita')) g)
+      and (select g.counts from private.post_guards(est.i('Garita')) g), a || '; ' || est.hay());
 
   -- La roja de un puesto que nadie ha recibido, por los dos relojes y en los dos órdenes.
   foreach a in array array['puesto primero', 'turno primero'] loop

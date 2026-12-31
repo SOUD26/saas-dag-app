@@ -10,12 +10,13 @@ begin;
 create function pg_temp.difs() returns text language sql stable as $$
   select string_agg(d, '; ') from (
     select sp.name || case
-      when to_jsonb(a) is distinct from to_jsonb(b) then ' vacío: antes ' || coalesce(to_jsonb(a)::text, 'nada') || ' ahora ' || coalesce(to_jsonb(b)::text, 'nada')
+      -- Los 5 minutos cuentan desde que el sistema lo supo: la hora de entrada del acta, que aquí va unos segundos detrás de la del toque.
+      when to_jsonb(a) - 'alert_at' is distinct from to_jsonb(b) - 'alert_at' or a.alert_at is null <> (b.alert_at is null) or abs(extract(epoch from a.alert_at - b.alert_at)) >= 60 then ' vacío: antes ' || coalesce(to_jsonb(a)::text, 'nada') || ' ahora ' || coalesce(to_jsonb(b)::text, 'nada')
       when est.antes_fuera_de_horario(sp.id) is distinct from private.post_off_hours(sp.id) then ' fuera de horario'
       when a.reason is not null and s.state not in ('empty', 'coming') then ' vacío para la alerta y ' || s.state || ' en la pantalla'
       when a.alert_at <= reloj.now() and s.state = 'empty' and s.level <> 'red' then ' le toca la roja y sale ' || s.level
       when s.red_at <= reloj.now() then ' dice que suena a una hora que ya pasó'
-      when s.red_at <> a.alert_at then ' dice que suena en el minuto ' || pg_temp.m(s.red_at) || ' y suena en el ' || pg_temp.m(a.alert_at) end as d
+      when s.red_at <> b.alert_at then ' dice que suena en el minuto ' || pg_temp.m(s.red_at) || ' y suena en el ' || pg_temp.m(b.alert_at) end as d
       from public.site_posts sp
       left join lateral est.antes_vacio(sp.id) a on true left join lateral private.post_empty(sp.id) b on true left join lateral private.post_state(sp.id) s on true
      where sp.company_id = est.i('empresa')) q where d is not null $$;

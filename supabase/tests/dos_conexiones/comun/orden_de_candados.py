@@ -35,6 +35,9 @@ TEMAS = {"door:": (("public.door_attempt",), "primero"), "admin-action:": (("pub
          "panic-ticket:": (("private.panic_by_ticket",), "primero"), "beat:": (("private.guard_beat_store",), "primero"), "shift_snapshot:": (("private.shift_snapshot_refresh",), "foto"),
          "patrol-points:": (("public.save_patrol_points", "public.save_site_marks", "public.save_site_outline"), "primero"),
          "guard_track:": (("private.track_store",), "primero")}
+# Candados que nunca se esperan: si están ocupados, la función contesta que no hay lugar y sale. Quien no espera no puede trabar a nadie, así que no
+# llevan paso en el orden. Solo esa función y solo con pg_try_advisory_xact_lock (docs/disenos/la-puerta-del-cuaderno.md, el freno).
+NO_ESPERAN = {"note_turn": "private.note_turn", "note_turn_all": "private.note_turn"}
 # Los únicos disparadores que corren al final de la operación, justo antes de guardarla: en qué tabla y qué función corren.
 AL_FINAL = {"trg_alert_number": ("public.alerts", "private.alert_number_last")}
 # Tablas de fuera que sí se escriben: cerrar la sesión de una cuenta y la limpieza del historial de relojes. Nada de aquí cuelga de ellas.
@@ -282,6 +285,7 @@ class Formas:
             if x.startswith("cron.") and self.n.split(".")[0] != "cron" and "schedule" in x: self.no("programa un reloj desde una función", [x])
             if ADVISORY.fullmatch(x) and self.n not in DUENAS:
                 tema = next((cadena(y) for y in t[i:] if cadena(y)), None)
+                if x.split(".")[-1] == "pg_try_advisory_xact_lock" and NO_ESPERAN.get(tema) == self.n: continue
                 if self.n not in TEMAS.get(tema, ((),))[0] or lugar != "simple" or t[0] != "perform" or not x.endswith("pg_advisory_xact_lock"): self.no("pide un candado a mano, sin su dueña", t[i:])
             if x == "for" and sig in ("update", "no", "share", "key"):
                 tb, of = filas_tomadas(t, i)

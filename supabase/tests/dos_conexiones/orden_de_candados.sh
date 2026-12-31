@@ -10,6 +10,8 @@
 # C25 de docs/disenos/estancias-en-el-puesto.md: el candado de la persona es el paso 0 del mismo orden. Sus cambios malos son zz70 y zz71.
 # C16 de docs/disenos/relojes-que-comparten-conexion.md: cada revisión de private.clock_steps se lee como un reloj más, y el único texto armado que
 #   se acepta es el de private.clock_lap, con esas palabras exactas. Sus cambios malos son zz80 a zz82 y "private.clock_lap sentencia desconocida".
+# C34 de docs/disenos/la-puerta-del-cuaderno.md: la puerta del cuaderno (public.note_send) se lee como una más, y el espía la mide en la sección 8 de
+#   comun/espia_puertas.sh. Sus cambios malos son los de note_turn (el freno que espera) y note_key_issue (otra que pide sus lugares).
 # Uso: orden_de_candados.sh <url de la base de pruebas>. No escribe en ella: trabaja en copias que borra al terminar.
 #   SOLO_LEER=1  solo la lectura de C126 sobre la base, sin copias (medio minuto)
 set -u
@@ -25,7 +27,7 @@ t "C126 $(grep '^INFORME' "$TMP/hoy" | sed 's/^INFORME: //')" "$([ "$bien" = 0 ]
 # ── El guion, contra cambios malos ──
 copia candados_falsos "$COMUN/cambios_falsos.sql"; F1="$COPIA"
 copia candados_nuestras "$COMUN/cambios_falsos_en_las_nuestras.sql"; F2="$COPIA"
-lee "$F1" > "$TMP/f1" & lee "$F2" > "$TMP/f2" & wait
+lee "$F1" > "$TMP/f1"; lee "$F2" > "$TMP/f2"  # una después de la otra: juntas piden más de 13 GB y la máquina mata a una
 revisa() {  # archivo de cambios, informe
   awk -f "$COMUN/en_rojo.awk" "$2" > "$2.rojo"
   sed -nE 's/^ *-- falso: (.*) · (.*)/\1~\2/p' "$COMUN/$1" > "$TMP/esperados"
