@@ -16,6 +16,11 @@ end $$;
 create function pg_temp.di(p_caso text, p_bien boolean, p_salio text default '') returns void language sql as $$
   insert into informe (renglon) values (p_caso || case when coalesce(p_bien, false) then ': ok' else ' [' || coalesce(p_salio, 'nulo') || ']: FALLA' end) $$;
 
+-- Un acta que se tocó sin señal en el minuto p_toque, con la hora comprobada, y entra ahora.
+create function pg_temp.tarde(p_quien text, p_puesto text, p_tipo text, p_toque numeric) returns text language sql as $$
+  select est.pide(p_quien, format('select ''entró'' from public.record_handover(gen_random_uuid(), %L, %L, ''[]'', p_happened_at => %L, p_clock => %L)', est.i(p_puesto), p_tipo, est.hora(p_toque),
+    jsonb_build_object('age_s', round((est.min() - p_toque) * 60), 'sent', reloj.now()))) $$;
+
 do $$
 declare a text; b text; j jsonb; k jsonb; v uuid; x record;
 begin
@@ -74,7 +79,7 @@ begin
   on conflict (user_id) do update set site_id = excluded.site_id, happened_at = excluded.happened_at, last_fix_at = excluded.last_fix_at, inside_site = true, outside_since = null;
   perform pg_temp.queda('C12 (regla base 28) Sahir cubre y un día después nadie lo relevó: ningún reloj lo saca', 'Sahir cubre Garita 12:30', 'igual', (select count(*) = 1 from private.post_people(est.i('Garita')) where event_id is not null and counts));
   perform est.va(120 + 1440 + 60); perform private.cover_left_check(est.i('Garita'));
-  perform pg_temp.queda('C12 (regla base 28) calla una hora: termina porque se fue', 'Sahir cubrió Garita 12:30 a 15:00 cover_left', 'igual', (select count(*) = 0 from private.post_people(est.i('Garita')) where event_id is not null));
+  perform pg_temp.queda('C12 (regla base 28) calla una hora: termina porque se fue', 'Sahir cubrió Garita 12:30 a 14:00 cover_left', 'igual', (select count(*) = 0 from private.post_people(est.i('Garita')) where event_id is not null));
 
   -- Cambian el turno que alguien cubre.
   perform est.mundo(); perform est.va(25); perform est.manda('Sahir'); perform est.va(30); perform est.llega('Sahir'); perform est.va(35);
@@ -103,9 +108,9 @@ begin
   perform est.ya('Sahir', format('select public.shift_cover(%L, %L, null, ''prueba'', %L)', v, est.i('Sahir'), est.hora(35)));
   perform est.va(30); perform est.llega('Sahir', null, v); perform est.va(31); j := est.llega('Sahir', 25);
   perform pg_temp.queda('C15 Sahir toca en Garita 12:25 sin señal, llega a Bodega 12:30, y el primero entra 12:31: cuenta en Garita y en ninguno de más',
-    'Sahir cubrió Bodega 12:30 a 12:31 cover_left | Sahir cubre Garita 12:31', 'igual', (j ->> 'ok')::boolean and j ->> 'late' is null);
+    'Sahir cubre Garita 12:25 | Sahir cubrió Bodega 12:30 a 12:31 cover_left', 'igual', (j ->> 'ok')::boolean and j ->> 'late' is null);
   perform est.mundo(); perform est.va(20); perform est.manda('Juan'); perform est.va(27); perform est.recibe('Juan', 'Portón'); perform est.va(30); perform est.llega('Juan', 25);
-  perform pg_temp.queda('C15b Juan toca sin señal, recibe Portón, y el "Llegué" entra de último: está en Portón', 'Juan tiene Portón 12:27 | Juan cubrió Garita 12:30 a 12:30 received');
+  perform pg_temp.queda('C15b Juan toca sin señal, recibe Portón, y el "Llegué" entra de último: está en Portón', 'Juan cubrió Garita 12:25 a 12:27 received | Juan tiene Portón 12:27');
   perform est.mundo(); perform est.recibe('Eva', 'Portón'); perform est.va(20); perform est.manda('Eva'); perform est.va(31); perform est.entrega('Eva', 'Portón'); perform est.llega('Eva');
   perform pg_temp.queda('C15c Eva entrega Portón y llega a Garita, y entra junto', 'Eva tuvo Portón 12:00 a 12:31 delivered | Eva cubre Garita 12:31');
   for x in select * from (values ('nada más', 'Juan tiene Bodega 12:30'), ('lo entrega', 'Juan tuvo Bodega 12:30 a 12:40 delivered'), ('lo relevan', 'Juan tuvo Bodega 12:30 a 12:40 displaced | Beto tiene Bodega 12:40'),
@@ -120,12 +125,12 @@ begin
     else j := est.llega('Juan', 25); end if;
     a := est.hay(); b := est.difs();
     perform pg_temp.di('C15d Juan toca sin señal, recibe en otro sitio, pasa esto: ' || x.que || ', y entra el aviso: no queda cubriendo Garita',
-      a !~ 'Juan cubre' and b = 'igual' and x.queda = regexp_replace(a, ' ?\|? ?Juan cubrió Garita 12:45 a 12:45 received', '') and est.recarga() = 'igual', a || '; ' || b);
+      a !~ 'Juan cubre' and b = 'igual' and x.queda = regexp_replace(a, 'Juan cubrió Garita 12:25 a 12:30 received \| ', '') and est.recarga() = 'igual', a || '; ' || b);
   end loop;
 
   -- Lo cambian por otro.
   for x in select * from (values
-      ('tocó antes del cambio', 30, 'nada', 'Juan cubre Garita 12:50', true),
+      ('tocó antes del cambio', 30, 'nada', 'Juan cubre Garita 12:30', true),
       ('tocó después', 38, 'nada', 'nada', false),
       ('tocó antes, pero Eva ya llegó', 30, 'llega Eva', 'Eva cubre Garita 12:40', false),
       ('tocó antes, pero Beto recibió', 30, 'recibe Beto', 'Beto tiene Garita 12:40', false),
@@ -142,7 +147,7 @@ begin
   perform est.va(40); perform est.entrega('Juan', 'Garita'); perform est.va(50); perform est.llega('Juan', 30);
   a := est.hay(); b := est.difs();
   perform pg_temp.di('C15g Juan tenía Garita, tocó, lo cambian por Eva, entrega y entra el aviso: no queda en ninguno (D6)',
-    a = 'Juan tuvo Garita 12:00 a 12:40 delivered | Juan cubrió Garita 12:50 a 12:50 delivered' and b = 'D6 Juan Garita', a || '; ' || b);
+    a = 'Juan tuvo Garita 12:00 a 12:40 delivered | Juan cubrió Garita 12:30 a 12:40 delivered' and b = 'D6 Juan Garita', a || '; ' || b);
 
   -- Repeticiones y tiempo.
   perform est.mundo(); v := gen_random_uuid(); a := est.acta('Ana', 'Garita', 'reception', v); perform est.va(2); b := est.acta('Ana', 'Garita', 'reception', v);
@@ -155,6 +160,15 @@ begin
   perform pg_temp.queda('C16b quince días: hoy deja de contar y la estancia sigue (D5)', 'Ana tiene Garita 12:00', 'D5 Ana Garita');
   perform est.mundo(); perform est.recibe('Ana', 'Garita'); perform est.va(10); perform est.recibe('Ana', 'Garita');
   perform pg_temp.queda('C16c Ana vuelve a recibir el puesto que ya tiene: la anterior termina y sigue ahí', 'Ana tuvo Garita 12:00 a 12:10 renewed | Ana tiene Garita 12:10');
+  -- Dos teléfonos: lo que trabajó antes entra después de que ya recibió otro puesto con señal. No pierde el que tiene, y la historia es la misma en los dos órdenes.
+  perform est.mundo(); perform est.va(120); perform est.recibe('Ana', 'Portón'); perform est.va(180); a := pg_temp.tarde('Ana', 'Garita', 'reception', 0);
+  perform pg_temp.queda('C23 entra la recepción vieja de Garita: Ana sigue en Portón (D7)', 'Ana tuvo Garita 12:00 a 14:00 moved | Ana tiene Portón 14:00', 'D7 Ana Garita, D7 Ana Portón', a = 'entró');
+  perform est.mundo(); perform est.va(120); perform est.recibe('Ana', 'Portón'); perform est.va(180); a := pg_temp.tarde('Ana', 'Garita', 'reception', 0) || pg_temp.tarde('Ana', 'Garita', 'delivery', 119);
+  perform pg_temp.queda('C23 y entra también su entrega vieja (D7)', 'Ana tuvo Garita 12:00 a 13:59 delivered | Ana tiene Portón 14:00', 'D7 Ana Portón', a = 'entróentró');
+  perform est.mundo(); perform est.va(180); a := pg_temp.tarde('Ana', 'Garita', 'reception', 0) || pg_temp.tarde('Ana', 'Garita', 'delivery', 119) || pg_temp.tarde('Ana', 'Portón', 'reception', 120);
+  perform pg_temp.queda('C23 en el otro orden, la misma historia', 'Ana tuvo Garita 12:00 a 13:59 delivered | Ana tiene Portón 14:00', 'igual', a = 'entróentróentró');
+  perform est.mundo(); perform est.va(25); perform est.manda('Juan'); perform est.va(30); perform est.llega('Juan'); perform est.va(60); a := pg_temp.tarde('Juan', 'Portón', 'reception', 5);
+  perform pg_temp.queda('C23 quien cubre no deja de cubrir por una recepción de antes (D7)', 'Juan tiene Portón 12:05 | Juan cubre Garita 12:30', 'D7 Juan Garita', a = 'entró');
   perform est.mundo(); perform est.recibe('Eva', 'Portón'); perform est.recibe('Beto', 'Bodega'); perform est.va(25); perform est.manda('Eva'); perform est.va(30); perform est.llega('Eva');
   perform est.va(35); perform est.recibe('Ana', 'Bodega'); a := est.hay(); b := est.recarga();
   perform pg_temp.di('C17 borrar todo y volver a cargar deja a las mismas personas, en los mismos puestos y desde la misma hora',

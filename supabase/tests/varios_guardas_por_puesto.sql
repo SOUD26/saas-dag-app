@@ -2,6 +2,7 @@
 -- Reproduce el caso real (2026-12-12): un segundo guarda recibió "Garita principal" y borró en silencio al primero.
 -- Datos propios; se deshace sola (termina en error con el INFORME). Esperado: todo "ok".
 \ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$
@@ -48,6 +49,7 @@ begin
 
   -- ===== Cupo 1: el caso real. B recibe donde estaba A sin que A entregara =====
   perform pg_temp.recibe(a, entrada);
+  update public.post_handovers set created_at = created_at - interval '10 minutes' where actor_id = a and site_id = s;
   sev := pg_temp.recibe(b, entrada);
   r := pg_temp.t(r, 'R1 cupo 1: el nuevo (B) queda con el puesto', pg_temp.tiene(s, entrada, b));
   r := pg_temp.t(r, 'R2 cupo 1: el anterior (A) ya no aparece (igual que antes)', not pg_temp.tiene(s, entrada, a));

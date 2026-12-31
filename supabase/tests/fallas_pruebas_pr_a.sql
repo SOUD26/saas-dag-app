@@ -1,6 +1,7 @@
 -- Prueba PR A de las fallas de las pruebas reales (2026-12-15):
 -- candado también al recibir puesto, respuesta a caso cerrado guardada, caso cerrado sin "mensaje nuevo",
 -- pánico rojo hasta la llegada y casos abiertos por sitio. Se deshace sola (termina con el INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/mover_los_hechos.sql
 create function pg_temp.as_user(p uuid) returns void language plpgsql as $f$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);

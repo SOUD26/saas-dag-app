@@ -139,7 +139,7 @@ create function est.difs() returns text language plpgsql stable as $$ begin retu
     union all
     select sp.id, c.user_id, false, null from public.site_posts sp cross join lateral est.antes_cubria(sp.id) c where sp.company_id = est.i('empresa')),
   guardado as (
-    select s.post_id as post, s.guard_id as guard, s.reception_id is not null as tiene, case when s.reception_id is not null then s.since end as since,
+    select s.post_id as post, s.guard_id as guard, s.reception_id is not null as tiene, case when s.reception_id is not null then s.known_since end as since,
            s.reception_id, s.cover_event
       from public.post_stays s where s.ended_at is null and s.company_id = est.i('empresa')),
   d as (
@@ -166,6 +166,10 @@ create function est.difs() returns text language plpgsql stable as $$ begin retu
       when d.en_hoy and not d.tiene and exists (select 1 from ll join public.post_handovers x on x.actor_id = d.guard and x.post_id = d.post and x.kind = 'delivery'
              and x.created_at >= ll.toco and x.created_at < ll.enviado where ll.guard = d.guard and ll.post = d.post) then 'D6'
       when not d.en_hoy and d.tiene and (select h.created_at from public.post_handovers h where h.id = d.reception_id) <= reloj.now() - interval '15 days' then 'D5'
+      -- Con dos teléfonos, algo que firmó antes entró después: antes mandaba lo último que entró.
+      when exists (select 1 from public.post_handovers v where v.actor_id = d.guard and (
+             exists (select 1 from public.post_handovers n where n.actor_id = d.guard and n.created_at < v.created_at and coalesce(n.happened_at, n.created_at) > coalesce(v.happened_at, v.created_at))
+             or exists (select 1 from ll where ll.guard = d.guard and v.created_at >= ll.toco and coalesce(v.happened_at, v.created_at) < ll.toco))) then 'D7'
       else 'SIN NOMBRE' end as n
       from d) y join public.profiles q on q.id = y.guard join public.site_posts z on z.id = y.post); end $$;
 

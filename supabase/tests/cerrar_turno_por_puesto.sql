@@ -50,10 +50,23 @@ begin
   values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours');
 end $f$;
 
+-- Un acta con su implemento, tocada [p_min] minutos antes de ahora y guardada en este momento.
+create function pg_temp.acta(u uuid, p uuid, k text, p_min int, p_estado text default 'ok') returns void language plpgsql as $f$
+declare v_items jsonb := (select jsonb_agg(jsonb_build_object('implement_id', id, 'status', p_estado)) from public.site_implements where post_id = p);
+begin
+  perform pg_temp.como(u);
+  perform public.record_handover(gen_random_uuid(), p, k, v_items,
+    p_happened_at => now() - make_interval(mins => p_min), p_clock => jsonb_build_object('age_s', p_min * 60));
+  execute 'reset role';
+end $f$;
+create function pg_temp.sin_entrega(p uuid) returns text language sql as $f$
+  select coalesce(string_agg(g.full_name, ', ' order by x.created_at), 'nadie') from public.alerts x join public.profiles g on g.id = x.related_guard_id
+   where x.post_id = p and x.kind = 'relevo_sin_entrega' $f$;
+
 do $$
 declare
   co uuid := gen_random_uuid(); adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid();
-  uid uuid; x record; al public.alerts%rowtype; al2 public.alerts%rowtype; j jsonb; n int; r text := ''; ca uuid; cb uuid;
+  uid uuid; x record; tk record; al public.alerts%rowtype; al2 public.alerts%rowtype; j jsonb; n int; r text := ''; ca uuid; cb uuid;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Caso Abierto');
   foreach uid in array array[adm, sup] loop
@@ -261,6 +274,25 @@ begin
   update public.shifts set post_id = null where site_id = x.s and guard_id = x.b; -- se guarda sin decir puesto: la base pone el fijo
   perform private.start_tick();
   r := pg_temp.t(r, 'G6b el turno se guardó sin decir puesto: si el guarda tiene uno fijo en el sitio, ese es', (select q.post_id = x.porton from public.alerts q where q.site_id = x.s));
+
+  -- ===== G8: la entrega de quien ya no tenía el puesto no libra a quien lo tiene ahora (docs/disenos/la-estancia-guarda-la-hora-del-toque.md, C20 y C21) =====
+  for tk in select * from (values ('lo cierra la administración', true, false, 'delivery', 30, 'Guarda A, Guarda B'), ('lo relevan', false, false, 'delivery', 30, 'Guarda A, Guarda B'),
+      ('entregó antes del relevo y entra después', false, false, 'delivery', 45, 'Guarda A, Guarda B'),
+      ('hay un inventario en medio', false, false, 'inventory', 30, 'Guarda A, Guarda B'), ('quien lo tiene sí entrega', false, true, 'delivery', 30, 'Guarda A')) q(caso, cerrado, entrega, papel, hace, quien) loop
+    x := pg_temp.sitio(co, sup, 60, false);
+    insert into public.site_implements (company_id, site_id, post_id, type_id, label) select co, x.s, x.garita, id, 'Uno' from public.implement_types where tracking <> 'count' and not needs_weapon_license order by sort_order, name limit 1;
+    if tk.cerrado then j := pg_temp.cierra(adm, x.s, x.a); end if;
+    perform pg_temp.acta(x.b, x.garita, 'reception', 40);
+    perform pg_temp.acta(case tk.papel when 'inventory' then sup else x.a end, x.garita, tk.papel, tk.hace, case when tk.hace = 45 then 'damaged' else 'ok' end);
+    if tk.hace = 45 then
+      r := pg_temp.t(r, 'G8 su entrega vieja dice "dañado" y entra después: queda escrita y no pisa lo que ya revisó el relevo',
+        (select status = 'ok' from public.site_implements where post_id = x.garita)
+        and exists (select 1 from public.post_handovers h join public.post_handover_items i on i.handover_id = h.id where h.actor_id = x.a and h.kind = 'delivery' and i.status = 'damaged'));
+    end if;
+    if tk.entrega then perform pg_temp.acta(x.b, x.garita, 'delivery', 11); end if;
+    perform pg_temp.acta(x.c, x.garita, 'reception', 10);
+    r := pg_temp.t(r, 'G8 ' || tk.caso || ': C recibe y "Relevo sin entrega" es por quien lo tenía [' || pg_temp.sin_entrega(x.garita) || ']', pg_temp.sin_entrega(x.garita) = tk.quien);
+  end loop;
 
   raise exception E'\nINFORME:%', r;
 end $$;

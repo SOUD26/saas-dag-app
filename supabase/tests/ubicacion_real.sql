@@ -491,7 +491,8 @@ begin
   r := pg_temp.t(r, 'C543 ni en las zonas, y en la vuelta de cada hora se borra sin pasar al resumen', v = 'sin_datos' and pg_temp.hay(e) = 1 and not exists (select 1 from private.site_track_month where site_id = e.s));
   e := pg_temp.nueva(); f := pg_temp.guarda(e, 'Beto'); perform pg_temp.releva(e, 'reception', '3 hours'); perform pg_temp.late(e, '170 min'); perform pg_temp.dice(e, pg_temp.lee('100 min', 0), pg_temp.lee('50 min', 0));
   perform pg_temp.releva(f, 'reception', '4 hours', '1 hour'); perform private.track_cleanup_tick();
-  r := pg_temp.t(r, 'C543 el toque del otro es anterior al suyo: lo suyo se queda hasta que se supo', pg_temp.hay(e) = 1);
+  r := pg_temp.t(r, 'C543 el toque del otro es anterior al suyo: el que lo tiene es él, y lo suyo se queda', pg_temp.hay(e) = 2
+    and exists (select 1 from public.post_stays s2 where s2.guard_id = e.g and s2.ended_at is null) and not exists (select 1 from public.post_stays s2 where s2.guard_id = f.g and s2.ended_at is null));
 
   -- C544: la lectura llega antes que su recibo
   e := pg_temp.nueva(); a := pg_temp.lee('50 min', 0); v := pg_temp.dice(e, a); n := pg_temp.hay(e);
