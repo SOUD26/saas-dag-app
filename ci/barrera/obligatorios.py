@@ -129,7 +129,8 @@ ACCION = {
         {"id": "antes", "if": "${{ steps.huella.outputs.buscar == 'true' }}", "uses": "actions/cache/restore@v4",
          "with": {"path": "${{ runner.temp }}/ya-paso", "key": "${{ steps.huella.outputs.llave }}"}},
         {"id": "decide", "shell": "bash",
-         "env": {"ENCONTRADO": "${{ steps.antes.outputs.cache-hit }}", "LLAVE": "${{ steps.huella.outputs.llave }}"}},
+         "env": {"ENCONTRADO": "${{ steps.antes.outputs.cache-hit }}", "SOLO_DOCUMENTOS": "${{ steps.huella.outputs.solo_documentos }}",
+                 "LLAVE": "${{ steps.huella.outputs.llave }}"}},
     ]},
 }
 TIPOS_MINIMOS = {"opened", "synchronize", "reopened"}

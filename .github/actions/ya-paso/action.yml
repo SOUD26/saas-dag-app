@@ -37,10 +37,14 @@ runs:
       shell: bash
       env:
         ENCONTRADO: ${{ steps.antes.outputs.cache-hit }}
+        SOLO_DOCUMENTOS: ${{ steps.huella.outputs.solo_documentos }}
         LLAVE: ${{ steps.huella.outputs.llave }}
       run: |
         mkdir -p "$RUNNER_TEMP/ya-paso"
-        if [ "$ENCONTRADO" = true ]; then
+        if [ "$SOLO_DOCUMENTOS" = true ]; then
+          echo "paso=true" >> "$GITHUB_OUTPUT"; echo "anotar=false" >> "$GITHUB_OUTPUT"
+          echo "NO SE PROBÓ: este PR no cambia nada más que documentos (docs/, CLAUDE.md, README.md). Lo de app-login ya pasó al fusionarse." | tee -a "$GITHUB_STEP_SUMMARY"
+        elif [ "$ENCONTRADO" = true ]; then
           echo "paso=true" >> "$GITHUB_OUTPUT"; echo "anotar=false" >> "$GITHUB_OUTPUT"
           echo "No se repite: hoy ya pasó completo en este PR con este mismo código. $(cat "$RUNNER_TEMP/ya-paso/corrida.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
         else

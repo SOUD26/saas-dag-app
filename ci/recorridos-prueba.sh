@@ -41,5 +41,22 @@ printf '#!/bin/sh\n' > "$T/bin/supabase"; printf '#!/bin/sh\n' > "$T/bin/python3
 dice "no sigue los pasos tras uno fallido, y prueba el segundo recorrido" "$(paste -sd' ' "$T/pasos")" "base base"
 dice "nombra los dos" "$(grep -c 'Recorridos en rojo: uno dos' "$T/sale")" 1
 
+# auditoria-lista.sh: al subir corre solo lo que la rama cambia contra app-login.
+a="$T/a"; mkdir -p "$a/auditoria/locales" "$a/auditoria/emulador" "$a/ci"; cp ci/auditoria-lista.sh ci/recorridos-diarios.sh ci/recorridos.txt "$a/ci/"
+g() { git -C "$a" -c user.email=a@b.c -c user.name=x -c commit.gpgsign=false "$@"; }
+pon() { echo "$RANDOM$RANDOM" >> "$a/$1"; g add -A; g commit -qm x; }
+g init -q; for f in auditoria/locales/uno auditoria/locales/dos auditoria/emulador/tel auditoria/lib; do echo a > "$a/$f.js"; done; g add -A; g commit -qm x
+g branch base
+lista() { (cd "$a" && BASE=base GITHUB_EVENT_NAME="${2:-push}" DIARIA=false bash ci/auditoria-lista.sh "$1"); }
+rama() { g checkout -q -B r base; }
+rama; pon otro.txt; dice "una rama que no toca guiones no corre ninguno" "$(lista locales) $(lista emulador)" "[] []"
+g checkout -q base; pon auditoria/locales/dos.js; pon auditoria/lib.js; rama; g reset -q --hard HEAD~2; pon otro.txt; g merge -q --no-edit base
+dice "lo que trae app-login al unirla no corre" "$(lista locales)" "[]"
+rama; pon auditoria/locales/uno.js; pon otro.txt; dice "corre el guion que la rama cambia, aunque no sea del último envío" "$(lista locales)" '["uno"]'
+dice "y en el teléfono nada" "$(lista emulador)" "[]"
+rama; pon auditoria/lib.js; dice "una ayuda común corre todos los locales" "$(lista locales)" '["dos","uno"]'
+dice "a mano, todos" "$(lista emulador workflow_dispatch)" '["tel"]'
+for f in auditoria-local auditoria-emulador; do dice "$f pregunta la lista a auditoria-lista.sh" "$(grep -c 'ci/auditoria-lista.sh ' .github/workflows/$f.yml)" 1; done
+
 [ "$mal" = 0 ] && echo "Recorridos: todos los casos como se esperaba."
 exit "$mal"

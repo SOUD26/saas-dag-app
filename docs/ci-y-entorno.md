@@ -35,6 +35,7 @@
 - Para repetir una prueba en local, hacerlo en una copia nueva del molde: una réplica usada muchas veces queda en ese mismo estado lento.
 
 ## Un cambio solo de documentos no repite las pruebas largas (2026-12-26)
+- **PR de puros documentos (2026-12-31):** si el PR unido con `app-login` no cambia nada más que `docs/**/*.md`, `CLAUDE.md` y `README.md` (p. ej. un diseño), `build`, los dos `local` y las tres partes de la base salen en verde sin correr y dicen **NO SE PROBÓ**: el código es el de `app-login`. No se anota como probado. Con "Re-run all jobs" corren. En cuanto el PR trae código, corre todo.
 - **Qué hace:** en un PR, `build`, los dos `local` y las tres partes de las pruebas de la base se dan por pasados en segundos si ese mismo trabajo ya pasó completo, hoy (día UTC) y en ese mismo PR, con el mismo código. Los demás chequeos corren siempre: `barrera`, `matriz-local`, `numeracion-casos`, `sonda-staging`, `candado-condominio` y, dentro de `build`, las fechas de las migraciones.
 - **Qué es "el mismo código":** todo lo que quedaría al fusionar (el PR unido con `app-login`), menos `docs/**/*.md`, `CLAUDE.md` y `README.md`. Cualquier otro archivo distinto, del PR o de `app-login`, hace correr todo. La regla vive solo en `ci/ya-paso.sh`.
 - **Por qué no puede tapar una falla:** solo se anota un trabajo que terminó bien; cada combinación anota lo suyo; GitHub no deja que un PR lea lo que anotó otro; y esos documentos se borran de la copia antes de probar, así que una prueba que lea uno falla. Si GitHub no contesta, corre todo.

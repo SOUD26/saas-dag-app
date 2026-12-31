@@ -28,15 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
-      # Al subir, solo los guiones que cambió el último commit (cada uno tarda más de una hora); si no cambió ninguno, no corre nada. A mano, todos.
+          fetch-depth: 0
+      # Qué guiones: ci/auditoria-lista.sh.
       - id: l
         env:
           DIARIA: ${{ inputs.diaria }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then G=$(git diff --name-only --diff-filter=d HEAD^ HEAD -- 'auditoria/emulador/*.js'); else G=$(ls auditoria/emulador/*.js); fi
-          [ "$DIARIA" != true ] || G=$(bash ci/recorridos-diarios.sh emulador)
-          echo "guiones=$(echo "$G" | xargs -r -n1 basename -s .js | jq -Rsc 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+          G=$(bash ci/auditoria-lista.sh emulador)
+          echo "guiones=$G" >> "$GITHUB_OUTPUT"
 
   guion:
     needs: lista
