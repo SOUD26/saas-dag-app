@@ -25,7 +25,7 @@ si() { n=$((n+1)); if eval "$2"; then echo "ok   $1"; else echo "MAL  $1"; mal=1
 NC='no cambia quién puede, a quién le suena ni quién responde'
 VISTO='Isaac lo vio: https://claude.ai/code/project/chan_1?thread=cmsg_1'
 R='## Reglas del contrato que toca y su prueba
-- R16 turno doble: `supabase/tests/turnos.sql`, caso T4.
+- R16 turno doble (regla base 22): `supabase/tests/turnos.sql`, caso T4.
 '
 S="## Supuestos y decidido por Claude
 - El aviso sale a los 5 min. $VISTO
@@ -343,6 +343,48 @@ si "un archivo movido fuera de lib también cuenta en su lugar de origen" 'grep 
 ( cd "$T/pr" && git checkout -q base && git checkout -qb solo-mover && git mv lib/viejo.dart docs/movido.md && git commit -qm mover ) >/dev/null 2>&1
 ( cd "$T/pr" && bash "$TOC" base > "$T/tocados" )
 caso "PR que solo saca un archivo de lib hacia docs/: aplica y frena" 1 "Falta la sección" <<<"hola"
+
+echo "--- La regla base que toca (Isaac, 2026-12-29)"
+# regla <nombre> <salida esperada> <sección del contrato>
+regla() {
+  printf '%s\n%s\n%s\n%s\n%s\n%s' "## Reglas del contrato que toca y su prueba
+$3" "$S" "$O" "$C" "${DR:-$D}" "$B" > "$T/r.md"
+  n=$((n+1)); python3 "$G" --descripcion "$T/r.md" --archivos "$T/tocados" --raiz "$T/repo" > "$T/salida" 2>&1; local dio=$?
+  if [ "$dio" = "$2" ]; then echo "ok   $1"; else echo "MAL  $1: salió $dio y se esperaba $2"; sed 's/^/       /' "$T/salida"; mal=1; fi
+}
+P='`supabase/tests/turnos.sql`'
+toca lib/alerts/alert_engine.dart
+regla "cambia una regla y no dice cuál regla base: frena" 1 "- R16 turno doble: $P"
+regla "\"No toca ninguna\" no vale si cambia una regla: frena" 1 "No toca ninguna: solo se ordena el código."
+regla "con «regla base 17» y su prueba: pasa" 0 "- regla base 17: $P"
+regla "«reglas base 12 y 13»: pasa" 0 "- reglas base 12 y 13: $P"
+regla "«regla base #17»: pasa" 0 "- regla base #17: $P"
+regla "en un párrafo sin lista: pasa" 0 "Toca la regla base 17, probada en $P."
+regla "en tabla: pasa" 0 "| Regla | Prueba |
+|---|---|
+| **Regla base 17** | $P |"
+regla "solo en la cabecera de la tabla: frena" 1 "| Regla base 17 | Prueba |
+|---|---|
+| turno doble | $P |"
+regla "«regla base 0» no existe: frena" 1 "- regla base 0: $P"
+regla "«Sin regla base: motivo»: pasa" 0 "- Sin regla base: es un detalle técnico de la cola: $P"
+regla "«Sin regla base» sin motivo: frena" 1 "- Sin regla base: $P"
+regla "la regla base nombrada con una prueba que no existe: frena" 1 '- regla base 17: `supabase/tests/no_existe.sql`'
+DR='## Función dueña de la regla
+Ninguna: solo cambian unos textos de la pantalla.'
+regla "\"Función dueña: Ninguna\" no libra de decir la regla base: frena" 1 "- R16 turno doble: $P"
+unset DR
+toca lib/condominio/pases.dart
+regla "solo Condominios: no pide regla base de Seguridad" 0 "- R1 pases: $P"
+echo 'create table public.condo_pases (id uuid primary key);' > "$T/repo/supabase/migrations/3_condo_pases.sql"
+echo 'create or replace function private.panic_ring() returns void language sql as $$ select 1 $$;' > "$T/repo/supabase/migrations/4_condo_x.sql"
+toca supabase/migrations/3_condo_pases.sql
+regla "migración que solo toca objetos condo_: no la pide" 0 "- R1 pases: $P"
+toca supabase/migrations/4_condo_x.sql
+regla "migración llamada _condo_ que toca Seguridad: la pide" 1 "- R1 pases: $P"
+rm "$T/repo/supabase/migrations/3_condo_pases.sql" "$T/repo/supabase/migrations/4_condo_x.sql"
+toca lib/condominio/pases.dart lib/alerts/alert_engine.dart
+regla "Condominios más Seguridad: la pide" 1 "- R1 pases: $P"
 
 [ "$mal" = 0 ] && echo "Descripción del PR: los $n casos como se esperaba."
 exit "$mal"

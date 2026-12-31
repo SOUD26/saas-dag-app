@@ -10,17 +10,7 @@
 - Si el módulo aún no tiene contrato, el PR que toca alertas, turnos, relojes o pánico NO sigue: se detiene y avisa al coordinador (2026-12-21). Para otros módulos basta declararlo en el cuerpo ("sin contrato: regla X vive en función Y") y avisar.
 
 ## 2. Revisor independiente (obligatorio)
-Aplica a **todo PR, salvo los que solo tocan pruebas o documentos**: también a los de pantallas y a los del CI.
-1. Cuándo: antes de pasar el PR de borrador a listo. El hilo que construye lo pide al coordinador (no se revisa a sí mismo).
-2. Quién: otro Claude en Opus (decisión de Isaac, 2026-12-20) que no participó; quien construye nunca se revisa a sí mismo. Recibe SOLO el PR (diff) y el contrato del módulo; no recibe la explicación del hilo, para no heredar sus supuestos.
-3. Lista fija que responde:
-   - ¿Esta regla ya existe en otra parte (SQL o `lib/`)?
-   - ¿Quién más lee o escribe estas tablas y qué verá cada rol (admin, supervisor, guarda, monitoreo, cliente, condómino)?
-   - ¿Qué pasa con datos viejos, con interruptores apagados (como en Seguridad Guatemala) y con una empresa nueva?
-   - ¿Contradice el contrato?
-   - Si el PR reescribe funciones SQL: leer el informe "Funciones SQL reescritas" del chequeo `barrera` (o correr `python3 ci/barrera/funciones_reescritas.py origin/app-login`) y comprobar, función por función, que cada trozo quitado o cambiado es a propósito y que el motivo escrito en la migración (`-- barrera: quita líneas de …`) es cierto. Un motivo falso o vago es NO PASA.
-   - Leer en la descripción las secciones "Reglas del contrato que toca y su prueba" y "Supuestos y decidido por Claude" contra el contrato completo, y abrir cada enlace de "Isaac lo vio". `barrera` solo comprueba que existan y que cada punto lleve su marca; que sean verdad y estén completas lo decide el revisor. Un punto marcado "no cambia quién puede, a quién le suena ni quién responde" que sí lo cambia = NO PASA. Lo mismo con "Causa raíz", "Función dueña de la regla" y "Qué se borró": el revisor busca en `supabase/migrations` y `lib` si la regla se decide también en otro lugar; una copia que quedó o una condición agregada fuera de la dueña = NO PASA.
-4. Resultado: **"pasa"** o una lista de fallas. Sin "pasa" por escrito en el PR, no se fusiona. Con fallas, se corrigen y se pide nueva revisión.
+Quién revisa, qué lee, en qué orden, qué bloquea y qué entrega: `docs/hoja-revisor.md`. El hilo que construye lo pide al coordinador al subir el PR, con la prueba de la falla en verde; revisor y chequeos van a la vez (Isaac, 2026-12-30).
 
 ## 3. Pruebas de coherencia
 - "Pruebas de coherencia" = pruebas que comparan lo que ve cada rol con la verdad de la base, con datos como los de Seguridad Guatemala (interruptores apagados, datos viejos). Se construyen en un hilo aparte.
@@ -49,7 +39,12 @@ El contrato lista, por regla, la única función dueña y todo lo que debe llama
 ## 9. Diseño aprobado antes de programar (Isaac, 2026-12-24)
 Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, porque el revisor veía el trabajo ya hecho. El diseño de este candado está en `docs/disenos/candado-del-diseno.md`.
 
-**A qué PR se le pide:** a todo el que toque `supabase/`, `android/` o `lib/`. Quedan libres solo las pruebas, los documentos, `lib/theme.dart` y el PR **sin migración** cuya "Función dueña" es solo "Ninguna: motivo" (textos, aspecto). Una migración siempre lo pide, aunque solo agregue una columna: basta un diseño de pocos renglones, con dueña "Ninguna: motivo".
+**Dos carriles (Isaac, 2026-12-31). Los decide `barrera` mirando el código, no quien construye:**
+- **Rojo** (diseño aprobado antes, revisor y todas las pruebas): toda migración, `supabase/`, `android/` y todo cambio de `lib/` que no sea del carril rápido.
+- **Rápido** (sin diseño): solo textos y aspecto en unas pocas pantallas sin turnos, alertas, pánico, GPS ni permisos. La lista de archivos y lo que cuenta como texto o aspecto están en `ci/barrera/carril.py`. Lo nuevo, lo no nombrado y **ante la duda, rojo**. Las pruebas obligatorias corren igual.
+- Decir "Ninguna: motivo" en "Función dueña" ya no libra del diseño. Excepción: los PR que solo tocan Condominios (`lib/condominio/`) siguen como antes.
+
+Una migración siempre pide diseño, aunque solo agregue una columna: basta uno de pocos renglones, con dueña "Ninguna: motivo".
 
 **Pasos**
 1. El constructor copia `docs/disenos/PLANTILLA.md` a `docs/disenos/<tema>.md`, lo llena y sube **solo eso** (el repo es público: sin datos reales). Abre el PR en borrador.
@@ -58,18 +53,22 @@ Motivo: el PR 225 dio siete vueltas de revisión, cuatro por la misma causa, por
 4. Si al programar aparece algo que el diseño no dice, se detiene, cambia el diseño y pide otra aprobación. La descripción conserva el enlace de la primera y agrega la nueva. Un PASA se retira borrando o editando su comentario.
 5. El revisor del PR terminado (punto 2) compara el código con el diseño. No repite la discusión del diseño.
 
+**Juntar arreglos:** un PR puede traer varios diseños. La sección "Diseño aprobado" lista cada ruta con su comentario, y todo diseño que el PR toca va listado. Cada uno cumple todo por su cuenta, y no se programa nada hasta que estén aprobados todos.
+
+**Si se programó antes de aprobar** (`barrera` lo dice): se quita ese código en un commit, de modo que la rama quede sin cambios en `supabase/`, `android/` ni `lib/`; se aprueba el diseño; y el código se vuelve a poner en commits nuevos. `barrera` no mira lo anterior al commit en que la rama quedó sin código. No se reescribe la historia ni se toca la regla de GitHub. El revisor compara el diseño con el código, que ya pudo ver: si el diseño se acomodó a lo escrito, NO PASA.
+
 **Qué comprueba `barrera` sola** (`ci/barrera/diseno_aprobado.py`):
 - Este PR agrega o cambia el diseño, y trae causa, dueña, qué se borra y casos. El de otro PR ya publicado no sirve.
 - Cada caso lleva número, dice qué tiene que pasar y su número aparece en la prueba que nombra.
 - Cada objeto que tocan las migraciones está nombrado en dueña, qué se borra o qué más cambia, y lo que dice borrar se toca.
 - El comentario es de este PR, de alguien con permiso, no dice nada más y aprueba ese texto exacto (una letra distinta pide otra aprobación).
-- Todo se programó después de la primera aprobación de un diseño completo, y cada objeto, después de la primera que ya lo nombraba.
+- Todo se programó después de estar aprobados todos los diseños, y cada objeto, después de la primera versión que ya lo nombraba.
 
 **Qué NO puede ver, y el revisor del PR tiene que comprobar siempre** (si falla uno, NO PASA):
 - Que quien aprobó no sea quien construyó: todos los hilos escriben en GitHub con la misma cuenta.
 - Que el diseño sea bueno y no falten casos, y que cada prueba compruebe de verdad el caso que nombra.
 - Que las horas de los commits no estén cambiadas.
-- Que un PR sin migración que dice "Ninguna" no cambie una regla.
+- Que un texto cambiado en el carril rápido diga la verdad: no sabe qué significa.
 - Qué cambia por dentro de un objeto ya nombrado. Una política, restricción o disparador se ve por el nombre de su tabla, no por el suyo.
 - Las filas que escribe una migración (`alert_rules`, `cron`, `permissions`), lo creado con nombre armado al vuelo, `alter routine`, `create rule`, `alter index` y dar un rol a otro: el diseño se pide igual, pero esos nombres no se comparan.
 - Código de la app o del servidor agregado después de ampliar el diseño: solo se compara con la primera aprobación.

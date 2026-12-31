@@ -5,9 +5,9 @@
      SQL/RLS) y si necesita migración, función de servidor o APK nuevo. -->
 
 ## Diseño aprobado
-<!-- Si el PR toca la base, el servidor, el código nativo o la app: la ruta del diseño (docs/disenos/<tema>.md) y el enlace a
-     cada comentario del revisor que lo aprobó ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9.
-     Solo se libra el PR sin migración que dice "Ninguna: motivo" en la sección siguiente; aquí va "No aplica: motivo". -->
+<!-- Carril rojo (todo lo que no sea solo textos y aspecto en las pocas pantallas que `carril.py` nombra; lo decide `barrera` mirando el
+     código): la ruta de cada diseño (docs/disenos/<tema>.md) y el enlace a cada comentario del revisor que lo aprobó
+     ANTES de programar. Cómo: docs/contrato-y-revision.md, sección 9. Carril rápido: "No aplica: motivo". -->
 
 ## Función dueña de la regla
 <!-- SOLO una lista o tabla, una regla por renglón, con lo ÚNICO que la decide: la función (`private.x` o `public.x`), la
@@ -25,8 +25,9 @@
 
 ## Reglas del contrato que toca y su prueba
 <!-- Una por renglón (lista o tabla): la regla del contrato (p. ej. R16 de contrato-turnos) y la prueba automática que la
-     cubre, CON SU RUTA COMPLETA en el repositorio (p. ej. `supabase/tests/turnos.sql`). Tiene que ser un archivo de
+     cubre, CON SU RUTA COMPLETA en el repositorio (p. ej. `supabase/tests/una_regla_un_dueno.sql`). Tiene que ser un archivo de
      prueba que exista (no una carpeta, un documento ni un archivo de la app).
+     Si el PR cambia una regla, un renglón dice cuál: "regla base 17" (o "Sin regla base: motivo"), con su prueba.
      Si no toca ninguna, la sección es solo: "No toca ninguna: motivo". -->
 
 ## Supuestos y decidido por Claude
