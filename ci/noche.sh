@@ -12,6 +12,8 @@ ABRE=23; CIERRA=5   # hora de Guatemala (UTC-6 todo el año)
 # flujo y minutos que puede ocupar el staging, desde su turno hasta apagar los relojes. En orden de importancia.
 # Son la suma de los topes de sus pasos: si se sube uno, se sube aquí.
 PRUEBAS="simulacro:70 maestro-guarda:85 matriz-roles:35"
+# Solo a mano: usan la misma ventana, pero no se lanzan solas ni se echan de menos en la mañana.
+A_MANO="medida-cuaderno:60"
 # Recorridos de fallas ya corregidas: una vez al día, a cualquier hora. Traen su propia base, así que no hacen fila ni tienen minutos.
 DIARIAS="auditoria-local auditoria-emulador"
 NACIO=$(date -u -d 2026-12-26T05:00:00Z +%s)   # primera noche con este horario: las anteriores no se revisan
@@ -27,7 +29,7 @@ CERRO=$(( ABRIO + LARGO * 60 ))
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 hora() { date -u -d "@$(( $1 - 6 * 3600 ))" +%H:%M; }
 minutos() {
-  local p; for p in $PRUEBAS; do [ "${p%%:*}" != "$1" ] || { echo "${p##*:}"; return; }; done
+  local p; for p in $PRUEBAS $A_MANO; do [ "${p%%:*}" != "$1" ] || { echo "${p##*:}"; return; }; done
   echo "::error::$1 no está en la lista de ci/noche.sh" >&2; return 1
 }
 # Las preguntas a GitHub. Sin respuesta no hay "todo bien": quien pregunta guarda la respuesta en una variable, y si falló el

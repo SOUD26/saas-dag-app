@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fila única para las pruebas que golpean el STAGING o comparten la empresa de prueba (simulacro, maestro-guarda, rondas-zona,
-# auditoria-staging, vigilante-prueba y matriz-roles; 2026-12-21: matriz-roles corría encima del simulacro y ahogó el staging).
+# auditoria-staging, vigilante-prueba, medida-cuaderno y matriz-roles; 2026-12-21: matriz-roles corría encima del simulacro y ahogó el staging).
 # Las tres comparten la empresa "PRUEBA Claude (borrar)", al guarda e2eguarda y el reset que cierra todos los casos:
 # si corren a la vez se pisan (p. ej. shifts_no_overlap). Con "concurrency" de GitHub solo cabe UNA corrida en espera
 # y la otra se cancela; aquí cada corrida espera su turno por número de corrida (la más vieja pasa primero),
@@ -12,7 +12,7 @@
 # Uso: GH_TOKEN=... GITHUB_REPOSITORY=... GITHUB_RUN_ID=... bash ci/fila-e2e.sh
 set -uo pipefail
 YO="${GITHUB_RUN_ID:?}"
-NOMBRES='simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba|matriz-roles'
+NOMBRES='ajustes-base|simulacro|maestro-guarda|rondas-zona|auditoria-staging|vigilante-prueba|matriz-roles|medida-cuaderno'
 MIO=""
 for _ in 1 2 3 4 5; do
   MIO=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${YO}" --jq .run_started_at 2>/dev/null) && [ -n "$MIO" ] && break
@@ -28,7 +28,7 @@ delante() {
   local filtro salida
   for filtro in "" "&status=queued" "&status=in_progress" "&status=waiting" "&status=pending"; do
     salida=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100${filtro}" \
-        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | .id" 2>/dev/null) || return 1
+        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | select(.name != \"ajustes-base\" or .head_branch != \"app-login\") | .id" 2>/dev/null) || return 1
     # Un 5xx puede devolver un JSON de error en vez de números: no cuenta como fila libre.
     [ -z "$salida" ] || ! grep -qvE '^[0-9]+$' <<< "$salida" || return 1
     [ -z "$salida" ] || echo "$salida"

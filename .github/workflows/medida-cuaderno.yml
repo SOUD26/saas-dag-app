@@ -1,0 +1,82 @@
+name: medida-cuaderno
+
+# Vuelve la señal para muchos a la vez, contra el STAGING y entrando por internet (docs/disenos/la-puerta-del-cuaderno.md, C22): 100 teléfonos
+# suben 200 anotaciones cada uno mientras entra un pánico y un "Voy" cada 5 segundos. Qué mide y cuándo pasa: e2e/medida-cuaderno/medir.mjs.
+# Solo a mano, nunca en un PR ni por horario: ocupa el staging hasta media hora. Crea su propia empresa y la cierra al terminar.
+# Por la fila de siempre, así corre sola, y solo en el horario de ci/noche.sh: si no cabe, sale en rojo sin tocar el staging.
+on:
+  workflow_dispatch:
+    inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
+      telefonos:
+        description: 'Cuántos teléfonos'
+        default: '100'
+      notas:
+        description: 'Cuántas anotaciones guardó cada uno'
+        default: '200'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: medida-cuaderno
+  cancel-in-progress: false
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240 # fila (175) + la medida (45) + preparación y cierre
+    env:
+      STG_REF: vculwfdymwjfekrhwiwj
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - name: Esperar turno en la fila de pruebas
+        id: fila
+        timeout-minutes: 175
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'medida-cuaderno' || '' }}
+        run: bash ci/fila-e2e.sh
+      - name: Prender los relojes del staging (solo durante la prueba)
+        timeout-minutes: 5
+        run: bash ci/staging-relojes.sh prender
+      - name: Medir
+        timeout-minutes: 45
+        shell: bash
+        env:
+          ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          TELEFONOS: ${{ inputs.telefonos }}
+          NOTAS: ${{ inputs.notas }}
+        run: |
+          [[ "$TELEFONOS" =~ ^[0-9]{1,3}$ && "$NOTAS" =~ ^[0-9]{1,3}$ ]] || { echo "::error::Los dos valores son números de hasta 3 cifras."; exit 1; }
+          bash ci/staging-medir.sh /tmp/base-durante-la-medida.txt & MIDE=$!
+          trap 'kill $MIDE 2>/dev/null || true' EXIT
+          API_URL="https://$STG_REF.supabase.co" bash e2e/medida-cuaderno/en-staging.sh
+      # También si la medida falla o se cancela, y solo si tuvo su turno. Primero los relojes: así ninguno abre algo después del cierre.
+      - name: Apagar los relojes del staging
+        if: always() && steps.fila.outcome == 'success'
+        timeout-minutes: 5
+        run: bash ci/staging-relojes.sh apagar
+      - name: Cerrar la empresa de la medida
+        if: always() && steps.fila.outcome == 'success'
+        timeout-minutes: 5
+        run: bash e2e/medida-cuaderno/en-staging.sh cerrar
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-durante-la-medida
+          path: /tmp/base-durante-la-medida.txt
+          retention-days: 7
+          if-no-files-found: ignore

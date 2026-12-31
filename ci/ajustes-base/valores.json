@@ -1,0 +1,4 @@
+{
+  "staging": { "shared_buffers": "128MB", "db_pool": 5 },
+  "real": { "shared_buffers": "128MB", "db_pool": 5 }
+}

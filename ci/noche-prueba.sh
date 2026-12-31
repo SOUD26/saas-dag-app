@@ -50,6 +50,8 @@ cabe() { AHORA=$(gt 26 "$2") bash "$AQUI/noche.sh" cabe "$1" > "$T/sale" 2>&1 &&
 for h in 23:00 03:50; do dice "simulacro cabe a las $h" "$(cabe simulacro $h)" si; done
 for h in 22:59 03:51 04:59 05:00 08:27 14:00; do dice "simulacro no cabe a las $h" "$(cabe simulacro $h)" no; done
 dice "y lo dice claro" "$(grep -c 'NO SE PROBÓ NADA' "$T/sale")" 1
+dice "la medida del cuaderno, solo a mano, cabe a las 04:00" "$(cabe medida-cuaderno 04:00)" si
+for h in 22:59 04:01 14:00; do dice "la medida del cuaderno no cabe a las $h" "$(cabe medida-cuaderno $h)" no; done
 dice "un flujo que no está en la lista no pasa" "$(cabe otro 23:30)" no
 
 limpio; dice "de noche lanza las tres, en orden" "$(despierta 25 23:23)" "0 simulacro maestro-guarda matriz-roles"
@@ -113,7 +115,7 @@ dice "sin la marca, la fila no mira la hora" "$(fila 08:27 '')" pasa
 
 # Cada prueba de la lista: el flujo existe, no tiene horario propio y pasa su nombre a la fila. Y nadie más toca staging por horario.
 F="$AQUI/../.github/workflows"
-for f in $(sed -nE 's/^PRUEBAS="(.*)"/\1/p' "$AQUI/noche.sh" | tr ' ' '\n' | sed 's/:.*//'); do
+for f in $(sed -nE 's/^(PRUEBAS|A_MANO)="(.*)"/\2/p' "$AQUI/noche.sh" | tr ' ' '\n' | sed 's/:.*//'); do
   dice "$f pasa su nombre a la fila" "$(grep -c "SOLO_DE_NOCHE: .*&& '$f' ||" "$F/$f.yml")" 1
 done
 # El paso que da la noche por revisada se busca por su nombre: tiene que ser el mismo en los dos archivos.
