@@ -28,7 +28,7 @@ delante() {
   local filtro salida
   for filtro in "" "&status=queued" "&status=in_progress" "&status=waiting" "&status=pending"; do
     salida=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100${filtro}" \
-        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | .id" 2>/dev/null) || return 1
+        --jq ".workflow_runs[] | select(.status != \"completed\") | select(.id != ${YO}) | select(.run_started_at < \"${MIO}\" or (.run_started_at == \"${MIO}\" and .id < ${YO})) | select(.name | test(\"^(${NOMBRES})\$\")) | select(.name != \"ajustes-base\" or .head_branch != \"app-login\") | .id" 2>/dev/null) || return 1
     # Un 5xx puede devolver un JSON de error en vez de números: no cuenta como fila libre.
     [ -z "$salida" ] || ! grep -qvE '^[0-9]+$' <<< "$salida" || return 1
     [ -z "$salida" ] || echo "$salida"

@@ -21,7 +21,7 @@ const que = (l) => { const s = [...l].sort((a, b) => a - b), p = (q) => Math.rou
 
 (async () => {
   for (const r of ['admin', 'monitoreo', 'supervisor', 'guard']) await api.as(r);
-  const t = { pedidos: [], sos: [], ve: [] }; let malos = 0, sosMalos = 0; 
+  const t = { pedidos: [], sos: [], ve: [] }; let malos = 0, sosMalos = 0;
   // Lo que haya quedado abierto de otra corrida haría distinta la carga.
   const cerrar = async () => {
     for (const a of await api.rest('admin', 'alerts?source=eq.panic&case_state=neq.closed&select=id,source_id')) {

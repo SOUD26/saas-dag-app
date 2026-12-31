@@ -2,8 +2,9 @@ name: ajustes-base
 
 # Memoria que aparta la base y conexiones que abre la app (Isaac, 2026-12-30: "Probar en staging y luego en la real").
 # Los valores: ci/ajustes-base/valores.json. La regla de cómo se cambian: ci/ajustes-base/ajustes.sh.
-#  - Desde una rama claude/**: mide el staging, lo cambia y lo vuelve a medir. De la real solo LEE lo que tiene.
-#  - Al fusionar en app-login: cambia la real, solo si no hay nadie de turno, ningún pánico abierto y ninguna publicación en marcha.
+#  - Desde una rama claude/**: si el staging no está como dice el archivo, lo mide, lo cambia y lo vuelve a medir. De la real solo LEE.
+#  - Al fusionar en app-login: cambia la real. Si hay que reiniciarla, solo sin nadie de turno, sin pánico abierto y sin publicación en marcha.
+#    Cambiar solo las conexiones no reinicia y pasa siempre: es la salida rápida si atrasan un pánico.
 on:
   push:
     branches: [app-login, 'claude/**']
@@ -29,13 +30,14 @@ jobs:
       - name: El guion hace lo que dice
         run: bash ci/ajustes-base/ajustes_prueba.sh
       - name: Qué tiene cada base (solo lectura)
+        env: { DE_STAGING: '${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}', DE_LA_REAL: '${{ secrets.SUPABASE_ACCESS_TOKEN }}' }
         run: |
-          set -o pipefail
+          set -eo pipefail
           {
-            SUPABASE_ACCESS_TOKEN="${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}" bash ci/ajustes-base/ajustes.sh staging ver
-            SUPABASE_ACCESS_TOKEN="${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}" bash ci/ajustes-base/ajustes.sh staging memoria
-            SUPABASE_ACCESS_TOKEN="${{ secrets.SUPABASE_ACCESS_TOKEN }}" bash ci/ajustes-base/ajustes.sh real ver
-            SUPABASE_ACCESS_TOKEN="${{ secrets.SUPABASE_ACCESS_TOKEN }}" bash ci/ajustes-base/ajustes.sh real memoria
+            SUPABASE_ACCESS_TOKEN="$DE_STAGING" bash ci/ajustes-base/ajustes.sh staging ver
+            SUPABASE_ACCESS_TOKEN="$DE_STAGING" bash ci/ajustes-base/ajustes.sh staging memoria
+            SUPABASE_ACCESS_TOKEN="$DE_LA_REAL" bash ci/ajustes-base/ajustes.sh real ver
+            SUPABASE_ACCESS_TOKEN="$DE_LA_REAL" bash ci/ajustes-base/ajustes.sh real memoria
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   staging:
@@ -49,30 +51,38 @@ jobs:
       E2E_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
       E2E_SUPABASE_URL: https://vculwfdymwjfekrhwiwj.supabase.co
       E2E_SUPABASE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      CLAVE: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - name: ¿Hay algo que probar?
+        id: falta
+        run: q=$(bash ci/ajustes-base/ajustes.sh staging falta); echo "Falta en staging = $q"; echo "q=$q" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.falta.outputs.q != 'nada'
         with: { node-version: 22 }
       - uses: supabase/setup-cli@v1
+        if: steps.falta.outputs.q != 'nada'
         with: { version: 2.75.0 }
       - name: Esperar turno en la fila de pruebas
+        id: fila
+        if: steps.falta.outputs.q != 'nada'
         timeout-minutes: 175
         env: { GH_TOKEN: '${{ github.token }}' }
         run: bash ci/fila-e2e.sh
       - name: Dejar lista la empresa de prueba y prender los relojes
+        if: steps.falta.outputs.q != 'nada'
         run: |
           bash ci/sembrar-e2e-staging.sh
           bash ci/staging-relojes.sh prender
       - name: Medir, cambiar y volver a medir
+        if: steps.falta.outputs.q != 'nada'
         run: |
           set -o pipefail
           # Dos veces cada forma, y cada una recién reiniciada: así se compara lo mismo con lo mismo.
           echo '{"staging":{"shared_buffers":null,"db_pool":10}}' > /tmp/automatico.json # 10 = las que Supabase abría solo; la API no acepta null
-          # 401 también sirve: lo dice la base al que entra sin cuenta. Lo que no sirve es que no conteste.
-          contesta() { for i in $(seq 1 30); do case "$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$E2E_SUPABASE_URL/rest/v1/companies?select=id&limit=1" -H "apikey: $E2E_SUPABASE_KEY" || true)" in 200|401) return 0 ;; esac; sleep 10; done; echo "::error::El staging no volvió a contestar"; return 1; }
           fase() { # fase NOMBRE VALORES EXIGE
             VALORES="$2" bash ci/ajustes-base/ajustes.sh staging aplicar || return 1
-            sleep 40; contesta || return 1; sleep 20
+            sleep 40; bash ci/ajustes-base/ajustes.sh staging contesta || return 1; sleep 20
             bash ci/ajustes-base/ajustes.sh staging memoria || return 1
             EXIGE="$3" node ci/ajustes-base/carga.js "$1" || return 1
             bash ci/ajustes-base/ajustes.sh staging memoria
@@ -81,8 +91,11 @@ jobs:
             fase "automático 1" /tmp/automatico.json "" && fase "ajustado 1" ci/ajustes-base/valores.json 1 &&
             fase "automático 2" /tmp/automatico.json "" && fase "ajustado 2" ci/ajustes-base/valores.json 1
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Dejar el staging como dice el archivo
+        if: always() && steps.fila.outcome == 'success'
+        run: bash ci/ajustes-base/ajustes.sh staging aplicar && sleep 20 && bash ci/ajustes-base/ajustes.sh staging contesta
       - name: Apagar los relojes
-        if: always()
+        if: always() && steps.fila.outcome == 'success'
         run: bash ci/staging-relojes.sh apagar
 
   real:
@@ -97,7 +110,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with: { version: 2.75.0 }
+      - name: ¿Qué hay que cambiar?
+        id: falta
+        run: q=$(bash ci/ajustes-base/ajustes.sh real falta); echo "Falta en la real = $q"; echo "q=$q" >> "$GITHUB_OUTPUT"
       - name: Esperar a que no haya una publicación en marcha
+        if: steps.falta.outputs.q == 'reinicia'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           sleep 30
@@ -107,19 +124,23 @@ jobs:
           done
           echo "::error::Sigue una publicación en marcha. No se tocó la real: repetir esta corrida después."; exit 1
       - name: Nadie de turno y ningún pánico abierto
+        if: steps.falta.outputs.q == 'reinicia'
         run: |
           supabase link --project-ref "$REAL_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
-          n=$(PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$(cat supabase/.temp/pooler-url)" -XqAt -v ON_ERROR_STOP=1 \
+          n=$(PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$(sed "s/:6543/:5432/" supabase/.temp/pooler-url)" -XqAt -v ON_ERROR_STOP=1 \
             -c "set default_transaction_read_only = on" -c "set statement_timeout = '8s'" \
             -c "select (select count(*) from public.post_stays where ended_at is null) || ' ' || (select count(*) from public.panic_events where closed_at is null)")
           [ "$n" = "0 0" ] || { echo "::error::Hay gente de turno o un pánico abierto (turnos y pánicos: $n). No se tocó la real: repetir esta corrida cuando no haya nadie."; exit 1; }
-      - name: Cambiar la real
+      - name: Cambiar la real y comprobar que volvió
+        if: steps.falta.outputs.q != 'nada'
         run: |
-          set -o pipefail
+          set -eo pipefail
+          CLAVE=$(grep -o 'sb_publishable_[A-Za-z0-9_-]*' lib/config.dart); export CLAVE # la clave pública de la app
           {
             bash ci/ajustes-base/ajustes.sh real memoria
             bash ci/ajustes-base/ajustes.sh real aplicar
-            sleep 90
+            sleep 40
+            bash ci/ajustes-base/ajustes.sh real contesta
             bash ci/ajustes-base/ajustes.sh real ver
             bash ci/ajustes-base/ajustes.sh real memoria
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
