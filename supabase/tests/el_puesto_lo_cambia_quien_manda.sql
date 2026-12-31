@@ -268,6 +268,14 @@ begin
    where p.pronamespace = 'private'::regnamespace and p.proname in ('can_assign_post', 'shifts_to_post', 'moved_from_post', 'cover_now', 'shift_move_block') and has_function_privilege(r.rol, p.oid, 'execute');
   perform pg_temp.di('C15 nadie de afuera llama directo a las que deciden', v is null and not has_function_privilege('anon', 'public.post_move(uuid,uuid,boolean,text)', 'execute'), v);
 end $$;
+do $$
+declare t uuid; v text;
+begin
+  perform pg_temp.dia(); perform est.persona('Otro', 'supervisor'); perform est.va(200); perform pg_temp.mueve('Sahir', est.i('turno'), 'Portón'); t := pg_temp.de('Leo', 'Portón');
+  select string_agg(q.n || ' ' || est.pide(q.n, format('select cardinality(private.shift_parts(%L))::text', t)), ', ' order by q.o) into v
+    from unnest(array['Leo', 'Sahir', 'Josselyn', 'Otro', 'Juan']) with ordinality q (n, o);
+  perform pg_temp.es('C15 las dos partes las lee quien ya ve ese turno; otro guarda y el supervisor de otro sitio, solo el número que ya tenían', v, 'Leo 2, Sahir 2, Josselyn 2, Otro 1, Juan 1');
+end $$;
 
 -- C17 y C30: tocar un turno partido.
 do $$
