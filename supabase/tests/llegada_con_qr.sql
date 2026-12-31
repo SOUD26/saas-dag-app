@@ -445,7 +445,9 @@ begin
         ck := jsonb_build_object('sent', now(), 'good_at', now() - interval '2 hours') || case when b2 then '{"age_s":60}'::jsonb else '{}' end;
         -- a) sitio sin puestos
         x := pg_temp.sitio(co, sup, 40, true);
-        update public.shifts set post_id = null where site_id = x.s; delete from public.post_handovers where site_id = x.s; delete from public.site_posts where site_id = x.s;
+        -- Un turno viejo, de antes de que la base exigiera el puesto.
+        set local session_replication_role = replica; update public.shifts set post_id = null where site_id = x.s; set local session_replication_role = origin;
+        delete from public.post_handovers where site_id = x.s; delete from public.site_posts where site_id = x.s;
         t := pg_temp.turno(x.s, x.b); perform private.start_tick();
         v := pg_temp.empieza(x.b, x.s, null, false, 14.6, gen_random_uuid(), now() - make_interval(hours => n, mins => 1), ck);
         perform private.start_tick(); j := private.shift_state(t);

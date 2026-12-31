@@ -8,19 +8,19 @@ create function pg_temp.t(r text, nombre text, cond boolean) returns text langua
 -- Guardas nuevos con un turno que empieza dentro de p_antes y un hecho AHORA: ¿qué funciones lo cuentan para ese turno?
 create function pg_temp.mide(co uuid, adm uuid, p_antes interval) returns jsonb language plpgsql as $f$
 declare
-  s uuid := gen_random_uuid(); s0 uuid := gen_random_uuid(); p uuid := gen_random_uuid();
+  s uuid := gen_random_uuid(); s0 uuid := gen_random_uuid(); q uuid[] := array(select gen_random_uuid() from generate_series(1, 5));
   g uuid[] := array(select gen_random_uuid() from generate_series(1, 5)); sh uuid[] := array(select gen_random_uuid() from generate_series(1, 5));
   i int; e uuid := gen_random_uuid(); j jsonb := '{}'; v_reloj boolean; v_cerrar boolean; v_cuenta int;
 begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s0, co, 'A primero ' || s0, 14.7, -90.6, 100), (s, co, 'Z del turno ' || s, 14.6, -90.5, 100);
-  insert into public.site_posts (id, company_id, site_id, name) values (p, co, s, 'Garita');
+  insert into public.site_posts (id, company_id, site_id, name) select q[n], co, s, 'Puesto ' || n from generate_series(1, 5) n;  -- cada turno en el suyo (regla base 1)
   for i in 1..5 loop
     insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
     values (g[i], '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', g[i] || '@prueba.invalid', '', now(), now(), now(), '{}', '{}');
     insert into public.profiles (id, company_id, role, full_name, username) values (g[i], co, 'guard', 'Guarda ' || i, 'v' || left(g[i]::text, 8));
     insert into public.guard_sites (guard_id, site_id, company_id) values (g[i], s, co), (g[i], s0, co);
-    insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at) values (sh[i], co, s, g[i], now() + p_antes, now() + p_antes + interval '8 hours');
+    insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (sh[i], co, s, q[i], g[i], now() + p_antes, now() + p_antes + interval '8 hours');
   end loop;
 
   -- 1: inició turno sin puesto → compañero de un pánico. 2: solo tiene el turno → de qué sitio es su pánico.
@@ -40,7 +40,7 @@ begin
 
   -- 4: recibió el puesto → tablero, "Cerrar turno" del detalle y verificaciones de la lista.
   insert into public.shift_verifications (company_id, guard_id, site_id, kind, method, within_perimeter, happened_at) values (co, g[4], s, 'random_check', 'face', true, now());
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p, 'reception', g[4], now());
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, q[4], 'reception', g[4], now());
   v_cerrar := (public.duty_close_preview(s, g[4], sh[4]) ->> 'of_shift')::boolean;
   select checks into v_cuenta from private.shift_log_counts(g[4], s, now() + p_antes, now() + p_antes + interval '8 hours');
   perform set_config('request.jwt.claims', '{}', true);
@@ -76,7 +76,7 @@ begin
   -- "Cerrar turno" en el detalle: turno doble (lo tiene desde el anterior), turno viejo, otro guarda y sin preguntar por turno.
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio doble', 14.6, -90.5, 100), (s2, co, 'Sitio ajeno', 14.8, -90.5, 100);
   insert into public.guard_sites (guard_id, site_id, company_id) values (g, s, co);
-  insert into public.site_posts (id, company_id, site_id, name) values (p, co, s, 'Garita');
+  insert into public.site_posts (id, company_id, site_id, name) values (p, co, s, 'Garita'), (gen_random_uuid(), co, s2, 'Garita');
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values
     (viejo, co, s, p, g, now() - interval '30 hours', now() - interval '22 hours'),
     (a, co, s, p, g, now() - interval '9 hours', now() - interval '1 hour'), (b, co, s, p, g, now() - interval '1 hour', now() + interval '7 hours');

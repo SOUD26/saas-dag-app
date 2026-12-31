@@ -40,6 +40,17 @@ create function pg_temp.empieza(lugar text, quien text) returns text language sq
 create function pg_temp.recib(lugar text, quien text) returns text language sql as $f$
   select case when lugar = 'sin puestos' then '' else pg_temp.recibe(quien, lugar) end $f$;
 
+-- El turno de Guarda Tres. En el sitio sin puestos es de los ya guardados: hoy la base no deja cargar un turno sin puesto.
+create function pg_temp.turno_de_g3(p_id uuid, lugar text) returns void language plpgsql as $f$
+begin
+  if lugar = 'sin puestos' then set local session_replication_role = replica; end if;
+  if lugar = 'porton' then update public.site_posts set guards_required = greatest(guards_required, 1) where id = prueba.u('porton'); end if;
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (p_id, prueba.u('empresa'), pg_temp.sitio(lugar), case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours')
+  on conflict do nothing;
+  set local session_replication_role = origin;
+end $f$;
+
 -- Nace como de verdad, con los relojes, siempre que se puede.
 create function pg_temp.nacer(tipo text, lugar text) returns uuid language plpgsql as $f$
 declare a uuid; v text; i int;
@@ -48,7 +59,7 @@ begin
   if lugar = 'porton' and tipo ~ '_sin_guarda$' then update public.site_posts set guards_required = 1 where id = prueba.u('porton'); end if;
   if tipo = 'puesto_incompleto' then perform pg_temp.de_dos(); update public.alerts set severity = 'red' where kind = tipo; return (select z.id from public.alerts z where z.kind = tipo); end if;
   if tipo in ('incidente', 'ronda_no_hecha') then
-    if lugar <> 'garita' then insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (gen_random_uuid(), prueba.u('empresa'), pg_temp.sitio(lugar), (select prueba.u('porton') where lugar = 'porton'), prueba.u('g3'), now(), now() + interval '5 hours'); end if;
+    if lugar <> 'garita' then perform pg_temp.turno_de_g3(gen_random_uuid(), lugar); end if;
     a := pg_temp.nace(tipo, 'red', case lugar when 'garita' then 'garita-sitio' else 'porton-sitio' end, 'g1', case lugar when 'garita' then 'garita' when 'porton' then 'porton' end, 'other');
   elsif tipo in ('sin_senales', 'fuera_del_puesto', 'sin_ubicacion') then
     perform pg_temp.lleva(case tipo when 'sin_senales' then 9 else 7 end, case tipo when 'sin_senales' then 'callado' when 'sin_ubicacion' then 'sin gps' else 'lejos' end);
@@ -56,7 +67,7 @@ begin
   elsif tipo = 'puesto_sin_guarda' and lugar = 'garita' then a := pg_temp.vacia();
   elsif tipo = 'quien_cubria_no_llego' then
     -- Las ya guardadas llevan el turno que alguien iba a cubrir.
-    insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n('de-g3'), prueba.u('empresa'), pg_temp.sitio(lugar), (select prueba.u('porton') where lugar = 'porton'), prueba.u('g3'), now(), now() + interval '5 hours');
+    perform pg_temp.turno_de_g3(prueba.n('de-g3'), lugar);
     for i in 1..30 loop perform pg_temp.minutos(1); exit when exists (select 1 from public.alerts z where z.site_id = pg_temp.sitio(lugar)); end loop;
     v := pg_temp.envia(lugar, 'sup', 5); for i in 1..8 loop perform pg_temp.minutos(1); end loop;
     select z.id into a from public.alerts z where z.kind = tipo;
@@ -65,8 +76,7 @@ begin
     -- Empieza el turno de g3 y no llega; en Garita el de antes sigue en el puesto.
     if lugar = 'garita' then update public.shifts set ends_at = now() where id = prueba.u('turno1'); end if;
     if tipo <> 'relevo_no_llego' then
-      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n('de-g3'), prueba.u('empresa'), pg_temp.sitio(lugar),
-        case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours');
+      perform pg_temp.turno_de_g3(prueba.n('de-g3'), lugar);
     end if;
     for i in 1..75 loop
       perform pg_temp.minutos(1);
@@ -77,8 +87,7 @@ begin
   -- Las que en este sitio no nacen solas se abren a mano, como las abre su reloj.
   if a is null then
     if tipo <> 'relevo_no_llego' then
-      insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.n('de-g3'), prueba.u('empresa'), pg_temp.sitio(lugar),
-        case lugar when 'garita' then prueba.u('garita') when 'porton' then prueba.u('porton') end, prueba.u('g3'), now(), now() + interval '5 hours') on conflict do nothing;
+      perform pg_temp.turno_de_g3(prueba.n('de-g3'), lugar);
     end if;
     a := pg_temp.nace(tipo, 'red', case lugar when 'garita' then 'garita-sitio' else 'porton-sitio' end, 'g3', case lugar when 'garita' then 'garita' when 'porton' then 'porton' end,
       case when tipo ~ '^relevo' then 'relief' else 'late_start' end, prueba.u('de-g3'));
@@ -111,7 +120,10 @@ begin
   if caso = 'entrega_g1' then v := v || pg_temp.entrega(); end if;
   if caso = 'voy' then v := v || pg_temp.voy('sup', a, 20); end if;
   if caso = 'cancelado' then update public.shifts set cancelled = true where id = pg_temp.titular(lugar); end if;
-  if caso = 'apagado' and lugar = 'garita' and exists (select 1 from private.post_guards(prueba.u('garita')) g where g.counts) then v := v || 'ERROR 22023 tiene un guarda en turno'; elsif caso = 'apagado' then update public.site_posts set active = false where site_id = pg_temp.sitio(lugar); end if;
+  if caso = 'apagado' and lugar = 'garita' and exists (select 1 from private.post_guards(prueba.u('garita')) g where g.counts) then v := v || 'ERROR 22023 tiene un guarda en turno'; elsif caso = 'apagado' then -- un puesto con turnos por venir no se apaga: primero se cancelan
+    update public.shifts set cancelled = true where site_id = pg_temp.sitio(lugar) and ends_at > now() and not cancelled;
+    update public.site_posts set active = false where site_id = pg_temp.sitio(lugar);
+  end if;
   return coalesce(v, '');
 end $f$;
 create function pg_temp.dice(x public.alerts) returns text language sql stable as $f$

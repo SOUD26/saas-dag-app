@@ -50,8 +50,8 @@ begin
     (garita, co, s, 'Garita principal', 1), (entrada, co, s, 'Entrada', 2);
   -- En estas pruebas el número es el cupo: guardas a la vez.
   update public.site_posts set guards_on_duty = greatest(1, guards_required) where site_id = s;
-  insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
-  values (sha, co, s, a, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (sha, co, s, garita, a, now() - interval '1 hour', now() + interval '7 hours');
   insert into auth.sessions (user_id) values (a), (a), (b);
 
   perform pg_temp.recibe(a, garita);

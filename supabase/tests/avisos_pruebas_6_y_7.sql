@@ -23,8 +23,11 @@ create function pg_temp.nota(a uuid) returns text language sql stable as $f$
   select e.note from public.alert_case_events e where e.alert_id = a and e.kind = 'auto_escalated' order by e.created_at desc limit 1 $f$;
 -- A esta hora Garita no pide guarda, o sí.
 create function pg_temp.pide(si boolean) returns text language sql as $f$
-  select prueba.haz(format('datos: update public.site_posts set cover_from = ((now() + interval ''%s hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''%s hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')',
-                           case when si then -2 else 5 end, case when si then 2 else 6 end))::text || prueba.haz(format('datos: update public.shifts set cancelled = %L', not si))::text $f$;
+  -- Primero se cancelan los turnos: el horario no se cambia dejando turnos afuera. Al revés cuando vuelve a pedir.
+  select case when si then '' else prueba.haz('datos: update public.shifts set cancelled = true')::text end
+      || prueba.haz(format('datos: update public.site_posts set cover_from = ((now() + interval ''%s hours'') at time zone ''America/Guatemala'')::time, cover_to = ((now() + interval ''%s hours'') at time zone ''America/Guatemala'')::time where id = prueba.u(''garita'')',
+                           case when si then 0 else 5 end, case when si then 0 else 6 end))::text
+      || case when si then prueba.haz('datos: update public.shifts set cancelled = false')::text else '' end $f$;
 
 do $$
 declare
