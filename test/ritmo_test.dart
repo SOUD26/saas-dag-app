@@ -612,9 +612,9 @@ void main() {
         };
     Future<Object?> nunca() => Completer<Object?>().future;
 
-    /// [lista]: los pánicos sin atender; [lo demas]: ayuda en camino y franja.
+    /// [lista]: los pánicos sin cerrar; [demas]: qué pasó con uno que ya no viene y si hay un SOS propio.
     void base({required Object? Function() lista, Object? Function()? demas}) => FakeSupabase.answers['panic_events'] =
-        (Uri u) => u.queryParameters['attended_at'] == 'is.null' ? lista() : (demas == null ? <Object>[] : demas());
+        (Uri u) => u.queryParameters['closed_at'] == 'is.null' && u.queryParameters['sender_id'] == null ? lista() : (demas == null ? <Object>[] : demas());
 
     int listas() => FakeSupabase.asked.where((x) => x == 'panic_events').length;
 
@@ -903,19 +903,21 @@ void main() {
     testWidgets('C9: una respuesta que salió antes de atender no le quita "Ayuda en camino"', (t) async {
       final vieja = Completer<Object?>();
       FakeSupabase.answers['rpc/attend_panic'] = true;
-      base(lista: () => [panico('p1')], demas: () => vieja.future);
+      base(lista: () => [panico('p1')]);
       await abre(t, AppRole.supervisor);
       await suena(t);
+      base(lista: () => vieja.future);
+      await pasan(t, 20); // sale otra, y se queda en camino
       final mio = {...panico('p1'), 'attended_at': hora(), 'attended_by': FakeSupabase.uid};
-      base(lista: () => <Object>[], demas: nunca);
+      base(lista: nunca, demas: nunca);
       await t.tap(roja.first);
       await pasan(t, 1);
-      vieja.complete(<Object>[]);
+      vieja.complete([panico('p1')]);
       for (var i = 0; i < 20; i++) {
         await pasan(t, 1);
         expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
       }
-      base(lista: () => <Object>[], demas: () => [mio]);
+      base(lista: () => [mio]);
       await pasan(t, 30);
       expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
       await FakeSupabase.closeScreen(t);
@@ -1064,7 +1066,7 @@ void main() {
 
   // C35. Una lectura de pánico que se pide sola se repite hasta que conteste. La que no va por el ritmo dice aquí por qué.
   const lecturasDePanico = <String, (int, String)>{
-    'lib/panic/panic.dart': (9, 'ocho por el ritmo; el caso que se abre al tocar: si falla, se lo dice a la persona'),
+    'lib/panic/panic.dart': (7, 'seis por el ritmo; el caso que se abre al tocar: si falla, se lo dice a la persona'),
     'lib/panic/emergency_calls.dart': (1, 'por el ritmo: quién va'),
     'lib/panic/panic_track.dart': (1, 'por el ritmo: si hay un SOS en ruta abierto'),
     'lib/panic/panic_lane.dart': (1, 'insiste por su cuenta: si ya atendieron, antes del SMS'),

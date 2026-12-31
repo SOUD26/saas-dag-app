@@ -18,6 +18,7 @@
 # Nadie las anota. Un PR con otra acción que pueda quedar a medias la suma en "acciones".
 # Cómo termina un cierre con falta a medias: C24 de docs/disenos/quien-decide-la-falta.md, al final. Y un desacuerdo del guarda: C19 de
 # docs/disenos/version-del-guarda-en-la-conversacion.md, después.
+# Y un "VOY" a medias mientras se crea un índice en la tabla de pánicos: C22 de docs/disenos/una-sola-pregunta-de-panicos.md, al final.
 # Uso: publicar_con_gente_adentro.sh <url de la base de pruebas>. Solo usa esa dirección para crear bases aparte, que borra al final.
 set -u
 DB="${1:?falta la url de la base}"
@@ -379,5 +380,21 @@ if [ -n "$PUERTA" ]; then
         "$([[ "$cayo" =~ ^ERROR\ 42501\ No\ tiene\ turnos\ asignados\ en\ [^/]*$ ]] && [ "$esperan" -ge 2 ] && [ "$sale" = "Garita: Guarda Dos, Portón: nadie" ] && echo 1)"
     fi
   done
+fi
+# C22 de docs/disenos/una-sola-pregunta-de-panicos.md: se publica el índice de los pánicos abiertos con un "VOY" a medias, que tiene ocupada la fila
+# de su pánico 3 segundos, y mientras tanto entran más SOS. El "VOY" queda, ningún SOS se pierde y ninguno espera más que un intento corto.
+INDICE="$(ls supabase/migrations/*_indice_de_panicos_abiertos.sql 2>/dev/null)"
+if [ -n "$INDICE" ]; then
+  nueva $N; for x in $SIGUEN; do [ "$x" = "$INDICE" ] && break; aplica "$x"; done
+  panico
+  ( b -c "begin" -c "select prueba.haz('sup: select public.attend_panic(prueba.n(''sos''))')" -c "select pg_sleep(3) as voy" -c "commit" > /dev/null ) &
+  for i in $(seq 200); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(3) as voy%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+  rm -f "$TMP/publica.rc"; ( b -1 -f "$INDICE" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+  espera=0; entran=0; for i in $(seq 60); do t0=$(ms); haz "g2: select public.trigger_panic(prueba.n(''mas$i''), prueba.u(''garita-sitio''), prueba.u(''garita''), 14.6, -90.5, now())"
+    tardo=$(( $(ms) - t0 )); [ "$tardo" -gt "$espera" ] && espera=$tardo; entran=$i; [ -e "$TMP/publica.rc" ] && break; sleep 0.1; done; wait
+  sale="$(b -c "select (select attended_by = prueba.u('sup') from public.panic_events where id = prueba.n('sos')) || ' ' || (select count(*) from public.panic_events p where p.id in (select prueba.n('mas' || g) from generate_series(1, $entran) g))
+    || ' ' || (select indisvalid from pg_index where indexrelid = to_regclass('public.panic_events_unclosed_idx'))") $(cat "$TMP/publica.rc") $(errores)"
+  t "C22 el índice de los pánicos abiertos se publica con un VOY a medias y $entran SOS entrando: el VOY queda, entran todos y el que más esperó fue $espera ms ($sale)" \
+    "$([ "$sale" = "true $entran true 0 " ] && [ "$espera" -lt 1500 ] && [ "$entran" -ge 3 ] && echo 1)"
 fi
 echo "INFORME:$r"

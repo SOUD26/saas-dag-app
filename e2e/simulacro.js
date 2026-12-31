@@ -370,6 +370,7 @@ async function escribir(p, textoNota) {
   });
 
   // ---------- Fase C: pánico y "nadie responde" ----------
+  // Los pasos 7 a 10 son C23 de docs/disenos/una-sola-pregunta-de-panicos.md: SOS, sirena, "Voy", llegada y cierre con los tres roles.
   const panico = api.uuid();
   await paso('7. Pánico del guarda: suena a supervisor y monitoreo al instante; el administrador lo ve en la franja roja', [sup, mon, adm], async () => {
     await irAInicio(sup);
