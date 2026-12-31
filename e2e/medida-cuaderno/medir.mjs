@@ -2,11 +2,11 @@
 // supabase/tests/dos_conexiones/vuelta_de_muchos.sh dentro de la base, aquí entrando como un teléfono: por la dirección pública, con la llave
 // del cuaderno y sin sesión. Pasa si el pánico y el "Voy" quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla
 // ningún latido; no se pierde ni se repite ninguna anotación; y todo sube en menos de 30 minutos.
-// Uso: node medir.mjs CASO.json RESULTADO.json   (entorno: API_URL, ANON_KEY, CLAVE, NOTAS, CADA). Lo lanza correr.sh, que prepara y cierra.
+// Uso: node medir.mjs CASO.json RESULTADO.json   (entorno: API_URL, ANON_KEY, CLAVE, NOTAS, CADA, MINUTOS). Lo lanza correr.sh, que prepara y cierra.
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 const { API_URL, ANON_KEY, CLAVE } = process.env;
-const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = 1800_000, PANICOS_MINIMO = 20;
+const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = +(process.env.MINUTOS || 30) * 60_000, PANICOS_MINIMO = 20, MINIMO = +(process.env.MINIMO || 65) * 1000;
 const { telefonos } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const inicio = Date.now(), hace = () => Date.now() - inicio;
@@ -38,15 +38,22 @@ function cuaderno(t) {
   return notas;
 }
 let subidas = 0, reintentos = 0, repetidasAProposito = 0;
+// Cuándo manda cada teléfono (docs/disenos/la-puerta-del-cuaderno.md, "Cómo vuelve el teléfono"): el primer envío, en un momento al azar de la
+// primera pasada; sin respuesta, espera una pasada, después dos, después cuatro, hasta 5 minutos, siempre con una parte al azar.
+const PASADA = 45_000, ESPERA_MAXIMA = 300_000;
+const trasSilencio = (veces) => Math.min(PASADA * 2 ** (veces - 1), ESPERA_MAXIMA) * (0.5 + Math.random() / 2);
 // Un teléfono: de una en una y en orden. "Otra vez" espera lo que le digan; sin respuesta, la misma anotación con el mismo id. No se rinde.
 async function sube(t) {
+  let callada = 0;
+  await espera(Math.random() * PASADA);
   for (const n of cuaderno(t)) {
     for (;;) {
       if (hace() > TOPE) return;
       const manda = () => rpc("note_send", { p_id: n.id, p_kind: n.kind, p_data: n.data, p_said: new Date(n.dicho).toISOString(),
         p_clock: { age_s: Math.round((Date.now() - n.dicho) / 1000) }, p_key: t.llave });
       const r = await manda();
-      if (!r.ok) { anota("anotación", r.motivo); reintentos++; await espera(3000); continue; }
+      if (!r.ok) { anota("anotación", r.motivo); reintentos++; await espera(trasSilencio(++callada)); continue; }
+      callada = 0;
       if (["aplicada", "no_aplicada", "por_revisar"].includes(r.dato?.answer)) {
         subidas++;
         // Una de cada 20: la respuesta se perdió en el camino y el teléfono la manda otra vez.
@@ -90,7 +97,7 @@ const sigue = setInterval(() => console.log(`${Math.round(hace() / 1000)} s: ${s
 const latiendo = telefonos.map(late), pidiendo = auxilio();
 await Promise.all(telefonos.map(sube));
 const tardo = Math.round(hace() / 1000);
-if (hace() < 65_000) await espera(65_000 - hace()); // que cada teléfono alcance a latir
+if (hace() < MINIMO) await espera(MINIMO - hace()); // que cada teléfono alcance a latir
 fin = true; await Promise.all([pidiendo, ...latiendo]); clearInterval(sigue);
 const mide = (v) => { const o = [...v].sort((a, b) => a - b); return { veces: o.length, medio: Math.round(o[Math.ceil(o.length * 0.5) - 1]), p95: Math.round(o[Math.ceil(o.length * 0.95) - 1]), peor: Math.round(o.at(-1)) }; };
 writeFileSync(process.argv[3], JSON.stringify({ telefonos: telefonos.length, notas: NOTAS, total: telefonos.length * NOTAS, subidas, tardo, reintentos, repetidasAProposito, latidos, latidosMal, panico: mide(panicos), voy: mide(voy), fallos }));
