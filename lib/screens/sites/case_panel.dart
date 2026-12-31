@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
@@ -89,84 +87,21 @@ String roleLabel(String? r) {
 /// No se deduce del rol de la cuenta: quien cubre monitoreo es supervisor en sus sitios y monitoreo en los demás.
 String alertRole(Map<String, dynamic>? a) => (a?['alert_view_role'] as String?) ?? 'other';
 
-/// Por qué el sistema no hizo lo que se le pidió, dicho para la persona. Lo que rechaza una regla ya viene escrito así desde la base;
-/// lo demás es un texto técnico.
-String _why(Object e) => switch (e) {
-      PostgrestException(code: '22023' || '42501' || 'P0001' || 'P0002') => '${e.message[0].toUpperCase()}${e.message.substring(1)}${RegExp(r'[.!?]$').hasMatch(e.message) ? '' : '.'}',
-      PostgrestException() => 'El sistema no respondió.',
-      _ => 'Revise su conexión.',
-    };
-
-/// Lo que se lee en la ventana cuando no se pudo guardar. Un envío sin respuesta pudo haber llegado: no se dice que no.
-String _notSaved(Object e) => switch (e) {
-      TimeoutException() => 'El sistema tardó en contestar y no se sabe si se guardó. Lo que escribió sigue aquí: toque el botón otra vez.',
-      PostgrestException(code: '22023' || '42501' || 'P0001' || 'P0002') => 'No se guardó. ${_why(e)}',
-      _ => 'No se guardó. ${_why(e)} Lo que escribió sigue aquí: toque el botón otra vez.',
-    };
-
-/// Una ventana que guarda ella misma: sigue abierta, con lo escrito, hasta que el sistema contesta que sí (regla base 33).
-mixin _SaveWindow<W extends StatefulWidget> on State<W> {
-  String? _error;
-  bool _busy = false;
-
-  void refuse(String why) => setState(() => _error = why);
-
-  Future<void> save(String fn, Map<String, dynamic> params, String ok) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await supabase.rpc(fn, params: params);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = _notSaved(e);
-        });
-      }
-      return;
-    }
-    if (!mounted) return;
-    toast(context, ok);
-    Navigator.pop(context, true);
-  }
-
-  Widget window({required String title, required List<Widget> fields, required String button, required VoidCallback onSave}) => PopScope(
-        canPop: !_busy,
-        child: AlertDialog(
-          title: Text(title),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              IgnorePointer(
-                  ignoring: _busy,
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: fields)),
-              if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('Cancelar')),
-            FilledButton(onPressed: _busy ? null : onSave, child: Text(_busy ? 'Guardando…' : button)),
-          ],
-        ),
-      );
-}
-
-/// Un toque fuera no la cierra: se perdería lo escrito. Devuelve true si se guardó.
-Future<bool> _openWindow(BuildContext context, Widget window) async =>
-    await showDialog<bool>(context: context, barrierDismissible: false, builder: (_) => window) ?? false;
+String _err(Object e) => e is PostgrestException ? e.message : 'revise su conexión';
 
 /// Por qué no se abrió el caso. 22023 lo escribe el servidor para la persona: qué pasó y qué hacer. Lo demás es un texto técnico.
 String _openCaseError(Object e) => e is PostgrestException && e.code == '22023' ? e.message : 'No se pudo abrir el caso. Intente de nuevo.';
 
-/// Resultado y nota de un caso: cerrarlo, reportar lo que se vio o cambiar lo decidido.
+/// Hoja para escribir una nota (y, si se pide, el resultado). Devuelve null si se cancela.
+class _CloseResult {
+  _CloseResult(this.outcome, this.fault, this.note);
+  final String outcome; // justified | fault
+  final String? fault;
+  final String note;
+}
+
 class _CloseDialog extends StatefulWidget {
-  const _CloseDialog({required this.alertId, required this.hasGuard, required this.rule, required this.title, this.change = false, this.suggest = false, this.reasonLabel, this.initialOutcome, this.initialFault, this.warning});
-
-  final String alertId;
-
-  /// El caso ya estaba cerrado: se cambia su resultado y la nota dice por qué.
-  final bool change;
+  const _CloseDialog({required this.hasGuard, required this.rule, this.suggest = false, this.title = 'Cerrar el caso', this.reasonLabel, this.initialOutcome, this.initialFault, this.warning});
 
   final bool hasGuard;
 
@@ -182,13 +117,14 @@ class _CloseDialog extends StatefulWidget {
   State<_CloseDialog> createState() => _CloseDialogState();
 }
 
-class _CloseDialogState extends State<_CloseDialog> with _SaveWindow {
+class _CloseDialogState extends State<_CloseDialog> {
   final note = TextEditingController();
   late final rule = widget.rule;
   late final suggested = widget.suggest ? rule.looks : null;
   // A quien solo reporta no se le deja nada marcado: elige lo que vio.
   late String? outcome = widget.initialOutcome ?? (suggested != null && widget.hasGuard && rule.decides ? 'fault' : null);
   late String? fault = widget.initialFault ?? suggested;
+  String? error;
 
   @override
   void dispose() {
@@ -196,26 +132,11 @@ class _CloseDialogState extends State<_CloseDialog> with _SaveWindow {
     super.dispose();
   }
 
-  void _save() {
-    final o = outcome, text = note.text.trim();
-    if (o == null) return refuse('Elija un resultado.');
-    if (o == 'fault' && fault == null) return refuse('Elija el tipo de falta.');
-    if (text.length < 3) return refuse('Escriba la nota.');
-    final result = {'p_alert_id': widget.alertId, 'p_outcome': o, 'p_fault_type': o == 'fault' ? fault : null};
-    if (widget.change) {
-      save('case_change', {...result, 'p_note': null, 'p_reason': text}, 'Resultado cambiado. Queda registrado quién y por qué.');
-    } else {
-      save('case_close', {...result, 'p_note': text},
-          !rule.settles(o) ? rule.reported : o == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Caso cerrado como justificado.');
-    }
-  }
-
   @override
-  Widget build(BuildContext context) => window(
-        title: widget.title,
-        button: outcome == null || rule.settles(outcome!) ? 'Guardar' : 'Reportar',
-        onSave: _save,
-        fields: [
+  Widget build(BuildContext context) => AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (widget.warning != null)
             Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -272,72 +193,95 @@ class _CloseDialogState extends State<_CloseDialog> with _SaveWindow {
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(labelText: widget.reasonLabel ?? (rule.clears ? 'Nota (obligatoria): qué pasó y por qué se cierra así' : 'Nota (obligatoria): qué vio')),
           ),
-        ],
+          if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(
+          onPressed: () {
+            if (outcome == null) return setState(() => error = 'Elija un resultado.');
+            if (outcome == 'fault' && fault == null) return setState(() => error = 'Elija el tipo de falta.');
+            if (note.text.trim().length < 3) return setState(() => error = 'Escriba la nota.');
+            Navigator.pop(context, _CloseResult(outcome!, outcome == 'fault' ? fault : null, note.text.trim()));
+          },
+          child: Text(outcome == null || rule.settles(outcome!) ? 'Guardar' : 'Reportar'),
+        ),
+      ],
       );
 }
 
-/// Una sola nota obligatoria: pasar al administrador o reabrir.
-class _ReasonDialog extends StatefulWidget {
-  const _ReasonDialog({required this.title, required this.label, required this.fn, required this.params, required this.ok});
-  final String title, label, fn, ok;
-  final Map<String, dynamic> Function(String reason) params;
-
-  @override
-  State<_ReasonDialog> createState() => _ReasonDialogState();
-}
-
-class _ReasonDialogState extends State<_ReasonDialog> with _SaveWindow {
-  final reason = TextEditingController();
-
-  @override
-  void dispose() {
-    reason.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => window(
-        title: widget.title,
-        button: 'Guardar',
-        onSave: () {
-          final text = reason.text.trim();
-          if (text.length < 3) return refuse('Escriba el motivo.');
-          save(widget.fn, widget.params(text), widget.ok);
-        },
-        fields: [
+Future<String?> _reasonDialog(BuildContext context, String title, String label) {
+  final c = TextEditingController();
+  String? error;
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text(title),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(
-            controller: reason,
+            controller: c,
             autofocus: true,
             maxLines: 3,
             maxLength: 300,
             textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(labelText: widget.label),
+            decoration: InputDecoration(labelText: label),
+          ),
+          if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (c.text.trim().length < 3) return setS(() => error = 'Escriba el motivo.');
+              Navigator.pop(ctx, c.text.trim());
+            },
+            child: const Text('Guardar'),
           ),
         ],
-      );
+      ),
+    ),
+  ).whenComplete(c.dispose);
+}
+
+Future<bool> _call(BuildContext context, String fn, Map<String, dynamic> params, String ok) async {
+  try {
+    await supabase.rpc(fn, params: params);
+    if (context.mounted) toast(context, ok);
+    return true;
+  } catch (e) {
+    if (context.mounted) toast(context, 'No se guardó: ${_err(e)}');
+    return false;
+  }
 }
 
 /// Cerrar el caso con resultado o, si quien mira no lo decide ([rule], lo que dice la base), reportar lo que vio.
 /// Devuelve true si se guardó.
 Future<bool> closeCaseFlow(BuildContext context, String alertId,
-        {required bool hasGuard, required AlertFault rule, bool suggest = false, String? title, String? initialOutcome, String? reasonLabel, String? warning}) =>
-    _openWindow(
-        context,
-        _CloseDialog(
-            alertId: alertId, hasGuard: hasGuard, rule: rule, suggest: suggest, title: title ?? (rule.clears ? 'Cerrar el caso' : 'Reportar lo que vi'),
-            initialOutcome: initialOutcome, reasonLabel: reasonLabel, warning: warning));
+    {required bool hasGuard, required AlertFault rule, bool suggest = false, String? title, String? initialOutcome, String? reasonLabel, String? warning}) async {
+  final r = await showDialog<_CloseResult>(
+      context: context,
+      builder: (_) => _CloseDialog(
+          hasGuard: hasGuard, rule: rule, suggest: suggest, title: title ?? (rule.clears ? 'Cerrar el caso' : 'Reportar lo que vi'),
+          initialOutcome: initialOutcome, reasonLabel: reasonLabel, warning: warning));
+  if (r == null || !context.mounted) return false;
+  return _call(context, 'case_close',
+      {'p_alert_id': alertId, 'p_outcome': r.outcome, 'p_fault_type': r.fault, 'p_note': r.note},
+      !rule.settles(r.outcome) ? rule.reported : r.outcome == 'fault' ? 'Falta registrada en el historial del guarda.' : 'Caso cerrado como justificado.');
+}
 
-Future<bool> escalateCaseFlow(BuildContext context, String alertId) => _openWindow(
-    context,
-    _ReasonDialog(
-        title: 'Pasar al administrador', label: 'Nota (obligatoria)', fn: 'case_escalate',
-        params: (note) => {'p_alert_id': alertId, 'p_note': note}, ok: 'Pasó al administrador. Ya le avisamos.'));
+Future<bool> escalateCaseFlow(BuildContext context, String alertId) async {
+  final note = await _reasonDialog(context, 'Pasar al administrador', 'Nota para el administrador (obligatoria)');
+  if (note == null || !context.mounted) return false;
+  return _call(context, 'case_escalate', {'p_alert_id': alertId, 'p_note': note}, 'Pasó al administrador. Ya le avisamos.');
+}
 
-Future<bool> reopenCaseFlow(BuildContext context, String alertId) => _openWindow(
-    context,
-    _ReasonDialog(
-        title: 'Reabrir el caso', label: 'Por qué lo reabre (queda registrado)', fn: 'case_reopen',
-        params: (reason) => {'p_alert_id': alertId, 'p_reason': reason}, ok: 'Caso reabierto. Queda registrado.'));
+Future<bool> reopenCaseFlow(BuildContext context, String alertId) async {
+  final reason = await _reasonDialog(context, 'Reabrir el caso', 'Por qué lo reabre (queda registrado)');
+  if (reason == null || !context.mounted) return false;
+  return _call(context, 'case_reopen', {'p_alert_id': alertId, 'p_reason': reason}, 'Caso reabierto. Queda registrado.');
+}
 
 Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool hasGuard, String? outcome, String? fault}) async {
   // Quién lo decide lo contesta la base en la tarjeta de esa alerta, venga el botón de la pantalla que venga.
@@ -346,7 +290,7 @@ Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool
     final a = await runOnce(supabase.from('alerts').select('alert_card').eq('id', alertId).maybeSingle());
     rule = AlertCard.parse(a?['alert_card']).fault;
   } catch (e) {
-    if (context.mounted) toast(context, 'No se pudo abrir. ${_why(e)}');
+    if (context.mounted) toast(context, 'No se pudo abrir: ${_err(e)}');
     return false;
   }
   if (!context.mounted) return false;
@@ -354,116 +298,142 @@ Future<bool> changeCaseFlow(BuildContext context, String alertId, {required bool
     toast(context, 'El resultado solo lo cambia la administración. Escriba en el caso por qué debe cambiar.');
     return false;
   }
-  return _openWindow(
-      context,
-      _CloseDialog(
-          alertId: alertId,
-          change: true,
+  final r = await showDialog<_CloseResult>(
+      context: context,
+      builder: (_) => _CloseDialog(
           hasGuard: hasGuard,
           rule: rule,
           title: 'Cambiar el resultado',
           reasonLabel: 'Por qué lo cambia (obligatorio, queda registrado)',
           initialOutcome: outcome,
           initialFault: fault));
+  if (r == null || !context.mounted) return false;
+  return _call(
+      context,
+      'case_change',
+      {
+        'p_alert_id': alertId,
+        'p_outcome': r.outcome,
+        'p_fault_type': r.fault,
+        'p_note': null,
+        'p_reason': r.note,
+      },
+      'Resultado cambiado. Queda registrado quién y por qué.');
 }
 
-class _ConsDialog extends StatefulWidget {
-  const _ConsDialog({required this.alertId, required this.title, this.initialKind});
-  final String alertId, title;
-  final String? initialKind;
-
-  @override
-  State<_ConsDialog> createState() => _ConsDialogState();
+class _ConsResult {
+  _ConsResult(this.kind, this.note, this.desc, this.amount, this.minutes);
+  final String kind;
+  final String note;
+  final String? desc;
+  final num? amount;
+  final int? minutes;
 }
 
-class _ConsDialogState extends State<_ConsDialog> with _SaveWindow {
-  final note = TextEditingController(), desc = TextEditingController(), amount = TextEditingController(), minutes = TextEditingController();
-  late String? kind = widget.initialKind;
-
-  @override
-  void dispose() {
-    for (final c in [note, desc, amount, minutes]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  void _save() {
-    if (kind == null) return refuse('Elija la consecuencia.');
-    if (note.text.trim().length < 3) return refuse('Escriba la nota.');
-    num? amt;
-    if (kind == 'damage') {
-      if (desc.text.trim().length < 3) return refuse('Describa el equipo y el daño.');
-      amt = num.tryParse(amount.text.trim().replaceAll(',', '.'));
-      if (amt == null || amt < 0) return refuse('Escriba el monto estimado.');
-    }
-    final mins = minutes.text.trim().isEmpty ? null : int.tryParse(minutes.text.trim());
-    if (minutes.text.trim().isNotEmpty && (mins == null || mins < 0)) return refuse('Los minutos deben ser un número.');
-    save(
-        'case_consequence_set',
-        {
-          'p_alert_id': widget.alertId,
-          'p_kind': kind,
-          'p_note': note.text.trim(),
-          'p_damage_description': kind == 'damage' ? desc.text.trim() : null,
-          'p_damage_amount': amt,
-          'p_missing_minutes': kind == 'none' ? null : mins,
-        },
-        kind == 'none' ? 'Registrado: sin consecuencia.' : 'Consecuencia registrada. Ya le avisamos al guarda.');
-  }
-
-  @override
-  Widget build(BuildContext context) => window(
-        title: widget.title,
-        button: 'Guardar',
-        onSave: _save,
-        fields: [
-          const Text('Solo se registra. El guarda la verá en su app y la firmará o dejará su versión. '
-              'No descuenta nada del salario.',
-              style: TextStyle(color: AppColors.muted, fontSize: 13)),
-          const SizedBox(height: 6),
-          for (final e in consequenceKinds.entries)
-            RadioListTile<String>(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              value: e.key,
-              groupValue: kind,
-              onChanged: (v) => setState(() => kind = v),
-              title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w700)),
-            ),
-          if (kind == 'damage') ...[
+Future<_ConsResult?> _consDialog(BuildContext context, {String? initialKind, String title = 'Consecuencia del caso'}) {
+  final note = TextEditingController();
+  final desc = TextEditingController();
+  final amount = TextEditingController();
+  final minutes = TextEditingController();
+  String? kind = initialKind;
+  String? error;
+  return showDialog<_ConsResult>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Solo se registra. El guarda la verá en su app y la firmará o dejará su versión. '
+                'No descuenta nada del salario.',
+                style: TextStyle(color: AppColors.muted, fontSize: 13)),
+            const SizedBox(height: 6),
+            for (final e in consequenceKinds.entries)
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: e.key,
+                groupValue: kind,
+                onChanged: (v) => setS(() => kind = v),
+                title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            if (kind == 'damage') ...[
+              TextField(
+                controller: desc,
+                maxLength: 300,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(labelText: 'Qué equipo y qué daño'),
+              ),
+              TextField(
+                controller: amount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Monto estimado (solo registro)'),
+              ),
+            ],
+            if (kind != null && kind != 'none')
+              TextField(
+                controller: minutes,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Minutos que faltó (opcional, para la planilla futura)'),
+              ),
+            const SizedBox(height: 8),
             TextField(
-              controller: desc,
-              maxLength: 300,
+              controller: note,
+              maxLines: 3,
+              maxLength: 400,
               textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(labelText: 'Qué equipo y qué daño'),
+              decoration: const InputDecoration(labelText: 'Nota (obligatoria): por qué esta consecuencia'),
             ),
-            TextField(
-              controller: amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Monto estimado (solo registro)'),
-            ),
-          ],
-          if (kind != null && kind != 'none')
-            TextField(
-              controller: minutes,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Minutos que faltó (opcional, para la planilla futura)'),
-            ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: note,
-            maxLines: 3,
-            maxLength: 400,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Nota (obligatoria): por qué esta consecuencia'),
+            if (error != null) Text(error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () {
+              if (kind == null) return setS(() => error = 'Elija la consecuencia.');
+              if (note.text.trim().length < 3) return setS(() => error = 'Escriba la nota.');
+              num? amt;
+              if (kind == 'damage') {
+                if (desc.text.trim().length < 3) return setS(() => error = 'Describa el equipo y el daño.');
+                amt = num.tryParse(amount.text.trim().replaceAll(',', '.'));
+                if (amt == null || amt < 0) return setS(() => error = 'Escriba el monto estimado.');
+              }
+              final mins = minutes.text.trim().isEmpty ? null : int.tryParse(minutes.text.trim());
+              if (minutes.text.trim().isNotEmpty && (mins == null || mins < 0)) {
+                return setS(() => error = 'Los minutos deben ser un número.');
+              }
+              Navigator.pop(ctx, _ConsResult(kind!, note.text.trim(), kind == 'damage' ? desc.text.trim() : null, amt, kind == 'none' ? null : mins));
+            },
+            child: const Text('Guardar'),
           ),
         ],
-      );
+      ),
+    ),
+  ).whenComplete(() {
+    note.dispose();
+    desc.dispose();
+    amount.dispose();
+    minutes.dispose();
+  });
 }
 
-Future<bool> consequenceFlow(BuildContext context, String alertId, {String? initialKind, bool change = false}) => _openWindow(
-    context, _ConsDialog(alertId: alertId, initialKind: initialKind, title: change ? 'Cambiar la consecuencia' : 'Consecuencia del caso'));
+Future<bool> consequenceFlow(BuildContext context, String alertId, {String? initialKind, bool change = false}) async {
+  final r = await _consDialog(context, initialKind: initialKind, title: change ? 'Cambiar la consecuencia' : 'Consecuencia del caso');
+  if (r == null || !context.mounted) return false;
+  return _call(
+      context,
+      'case_consequence_set',
+      {
+        'p_alert_id': alertId,
+        'p_kind': r.kind,
+        'p_note': r.note,
+        'p_damage_description': r.desc,
+        'p_damage_amount': r.amount,
+        'p_missing_minutes': r.minutes,
+      },
+      r.kind == 'none' ? 'Registrado: sin consecuencia.' : 'Consecuencia registrada. Ya le avisamos al guarda.');
+}
 
 class CasePanel extends StatefulWidget {
   const CasePanel({super.key, required this.alertId, this.onChanged, this.onReturn});
@@ -850,7 +820,7 @@ class _CasePanelState extends State<CasePanel> {
     final (String, Color, IconData) st = switch (state) {
       'closed' => ('Cerrado · ${closedLabel(a['case_outcome'] as String?, a['closed_role'] as String?)}', fault ? AppColors.danger : kOk, fault ? Icons.gavel_rounded : Icons.check_circle_rounded),
       _ when pending => ('Por revisar', kOrange, Icons.fact_check_rounded),
-      'escalated' => (auto && !forPerson ? 'Con el administrador' : 'Pasado al administrador', kOrange, Icons.north_east_rounded),
+      'escalated' => (passedLabel(a), kOrange, Icons.north_east_rounded),
       _ when _return?.hold == true => ('Volvió sola', AppColors.muted, Icons.restore_rounded),
       _ => ('Abierto', AppColors.navy, Icons.folder_open_rounded),
     };

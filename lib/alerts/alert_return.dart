@@ -34,13 +34,9 @@ String? endedText(Map<String, dynamic>? a, {String? hint}) {
   return '$how$said Un caso cerrado solo se cambia reabriéndolo desde administración.';
 }
 
-/// Por qué la tiene la administración, en una fila. "Nadie atendió" solo si nadie había respondido cuando subió.
-String passedLabel(Map<String, dynamic> a) {
-  if (a['escalated_auto'] != true || AlertReturn.parse(a['alert_return_card'])?.needsPerson == true) return 'Pasado al administrador';
-  final first = DateTime.tryParse('${a['first_response_at']}'), passed = DateTime.tryParse('${a['escalated_at']}');
-  if (first == null) return 'Escalado (nadie atendió)';
-  return passed != null && first.isAfter(passed) ? 'Escalado (nadie atendió a tiempo)' : 'Pasado al administrador';
-}
+/// Que la tiene la administración: subió sola o la pasó una persona. Única dueña de este texto: Expedientes, el expediente y la
+/// lista de alertas. El motivo (nadie la atendió, lo decide una persona…) lo dice la base en `alert_card.passed`: aquí no se deduce.
+String passedLabel(Map<String, dynamic> a) => a['escalated_auto'] == true ? 'Con el administrador' : 'Pasado al administrador';
 
 /// Lo que se sabe de una alerta cuya causa terminó sola (`alert_return_info`): cuánto duró, qué dijo el guarda
 /// y qué guardó su teléfono. Las reglas (si queda en pausa, si no coincide, si se repite) las da el servidor.

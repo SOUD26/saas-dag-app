@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/alerts/alert_return.dart';
 import 'package:saas_dag_app/screens/sites/alert_chat.dart';
+import 'package:saas_dag_app/screens/sites/alert_history.dart';
+import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show settle;
@@ -61,12 +63,30 @@ void main() {
     expect(alertOver({'case_state': 'closed'}), isTrue);
   });
 
-  test('"nadie atendió" solo si nadie había respondido cuando subió', () {
-    String label(String? first, {bool auto = true}) =>
-        passedLabel({'escalated_auto': auto, 'escalated_at': '2026-12-31T04:50:03Z', 'first_response_at': first});
-    expect(label(null), 'Escalado (nadie atendió)');
-    expect(label('2026-12-31T04:50:00Z'), 'Pasado al administrador'); // el caso 379
-    expect(label('2026-12-31T05:20:00Z'), 'Escalado (nadie atendió a tiempo)');
-    expect(label(null, auto: false), 'Pasado al administrador');
-  });
+  // El caso 379: "nadie atendió" al lado de "Atendida en 1 min por Sahir". El motivo lo dice la base, no la pantalla.
+  final passed = <String, Map<String, dynamic>>{
+    'Con el administrador': {'case_state': 'escalated', 'escalated_auto': true, 'escalated_at': '2026-12-31T04:50:03Z'},
+    'Pasado al administrador': {'case_state': 'escalated', 'escalated_auto': false, 'escalated_at': '2026-12-31T04:50:03Z', 'escalated_name': 'Sahir'},
+  };
+  for (final e in passed.entries) {
+    testWidgets('${e.key}: las tres pantallas dicen lo mismo y ninguna deduce por qué', (t) async {
+      final a = row({...e.value, 'case_no': 379, 'first_response_at': '2026-12-31T04:50:00Z', 'first_response_name': 'Sahir'});
+      FakeSupabase.answers['rpc/case_files'] = [a];
+      for (final (screen, text) in <(Widget, Finder)>[
+        (const AlertHistoryPage(), find.text(e.key)),
+        (Scaffold(body: SiteAlertsCard(testRows: [a], includeEscalated: true)), find.textContaining('${e.key} desde ')),
+        (const AlertChatPage(alertId: 'a1'), find.textContaining(' · ${e.key}')),
+      ]) {
+        FakeSupabase.answers['alerts'] = [a];
+        t.view.physicalSize = const Size(800, 2000);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        await t.pumpWidget(MaterialApp(home: screen));
+        await settle(t);
+        expect(text, findsWidgets, reason: '${screen.runtimeType}');
+        expect(find.textContaining('nadie atendió'), findsNothing);
+        await FakeSupabase.closeScreen(t);
+      }
+    });
+  }
 }
