@@ -373,6 +373,9 @@ begin
       update public.shifts set starts_at = starts_at - interval '6 hours', ends_at = ends_at - interval '6 hours' where id = turno;
     end loop;
     update public.post_handovers set created_at = created_at - interval '6 hours', happened_at = happened_at - interval '6 hours' where site_id = residencial;
+    -- Correr las horas es de la prueba, no un cambio que alguien hizo ahora: sin esto la base recuerda, con razón, que hasta este momento los turnos eran
+    -- los de antes, y a quien toma un puesto en esta misma transacción le contesta con aquellos.
+    delete from private.shift_was where site_id = residencial and until_at >= now();
   end if;
   mal := '';
   select coalesce(array_agg(a.id), '{}') into de_antes from public.alerts a where a.company_id = demo;

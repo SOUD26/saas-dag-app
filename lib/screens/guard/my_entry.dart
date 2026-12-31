@@ -59,8 +59,11 @@ class PostEntry {
 
   static String _when(DateTime t, DateTime now) {
     final time = '${t.hour % 12 == 1 ? 'la' : 'las'} ${timeOf(t)}';
-    final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
-    return '$time${sameDay ? '' : ' del ${t.day}/${t.month}'}';
+    final days = DateTime.utc(t.year, t.month, t.day).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+    String two(int n) => '$n'.padLeft(2, '0');
+    // Con las mismas palabras que el servidor (private.when_text).
+    return time +
+        switch (days) { 0 => '', 1 => ' de mañana', -1 => ' de ayer', _ => ' del ${two(t.day)}/${two(t.month)}' };
   }
 }
 

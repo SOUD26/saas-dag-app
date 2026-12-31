@@ -92,6 +92,10 @@ void main() {
     expect(pick([busy, tomorrow], now)!.postId, 'p1');
     expect(pick([tomorrow], now)!.whyNot(now), early);
     expect(pick([busy], now)!.whyNot(now), 'Eva tiene Portón.');
+    // Otro día se dice como el servidor: "de ayer", "de mañana" o la fecha con dos cifras.
+    String over(DateTime at) => pick([entry(from: DateTime(2026, 12, 30, 6), until: DateTime(2026, 12, 30, 18), ok: true, code: 'ok', say: null)], at)!.whyNot(at)!;
+    expect(over(DateTime(2026, 12, 31, 5)), startsWith('Su turno en Garita terminó a las 6:00 PM de ayer.'));
+    expect(over(DateTime(2027, 1, 2, 5)), startsWith('Su turno en Garita terminó a las 6:00 PM del 30/12.'));
     // El que ya tiene sigue siendo suyo, aunque el reloj del teléfono vaya unos segundos atrás.
     final mine = {...entry(from: now.add(const Duration(seconds: 5)), ok: true, code: 'yours', say: null), 'until_at': 'infinity'};
     expect(pick([tomorrow, mine], now)!.canReceive(now), isTrue);
