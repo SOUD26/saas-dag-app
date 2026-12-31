@@ -130,6 +130,7 @@ Todos son para quien carga el turno (administración, o el supervisor con permis
 | Se encima con otro del mismo puesto | "Garita ya tiene a Beto de mié 06/01 12:00 PM a mié 13/01 12:00 PM. Cambie las horas o cancele ese turno primero." |
 | El guarda ya tiene turno a esa hora | "Ana ya tiene turno en Bodega de jue 07/01 6:00 AM a 6:00 PM. Cambie las horas o escoja a otro guarda." |
 | El choque es con un turno de un sitio que no ve | "Ese guarda ya tiene otro turno a esa hora en un sitio que usted no ve. Pregunte a la administración." |
+| Reactiva un turno cancelado y ya hay otro a esa hora | Lo mismo que al cargarlo: con cuál choca, del puesto o del guarda |
 | Al repetir, choca uno | Lo mismo, y "No se guardó ninguno." |
 | El turno se sale de las horas del puesto | "Garita trabaja de 6:00 AM a 6:00 PM. Este turno se sale de ese horario. Cargue un turno por día, o amplíe el horario en la ficha del sitio." |
 | El puesto no trabaja ese día | "Garita trabaja de 6:00 AM a 6:00 PM, solo martes y sábado. Este turno se sale de ese horario. Cargue un turno por día, o amplíe el horario en la ficha del sitio." |
@@ -137,6 +138,7 @@ Todos son para quien carga el turno (administración, o el supervisor con permis
 | El puesto dice 0 guardas | "Ese puesto dice que necesita 0 guardas. Suba el número en la ficha del sitio y vuelva a guardar el turno." |
 | Apaga un puesto con turnos por venir | "El puesto «Garita» tiene 3 turnos por venir; el primero es de Ana, 13/01 12:00 PM. Muévalos o cancélelos antes de apagarlo." |
 | Acorta el horario con turnos que ya no caben | "El puesto «Garita» tiene 3 turnos fuera de ese horario; el primero es de Ana, 13/01 6:00 PM. Cámbielos o cancélelos antes de cambiar el horario." |
+| Baja a 0 guardas un puesto con turnos por venir | "El puesto «Garita» tiene 3 turnos por venir; el primero es de Ana, 13/01 6:00 PM. Muévalos o cancélelos antes de dejarlo en 0 guardas." |
 
 Si algo de lo repetido se rechaza, por lo que sea, termina en "No se guardó ninguno."
 
@@ -210,7 +212,8 @@ Se leyeron las reglas base 1 a 41 y el contrato de turnos completo.
 | C22 | Leo duerme a las 2:00 AM con un turno viejo que se sale del horario: el puesto no pide guarda ni suena. A las 6:00 AM, si no está, sí | `supabase/tests/el_turno_dice_su_puesto.sql` |
 | C23 | Acortar el horario con turnos que quedan afuera: se rechaza y dice cuántos y el primero. Alargarlo, entra | `supabase/tests/el_turno_dice_su_puesto.sql` |
 | C28 | Mandan a cubrir Garita (de 6:00 a 18:00) a las 2:00 AM, o la cobertura se pasa de las 6:00 PM. Si quien va no llega, suena a la hora prometida; si llega y se va, suena. Al terminar la cobertura deja de sonar, y a las 6:05 AM, si no hay nadie, vuelve. Todo igual que hoy, minuto a minuto en los cuatro casos | `supabase/tests/el_turno_dice_su_puesto.sql` |
-| C27 | Puesto con 0 guardas: no deja cargarle un turno, y uno con turnos por venir no baja a 0 | `supabase/tests/el_turno_dice_su_puesto.sql` |
+| C27 | Puesto con 0 guardas: no deja cargarle un turno, y uno con turnos por venir no baja a 0: dice cuántos, el primero y qué hacer | `supabase/tests/el_turno_dice_su_puesto.sql` |
+| C29 | Cancelan el turno de Beto en Garita, cargan a Ana en esas horas y reactivan el de Beto: se rechaza, y la explicación trae a Ana y sus horas. Igual si Beto ya tiene otro turno en otro puesto | `supabase/tests/el_turno_dice_su_puesto.sql` y `test/turno_de_varios_dias_test.dart` |
 | C24 | El horario nuevo contesta igual que el de antes, minuto a minuto durante 8 días, con 100 horarios distintos | `supabase/tests/el_turno_dice_su_puesto.sql` |
 | C25 | Administración guarda un turno con la nota "Cobertura: …" encima de otro: se rechaza. Si intenta marcarlo como cobertura, la base no le da permiso. Mandar a cubrir sí queda marcado | `supabase/tests/el_turno_dice_su_puesto.sql` |
 | C26 | La web de antes, que no manda el puesto: en un sitio de un puesto entra, en uno de varios se rechaza | `supabase/tests/el_turno_dice_su_puesto.sql` |

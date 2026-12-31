@@ -1160,7 +1160,7 @@ class ShiftError implements Exception {
 }
 
 /// Lo que la base rechazó, dicho a quien carga el turno. Si el turno cabe o no lo decide la base: aquí solo se explica.
-/// [rows] es lo que se quiso guardar y [not] el turno que se está cambiando.
+/// [rows] son los turnos completos como iban a quedar y [not] el turno que se está cambiando.
 Future<ShiftError> _shiftError(PostgrestException e, List<Map<String, dynamic>> rows, {String? not}) async {
   final none = rows.length > 1 ? ' No se guardó ninguno.' : '';
   if (e.code == '22023') return ShiftError('${e.message}$none');
@@ -1196,14 +1196,20 @@ Future<void> insertShifts(List<Map<String, dynamic>> rows) async {
   }
 }
 
-Future<void> updateShift(String id, Map<String, dynamic> values) async {
+/// Cambia [values] del turno [x]. Si choca, se explica con el turno como iba a quedar, también si lo que cambia no son sus horas.
+Future<void> updateShift(AShift x, Map<String, dynamic> values) async {
   try {
     await supabase.from('shifts').update({
       ...values,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', id);
+    }).eq('id', x.id);
   } on PostgrestException catch (e) {
-    throw await _shiftError(e, [values], not: id);
+    final whole = {
+      'guard_id': x.guardId, 'post_id': x.postId,
+      'starts_at': x.startsAt.toUtc().toIso8601String(), 'ends_at': x.endsAt.toUtc().toIso8601String(),
+      ...values,
+    };
+    throw await _shiftError(e, [whole], not: x.id);
   }
 }
 

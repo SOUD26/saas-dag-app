@@ -89,8 +89,10 @@ begin
      and (not new.active or not private.post_hours(new.id, sh.starts_at, sh.ends_at) @> tstzrange(sh.starts_at, sh.ends_at));
   if x.n > 0 then
     raise exception 'El puesto «%» tiene % % %; el primero es de %, %. %', new.name, x.n, case when x.n = 1 then 'turno' else 'turnos' end,
-      case when new.active then 'fuera de ese horario' else 'por venir' end, x.who, private.hora(new.company_id, x.at),
-      case when new.active then 'Cámbielos o cancélelos antes de cambiar el horario.' else 'Muévalos o cancélelos antes de apagarlo.' end using errcode = '22023';
+      case when new.active and new.guards_required > 0 then 'fuera de ese horario' else 'por venir' end, x.who, private.hora(new.company_id, x.at),
+      case when not new.active then 'Muévalos o cancélelos antes de apagarlo.'
+           when new.guards_required = 0 then 'Muévalos o cancélelos antes de dejarlo en 0 guardas.'
+           else 'Cámbielos o cancélelos antes de cambiar el horario.' end using errcode = '22023';
   end if;
   return null;
 end $f$;

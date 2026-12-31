@@ -580,7 +580,7 @@ Future<void> showShiftSheet(
                     style: smallBtn(),
                     onPressed: () async {
                       try {
-                        await updateShift(x.id, {'cancelled': !x.cancelled});
+                        await updateShift(x, {'cancelled': !x.cancelled});
                         await reload();
                         if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                       } on ShiftError catch (e) {

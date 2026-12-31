@@ -134,12 +134,22 @@ begin
   perform pg_temp.sale('C15 apagar un puesto con turnos por venir', pg_temp.ficha('Garita', 'active = false'), '22023 El puesto «Garita» tiene 3 turnos por venir; el primero es de Ana, ' || private.hora(est.i('empresa'), est.hora(1080)) || '. Muévalos o cancélelos antes de apagarlo.');
   perform pg_temp.sale('C23 (regla base 6) acortar el horario', pg_temp.ficha('Garita', 'cover_from = ''07:00'''), '22023 El puesto «Garita» tiene 3 turnos fuera de ese horario; el primero es de Ana, ' || private.hora(est.i('empresa'), est.hora(1080)) || '. Cámbielos o cancélelos antes de cambiar el horario.');
   perform pg_temp.sale('C23 alargarlo entra', pg_temp.ficha('Garita', 'cover_from = ''05:00'''), 'cambió');
-  v := pg_temp.ficha('Garita', 'guards_required = 0');
-  perform pg_temp.di('C27 (regla base 6) con turnos por venir no baja a 0 guardas', v like '22023 El puesto «Garita» tiene 3 turnos%', v);
+  perform pg_temp.sale('C27 (regla base 6) con turnos por venir no baja a 0 guardas', pg_temp.ficha('Garita', 'guards_required = 0'), '22023 El puesto «Garita» tiene 3 turnos por venir; el primero es de Ana, ' || private.hora(est.i('empresa'), est.hora(1080)) || '. Muévalos o cancélelos antes de dejarlo en 0 guardas.');
   perform pg_temp.cambia('Ana', 'cancelled = true'), pg_temp.cambia('Leo', 'cancelled = true');
   perform pg_temp.sale('C27 sin ellos, sí', pg_temp.ficha('Garita', 'guards_required = 0'), 'cambió');
   perform pg_temp.sale('C27 y ya no se le cargan turnos', pg_temp.uno('Ana', 'Casa', 'Garita', 1080, 1800), 'ERROR 22023 Ese puesto dice que necesita 0 guardas. Suba el número en la ficha del sitio y vuelva a guardar el turno.');
   perform pg_temp.sale('C15 sin turnos, se apaga', pg_temp.ficha('Garita', 'active = false'), 'cambió');
+
+  -- C29: reactivar un turno cancelado cuando ya hay otro a esa hora.
+  perform est.mundo(false);
+  perform pg_temp.uno('Beto', 'Casa', 'Garita', 1080, 1800), pg_temp.cambia('Beto', 'cancelled = true'), pg_temp.uno('Ana', 'Casa', 'Garita', 1080, 1800);
+  v := pg_temp.cambia('Beto', 'cancelled = false');
+  perform pg_temp.di('C29 (regla base 1) reactivar el de Beto con Ana en Garita: se rechaza', v like 'ERROR 23P01%shifts_post_no_overlap%', v);
+  perform pg_temp.sale('C29 y la explicación trae a Ana y sus horas', regexp_replace(pg_temp.choque('Josselyn', 'Beto', 'Garita', 1080, 1800), '\.0+', '', 'g'), 'puesto Ana Garita 1080 a 1800');
+  perform pg_temp.cambia('Ana', 'cancelled = true'), pg_temp.uno('Beto', 'Casa', 'Portón', 1080, 1800);
+  v := pg_temp.cambia('Beto', 'cancelled = false');
+  perform pg_temp.di('C29 con Beto ya en otro puesto, tampoco', v like 'ERROR 23P01%shifts_no_overlap%', v);
+  perform pg_temp.sale('C29 y dice que es Beto en Portón', regexp_replace(pg_temp.choque('Josselyn', 'Beto', 'Garita', 1080, 1800), '\.0+', '', 'g'), 'guarda Beto Portón 1080 a 1800');
 
   -- C21: el horario del puesto. Mediodía = 0; las 6:00 de mañana = 1080; las 18:00 de hoy = 360.
   perform est.mundo(false); perform pg_temp.horario('Garita', '06:00', '18:00');

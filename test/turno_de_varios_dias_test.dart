@@ -15,7 +15,7 @@ import 'support/layout_check.dart';
 import 'support/load_fail.dart' show settle;
 import 'support/shift_rows.dart';
 
-/// Cargar un turno que dice su puesto y dura varios días (docs/disenos/el-turno-dice-su-puesto.md, C11, C12, C17 y C18).
+/// Cargar un turno que dice su puesto y dura varios días (docs/disenos/el-turno-dice-su-puesto.md, C11, C12, C17, C18 y C29).
 final AdminData panel = AdminData(
   companyId: 'c1', clients: const [], assign: const {}, verifs: const [], shifts: const [], staff: const [],
   guards: const [AGuard('g1', 'Beto Hernández López', true), AGuard('g2', 'Ana Martínez', true)],
@@ -200,6 +200,28 @@ void main() {
     FakeSupabase.answers['rpc/shift_clash'] = <Object>[];
     await save(t);
     expect(find.text('Ese guarda ya tiene otro turno a esa hora en un sitio que usted no ve. Pregunte a la administración.'), findsOneWidget);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C29 reactivar un turno que ya no cabe pregunta con sus datos y dice con cuál choca', (t) async {
+    FakeSupabase.failures['shifts'] = {'code': '23P01', 'message': 'conflicting key value violates exclusion constraint'};
+    FakeSupabase.answers['rpc/shift_clash'] = [{
+      'same_post': true, 'guard_name': 'Ana', 'post_name': 'Garita', 'starts_at': '2027-01-06T18:00:00+00:00', 'ends_at': '2027-01-07T00:00:00+00:00',
+    }];
+    final x = shiftOf({...shiftRow('w', DateTime.utc(2027, 1, 6, 12), DateTime.utc(2027, 1, 7), cancelled: true), 'post_id': 'p1', 'post_name': 'Garita'});
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: Builder(builder: (c) => TextButton(
+        onPressed: () => showShiftSheet(c, panel, x, () async {}), child: const Text('abrir'))))));
+    await t.tap(find.text('abrir'));
+    await settle(t);
+    await t.tap(find.text('Reactivar turno'));
+    await settle(t);
+    expect(FakeSupabase.sent['rpc/shift_clash'], {
+      'p_guard': 'g1', 'p_post': 'p1', 'p_from': '2027-01-06T12:00:00.000Z', 'p_to': '2027-01-07T00:00:00.000Z', 'p_not': 'w',
+    });
+    expect(find.text('Garita ya tiene a Ana de mié 06/01 12:00 PM a 6:00 PM. Cambie las horas o cancele ese turno primero.'), findsOneWidget);
     await FakeSupabase.closeScreen(t);
   });
 

@@ -209,7 +209,7 @@ class _ShiftDialogState extends State<_ShiftDialog> {
       if (x == null) {
         await insertShifts([for (final r in rows) {'company_id': widget.companyId, ...r}]);
       } else {
-        await updateShift(x.id, rows.first);
+        await updateShift(x, rows.first);
       }
       await widget.reload();
       if (!mounted) return;
