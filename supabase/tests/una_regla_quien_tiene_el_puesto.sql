@@ -57,12 +57,12 @@ begin
   -- ── La regla única ──
   select count(*) into n from private.post_guards(p1) pg where pg.counts;
   r := pg_temp.t(r, 'A1 ni el fantasma ni el guarda mudo pasado de horas cuentan como presentes', n = 0);
-  r := pg_temp.t(r, 'A2 el fantasma está vencido; el real todavía no',
+  r := pg_temp.t(r, 'A2 (regla base 27) los dos cumplieron su horario y llevan más de 30 min sin aparecer: ausentes',
     (select pg.stale from private.post_guards(p1) pg where pg.guard_id = ga)
-    and not (select pg.stale from private.post_guards(p1) pg where pg.guard_id = gb));
-  r := pg_temp.t(r, 'A3 post_holders usa la misma definición de vencido',
+    and (select pg.stale from private.post_guards(p1) pg where pg.guard_id = gb));
+  r := pg_temp.t(r, 'A3 post_holders usa la misma definición de ausente',
     (select h.stale from private.post_holders(s) h where h.guard_id = ga)
-    and not (select h.stale from private.post_holders(s) h where h.guard_id = gb));
+    and (select h.stale from private.post_holders(s) h where h.guard_id = gb));
 
   -- ── Fin de turno ──
   j := private.shift_end_tick();
@@ -92,26 +92,23 @@ begin
     and private.hora(co, now() - interval '3 days') ~ '^\d\d/\d\d \d{1,2}:\d\d (AM|PM)$'
     and private.hora(null, now()) ~ '^\d\d:\d\d$');
 
-  -- ── Puesto abandonado: se libera solo ──
-  n := private.post_release_tick();
-  r := pg_temp.t(r, 'C1 el fantasma sale del puesto (motivo abandoned); el real no',
-    n = 1 and exists (select 1 from public.post_holder_ends e where e.reception_id = ra and e.reason = 'abandoned')
-    and not exists (select 1 from public.post_holder_ends e where e.reception_id = rb));
-  r := pg_temp.t(r, 'C2 ya nadie lo ve con el puesto: ni la regla nueva ni las de antes',
-    not exists (select 1 from private.post_guards(p1) pg where pg.guard_id = ga)
-    and not exists (select 1 from private.post_guards(p1) oc where oc.reception_id is not null and oc.guard_id = ga)
-    and not exists (select 1 from private.post_holders(s) h where h.guard_id = ga));
+  -- ── Ausente: queda escrito y sigue siendo su turno (regla base 27) ──
+  n := private.post_absent_tick();
+  r := pg_temp.t(r, 'C1 el sistema no le quita el puesto a ninguno de los dos',
+    n = 2 and not exists (select 1 from public.post_holder_ends e where e.reception_id in (ra, rb)));
+  r := pg_temp.t(r, 'C2 siguen siendo los responsables y no cuentan como presentes',
+    (select count(*) = 2 and not bool_or(pg.counts) from private.post_guards(p1) pg where pg.guard_id in (ga, gb)));
   r := pg_temp.t(r, 'C3 queda escrito en la bitácora del sitio y en el expediente de su aviso, que sigue abierto',
-    exists (select 1 from public.site_log l where l.site_id = s and l.body like '%liberó el puesto%Guarda Fantasma%')
-    and exists (select 1 from public.alert_messages m where m.alert_id = a.id and m.body like 'El sistema liberó el puesto%')
+    exists (select 1 from public.site_log l where l.site_id = s and l.body like '%Guarda Fantasma debía salir%su turno sigue abierto.')
+    and exists (select 1 from public.alert_messages m where m.alert_id = a.id and m.body like 'Guarda Fantasma debía salir%su turno sigue abierto.')
     and (select x.reviewed_at is null from public.alerts x where x.id = a.id));
-  r := pg_temp.t(r, 'C4 la segunda vuelta no lo repite', private.post_release_tick() = 0);
+  r := pg_temp.t(r, 'C4 la segunda vuelta no lo repite', private.post_absent_tick() = 0);
 
-  -- Un guarda vencido que SIGUE reportando dentro no se saca
+  -- El que SIGUE reportando dentro cuenta, lleve las horas que lleve
   update public.post_handovers set created_at = now() - interval '20 hours' where id = rb;
   update public.guard_presence set last_beat_at = now(), happened_at = now() where guard_id = gb;
-  r := pg_temp.t(r, 'C5 vencido pero reportando dentro: cuenta y no se libera',
-    (select pg.stale and pg.counts from private.post_guards(p1) pg where pg.guard_id = gb) and private.post_release_tick() = 0);
+  r := pg_temp.t(r, 'C5 a las 20 horas y reportando dentro: cuenta y no figura ausente',
+    (select pg.counts and not pg.stale from private.post_guards(p1) pg where pg.guard_id = gb) and private.post_absent_tick() = 0);
 
   -- ── Cierres ──
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, p1, 'delivery', gb, now() - interval '3 minutes');
@@ -228,26 +225,29 @@ begin
   r := pg_temp.t(r, 'K3 al recibir otro se cierra aunque la llave de la fila sea otra',
     (select x.reviewed_at is not null from public.alerts x where x.id = host));
 
-  -- ── (F3) Turno programado de 24 h en un puesto de 12: no se libera antes de que salga la roja ──
+  -- ── (F3) Turno programado de 24 h en un puesto de 12: no figura ausente antes de que salga la roja ──
   insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
   values (gen_random_uuid(), co, s, p6, gj, now() - interval '24 hours', now() - interval '2 minutes');
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at) values (rj, co, s, p6, 'reception', gj, now() - interval '24 hours');
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site)
   values (gj, co, s, now() - interval '40 minutes', now() - interval '40 minutes', true);
-  r := pg_temp.t(r, 'L1 su turno acaba de terminar: vencido y mudo, pero todavía NO se libera',
-    (select pg.stale from private.post_guards(p6) pg where pg.guard_id = gj) and private.post_release_tick() = 0
+  perform private.post_absent_tick();  -- en su propia orden: así lo que sigue lee lo que haya escrito
+  r := pg_temp.t(r, 'L1 su turno acaba de terminar y está mudo: todavía no figura ausente',
+    (select not pg.stale from private.post_guards(p6) pg where pg.guard_id = gj)
+    and not exists (select 1 from public.site_log l where l.post_id = p6)
     and exists (select 1 from private.post_guards(p6) pg where pg.guard_id = gj));
   update public.shifts set ends_at = now() - interval '31 minutes' where post_id = p6;
   j := private.shift_rules_tick();
-  r := pg_temp.t(r, 'L2 pasados 30 min del fin: primero sale la roja con "terminó su turno" y después se libera',
+  r := pg_temp.t(r, 'L2 pasados 30 min del fin: sale la roja con "terminó su turno", queda escrito que está ausente y su turno sigue abierto',
     exists (select 1 from public.alerts x join public.alert_messages m on m.alert_id = x.id
              where x.post_id = p6 and x.severity = 'red' and x.title = 'Puesto sin guarda' and x.detail like '%terminó su turno%'
                and m.body like '%debía terminar a las%')
-    and exists (select 1 from public.post_holder_ends e where e.reception_id = rj and e.reason = 'abandoned'));
+    and exists (select 1 from public.site_log l where l.post_id = p6 and l.body like '%su turno sigue abierto.')
+    and not exists (select 1 from public.post_holder_ends e where e.reception_id = rj));
 
   -- La tarea de cada minuto corre completa
   j := private.shift_rules_tick();
-  r := pg_temp.t(r, 'H1 la tarea de cada minuto incluye las reglas nuevas', j ? 'falta_guarda' and j ? 'liberados');
+  r := pg_temp.t(r, 'H1 la tarea de cada minuto incluye las reglas nuevas', j ? 'falta_guarda' and j ? 'ausentes');
 
   raise exception E'\nINFORME:%', r;
 end $$;

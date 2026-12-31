@@ -1,0 +1,26 @@
+name: Flutter
+description: >-
+  Instala Flutter y las librerías de la app. Único lugar donde se escribe la versión de Flutter. Las librerías son las de
+  pubspec.lock, ni una más nueva; si no coincide con pubspec.yaml, se detiene. Cómo se suben: docs/ci-y-entorno.md.
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        flutter-version: 3.50.4
+        cache: true
+    - shell: bash
+      run: |
+        flutter pub get --enforce-lockfile && exit 0 || codigo=$?
+        # 65 es el código de pub cuando los dos archivos no coinciden. Otro suele ser la red.
+        if [ ! -f pubspec.lock ] || [ "$codigo" = 65 ]; then
+          titulo="pubspec.lock no coincide con pubspec.yaml"
+          detalle="Se cambió una librería sin guardar las versiones, y no se compiló nada. Para arreglarlo: 1) con la versión de Flutter de .github/actions/flutter/action.yml, corre 'flutter pub get' en tu copia; 2) sube pubspec.yaml y pubspec.lock en el mismo commit."
+        else
+          titulo="No se pudieron bajar las librerías de la app"
+          detalle="No se compiló nada. La razón está en el registro de este paso, justo arriba. Si es de internet, repite el trabajo; si no, corrige lo que dice."
+        fi
+        echo "::error title=$titulo::$detalle"
+        printf '## %s\n\n%s\n' "$titulo" "$detalle" >> "$GITHUB_STEP_SUMMARY"
+        exit "$codigo"

@@ -1,6 +1,6 @@
 -- Un puesto vacío que necesita guarda siempre tiene alerta (contrato de turnos v2.1, R19 y H5). Repite lo que pasó en un sitio el
 -- 22/12: el guarda se fue sin entregar, una persona cerró la roja, el sistema liberó el puesto y nadie volvió a avisar en 9 horas.
--- Se recorre cada forma de quedar vacío: sin entregar, liberado por el sistema, entregado sin relevo, se fue quien cubría, salida
+-- Se recorre cada forma de quedar vacío: sin entregar, ausente pasada su hora, entregado sin relevo, se fue quien cubría, salida
 -- a mitad de turno y el puesto sin turno donde nunca ha entrado nadie. now() no avanza dentro de la prueba: "pasan N minutos" corre hacia atrás lo ya ocurrido.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
@@ -169,15 +169,16 @@ begin
   perform pg_temp.vuelta(x.s); perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'A7 repetir el reloj no repite la alerta', pg_temp.abiertas(x.p) = 1
     and (select count(*) from public.alerts a where a.post_id = x.p and a.title = 'Puesto sin guarda') = 2);
-  -- La cierran otra vez y, antes de los 30 min, el sistema libera el puesto (turno vencido y teléfono mudo).
+  -- La cierran otra vez y, antes de los 30 min, figura ausente (cumplió su horario y su teléfono está mudo). Su turno sigue abierto.
   perform pg_temp.pasan(x.s, 5 * 60 + 40);
   perform pg_temp.cierra(adm, x.p);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'A8 el sistema liberó el puesto', exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
-  r := pg_temp.t(r, 'A9 recién cerrada, liberar no la adelanta', pg_temp.abiertas(x.p) = 0);
+  r := pg_temp.t(r, 'A8 (regla base 27) figura ausente, escrito, y su turno sigue abierto', exists (select 1 from private.post_people(x.p) g where g.guard_id = x.a and g.stale)
+    and exists (select 1 from public.site_log l where l.post_id = x.p and l.body like '%su turno sigue abierto.'));
+  r := pg_temp.t(r, 'A9 recién cerrada, quedar ausente no la adelanta', pg_temp.abiertas(x.p) = 0);
   perform pg_temp.pasan(x.s, 31);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'A10 liberado por el sistema y cerrada hace 31 min: vuelve (el 22/12 calló 9 horas)', pg_temp.abiertas(x.p) = 1);
+  r := pg_temp.t(r, 'A10 ausente y cerrada hace 31 min: vuelve (el 22/12 calló 9 horas)', pg_temp.abiertas(x.p) = 1);
   -- La cierran por tercera vez: igual.
   perform pg_temp.cierra(sup, x.p);
   perform pg_temp.pasan(x.s, 31);
@@ -189,7 +190,7 @@ begin
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'A13 y con guarda en el puesto no nace otra', pg_temp.abiertas(x.p) = 0);
 
-  -- ══ B. Liberar el puesto deja viva la roja, y cierra la cuenta de "fuera del puesto" ══
+  -- ══ B. Quedar ausente deja viva la roja, y cierra la cuenta de "fuera del puesto" ══
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 13 * 60 + 40);
   perform pg_temp.telefono(x.a, x.s, 1, 50);
@@ -200,8 +201,9 @@ begin
   update public.alerts set case_state = 'escalated', escalated_at = now(), severity = 'red', reviewed_at = null, review_outcome = null where id = (pg_temp.fuera(x.a)).id;
   perform pg_temp.pasan(x.s, 55);
   perform pg_temp.vuelta(x.s);
-  r := pg_temp.t(r, 'B1 liberado, la roja del puesto sigue abierta y es una', pg_temp.abiertas(x.p) = 1
-    and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.reason = 'abandoned'));
+  r := pg_temp.t(r, 'B1 ausente, la roja del puesto sigue abierta y es una', pg_temp.abiertas(x.p) = 1
+    and exists (select 1 from private.post_people(x.p) g where g.guard_id = x.a and g.stale)
+    and not exists (select 1 from public.post_holder_ends e where e.post_id = x.p));
   a2 := pg_temp.fuera(x.a);
   r := pg_temp.t(r, 'B2 "Guarda fuera del puesto" ya subida: deja de sonar y queda la falta por decidir',
     a2.case_state = 'escalated' and a2.review_pending and not private.alert_unattended(a2)
@@ -597,17 +599,17 @@ begin
   update public.shifts set cancelled = true where id = c;
   perform pg_temp.vuelta(x.s);
   r := pg_temp.t(r, 'L5 y si ya no va, suena', pg_temp.abiertas(x.p) = 1 and private.alert_unattended(pg_temp.roja(x.p)));
-  -- Liberar a uno de dos: el puesto no queda solo, pero su "fuera del puesto" ya no es de nadie.
+  -- Uno de dos cumplió, se fue sin entregar y no volvió: el puesto no queda solo, y su "fuera del puesto" ya no espera a nadie.
   x := pg_temp.sitio(co, sup);
   update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = x.p;
   perform pg_temp.mueve(x.p, 'reception', x.a, 15 * 60); perform pg_temp.mueve(x.p, 'reception', x.b, 60);
   perform pg_temp.telefono(x.a, x.s, 1, 50); perform pg_temp.telefono(x.b, x.s, 0);
   insert into public.alerts (company_id, site_id, guard_id, source, source_id, severity, title, detail, created_at, case_state, escalated_at, kind)
   values (co, x.s, x.a, 'presence', gen_random_uuid(), 'red', 'Guarda fuera del puesto', 'Prueba: la tiene el administrador', now() - interval '40 minutes', 'escalated', now() - interval '30 minutes', 'fuera_del_puesto');
-  perform private.post_release_tick();
+  perform private.post_absent_tick();
   a2 := pg_temp.fuera(x.a);
-  r := pg_temp.t(r, 'L6 el sistema lo libera: su "fuera del puesto" deja de sonar y queda por decidir', a2.review_pending and not private.alert_unattended(a2)
-    and private.alert_group(a2) = 'por_decidir' and exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
+  r := pg_temp.t(r, 'L6 (regla base 27) figura ausente: su "fuera del puesto" deja de sonar y queda por decidir, y su turno sigue abierto', a2.review_pending and not private.alert_unattended(a2)
+    and private.alert_group(a2) = 'por_decidir' and not exists (select 1 from public.post_holder_ends e where e.post_id = x.p and e.guard_id = x.a));
   -- Una recepción tan vieja (más de 15 días) que ya nadie la cuenta: el puesto está solo.
   x := pg_temp.sitio(co, sup);
   perform pg_temp.mueve(x.p, 'reception', x.a, 16 * 24 * 60); perform pg_temp.vuelta(x.s);

@@ -56,7 +56,7 @@ corre() { n=$((n+1)); local k; k="$(printf %03d $n)"; TODO="$TODO $k"; (trap - E
 for x in ${SOLO:-$ACCIONES $RELOJES}; do
   case "$x" in
     private.*) corre "$x" "" "select $x() is not null" "x:sos";;
-    relojes|reloj_fuera|libera) corre "$x" "" "$(hace "$x")" "$x:sos";;
+    relojes|reloj_fuera|ausente) corre "$x" "" "$(hace "$x")" "$x:sos";;
     *) corre "$x" "$(printf "cruces.quien(c, '%s')" "$x")" "$(hace "$x")" "$x:sos";;
   esac
 done

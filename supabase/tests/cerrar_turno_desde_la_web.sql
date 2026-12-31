@@ -201,6 +201,9 @@ begin
   values (co, s, porton, b, now() - interval '6 hours', now() - interval '1 hour');
   insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
   values (co, s, porton, 'reception', d, now() - interval '13 hours', now() - interval '13 hours');
+  -- Sigue ahí: su teléfono reporta.
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, inside_site) values (d, co, s, now(), now(), true)
+  on conflict (guard_id) do update set site_id = excluded.site_id, happened_at = excluded.happened_at, last_beat_at = excluded.last_beat_at, inside_site = true, outside_since = null;
   perform private.relief_tick();
   r := pg_temp.t(r, 'E1 antes: hay un tramo de relevo abierto a su nombre',
     exists (select 1 from public.shift_coverages x where x.post_id = porton and x.covering_id = d and x.ended_at is null));

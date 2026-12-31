@@ -354,7 +354,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   void _syncDutyService() {
     final s = _s;
     if (s == null || !NativeAlarm.available) return;
-    final on = s.reports; // de turno, o en camino a cubrir
+    final on = s.reports; // de turno, en camino a cubrir o cubriendo
     if (on == _dutyOn) return;
     _dutyOn = on;
     if (on) {
@@ -1416,18 +1416,16 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           ),
         // Ya no tiene el puesto (lo cerró la administración, otro guarda lo recibió, lo liberó el sistema): se le dice por qué.
         if (duty == null && s.dutyEnded != null) DutyEndedBanner(ended: s.dutyEnded!),
+        // Salió sin entregar: su turno sigue abierto y se le dice cómo seguir.
+        if (duty == null && s.staleReception) OpenTurnBanner(post: s.serverPostName),
         // "Iniciar turno" siempre arriba: antes de los mensajes.
         if (duty == null) ...[
           EntryQrNotice(siteId: s.siteId),
           GuardMainButton(label: DutyEndedBanner.canTakeAnother(s.dutyEnded) ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: Text(
-                s.staleReception
-                    ? 'Toque el botón para empezar su turno de hoy.'
-                    : 'Recibir el puesto y revisar el equipo',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 16, color: gSoft)),
+            child: const Text('Recibir el puesto y revisar el equipo',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
           ),
         ],
         ReturnQuestionBanner(session: s),

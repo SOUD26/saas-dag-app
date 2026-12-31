@@ -223,7 +223,7 @@ begin
   -- ===== Quitar un puesto =====
   ok := false;
   begin update public.site_posts set active = false where id = f3;
-  exception when sqlstate '22023' then ok := sqlerrm like '%Fase 3%tiene un guarda en turno%'; end;
+  exception when sqlstate '22023' then ok := sqlerrm like '%Fase 3%tiene un turno abierto%'; end;
   r := pg_temp.t(r, 'Q1 no se puede quitar un puesto con guarda en turno', ok and (select active from public.site_posts where id = f3));
   update public.site_posts set active = false where id = gar;
   insert into public.patrol_points (company_id, site_id, post_id, name, code) values (co, s, f2, 'Extra F2', 'ZONAF2PUNTO000002');

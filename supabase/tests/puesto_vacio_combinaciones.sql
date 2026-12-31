@@ -238,7 +238,9 @@ begin
   create function private.reloj_prueba() returns timestamptz language sql stable set search_path to '' as 'select current_setting(''prueba.reloj'')::timestamptz';
   grant execute on function private.reloj_prueba() to public;
   for f in select pg_get_functiondef(p.oid) as def from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname in ('public', 'private') and p.prokind = 'f' and p.proname <> 'reloj_prueba' and p.prosrc ~ '\m(now|clock_timestamp)\(\)' loop
+            where n.nspname in ('public', 'private') and p.prokind = 'f' and p.proname <> 'reloj_prueba'
+               -- También cuando la hora es el valor de fábrica de un dato de entrada (private.note_hour).
+               and concat(p.prosrc, pg_get_expr(p.proargdefaults, 0)) ~ '\m(now|clock_timestamp)\(\)' loop
     execute regexp_replace(f.def, '(pg_catalog\.)?\m(now|clock_timestamp)\(\)', 'private.reloj_prueba()', 'g');
   end loop;
   for f in select d.adrelid::regclass as tabla, a.attname, pg_get_expr(d.adbin, d.adrelid) as def

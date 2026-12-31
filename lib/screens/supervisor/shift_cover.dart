@@ -491,7 +491,7 @@ class CoverSaveError extends StatelessWidget {
 /// no recibió puntualidad automática. Quien revisa elige qué hora vale. Devuelve true si se guardó.
 Future<bool> showClockReviewDialog(BuildContext context,
     {required String shiftId, required String guardName, DateTime? phoneAt, DateTime? serverAt}) async {
-  // La hora del teléfono no se pudo comprobar y ya quedó la del servidor (`private.entry_at`): no hay dos horas entre las que elegir.
+  // La hora del teléfono no se pudo comprobar y ya quedó la del servidor (`private.note_hour`): no hay dos horas entre las que elegir.
   final one = phoneAt != null && serverAt != null && phoneAt.difference(serverAt).inSeconds.abs() < 60;
   final ok = await showDialog<bool>(
     context: context,

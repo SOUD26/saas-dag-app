@@ -10,6 +10,7 @@ import '../admin/staff_file.dart' show fmtDpi;
 import '../guard/readers.dart' show fmtPlate;
 import 'visitor_photos.dart' show showVisitorPhoto;
 import '../../util/clock.dart';
+import '../../util/hora_sin_comprobar.dart';
 
 /// Historial de visitas: un solo buscador por placa, DPI, nombre o empresa. Lo que cada quien ve lo
 /// decide la base de datos: el admin su empresa, el supervisor sus sitios.
@@ -112,7 +113,7 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
       }
     });
     try {
-      final rows = await supabase.rpc('search_visits', params: {
+      final found = await supabase.rpc('search_visits', params: {
         'p_q': _q.text.trim().isEmpty ? null : _q.text.trim(),
         'p_company': widget.companyId,
         'p_site': _site,
@@ -121,8 +122,11 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
         'p_limit': _limit,
       });
       if (!mounted || req != _req) return;
+      final rows = await withHourDoubts([for (final r in (found as List<dynamic>)) Map<String, dynamic>.from(r as Map)],
+          late: const ['entry_offline', 'exit_offline']);
+      if (!mounted || req != _req) return;
       setState(() {
-        _rows = [for (final r in (rows as List<dynamic>)) Map<String, dynamic>.from(r as Map)];
+        _rows = rows;
         _shownFor = what;
         _state.ok();
         _loading = false;
@@ -302,6 +306,7 @@ class _VisitHistoryPageState extends State<VisitHistoryPage> {
               ].join(' · '),
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),
+            HourDoubt(r),
             const SizedBox(height: 4),
             Wrap(
               spacing: 6,

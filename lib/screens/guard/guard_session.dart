@@ -32,7 +32,7 @@ enum LocalDuty {
   /// El inicio nunca llegó al servidor y no queda nada por enviar.
   startLost,
 
-  /// Recepción vieja que el servidor ya da por vencida.
+  /// El servidor le dice a este teléfono que suelte el turno: el guarda salió del sitio sin entregar.
   expired,
 }
 
@@ -171,12 +171,22 @@ class GuardSession extends ChangeNotifier {
     return c is Map && c['needs_arrival'] == true && c['arrived_at'] == null ? Map<String, dynamic>.from(c) : null;
   }
 
-  /// ¿Su teléfono debe reportar? De turno, o en camino a cubrir: así la llegada se marca sola al entrar al sitio.
-  bool get reports => onDuty || coverOnWay != null;
+  /// Llegó a cubrir, no ha recibido y sigue a cargo (null = no). Cuándo termina lo dice el servidor, no la hora del turno.
+  Map<String, dynamic>? get coverHere {
+    final c = ctx?['covering'];
+    return c is Map && c['here'] == true ? Map<String, dynamic>.from(c) : null;
+  }
+
+  /// ¿Su teléfono debe reportar? De turno, en camino a cubrir (así la llegada se marca sola al entrar al sitio) o cubriendo sin haber
+  /// recibido: si callara, el puesto se vería solo con él adentro.
+  bool get reports => onDuty || coverOnWay != null || coverHere != null;
 
   /// Lo que dice la notificación fija del teléfono mientras reporta.
-  String get reportsAt =>
-      onDuty || coverOnWay == null ? '${site?['name'] ?? 'su sitio'}' : '${coverOnWay!['site_name'] ?? 'su sitio'} (en camino)';
+  String get reportsAt {
+    if (!onDuty && coverOnWay != null) return '${coverOnWay!['site_name'] ?? 'su sitio'} (en camino)';
+    if (!onDuty && coverHere != null) return '${coverHere!['site_name'] ?? 'su sitio'}';
+    return '${site?['name'] ?? 'su sitio'}';
+  }
 
   /// Su puesto habitual en el sitio (o el primero).
   Map<String, dynamic>? get myPost {
@@ -305,7 +315,7 @@ class GuardSession extends ChangeNotifier {
     final c = ctx?['covering'];
     if (c is! Map || c['site_id'] != siteId) return null;
     final end = DateTime.tryParse('${c['ends_at']}');
-    if (end == null || end.isBefore(DateTime.now())) return null;
+    if (coverHere == null && (end == null || end.isBefore(DateTime.now()))) return null;
     return Map<String, dynamic>.from(c);
   }
 
@@ -410,8 +420,11 @@ class GuardSession extends ChangeNotifier {
     return Map<String, dynamic>.from(e);
   }
 
-  /// Recibió el puesto hace mucho y nunca lo entregó: no se le da por "en turno" (debe iniciar turno).
+  /// Ya debía salir, no entregó y su teléfono lo vio fuera del sitio: el puesto sigue a su nombre, pero este teléfono ya no lo da por "en turno".
   bool staleReception = false;
+
+  /// El puesto que el servidor le tiene, aunque este teléfono ya lo haya soltado.
+  String get serverPostName => _postName((ctx?['duty'] as Map?)?['post_id']);
 
   /// El servidor reconoce este turno (puesto recibido y vigente). Hasta entonces el teléfono NO dice "En turno":
   /// dice "Pendiente de enviar" (Isaac 2026-12-15: un teléfono no puede creerse de turno si el servidor no lo sabe).
@@ -425,8 +438,7 @@ class GuardSession extends ChangeNotifier {
   bool startLost = false;
 
   /// Dónde está de turno este guarda lo decide el servidor (una sola regla, `guard_context.duty`):
-  /// recibió el puesto, no lo entregó y fue hace poco o tiene un turno programado ahora.
-  /// Una recepción vieja no es un turno: debe iniciar turno.
+  /// recibió el puesto, no lo entregó ni se lo recibieron, sin importar cuántas horas lleve (regla base 27).
   void _adoptServerDuty(Map<String, dynamic> s) {
     staleReception = false;
     if (store.context?['duty'] != null) startLost = false;
