@@ -59,16 +59,13 @@ class EmergencyRules {
     } catch (_) {}
   }
 
-  /// La policía (primer número de tipo policía, o el primero de la lista): el botón grande del pánico.
-  static EmergencyNumber get police =>
-      current.firstWhere((n) => n.kind == 'police', orElse: () => current.first);
 }
 
 List<EmergencyNumber> get nationalEmergency => EmergencyRules.current;
 
 class EmergencyNumber {
   const EmergencyNumber(this.kind, this.label, this.phone);
-  final String kind; // police | fire | medical | client | other
+  final String kind; // police | fire | medical | client | other, y supervisor (solo en pantalla)
   final String label;
   final String phone;
 
@@ -85,6 +82,8 @@ class EmergencyNumber {
         return Icons.local_hospital_rounded;
       case 'client':
         return Icons.apartment_rounded;
+      case 'supervisor':
+        return Icons.support_agent_rounded;
     }
     return Icons.phone_rounded;
   }
@@ -104,6 +103,69 @@ Future<void> callNumber(String phone) async {
   if (clean.isEmpty) return;
   await launchUrl(Uri(scheme: 'tel', path: clean));
 }
+
+/// Los números que se ofrecen en una emergencia: [main], botones grandes; [more], detrás de "Más números". Única dueña de cuáles salen,
+/// en qué orden y de que ninguno salga dos veces (docs/disenos/el-sos-nunca-queda-tapado.md).
+({List<EmergencyNumber> main, List<EmergencyNumber> more}) emergencyButtons({
+  List<EmergencyNumber> local = const [],
+  String? supervisorName,
+  String? supervisorPhone,
+}) {
+  final country = EmergencyRules.current;
+  final police = country.firstWhere((n) => n.kind == 'police', orElse: () => country.first);
+  final fire = country.where((n) => n.kind == 'fire' && !sameNumber(n.phone, police.phone)).firstOrNull;
+  final sup = (supervisorPhone ?? '').trim();
+  final seen = <EmergencyNumber>[];
+  // Se queda el que va primero.
+  List<EmergencyNumber> fresh(Iterable<EmergencyNumber> l) => [
+        for (final n in l)
+          if (_digits(n.phone).isNotEmpty && !seen.any((s) => sameNumber(s.phone, n.phone))) (seen..add(n)).last,
+      ];
+  return (
+    main: fresh([
+      EmergencyNumber('police', 'Policía', police.phone),
+      if (fire != null) fire,
+      if (sup.isNotEmpty)
+        EmergencyNumber('supervisor', supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName.split(' ').first}', sup),
+    ]),
+    more: fresh([...local, ...country]),
+  );
+}
+
+String _digits(String phone) => phone.replaceAll(RegExp('[^0-9]'), '');
+
+/// ¿Marcan al mismo lugar? Con 8 cifras o más basta con que uno termine en el otro: el código de país puede faltar.
+bool sameNumber(String a, String b) {
+  final (x, y) = (_digits(a), _digits(b));
+  return x == y || (x.length >= 8 && y.length >= 8 && (x.endsWith(y) || y.endsWith(x)));
+}
+
+/// No se conoce el teléfono del supervisor: los números del país, a un toque.
+Future<void> showNationalNumbers(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final b = emergencyButtons();
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Falta el teléfono de su supervisor'),
+          content: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Este teléfono todavía no lo tiene guardado. Si es una emergencia, llame aquí:', style: TextStyle(fontSize: 16)),
+            const SizedBox(height: 12),
+            for (final n in [...b.main, ...b.more])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), alignment: Alignment.centerLeft),
+                  onPressed: () => callNumber(n.phone),
+                  icon: Icon(n.icon),
+                  label: Text('${n.label} · ${n.phone}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+              ),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar'))],
+        );
+      },
+    );
 
 /// Pantalla después de enviar el pánico (guarda): llamar a un toque. Funciona sin internet
 /// (la llamada usa la línea del teléfono; los números nacionales no necesitan saldo).
@@ -264,9 +326,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
   bool get _asks => widget.panicId != null;
 
   bool get queued => widget.queued;
-  List<EmergencyNumber> get local => widget.local;
-  String? get supervisorName => widget.supervisorName;
-  String? get supervisorPhone => widget.supervisorPhone;
+  bool _all = false; // tocó "Más números"
 
   @override
   void initState() {
@@ -294,7 +354,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
     super.dispose();
   }
 
-  Widget _btn(PanicTone tone, IconData icon, String label, String phone, {bool main = false}) => Padding(
+  Widget _btn(PanicTone tone, EmergencyNumber n, {bool main = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
@@ -304,15 +364,15 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
             alignment: Alignment.centerLeft,
             padding: const EdgeInsets.symmetric(horizontal: 18),
           ),
-          onPressed: () => callNumber(phone),
-          icon: Icon(icon, size: 32),
-          label: Text('$label · $phone', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+          onPressed: () => callNumber(n.phone),
+          icon: Icon(n.icon, size: 32),
+          label: Text('${n.label} · ${n.phone}', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
         ),
       );
 
   @override
   Widget build(BuildContext context) {
-    final sp = supervisorPhone;
+    final calls = emergencyButtons(local: widget.local, supervisorName: widget.supervisorName, supervisorPhone: widget.supervisorPhone);
     final lost = _asks && WebAlarmState.lost(_help.silence);
     final row = _st.screen(queued: queued, progress: widget.progress?.value, lostAt: lost ? _help.heardAt : null);
     final tone = row.tone;
@@ -355,13 +415,25 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
                 ),
                 const SizedBox(height: 18),
                 if (closed) ...[leave, const SizedBox(height: 18)],
-                _btn(tone, Icons.local_police_rounded, 'Policía', EmergencyRules.police.phone, main: !closed),
-                if (sp != null && sp.isNotEmpty)
-                  _btn(tone, Icons.support_agent_rounded, supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName!.split(' ').first}', sp,
-                      main: !closed),
+                // Ya cerrado, la policía y su supervisor.
+                for (final n in calls.main)
+                  if (!closed || n.kind != 'fire') _btn(tone, n, main: !closed),
                 if (!closed) ...[
-                  for (final n in local) _btn(tone, n.icon, n.label, n.phone),
-                  for (final n in nationalEmergency.where((n) => n != EmergencyRules.police)) _btn(tone, n.icon, n.label, n.phone),
+                  if (_all)
+                    for (final n in calls.more) _btn(tone, n)
+                  else if (calls.more.isNotEmpty)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        foregroundColor: ink,
+                        side: BorderSide(color: ink),
+                        minimumSize: const Size.fromHeight(60),
+                        textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                      ),
+                      onPressed: () => setState(() => _all = true),
+                      icon: const Icon(Icons.expand_more_rounded, size: 28),
+                      label: Text('Más números (${calls.more.length})'),
+                    ),
                   const SizedBox(height: 8),
                   Text('${_phonesText(nationalEmergency)} son gratis, aún sin saldo.',
                       textAlign: TextAlign.center, style: TextStyle(color: ink, fontSize: 16)),

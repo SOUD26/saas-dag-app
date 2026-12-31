@@ -307,6 +307,8 @@ void main() {
   testWidgets('C3: cerrado, solo supervisor y policía; abierto, la lista completa', (t) async {
     await beto(t, starts: goes);
     expect(find.textContaining('Bomberos'), findsWidgets);
+    await t.tap(find.textContaining('Más números'));
+    await t.pump();
     expect(find.textContaining('Encargado'), findsOneWidget);
     expect(find.textContaining('son gratis'), findsOneWidget);
     await next(t, closed);
