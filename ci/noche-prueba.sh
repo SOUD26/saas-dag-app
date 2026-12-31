@@ -77,6 +77,7 @@ lanzados() { grep '^auditoria-' "$T/lanzadas" | paste -sd' '; }
 limpio; diarios 27 00:00; despierta 27 14:00 > /dev/null; dice "de día no lanza los diarios" "$(lanzados)" ""
 despierta 27 23:23 > /dev/null; dice "de noche sí" "$(lanzados)" "$D"
 despierta 28 00:23 > /dev/null; dice "no los repite la misma noche" "$(lanzados)" ""
+limpio; diarios 27 04:23; despierta 27 23:23 > /dev/null; dice "lanzados de madrugada, la noche siguiente vuelven aunque no pasen 20 h" "$(lanzados)" "$D"
 dice "sin rojo anterior no avisa" "$(grep -x 'rojas=.*' "$T/salida")" "rojas="
 limpio; diarios 26 00:00; despierta 27 14:00 > /dev/null; dice "una sola noche perdida no los lanza de día" "$(lanzados)" ""
 despierta 28 14:00 > /dev/null; dice "con dos noches perdidas los lanza a la hora que sea" "$(lanzados)" "$D"

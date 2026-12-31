@@ -98,7 +98,7 @@ lanzar)
       lanzar_flujo "$f" "$ABRIO"
       va=$(( va + m + 5 ))   # 5 min para cambiar de turno
     done
-    diarias $(( AHORA - 20 * 3600 ))
+    diarias "$ABRIO"
     exit 0
   fi
   # De día, solo si no se lanzó ni anoche ni anteanoche.
