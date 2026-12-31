@@ -49,9 +49,13 @@ Vale igual para un turno que todavía no empieza y para quien vino a cubrir y ya
 | Viene a cubrir y no ha llegado | No, hasta que llegue. Si ya no se necesita ahí, está "Cambiar a quien va" |
 | Con turno propio, está cubriendo otro puesto o va en camino | No, hasta que quede libre |
 | Ya entregó y salió, o se anotó que no vino | No. Lo que falta de su turno se cubre como hoy |
+| Salió del sitio sin entregar | No, hasta que vuelva. Su puesto se cubre como hoy |
+| Lleva pocos minutos fuera, y todavía no se da por ido | Sí |
 | Quien lo cubría ya entregó y se fue | Sí: ya no lo cubre nadie |
 
 Si alguien cubre todavía, no lo decide mirando el turno: lo dicen las dueñas de "quién está" y "quién va en camino", `private.post_people` y `private.post_on_way`. Por eso, cuando el dueño llega y recibe, se puede cambiar en ese mismo momento.
+
+Si alguien se fue sin entregar tampoco lo decide aquí: lo dice `private.post_people`, con el mismo tiempo que ya hace sonar "Puesto sin guarda". Se mira el puesto que todavía tiene a su nombre, que puede no ser el de su turno: quizá ya se lo cambiaron y no alcanzó a pasarse.
 
 **Dos personas a la vez.** Los cambios de un sitio van de uno en uno: `public.post_move` pide primero el sitio con sus puestos y después los turnos de la empresa, el mismo orden de cubrir, y solo entonces lee de quién es cada puesto. El segundo encuentra el turno como lo dejó el primero: mueve su última parte, no la que mostraba su pantalla, y empieza donde quedó ese cambio, no antes. Queda el último, los dos en la bitácora, y ningún pedazo de turno encimado ni de unos segundos entre medio.
 
@@ -65,7 +69,7 @@ Si alguien cubre todavía, no lo decide mirando el turno: lo dicen las dueñas d
 
 **El puesto que deja** es suyo hasta que recibe el otro, así que no suena "No entregó el puesto" ni "El relevo no llegó" por un guarda al que le cambiaron el puesto. Al soltarlo, suena igual que hoy (regla base 17), y la alerta dice que salió porque lo cambiaron de puesto, para que nadie se lo cuente como falta. Los 30 minutos de "Sin guarda, por asignar" son otro cambio y no van aquí.
 
-**Relevo sin entrega.** Al cruzarse dos guardas, el primero recibe un puesto que el otro todavía tiene. Hoy eso abre una naranja contra el otro. Ya no, si al otro le cambiaron ese puesto: lo decide `private.moved_from_post`. Si nadie se lo cambió, suena como hoy.
+**Relevo sin entrega.** Al cruzarse dos guardas, el primero recibe un puesto que el otro todavía tiene. Hoy eso abre una naranja contra el otro. Ya no, si al otro le cambiaron ese puesto: lo decide `private.moved_from_post`. Si nadie se lo cambió, suena como hoy. Y si se lo cambiaron pero él se fue del sitio sin pasarse, también: la orden no le quita la entrega que debe. Que se fue lo dice `private.post_people`.
 
 **Las rondas** siguen a quien recibe, igual que hoy: la orden sola no las mueve. Una ronda a medias se queda en su puesto, la sigue quien lo recibe desde el punto donde quedó, y si se vence dice qué hizo cada uno (reglas base 7 y 9). Medido con un intercambio en medio de dos rondas.
 
@@ -114,7 +118,7 @@ En las pruebas:
 
 | Quién | Cuándo | Texto |
 |---|---|---|
-| Quien cambia | Antes de confirmar | "Leo pasa de Garita a Portón. Tiene 5 minutos para recibirlo: si no, Portón va a sonar. Garita queda sin guarda cuando salga y también suena si nadie la recibe." |
+| Quien cambia | Antes de confirmar | "Leo pasa de Garita a Portón. Al cambiarlo verá hasta qué hora tiene para recibirlo: si no, Portón va a sonar. Garita queda sin guarda cuando salga y también suena si nadie lo recibe." |
 | Quien cambia | Antes de confirmar, y el puesto lo tiene alguien | "Portón lo tiene Juan. Si es su turno, en el siguiente paso puede intercambiarlos. Si no, Leo pasa de Garita a Portón y lo releva cuando lo reciba." |
 | Quien cambia | El puesto es de otro, que está ahí | "Portón es de Juan a esa hora. ¿Los intercambia?" Botones: "Intercambiar" y "Escoger otro" |
 | Quien cambia | El puesto es de otro, que no ha llegado | "Portón es de Juan, que todavía no llega. ¿Los intercambia? A Juan le tocaría Garita, que queda sin guarda hasta que llegue." Los mismos botones |
@@ -125,6 +129,8 @@ En las pruebas:
 | Quien cambia | Está cubriendo otro puesto | "Leo está cubriendo Portón. Se puede cambiar cuando quede libre." |
 | Quien cambia | Quiere mover a quien ya salió | "Juan ya entregó Portón y salió. Para lo que falta, mande a otro guarda a cubrirlo." |
 | Quien cambia | El puesto nuevo es de quien ya salió | "Portón no se puede intercambiar ahora. Juan ya entregó Portón y salió. Para lo que falta, mande a otro guarda a cubrirlo." |
+| Quien cambia | Quiere mover a quien se fue sin entregar | "Leo salió del sitio sin entregar Garita. Llámelo o mande a otro guarda a cubrirlo. Se puede cambiar cuando vuelva." |
+| Quien cambia | El puesto nuevo es de quien se fue sin entregar | "Garita no se puede intercambiar ahora. Leo salió del sitio sin entregar Garita. Llámelo o mande a otro guarda a cubrirlo. Se puede cambiar cuando vuelva." |
 | Quien cambia | Lo mismo, y ya se decidió su falta | "Portón no se puede intercambiar ahora. Ya se anotó que Juan no vino a este turno. Para lo que falta, mande a otro guarda a cubrir Portón." |
 | Quien cambia | Hecho | "Listo. A Leo le llegó el aviso. Si a las 3:25 no ha recibido Portón, va a sonar." |
 | Quien cambia | Hecho, intercambio | "Listo. A los dos les llegó el aviso." |
@@ -181,8 +187,11 @@ El cambio queda en la bitácora del sitio y en el historial: quién, a quién, d
 | C29 | Leo tiene su turno en Garita y está cubriendo Portón, o va en camino: no se le cambia el turno hasta que quede libre | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 | C30 | Juan nunca llegó, lo intercambian y después cancelan lo que falta: un renglón cancelado, sin falta de unos minutos | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 | C31 | El puesto que Leo dejó por orden suena a los 5 minutos y dice que lo cambiaron de puesto | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
+| C32 | Leo sale del sitio sin entregar Garita y suena a su nombre. No se le puede cambiar, ni intercambiarlo con Juan, y dice qué hacer. Al cubrir Garita quedan la roja con su falta sugerida y "Relevo sin entrega", igual que sin tocar nada | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
+| C33 | A Leo lo cambian estando en su puesto, o a los 5 minutos de salir, y se va sin pasarse: no se le puede cambiar otra vez, y al cubrir Garita queda lo mismo que en C32 | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
+| C34 | Leo salió y volvió: ya se le puede cambiar | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
 
-Los casos C1 a C19 y C21 a C31 corren con el código en la base local, y C20 en la pantalla. Todos dan esto.
+Los casos C1 a C19 y C21 a C34 corren con el código en la base local, y C20 en la pantalla. Todos dan esto.
 
 ## Pruebas que cambian
 
@@ -218,11 +227,12 @@ Se leyeron las reglas base 1 a 41 y el contrato de turnos completo.
 | Base 27 y R16 | Solo sale del puesto al recibir el otro, no por un reloj. El turno doble sigue igual | C2, C14 |
 | Base 28 | Quien cubre queda libre cuando el dueño recibe. Hasta entonces, a ese guarda no se le cambia el puesto | C22, C23, C24 |
 | Base 33 y R7 | Sin señal, igual que hoy | C19 |
-| Base 36 | Cambiar de puesto no pone ni quita una falta | C6, C27, C30 |
+| Base 36 | Cambiar de puesto no pone ni quita una falta | C6, C27, C30, C32, C33 |
 
 **Decidido por Claude:**
 - si el puesto nuevo es de otro guarda que está o que puede llegar, la única salida es intercambiar: nadie queda sin puesto por un toque;
 - si ese otro ya entregó y salió, o su falta ya se decidió, no hay intercambio: su puesto se cubre como hoy;
+- a quien salió del sitio sin entregar tampoco se le cambia hasta que vuelva, y si se va después del cambio sin pasarse, debe su entrega como hoy;
 - mientras alguien cubre a un guarda, o va a cubrirlo, a ese guarda no se le cambia el puesto;
 - el guarda tiene 5 minutos para pasarse antes de que suene, los mismos de cualquier puesto vacío;
 - el cambio vale hasta que termine ese turno, no para los siguientes;
