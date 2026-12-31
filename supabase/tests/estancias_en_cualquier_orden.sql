@@ -187,8 +187,8 @@ begin
       || case when r.malos = 0 and r.hechos > 100 then ': ok' else format(' [%s malos; el primero: %s]: FALLA', r.malos, r.ejemplo) end);
   end loop;
   -- La prueba se prueba: si la dueña mirara cuándo entró el "Llegué" y no cuándo se tocó (la falla de la segunda revisión), esto la encuentra.
-  if position('h.created_at >= a.happened_at' in v_def) = 0 then raise exception 'cambió private.post_stay_over: ajuste aquí el cambio malo'; end if;
-  execute replace(v_def, 'h.created_at >= a.happened_at', 'h.created_at >= a.created_at');
+  if position('coalesce(h.happened_at, h.created_at) >= coalesce(a.happened_at, a.created_at)' in v_def) = 0 then raise exception 'cambió private.post_stay_over: ajuste aquí el cambio malo'; end if;
+  execute replace(v_def, 'coalesce(h.happened_at, h.created_at) >= coalesce(a.happened_at, a.created_at)', 'coalesce(h.happened_at, h.created_at) >= a.created_at');
   r := est.todos('un turno', 'nada', 2);
   insert into informe (renglon) values ('C15e la misma prueba con la regla mal puesta la encuentra' || case when r.malos > 0 then ': ok' else ' [ninguno malo]: FALLA' end);
 end $$;
