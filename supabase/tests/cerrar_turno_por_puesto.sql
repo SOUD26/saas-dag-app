@@ -60,7 +60,7 @@ begin
   execute 'reset role';
 end $f$;
 create function pg_temp.sin_entrega(p uuid) returns text language sql as $f$
-  select coalesce(string_agg(g.full_name, ', ' order by x.created_at), 'nadie') from public.alerts x join public.profiles g on g.id = x.related_guard_id
+  select coalesce(string_agg(g.full_name, ', ' order by g.full_name), 'nadie') from public.alerts x join public.profiles g on g.id = x.related_guard_id
    where x.post_id = p and x.kind = 'relevo_sin_entrega' $f$;
 
 do $$
