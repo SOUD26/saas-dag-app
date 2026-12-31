@@ -760,6 +760,21 @@ class GuardChip extends StatelessWidget {
   }
 }
 
+/// Salió del sitio sin entregar: su turno sigue abierto (regla base 27) y se le dice cómo seguir.
+class OpenTurnBanner extends StatelessWidget {
+  const OpenTurnBanner({super.key, required this.post});
+  final String post;
+
+  @override
+  Widget build(BuildContext context) => GuardAlertBanner(
+        level: GuardAlertLevel.orange,
+        icon: Icons.person_off_rounded,
+        title: 'Su turno sigue abierto',
+        sub: 'Usted salió de $post sin entregar el puesto y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y '
+            'toque Iniciar turno. Si ya terminó, avise a su supervisor.',
+      );
+}
+
 /// Ya no tiene el puesto: la razón de verdad (`guard_duty_ended`), con el puesto y la hora.
 class DutyEndedBanner extends StatelessWidget {
   const DutyEndedBanner({super.key, required this.ended});

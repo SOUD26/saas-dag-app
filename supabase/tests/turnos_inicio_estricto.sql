@@ -245,6 +245,7 @@ begin
   values (gen_random_uuid(), c1, s1, g1, now() - interval '9 hours', now() - interval '20 minutes');
   insert into public.post_handovers (id, company_id, site_id, post_id, kind, actor_id, created_at)
   values (gen_random_uuid(), c1, s1, post1, 'reception', g1, now() - interval '9 hours') returning id into rec1;
+  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, inside_site, distance_m) values (g1, c1, s1, now(), now(), 14.6, -90.5, true, 0) on conflict (guard_id) do update set site_id = excluded.site_id, last_beat_at = now(), happened_at = now(), inside_site = true, outside_since = null;
   perform private.shift_end_tick();
   r := pg_temp.t(r, 'F1 20 min después del fin sin entrega: UN aviso amarillo al supervisor',
     (select count(*) from public.alerts where source = 'relief' and guard_id = g1 and title = 'No entregó el puesto' and severity = 'yellow') = 1);

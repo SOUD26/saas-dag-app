@@ -87,7 +87,7 @@
 --      Quién está lo contesta private.post_people (R1); en qué sitio y puesto está quien llegó a cubrir, private.cover_place, y
 --      preguntárselo al turno es de las listas cerradas preguntan_turno (el puesto) y sitio_del_turno (el sitio); a qué puesto está
 --      anotada una persona, private.guard_post_held; quién fue el último y por qué salió, private.post_last_out; si alguien entró después
---      de una hora, private.post_manned_since; si se quedó de un turno al otro, private.shift_double.
+--      de una hora, private.post_manned_since; si se quedó de un turno al otro, private.shift_double; de qué sitio es un reporte, private.guard_turn_site.
 --   R22 "¿Cambió algo en este caso?" (docs/disenos/el-caso-abierto-no-se-pide-solo.md, C25): dueña public.alert_case_stamp. Arma la huella
 --      preguntando a las mismas funciones que la pantalla (alert_card, alert_view_role, alert_admin_only, alert_own_panic, alert_rings y
 --      alert_return_info): no copia sus reglas, y del pánico no mira la posición. Nadie más arma una huella de una alerta.
@@ -97,6 +97,8 @@
 --      reloj private.beat_finish. Nada cuelga de la escritura de la última ubicación.
 --   R25 "¿En qué reloj va cada tarea automática, y cómo queda anotada la que falla?" (docs/disenos/relojes-que-comparten-conexion.md, C11 y C18):
 --      dueñas private.clock_lap y private.cron_note. Cada tarea está una sola vez: en private.clock_steps o con reloj propio.
+--   R29 "¿Hasta cuándo tiene alguien el puesto?" (docs/disenos/ningun-reloj-saca-del-puesto.md, C18; reglas base 27 y 28): hasta que lo entrega, otro
+--      lo recibe o administración cierra el turno. Si ya cumplió y no aparece lo dice private.post_people; cuándo suelta su teléfono, private.guard_duty_now.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
@@ -626,6 +628,24 @@ create function pg_temp.relojes() returns text language sql as $f$
        select rol || ' ' || t as x from unnest(array['anon', 'authenticated']) rol, unnest(array['select', 'insert', 'update', 'delete']) t where has_table_privilege(rol, 'private.clock_steps', t)
        union all select rol || ' ' || p from unnest(array['anon', 'authenticated']) rol, unnest(array['private.clock_lap(text)', 'private.cron_note(text,text,text)']) p
         where has_function_privilege(rol, p::regprocedure, 'execute')) z)) $f$;
+-- R29: ¿quién saca a alguien del puesto, o de cubrirlo, mirando cuántas horas pasaron? Funciones que terminan una estancia, un turno o una cobertura
+-- y restan o suman horas o días escritos a mano; y las dos que dicen quién está, si vuelven a tener un tope así.
+create function pg_temp.sacan_por_horas(permitidas text[]) returns text language sql as $f$
+  select string_agg(q, ', ' order by q) from (
+    select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'private')) f
+   where q <> all (permitidas)
+     and (c ~* '\mprivate\.(duty_end|cover_leave|cover_stand_down|post_stay_close)\s*\(|insert\s+into\s+(public\.)?post_holder_ends\M|\m(update|delete\s+from)\s+(public\.)?post_stays\M'
+          or c ~* 'insert\s+into\s+(public\.)?shift_events[^;]*''cover_ended''' or q in ('private.post_people', 'private.post_stay_over'))
+     and c ~* '[-+]\s*(interval\s+''\d+\s+(hour|day)s?''|make_interval\s*\(\s*(hours|days)\s*=>\s*\d)' $f$;
+-- R29: ¿quién le dice al teléfono que suelte el turno?
+create function pg_temp.sueltan_telefono() returns text language sql as $f$
+  select string_agg(n.nspname || '.' || p.proname, ', ' order by n.nspname, p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private') and pg_temp.limpio(p.prosrc) ~ '''(let_go|stale)''\s*,|->\s*''let_go''' $f$;
+-- R29: de qué sitio es un reporte lo dice primero la estancia, de quien recibió y de quien cubre, sin horas de por medio.
+create function pg_temp.reporte_con_horas(codigo text) returns boolean language sql as $f$
+  select x !~ '\mpublic\.post_stays\M' or x ~ '\minterval\M|\mnow\s*\(|\mends_at\M' or x ~ '\mand\s+(s\.)?(reception_id|cover_event)\s+is\s'
+    from (select split_part(lower(pg_temp.limpio(codigo)), 'public.shift', 1) as x) f $f$;
 -- R21: las estancias. Quién las escribe, quién las lee (función, vista o política) y quién pregunta si terminaron.
 create function pg_temp.estancias() returns text language sql as $f$
   with f as (select n.nspname || '.' || p.proname as q, pg_temp.limpio(p.prosrc) as c from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -698,7 +718,7 @@ declare
   leen_actas constant text[] := array[
     'private.alert_who_goes', 'private.case_admin_closed', 'private.cover_off_text', 'private.cover_release', 'private.cover_was_first',
     'private.duty_end', 'private.duty_fault_case', 'private.guard_duty_lost', 'private.handover_displace', 'private.handover_ends',
-    'private.patrol_round_for', 'private.patrol_tick', 'private.post_need', 'private.post_no_shift', 'private.post_release_tick',
+    'private.patrol_round_for', 'private.patrol_tick', 'private.post_need', 'private.post_no_shift',
     'private.post_stay_open', 'private.post_stay_over', 'private.post_stay_write', 'private.shift_end_close', 'private.submit_handover_do',
     'private.track_round', 'private.track_turn', 'public.duty_close_by_admin', 'public.guard_context', 'public.guard_duty_ended',
     'public.my_cover_off', 'public.record_handover', 'public.rotate_post'];
@@ -1385,9 +1405,9 @@ begin
   -- R21 (C19 de docs/disenos/estancias-en-el-puesto.md): quién está en cada puesto, guardado.
   v := pg_temp.estancias();
   r := pg_temp.t(r, 'R21 C19 C21 las estancias tienen dos que escriben, y las leen solo quien dice quién está, quien dice quién fue el último y quien las mantiene (' || v || ')',
-    v = 'escribe: private.post_stay_close, private.post_stay_open; lee: private.cover_place, private.guard_post_held, private.post_last_out, private.post_manned_since, '
-      || 'private.post_move_lock, private.post_people, private.post_stay_expire, private.post_stay_place, private.post_stay_write, private.shift_double; '
-      || 'pregunta si terminó: private.post_stay_close, private.post_stay_expire, private.post_stay_open');
+    v = 'escribe: private.post_stay_close, private.post_stay_open; lee: private.cover_place, private.guard_covering, private.guard_post_held, private.guard_turn_site, private.post_last_out, private.post_manned_since, '
+      || 'private.post_move_lock, private.post_people, private.post_stay_place, private.post_stay_write, private.shift_double; '
+      || 'pregunta si terminó: private.post_stay_close, private.post_stay_open');
   v := pg_temp.usan(pat_turno, preguntan_turno);
   r := pg_temp.t(r, 'R21 C21 nadie nuevo le pregunta el puesto al turno: dónde está quien llegó lo dice private.cover_place' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran(pat_turno, preguntan_turno);
@@ -1412,6 +1432,28 @@ begin
   r := pg_temp.t(r, 'S20 C19 detecta a quien las escribe, las lee para decidir (también una vista) o pregunta por su cuenta  [' || v || ']',
     v like 'escribe: %, private.zz_termina; lee: %, private.zz_estan, private.zz_quien; pregunta si terminó: %, private.zz_termino');
   drop view private.zz_estan; drop function private.zz_termina(uuid); drop function private.zz_quien(uuid); drop function private.zz_termino(uuid);
+  -- R29 (C18 de docs/disenos/ningun-reloj-saca-del-puesto.md, reglas base 27 y 28): del puesto se sale entregando, porque otro lo recibe o porque
+  -- administración cierra el turno; de cubrir, yéndose o cuando lo relevan. Las dos de la lista miran horas solo de quien no ha llegado.
+  v := pg_temp.sacan_por_horas(array['private.cover_end_without_site', 'private.cover_release']);
+  r := pg_temp.t(r, 'R29 C18 ningún reloj saca a nadie por las horas que lleva' || coalesce(' (' || v || ')', ''), v is null);
+  v := pg_temp.sueltan_telefono();
+  r := pg_temp.t(r, 'R29 C18 cuándo suelta el teléfono lo decide solo private.guard_duty_now, y public.guard_context lo repite (' || v || ')',
+    v = 'private.guard_duty_now, public.guard_context');
+  create function private.zz_saca(p uuid) returns void language sql as $f$
+    insert into public.post_holder_ends (company_id, site_id, post_id, reception_id, guard_id, reason, ended_at)
+    select h.company_id, h.site_id, h.post_id, h.id, h.actor_id, 'abandoned', now() from public.post_handovers h where h.post_id = p and h.created_at < now() - interval '14 hours' $f$;
+  create function private.zz_echa(p uuid) returns void language plpgsql as $f$
+    begin perform private.cover_leave(e.covered_by, p, 'Pasaron 12 horas.') from public.shift_events e where e.event = 'covered' and e.happened_at + make_interval(hours => 12) < now(); end $f$;
+  create function private.zz_suelta(p uuid) returns jsonb language sql as $f$ select jsonb_build_object('stale', p is not null) $f$;
+  v := pg_temp.sacan_por_horas(array['private.cover_end_without_site', 'private.cover_release']) || '; ' || pg_temp.sueltan_telefono();
+  r := pg_temp.t(r, 'S29 C18 detecta a quien saca por horas, del puesto o de cubrir, y a quien decide por su cuenta cuándo suelta el teléfono  [' || v || ']',
+    v = 'private.zz_echa, private.zz_saca; private.guard_duty_now, private.zz_suelta, public.guard_context');
+  drop function private.zz_saca(uuid); drop function private.zz_echa(uuid); drop function private.zz_suelta(uuid);
+  select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'guard_turn_site';
+  r := pg_temp.t(r, 'R29 C27 de qué sitio es un reporte lo contesta la estancia, de quien recibió y de quien cubre, sin horas', not pg_temp.reporte_con_horas(w));
+  r := pg_temp.t(r, 'S29 C27 detecta si vuelve a mirar solo a quien recibió, o a ponerle horas',
+    pg_temp.reporte_con_horas(replace(w, 's.guard_id = p_guard and p_at', 's.guard_id = p_guard and s.reception_id is not null and p_at'))
+    and pg_temp.reporte_con_horas(replace(w, 'p_at >= s.since', 'p_at >= s.since and p_at < now() + interval ''30 minutes''')));
   -- R22 (C25 de docs/disenos/el-caso-abierto-no-se-pide-solo.md): si cambió algo en un caso lo contesta public.alert_case_stamp.
   select p.prosrc into w from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'alert_case_stamp';
   v := pg_temp.huella_mal(w);
@@ -1458,7 +1500,7 @@ begin
   -- R27 (C15 de docs/disenos/la-hora-del-toque.md): a qué hora pasó algo lo decide solo private.note_hour. Excepciones, por motivo:
   -- una hora que elige una persona hacia adelante; un "desde cuándo buscar"; avisar que el reloj está mal; y quién está de turno sin horario.
   v := array_to_string(pg_temp.comparan_hora(), ', ');
-  w := 'private.alert_commit, private.flag_clock_arrivals, private.guard_duty, private.guard_turn_site, private.note_hour, private.shift_cover_do, '
+  w := 'private.alert_commit, private.flag_clock_arrivals, private.guard_duty, private.note_hour, private.shift_cover_do, '
     || 'public.alert_respond, public.case_files, public.entry_resident_reply, public.guard_clock_check, public.site_cover_open';
   r := pg_temp.t(r, 'R27 C15 la hora del toque la decide una sola función' || case when v is distinct from w then ' (' || coalesce(v, 'nada') || ')' else '' end, v = w);
   select string_agg(n.nspname || '.' || p.proname, ', ') into v from pg_proc p join pg_namespace n on n.oid = p.pronamespace

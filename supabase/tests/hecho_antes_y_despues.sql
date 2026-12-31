@@ -4254,8 +4254,6 @@ historial A2 · author_name=Sistema | author_role=system | body=Caso resuelto ·
 historial A2 · author_name=Sistema | author_role=system | body=Cortado a mano. Supervisor (Supervisor Uno) ya la había cerrado ("nota"): decida si es falta. Estuvo sin señal de <-21m> a <0m> (21 min). El teléfono registró: apagado o reiniciado a mano, de <-19m> a <-1m>. Le toca a la administración. | created_at=<-1460m> | kind=escalated	67 68 69
 historial A2 · author_name=Sistema | author_role=system | body=Cortado a mano. Supervisor (Supervisor Uno) ya la había cerrado ("nota"): decida si es falta. Estuvo sin señal de <-21m> a <0m> (21 min). El teléfono registró: apagado o reiniciado a mano, de <-19m> a <-1m>. Le toca a la administración. | created_at=<-20m> | kind=escalated	71 72
 historial A2 · author_name=Sistema | author_role=system | body=Cortado a mano. Supervisor (Supervisor Uno) ya la había cerrado ("nota"): decida si es falta. Estuvo sin señal de <-21m> a <0m> (21 min). El teléfono registró: apagado o reiniciado a mano, de <-19m> a <-1m>. Le toca a la administración. | created_at=<0m> | kind=escalated	70
-historial A2 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <-137m>, nunca lo entregó y no reporta desde las <-17m>. | created_at=<-20m> | kind=timeline	259 261
-historial A2 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <520m>, nunca lo entregó y no reporta desde las <640m>. | created_at=<0m> | kind=timeline	21
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-113m> | kind=timeline	199 200 201
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-20m> | kind=timeline	7 10 12 16 74 75 81 147 275 276 345
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<-31m> | kind=timeline	271 272 273
@@ -4270,6 +4268,9 @@ historial A2 · author_name=Sistema | author_role=system | body=Es el mismo prob
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. | created_at=<-59m> | kind=timeline	134
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. | created_at=<-61m> | kind=timeline	8
 historial A2 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. | created_at=<-63m> | kind=timeline	146
+historial A2 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <-440m>, no entregó y no reporta desde las <640m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<0m> | kind=timeline	21
+historial A2 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <323m>, no entregó y no reporta desde las <-37m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<0m> | kind=timeline	259 261
+historial A2 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <343m>, no entregó y no reporta desde las <-17m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<-20m> | kind=timeline	259 261
 historial A2 · author_name=Sistema | author_role=system | body=Nadie la atendió en 10 minutos. Le toca a la administración. | created_at=<0m> | kind=escalated	7 8 10 12 16 17 74 75 81 276 344 345
 historial A2 · author_name=Sistema | author_role=system | body=Nadie la atendió en 16 minutos. Le toca a monitoreo. | created_at=<0m> | kind=timeline	1 2 3 22 24 32 41 48 65 66 104 105 121 126 151 152 153 163 164 165 169 170 171 223 224 225 235 236 237 241 242 243 277 278 279 283 284 285 325 326 327 355 356 357 359 360 367 368 369 379 380 381 391 392 393 397 398 399 401 402
 historial A2 · author_name=Sistema | author_role=system | body=Nadie la atendió en 8 minutos. Le toca a monitoreo. | created_at=<-20m> | kind=timeline	8 344
@@ -4302,9 +4303,6 @@ historial A3 · author_name=Sistema | author_role=system | body=Antes decía: El
 historial A3 · author_name=Sistema | author_role=system | body=Antes decía: El guarda no ha iniciado su turno · Sitio Uno: Guarda Dos debía entrar a las <-46m> y no ha iniciado turno. | created_at=<0m> | kind=timeline	92 93
 historial A3 · author_name=Sistema | author_role=system | body=Antes decía: El guarda no ha iniciado su turno · Sitio Uno: Guarda Dos debía entrar a las <-91m> y no ha iniciado turno. | created_at=<0m> | kind=timeline	86 87
 historial A3 · author_name=Sistema | author_role=system | body=Antes decía: No entregó el puesto · Garita: Guarda Uno debía terminar a las <343m>. Sigue sin entregar el puesto y no llegó el relevo. | created_at=<-20m> | kind=timeline	260
-historial A3 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <-137m>, nunca lo entregó y no reporta desde las <-17m>. | created_at=<-20m> | kind=timeline	260
-historial A3 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <-141m>, nunca lo entregó y no reporta desde las <-21m>. | created_at=<0m> | kind=timeline	385 386 387
-historial A3 · author_name=Sistema | author_role=system | body=El sistema liberó el puesto: Guarda Uno lo recibió a las <520m>, nunca lo entregó y no reporta desde las <640m>. | created_at=<0m> | kind=timeline	22
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a la administración. | created_at=<-31m> | kind=escalated	202
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a la administración. | created_at=<-51m> | kind=escalated	203 204
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a la administración. | created_at=<-82m> | kind=escalated	199 200 201
@@ -4312,6 +4310,10 @@ historial A3 · author_name=Sistema | author_role=system | body=Es el mismo prob
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. Le toca a monitoreo. | created_at=<0m> | kind=timeline	113 114 145 335 336
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. | created_at=<-20m> | kind=timeline	325 326 327
 historial A3 · author_name=Sistema | author_role=system | body=Es el mismo problema de una alerta anterior: sigue donde iba. | created_at=<-51m> | kind=timeline	254
+historial A3 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <-440m>, no entregó y no reporta desde las <640m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<0m> | kind=timeline	22
+historial A3 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <323m>, no entregó y no reporta desde las <-37m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<0m> | kind=timeline	260
+historial A3 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <339m>, no entregó y no reporta desde las <-21m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<0m> | kind=timeline	385 386 387
+historial A3 · author_name=Sistema | author_role=system | body=Guarda Uno debía salir a las <343m>, no entregó y no reporta desde las <-17m>. El puesto queda sin guarda y su turno sigue abierto. | created_at=<-20m> | kind=timeline	260
 historial A3 · author_name=Sistema | author_role=system | body=Nadie la atendió en 10 minutos. Le toca a la administración. | created_at=<0m> | kind=escalated	187 188 189
 historial A3 · author_name=Sistema | author_role=system | body=Nadie la atendió en 16 minutos. Le toca a monitoreo. | created_at=<0m> | kind=timeline	41 355 356 357 361 362 363 365 366
 historial A3 · author_name=Sistema | author_role=system | body=Nadie la atendió en 8 minutos. Le toca a monitoreo. | created_at=<-20m> | kind=timeline	187 188 189
@@ -4777,7 +4779,7 @@ paso 03 [{"report_op_saved": true}]	63
 paso 03 [{"report_phone_setup": ""}]	385 386 387
 paso 03 [{"report_rejected_op": "A1"}]	64 236 237 380 381 392 393
 paso 03 [{"report_rejected_op": "A2"}]	235 379 391
-paso 03 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	33 259 260 261 262 263 264
+paso 03 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	33 259 260 261 262 263 264
 paso 03 [{"start_tick": {"late_start_alerts": 1}}]	30
 paso 03 [{"submit_incident_report": "[f1]"}]	158 159 164 165
 paso 03 [{"submit_incident_report": "[f2]"}]	157 163
@@ -4822,7 +4824,7 @@ paso 04 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	14 15 16 
 paso 04 [{"report_phone_setup": ""}]	385 386 387
 paso 04 [{"report_rejected_op": "A1"}]	63
 paso 04 [{"report_rejected_op": "A2"}]	65 66 236 237 380 381 392 393
-paso 04 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	109 110 111 112 113 114 271 272 273 274 275 276
+paso 04 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	109 110 111 112 113 114 271 272 273 274 275 276
 paso 04 [{"start_tick": {"late_start_alerts": 1}}]	28 29 46 47 58 60 73 74 75 76 77 78 79 80 81 82 83 84
 paso 04 [{"submit_incident_report": "[f1]"}]	18
 paso 04 [{"submit_incident_report": "[f2]"}]	158 159 164 165
@@ -4870,10 +4872,10 @@ paso 05 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	58
 paso 05 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 1}}]	32 57 85 86 87 88 89 90 91 92 93 94 95 96
 paso 05 [{"report_phone_setup": ""}]	386 387
 paso 05 [{"set_company_module": ""}]	43
-paso 05 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 1}}}]	217 218 219 220 221 222
-paso 05 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	28 29 60
-paso 05 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	187 188 189 190 191 192
-paso 05 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	260
+paso 05 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 1}}}]	217 218 219 220 221 222
+paso 05 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	28 29 60
+paso 05 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	187 188 189 190 191 192
+paso 05 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	260
 paso 05 [{"site_cover_open": "#1"}]	271 272 273 274 275 276
 paso 05 [{"submit_incident_report": "[f1]"}]	19 21 22 48
 paso 05 [{"submit_incident_report": "[f2]"}]	18
@@ -4917,9 +4919,9 @@ paso 06 [{"register_exit": ""}]	36
 paso 06 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	15 254
 paso 06 [{"report_phone_setup": ""}]	385
 paso 06 [{"set_monitoring": ""}]	42
-paso 06 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	175 176 177 178 179 180
-paso 06 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	193 194 195 196 197 198
-paso 06 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	259
+paso 06 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	175 176 177 178 179 180
+paso 06 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	193 194 195 196 197 198
+paso 06 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	259
 paso 07 ERROR 22023 Este puesto está sin guarda. Toque "Voy a cubrir" o mande a alguien.	83 257
 paso 07 ERROR 22023 esta alerta no es de un teléfono no registrado	71 89 95 191 221 227 233 281 287 293 299 305 317 341
 paso 07 [{"alert_arrive": {"at": "<0m>", "ok": true, "distance_m": 0}}]	107 245 251 263
@@ -4960,10 +4962,10 @@ paso 07 [{"r_id": "llave A2", "r_detail": "El turno anterior no entregó el pues
 paso 07 [{"r_id": "llave A3", "r_reason": "sin GPS", "r_within": false, "r_flagged": true}]	187
 paso 07 [{"report_phone_setup": ""}]	386 387
 paso 07 [{"set_company_module": ""}]	44
-paso 07 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	46
-paso 07 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	181 182 183 184 185 186
-paso 07 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	260
-paso 07 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	261
+paso 07 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 0}}}]	46
+paso 07 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	181 182 183 184 185 186
+paso 07 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	260
+paso 07 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 1, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 1, "amarillas": 1}}}]	261
 paso 07 [{"supervisor_idle_tick": 2}]	373
 paso 07 [{"trigger_panic_ticket": "[sos1]"}]	56
 paso 08 ERROR 22023 esta alerta no es de un teléfono no registrado	179 197 311 401
@@ -5037,7 +5039,7 @@ paso 09 [{"r_id": "llave A4", "r_reason": "sin GPS", "r_within": false, "r_flagg
 paso 09 [{"register_entry": "[e2]"}]	224 225 397
 paso 09 [{"report_rejected_op": "A4"}]	48
 paso 09 [{"set_company_module": ""}]	41
-paso 09 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	187
+paso 09 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	187
 paso 10 ERROR 22023 esta alerta no es de un teléfono no registrado	275
 paso 10 ERROR 42501 no autorizado	341
 paso 10 [{"alert_arrive": {"at": "<0m>", "ok": true, "distance_m": 0}}]	179 197 311 401
@@ -5063,7 +5065,7 @@ paso 10 [{"r_id": "#4", "r_result": "ok"}]	17 254 255
 paso 10 [{"r_id": "llave A3", "r_reason": "sin GPS", "r_within": false, "r_flagged": true}]	182 183
 paso 10 [{"register_entry": "[e2]"}]	398 399
 paso 10 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	16
-paso 10 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	175 188 189
+paso 10 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	175 188 189
 paso 10 [{"site_cover_open": "#1"}]	30 271
 paso 10 [{"start_tick": {"late_start_alerts": 1}}]	74 75 80 81
 paso 11 ERROR 22023 Ahí no hay ninguna alerta de puesto sin guarda: no hay nada que cubrir.	272 273
@@ -5082,7 +5084,7 @@ paso 11 [{"r": {"ok": true, "stored": true, "missing": ["ubicación"], "on_post"
 paso 11 [{"r": {"ok": true, "stored": true, "missing": [], "on_post": true, "taken_over": false}}]	134 135 181 199 200 201 202 203 204
 paso 11 [{"r_id": "#1", "r_within": true, "r_flagged": false}]	67
 paso 11 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	253
-paso 11 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	176 177 193
+paso 11 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	176 177 193
 paso 12 [{"alert_arrive": {"at": "<0m>", "ok": true, "distance_m": 0}}]	275
 paso 12 [{"alert_ladder_tick": 1}]	29 271
 paso 12 [{"alert_open_case": 1}]	179 197 311 401
@@ -5097,7 +5099,7 @@ paso 12 [{"r": {"ok": true, "stored": true, "missing": [], "on_post": true, "tak
 paso 12 [{"r_id": "#1", "r_within": true, "r_flagged": false}]	28 68 69
 paso 12 [{"r_id": "#2", "r_result": "ok"}]	67
 paso 12 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	17 254 255
-paso 12 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	181 194 195
+paso 12 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	181 194 195
 paso 13 [{"alert_ladder_tick": 1}]	30
 paso 13 [{"alert_open_case": 1}]	185
 paso 13 [{"alert_respond": {"ok": true, "message": "Su teléfono ya no suena por esta alerta. A los demás les sigue sonando hasta que alguien diga a qué hora la atiende."}}]	275
@@ -5109,7 +5111,7 @@ paso 13 [{"presence_tick": 1}]	34 38 45 63 65 66 78 84 114 126 128 129 138 150 1
 paso 13 [{"r": {"ok": true, "stored": true, "missing": ["ubicación"], "on_post": true, "taken_over": false}}]	146 147
 paso 13 [{"r": {"ok": true, "stored": true, "missing": [], "on_post": true, "taken_over": false}}]	134 135
 paso 13 [{"r_id": "#2", "r_result": "ok"}]	28 68 69
-paso 13 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	182 183
+paso 13 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 1, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	182 183
 paso 14 [{"alert_open_case": 1}]	275
 paso 14 [{"case_close": ""}]	49 199 200 201 202 203 204
 paso 14 [{"patrol_tick": {"held": 0, "missed": 0, "created": 1, "cancelled": 0}}]	312
@@ -5136,7 +5138,7 @@ paso 16 [{"presence_tick": 2}]	186
 paso 16 [{"r": {"ok": true, "stored": true, "missing": ["ubicación"], "on_post": true, "taken_over": false}}]	146 147
 paso 16 [{"r": {"ok": true, "stored": true, "missing": [], "on_post": true, "taken_over": false}}]	134 135 199 200 201 202 203 204
 paso 16 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	21 22 33 222
-paso 16 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	114
+paso 16 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	114
 paso 17 [{"alert_ladder_tick": 1}]	29
 paso 17 [{"patrol_tick": {"held": 0, "missed": 0, "created": 1, "cancelled": 0}}]	39
 paso 17 [{"photo_tick": {"paused": 0, "expired": 0, "cancelled": 0, "scheduled": 0, "gap_alerts": 1}}]	359
@@ -5144,14 +5146,14 @@ paso 17 [{"photo_tick": {"paused": 0, "expired": 0, "cancelled": 0, "scheduled":
 paso 17 [{"photo_tick": {"paused": 0, "expired": 0, "cancelled": 0, "scheduled": 1, "gap_alerts": 2}}]	230 231
 paso 17 [{"presence_tick": 1}]	24 26 27 44 46 101 119 143 173 276 277 284 285 290 291 296 297 302 303 314 315 319 331 333 350 351 353 356 357 362 363 367 377
 paso 17 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	205 211 385
-paso 17 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	21 22
+paso 17 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	21 22
 paso 18 [{"alert_ladder_tick": 1}]	156 162 168 240 330 384 396 408 420
 paso 18 [{"panic_admin_tick": 2}]	48
 paso 18 [{"photo_tick": {"paused": 0, "expired": 0, "cancelled": 0, "scheduled": 0, "gap_alerts": 1}}]	281
 paso 18 [{"photo_tick": {"paused": 0, "expired": 0, "cancelled": 0, "scheduled": 1, "gap_alerts": 1}}]	233
 paso 18 [{"presence_tick": 1}]	39 58 59 73 79 85 91 107 121 187 199 200 201 202 203 204 217 229 245 251 263 278 279 320 321 332 368 369 373
 paso 18 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	206 207 212 213 386 387
-paso 18 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	385
+paso 18 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	259 385
 paso 19 [{"alert_ladder_tick": 1}]	6 20 174
 paso 19 [{"case_close": ""}]	199 200 201 202 203 204
 paso 19 [{"patrol_tick": {"held": 0, "missed": 0, "created": 1, "cancelled": 0}}]	307
@@ -5159,7 +5161,7 @@ paso 19 [{"patrol_tick": {"held": 0, "missed": 1, "created": 0, "cancelled": 0}}
 paso 19 [{"presence_tick": 1}]	41 74 75 77 80 81 83 86 87 92 93 113 122 123 125 137 149 188 189 209 215 218 219 223 230 231 323 335 359 365 371 374 375
 paso 19 [{"presence_tick": 2}]	175
 paso 19 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	331 333
-paso 19 [{"shift_rules_tick": {"liberados": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	386 387
+paso 19 [{"shift_rules_tick": {"ausentes": 1, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	260 261 386 387
 paso 19 [{"supervisor_idle_tick": 2}]	264
 paso 20 [{"alert_ladder_tick": 1}]	55 64 108 246 403
 paso 20 [{"alert_ladder_tick": 2}]	151 157 163 235 379 391 415
@@ -5170,7 +5172,7 @@ paso 20 [{"phone_grant_info": {"applies": false, "uses_left": 0, "has_pending_ph
 paso 20 [{"presence_tick": 1}]	47 89 95 191 193 221 224 225 227 233 281 287 293 299 305 307 317 341
 paso 20 [{"presence_tick": 2}]	176 177
 paso 20 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	217 332
-paso 20 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	276
+paso 20 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	276
 paso 20 [{"start_tick": {"late_start_alerts": 1}}]	86 87 92 93
 paso 20 [{"supervisor_idle_tick": 2}]	78 84 114 150 360 366
 paso 21 ERROR 22023 esta alerta no es de un teléfono no registrado	203
@@ -5188,8 +5190,8 @@ paso 22 [{"presence_tick": 1}]	110 111 272 273 338 339 398 399
 paso 22 [{"presence_tick": 2}]	182 183 185
 paso 22 [{"r": {"ok": true, "stored": true, "missing": [], "on_post": true, "taken_over": false}}]	199
 paso 22 [{"relief_tick": {"relief_alerts": 1, "coverages_opened": 0}}]	221
-paso 22 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 1}}}]	86 87 92 93
-paso 22 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	113
+paso 22 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 0, "fin_de_turno": {"rojas": 0, "amarillas": 1}}}]	86 87 92 93
+paso 22 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	113
 paso 22 [{"supervisor_idle_tick": 2}]	7 31 36 60 198 312 402
 paso 23 ERROR 42501 no autorizado	203
 paso 23 [{"alert_ladder_tick": 1}]	2 3 7 23 29 60 103 180 242 243 259 312
@@ -5204,7 +5206,7 @@ paso 24 [{"alert_ladder_tick": 2}]	283 289
 paso 24 [{"alert_ladder_tick": 3}]	355
 paso 24 [{"alert_ladder_tick": 5}]	361
 paso 24 [{"presence_tick": 1}]	68 69 199
-paso 24 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	109 271
+paso 24 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	109 271
 paso 24 [{"supervisor_idle_tick": 2}]	8 10 26 27 44 46 276 277 284 285 290 291 296 297 302 303 314 315 356 357 362 363 367
 paso 25 [{"alert_ladder_tick": 1}]	5 8 10 15 24 46 119 173 276 284 285 290 291 347 353
 paso 25 [{"alert_ladder_tick": 2}]	356 357 367
@@ -5212,7 +5214,7 @@ paso 25 [{"alert_ladder_tick": 4}]	277 362 363
 paso 25 [{"alert_open_case": 3}]	203
 paso 25 [{"case_close": ""}]	199
 paso 25 [{"presence_tick": 1}]	30 133 145 200 201
-paso 25 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	110 111 272 273
+paso 25 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	110 111 272 273
 paso 25 [{"supervisor_idle_tick": 2}]	13 32 39 58 59 61 73 79 85 91 187 229 278 279 343 368 369
 paso 26 [{"alert_ladder_tick": 1}]	13 39 58 59 61 79 107 245 263 343 368 369
 paso 26 [{"alert_ladder_tick": 2}]	32 121
@@ -5220,7 +5222,7 @@ paso 26 [{"alert_ladder_tick": 3}]	187 278 279
 paso 26 [{"case_close": ""}]	200 201
 paso 26 [{"panic_admin_tick": 1}]	50 51 52 53 54
 paso 26 [{"presence_tick": 1}]	134 135 146 147
-paso 26 [{"shift_rules_tick": {"liberados": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	275
+paso 26 [{"shift_rules_tick": {"ausentes": 0, "sin_turno": 0, "ubicacion": 0, "temporales": 0, "falta_guarda": 1, "fin_de_turno": {"rojas": 0, "amarillas": 0}}}]	275
 paso 26 [{"supervisor_idle_tick": 2}]	41 74 75 80 81 86 87 92 93 188 189 223 230 231 344 345
 paso 27 [{"alert_ladder_tick": 1}]	16 80 81 83 113 122 123 125 209 215 257 344 345 371
 paso 27 [{"alert_ladder_tick": 2}]	175 188 189 223 359
