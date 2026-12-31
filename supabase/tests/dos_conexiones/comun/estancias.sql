@@ -87,6 +87,30 @@ end $$;
 create function est.acta(p_quien text, p_puesto text, p_tipo text, p_id uuid default gen_random_uuid()) returns text language sql as $$
   select est.ya(p_quien, format('select r_id from public.record_handover(%L, %L, %L, ''[]'')', p_id, est.i(p_puesto), p_tipo)) $$;
 create function est.recibe(p_quien text, p_puesto text) returns text language sql as $$ select est.acta(p_quien, p_puesto, 'reception') $$;
+-- Le cargan un turno, entra, y se lo cancelan: queda en el puesto sin horario. Para medir el puesto y a la persona sin que el turno cuente.
+-- p_a_las es la hora del toque. Si ya puede entrar con el suyo, entra con ese. Si a esa hora el puesto es de otro, no entra, como en la realidad.
+create function est.con_permiso(p_quien text, p_puesto text, p_accion text, p_a_las timestamptz default reloj.now()) returns text language plpgsql as $$
+declare v_turno uuid := gen_random_uuid(); v text; v_sitio uuid := (select site_id from public.site_posts where id = est.i(p_puesto));
+  v_suyo boolean := exists (select 1 from private.post_entry(est.i(p_quien), v_sitio, p_a_las) e where e.post_id = est.i(p_puesto) and e.ok);
+begin
+  if not v_suyo then
+    set local session_replication_role = replica;
+    insert into public.shifts (id, company_id, site_id, post_id, guard_id, starts_at, ends_at)
+    values (v_turno, est.i('empresa'), v_sitio, est.i(p_puesto), est.i(p_quien), p_a_las, p_a_las + interval '1 hour');
+    set local session_replication_role = origin;
+  end if;
+  execute p_accion into v;
+  if not v_suyo then
+    set local session_replication_role = replica;
+    update public.shifts set cancelled = true where id = v_turno;
+    set local session_replication_role = origin;
+  end if;
+  return v;
+end $$;
+create function est.entra(p_quien text, p_puesto text) returns text language sql as $$
+  select est.con_permiso(p_quien, p_puesto, format('select est.recibe(%L, %L)', p_quien, p_puesto)) $$;
+create function est.pasa(p_quien text, p_de text, p_a text) returns text language sql as $$
+  select est.con_permiso(p_quien, p_a, format('select est.rota(%L, %L, %L)', p_quien, p_de, p_a)) $$;
 create function est.entrega(p_quien text, p_puesto text) returns text language sql as $$ select est.acta(p_quien, p_puesto, 'delivery') $$;
 create function est.rota(p_quien text, p_de text, p_a text) returns text language sql as $$
   select est.ya(p_quien, format('select public.rotate_post(gen_random_uuid(), %L, ''[]'', %L, ''[]'')', est.i(p_de), est.i(p_a))) $$;

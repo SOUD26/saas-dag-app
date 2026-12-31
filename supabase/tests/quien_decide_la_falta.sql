@@ -7,6 +7,7 @@
 begin;
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
+\ir dos_conexiones/comun/turnos.sql
 \set ordenes `sed -n '/^-- >>> ÓRDENES DE ALERTAS/,/^-- <<< ÓRDENES DE ALERTAS/p' supabase/tests/escalera_de_alertas.sql`
 :ordenes
 
@@ -346,7 +347,7 @@ begin
     alter table public.site_posts disable trigger site_post_one_guard;  -- el aviso es de puestos viejos con dos guardas a la vez
     perform pg_temp.de_dos(); a := (select id from public.alerts where kind = 'puesto_incompleto' limit 1); update public.alerts set guard_id = prueba.u('g2') where id = a;
     v := pg_temp.resuelve('sup', a, 'fault', 'absent', 'No vino'); w := pg_temp.quedo(a);
-    perform prueba.haz('g2: ' || prueba.inicia('g2', 'garita-sitio', 'i2')); v := v || pg_temp.recibe('g2'); perform private.shift_rules_tick();
+    update public.site_posts set guards_on_duty = 1 where id = prueba.u('garita'); perform private.shift_rules_tick();  -- se corrige el puesto: pide uno
     r := pg_temp.t(r, 'C34 reportado "puesto incompleto" y se completa: sigue por decidir, con el dato', not exists (select 1 from private.post_short) and w = 'por decidir · terminó Supervisor Uno · absent' and pg_temp.quedo(a) = w and pg_temp.dato(a, 'ya tiene los guardas que pide.*Falta que la administración decida') = 1, v || w || ' / ' || pg_temp.quedo(a));
     raise exception using errcode = 'P0F02';
   exception when sqlstate 'P0F02' then null; end;

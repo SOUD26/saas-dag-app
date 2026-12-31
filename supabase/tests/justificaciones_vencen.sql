@@ -22,11 +22,10 @@ create function pg_temp.t(r text, nombre text, cond boolean) returns text langua
 do $$
 declare
   co uuid := gen_random_uuid(); co2 uuid := gen_random_uuid(); s uuid := gen_random_uuid(); po uuid := gen_random_uuid();
-  g uuid; otro uuid; sup uuid; adm uuid; adm2 uuid; r text := ''; n int; a1 uuid; a2 uuid; a3 uuid; i int; rr record; j1 uuid;
+  g uuid; sup uuid; adm uuid; adm2 uuid; r text := ''; n int; a1 uuid; a2 uuid; a3 uuid; i int; rr record; j1 uuid;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Justif'), (co2, 'Empresa Ajena Justif');
   g := pg_temp.mk('guard', co, 'Guarda J', 'guardaj');
-  otro := pg_temp.mk('guard', co, 'Guarda Otro', 'guardaj2');
   sup := pg_temp.mk('supervisor', co, 'Supervisor J');
   adm := pg_temp.mk('company_admin', co, 'Admin J');
   adm2 := pg_temp.mk('company_admin', co2, 'Admin Ajeno J');
@@ -39,11 +38,10 @@ begin
   insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, distance_m, outside_since, perms)
   values (g, co, s, now(), now(), 14.7, -90.5, 80, false, 900, now() - interval '40 minutes', '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}');
 
-  -- Otro guarda sigue en el puesto: aquí se prueba la alerta de este guarda. Si quedara vacío sería "Puesto sin guarda" (R19).
-  update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = po;
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, po, 'reception', otro, now() - interval '2 hours');
-  insert into public.guard_presence (guard_id, company_id, site_id, happened_at, last_beat_at, lat, lng, battery_pct, inside_site, perms)
-  values (otro, co, s, now(), now(), 14.6, -90.5, 80, true, '{"location":"ok","gps_on":true,"notifications":true,"battery_ok":true}');
+  -- El puesto no pide a nadie en este momento: aquí se prueba la alerta de este guarda. Si lo pidiera sería "Puesto sin guarda" (R19).
+  set local session_replication_role = replica;
+  update public.site_posts set guards_required = 0 where id = po;
+  set local session_replication_role = origin;
 
   -- J1 fuera del perímetro > 10 min: sale la alerta
   perform private.presence_tick();

@@ -1,7 +1,7 @@
 // modo: simular
 // Pasos de "Solo tú puedes" de los PR 202 (un fallo de carga no dice "todo bien") y 206 (QR de la entrada) que se ven en la web.
 module.exports = async (aud) => {
-  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1);
@@ -17,7 +17,7 @@ module.exports = async (aud) => {
     await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 5000 }); await ui.tap(p, /^Configuración/, { wait: 2500 });
   };
   try {
-    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
+    await entrar(admin, S, ga, S.puesto('Garita principal')); await ga.conSenal();
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor'), mon = await aud.entrar('monitoreo');
 
     // ---- 202 ----

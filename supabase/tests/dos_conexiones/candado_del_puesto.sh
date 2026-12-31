@@ -17,18 +17,19 @@ fines() { v "(select count(*) from public.shift_events e where e.event = 'cover_
 
 c101() { monta recibe:recibe; dos c.nuevo "$(hace recibe)" c.titular "select public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb)"
   local n; n="$(v "(select count(*) from public.post_handovers h where h.post_id = c.p1 and h.kind = 'reception')")"
-  di "C101 dos guardas reciben a la vez un puesto de uno: el segundo espera, quedan dos actas, cuenta solo él y su acta dice que el anterior no entregó" \
+  # C26 de docs/disenos/entra-quien-tiene-turno.md: los dos tienen turno y tocan en el mismo segundo.
+  di "C101 y C26 dos guardas reciben a la vez un puesto de uno: el segundo espera, quedan dos actas, cuenta solo él y su acta dice que el anterior no entregó" \
      "$([ "$A$B" = okok ] && espero && [ "$n" = 2 ] && [ "$(en_puesto p1)" = Titular ] && [[ "$RB" == *"El turno anterior no entregó el puesto"* && "$RA" != *"no entregó"* ]] && echo 1)" "$n actas, en el puesto $(en_puesto p1), le dice: $RB"; }
 c102() { monta recibe:dos; q -f "$COMUN/cupo_de_dos.sql" >/dev/null; arma "update public.site_posts set guards_required = 2, guards_on_duty = 2 where id = (select p1 $(DE))"
-  q -c "with n as (select cruces.persona(c.co, 'guard', 'Extra') id, c.s, c.co $(DE)) insert into public.guard_sites (guard_id, site_id, company_id) select id, s, co from n" >/dev/null
-  q -c "begin; select cruces.soy(c.titular) $(DE); set local role authenticated; select public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb) $(DE); commit" >/dev/null
-  dos c.nuevo "$(hace recibe)" "(select g.id from public.profiles g where g.company_id = c.co and g.full_name = 'Extra')" "select public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb)"
+  dos c.nuevo "$(hace recibe)" c.titular "select public.record_handover(gen_random_uuid(), c.p1, 'reception', '[]'::jsonb)"
   local e; e="$(en_puesto p1)"
-  di "C102 puesto de dos con un lugar libre y dos guardas a la vez: el segundo espera y nunca cuentan tres: entra por quien llevaba más tiempo y su acta lo dice" "$([ "$A$B" = okok ] && espero && [ "$e" = Extra,Nuevo ] && [[ "$RB" == *"no entregó"* ]] && echo 1)" "$e"; }
+  di "C102 puesto viejo que quedó pidiendo dos y dos guardas a la vez: igual que en uno, el segundo espera y queda solo él" "$([ "$A$B" = okok ] && espero && [ "$e" = Titular ] && [[ "$RB" == *"no entregó"* ]] && echo 1)" "en el puesto $e, le dice: $RB"; }
 c103() { monta recibe:quitar; dos c.nuevo "$(hace recibe)" c.adm "$(hace quitar)"
   di "C103 recibe y le quitan el sitio: quitar espera y lee en qué puesto está" "$([ "$A" = ok ] && espero && [[ "$B" == "Nuevo está en Garita"* ]] && [ "$(en_puesto p1)" = Nuevo ] && echo 1)"
   monta quitar:recibe; dos c.adm "$(hace quitar)" c.nuevo "$(hace recibe)"
-  di "C103 le quitan el sitio y recibe: recibir espera y lee que ya no lo tiene y a quién llamar" "$([ "$A" = ok ] && espero && [ "$B" = "Usted ya no tiene asignado el sitio Portal 1. Llame a su supervisor para recibir nuevas instrucciones." ] && [ "$(en_puesto p1)" = nadie ] && echo 1)"; }
+  di "C103 le quitan el sitio y recibe: recibir espera, y entra porque su turno ahí sigue cargado" "$([ "$A$B" = okok ] && espero && [ "$(en_puesto p1)" = Nuevo ] && echo 1)"
+  monta quitar:recibe; arma "update public.shifts set cancelled = true where guard_id = (select nuevo $(DE))"; dos c.adm "$(hace quitar)" c.nuevo "$(hace recibe)"
+  di "C103 le quitan el sitio, sin turno, y recibe: recibir espera y lee que no tiene turno ahí y a quién llamar" "$([ "$A" = ok ] && espero && [ "$B" = "No tiene turnos asignados en Portal 1. Por favor llame a su supervisor." ] && [ "$(en_puesto p1)" = nadie ] && echo 1)"; }
 c104() { monta recibe:apagar; dos c.nuevo "$(hace recibe)" c.adm "$(hace apagar)"
   di "C104 recibe y apagan el sitio: apagar espera y lee en qué puesto está" "$([ "$A" = ok ] && espero && [[ "$B" == "Nuevo está en Garita"* ]] && [ "$(v "(select active from public.sites where id = c.s)")" = t ] && echo 1)"
   monta apagar:recibe; dos c.adm "$(hace apagar)" c.nuevo "$(hace recibe)"

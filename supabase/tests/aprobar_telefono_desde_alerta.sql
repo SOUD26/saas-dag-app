@@ -1,6 +1,7 @@
 -- Pruebas: aprobar teléfono desde la alerta "Registro no aceptado" (1 a 5 veces, permanente, rechazar).
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
 -- Pruebas: teléfonos registrados + interruptor "Solo teléfonos de la empresa". Datos propios; se deshace sola (INFORME).
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -42,6 +43,8 @@ begin
   u_super := pg_temp.mk('super_admin', null, 'Super Perm');
   insert into public.sites (id, company_id, name, lat, lng, status) values (s1, c1, 'Sitio Perm', 14.6, -90.5, 'approved');
   insert into public.guard_sites (guard_id, site_id, company_id) values (u_guard, s1, c1);
+  insert into public.site_posts (id, company_id, site_id, name) values (k1, c1, s1, 'Garita');
+  perform pg_temp.con_turno(u_guard, k1);
 
   -- El guarda con teléfono no registrado: el servidor rechaza y su teléfono reporta la alerta.
   perform pg_temp.as_user(u_guard);

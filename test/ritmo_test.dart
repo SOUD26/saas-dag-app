@@ -1045,6 +1045,7 @@ void main() {
     'lib/screens/condo/client_visits.dart': (1, 'espera corta: búsqueda'),
     'lib/screens/sites/visit_history.dart': (1, 'espera corta: búsqueda'),
     'lib/screens/guard/guard_beat.dart': (1, 'espera corta: confirmar GPS'),
+    'lib/screens/guard/my_entry.dart': (1, 'repinta una vez, a la hora en que ya puede recibir'),
     'lib/alerts/coalesced_loader.dart': (1, 'espera corta: tope de una carga'),
     'lib/panic/panic_answer.dart': (1, 'espera corta: hasta cuándo se insiste al atender (PR 283)'),
     'lib/util/ritmo.dart': (2, 'el golpe del ritmo y su espaciado'),

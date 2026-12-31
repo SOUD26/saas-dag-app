@@ -10,7 +10,7 @@ create function pg_temp.mide(co uuid, adm uuid, p_antes interval) returns jsonb 
 declare
   s uuid := gen_random_uuid(); s0 uuid := gen_random_uuid(); q uuid[] := array(select gen_random_uuid() from generate_series(1, 5));
   g uuid[] := array(select gen_random_uuid() from generate_series(1, 5)); sh uuid[] := array(select gen_random_uuid() from generate_series(1, 5));
-  i int; e uuid := gen_random_uuid(); j jsonb := '{}'; v_reloj boolean; v_cerrar boolean; v_cuenta int;
+  i int; e uuid := gen_random_uuid(); h3 uuid; j jsonb := '{}'; v_reloj boolean; v_cerrar boolean; v_cuenta int;
 begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values
     (s0, co, 'A primero ' || s0, 14.7, -90.6, 100), (s, co, 'Z del turno ' || s, 14.6, -90.5, 100);
@@ -29,7 +29,8 @@ begin
                                'panic_site_for', private.panic_site_for(g[2], null) = s);
 
   -- 3: llegada anotada sin turno y con el reloj del teléfono dañado → el administrador la revisa.
-  insert into public.shift_events (id, company_id, site_id, guard_id, event, via, happened_at) values (e, co, s, g[3], 'arrival', 'app', now());
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, q[3], 'reception', g[3], now()) returning id into h3;
+  select x.id into e from public.shift_events x where x.source_id = h3 and x.event = 'arrival';
   insert into public.shift_events (company_id, site_id, guard_id, event, via, happened_at, ref_id) values (co, s, g[3], 'clock_flag', 'app', now(), e);
   perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
   begin
@@ -46,7 +47,7 @@ begin
   perform set_config('request.jwt.claims', '{}', true);
 
   -- 5: llegada anotada sin turno → lo guardado del turno se refresca.
-  insert into public.shift_events (company_id, site_id, guard_id, event, via, happened_at) values (co, s, g[5], 'arrival', 'app', now());
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at) values (co, s, q[5], 'reception', g[5], now());
 
   return j || jsonb_build_object('shift_clock_review', v_reloj, 'duty_close_preview', v_cerrar, 'shift_log_counts', v_cuenta = 1,
     'guard_duty', private.guard_duty(s, g[4], now()) -> 'shift' <> 'null'::jsonb,

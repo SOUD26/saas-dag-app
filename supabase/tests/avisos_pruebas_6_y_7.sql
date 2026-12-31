@@ -7,6 +7,7 @@ begin;
 \ir dos_conexiones/comun/cupo_de_dos.sql
 \set sitio `sed -n '/^-- >>> SITIO DE PRUEBA/,/^-- <<< SITIO DE PRUEBA/p' supabase/tests/hecho_antes_y_despues.sql`
 :sitio
+\ir dos_conexiones/comun/turnos.sql
 \set ordenes `sed -n '/^-- >>> ÓRDENES DE ALERTAS/,/^-- <<< ÓRDENES DE ALERTAS/p' supabase/tests/escalera_de_alertas.sql`
 :ordenes
 

@@ -8,6 +8,7 @@
 -- Se deshace al final: pasa si todas las líneas terminan en "ok" y no hay "FALLA".
 begin;
 \ir dos_conexiones/comun/mover_los_hechos.sql
+\ir dos_conexiones/comun/turnos.sql
 -- Lo que la nube trae en auth y la réplica no.
 alter table auth.users add column if not exists confirmation_token text, add column if not exists recovery_token text,
   add column if not exists email_change_token_new text, add column if not exists email_change text;
@@ -186,6 +187,7 @@ begin
   perform set_config('request.jwt.claims', '{}', true); -- al deshacer, la réplica no lee como sesión el texto vacío
   begin -- una persona tiene la Garita: no se espera, y sigue siendo de ella
     perform pg_temp.son_las('12:00'), pg_temp.la_de_antes(now() - interval '3 minutes');
+    perform pg_temp.pasa_turno((select sh.id from public.shifts sh where sh.post_id = garita and not sh.cancelled and sh.starts_at <= now() and sh.ends_at > now()), persona);
     perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
     perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
     perform demo.poner_al_dia(now());
@@ -412,6 +414,7 @@ begin
     delete from public.patrol_rounds where company_id = demo;
     insert into public.patrol_rounds (company_id, site_id, post_id, zoned, due_at, expires_at, status, closed_at)
     select demo, residencial, puestos[1], true, now() - interval '3 hours', now() - interval '1 hour', 'done', now() - interval '2 hours';
+    perform pg_temp.dale_turno(persona, puestos[1]);
     perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
     perform public.record_handover(gen_random_uuid(), puestos[1], 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
     perform set_config('request.jwt.claims', '{}', true);
@@ -529,6 +532,7 @@ begin
   r := r || E'\nM16c en cada día de la estadía se sabe quién releva y cuándo, y el cambio ocurre: ' || case when mal = '' then 'ok' else 'FALLA' || left(mal, 400) end;
 
   -- Una persona recibe la Garita con el inventado de turno, y después la entrega: por la función de la app, sin borrar nada.
+  perform pg_temp.dale_turno(persona, garita);
   perform set_config('request.jwt.claims', json_build_object('sub', persona, 'role', 'authenticated')::text, true);
   perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]', null, null, null, true, 14.6418, -90.5133);
   mal := '';

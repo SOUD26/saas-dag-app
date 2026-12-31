@@ -1,7 +1,7 @@
 // modo: simular
 // Lista de Isaac sin el teléfono, parte 2: PR 194 (cerrar desde la web el turno de quien se fue) y PR 197 ("Voy a cubrir" por puesto).
 module.exports = async (aud) => {
-  const { GEO, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1), gb = guarda(2);
@@ -21,7 +21,7 @@ module.exports = async (aud) => {
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: { ...GEO, lat: GEO.lat + 0.1 } }); // lejos: al entrar al sitio, la llegada se marca sola
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: S.id, guard_id: ga.id, post_id: garita, notes: 'Prueba de Claude',
       starts_at: new Date(Date.now() - 5 * 60e3).toISOString(), ends_at: new Date(Date.now() + 6 * 3600e3).toISOString() });
-    await ga.iniciar(S.id); await ga.puesto(garita); await ga.latido();
+    await entrar(admin, S, ga, garita); await ga.latido();
     const ficha = async (p) => { await pantalla(p, /^Sitios/); await ui.tapText(p, /PRUEBA Pendientes/, { wait: 5000 }); };
 
     await paso('194-1 Turnos, ese turno: ofrece "Cerrar turno" porque recibió el puesto para él (lo decide el servidor)', [adm], async () => {
@@ -66,7 +66,7 @@ module.exports = async (aud) => {
     // El 194-8 comprueba el que salga; el 194-8b, al final del guion, provoca el otro.
     const delPuesto = (s) => alertas(admin, s, '&case_state=neq.closed&source=eq.relief');
     const recibir = async (s, post) => {
-      await ga.iniciar(s.id); await ga.puesto(post);
+      await entrar(admin, s, ga, post);
       if (await ga.rpc('guard_duty_ended', {})) throw new Error('al teléfono le sigue diciendo que le cerraron el turno');
     };
     let pasada;
@@ -90,7 +90,7 @@ module.exports = async (aud) => {
       return comprobarFinal(S);
     });
     await paso('194-9 Otro guarda recibe el mismo puesto: al primero le dice quién lo recibió', [], async () => {
-      await gb.iniciar(S.id); await gb.puesto(garita);
+      await entrar(admin, S, gb, garita);
       const e = await ga.rpc('guard_duty_ended', {});
       if (!e || e.reason !== 'displaced' || e.by !== gb.nombre) throw new Error(JSON.stringify(e));
       return `lo recibió ${e.by}`;
@@ -98,7 +98,7 @@ module.exports = async (aud) => {
 
     // ---- 197 ----
     await paso('197-1 Garita y Portón sin nadie: DOS rojas "Puesto sin guarda", y cada fila dice su puesto', [sup, adm], async () => {
-      await cerrarApi(gb); await ga.puesto(porton); await cerrarApi(ga);
+      await cerrarApi(gb); await entrar(admin, S, ga, porton); await cerrarApi(ga);
       const r = await rojas();
       if (r.length !== 2 || new Set(r.map((a) => a.post_id)).size !== 2 || r.some((a) => a.color !== 'rojo')) throw new Error(JSON.stringify(r));
       for (const p of [adm, sup]) {
@@ -121,12 +121,12 @@ module.exports = async (aud) => {
     const cubriendo = () => admin.get(`shifts?site_id=eq.${S.id}&guard_id=eq.${idSup}&cancelled=eq.false&select=id`);
     if (va) {
       await paso('197-4 Reciben el OTRO puesto: el supervisor sigue en camino', [], async () => {
-        await ga.iniciar(S.id); await ga.puesto(otro);
+        await entrar(admin, S, ga, otro);
         if (!(await cubriendo()).length) throw new Error('lo liberó');
         if ((await rojas()).find((a) => a.post_id === va)?.cover_state !== 'en_camino') throw new Error('la alerta ya no está en camino');
       });
       await paso('197-5 Otro guarda recibe el puesto que iba a cubrir: el supervisor queda libre', [sup], async () => {
-        await gb.iniciar(S.id); await gb.puesto(va);
+        await entrar(admin, S, gb, va);
         await esperar('queda libre', async () => !(await cubriendo()).length, { max: 90 });
         await pantalla(sup, /Inicio/);
         const t = await ui.text(sup); if (/Va a cubrir PRUEBA Pendientes/.test(t)) throw Object.assign(new Error('la franja "Va a cubrir" sigue'), { screen: t });

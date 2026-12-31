@@ -2,7 +2,7 @@
 // Lista de Isaac sin el teléfono, parte 1: PR 195 (un guarda mudo no queda tapado), PR 193 (tarjeta, corte a mano, GPS,
 // ahorro de batería, pánico a distancia) y el paso 7 del PR 197 (el relevo no llegó a los 30 min). Tiempos REALES.
 module.exports = async (aud) => {
-  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitor = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -12,7 +12,7 @@ module.exports = async (aud) => {
   const R = await sitio(admin, 'PRUEBA Relevo', ['Garita principal'], [gb.id, gc.id], [idSup]);
   try {
     // ---- 197-7: gb tiene el puesto, a gc le toca y no llega. Corre de fondo; se mira al final. ----
-    await gb.iniciar(R.id); await gb.puesto(R.puesto('Garita principal')); await gb.conSenal();
+    await entrar(admin, R, gb, R.puesto('Garita principal')); await gb.conSenal();
     // Quien recibió hasta 2 h antes del turno cuenta como el relevo que llegó (private.is_relief_for): para ser "el
     // anterior que se quedó" tiene que llevar más. Es lo único que se atrasa a mano, en esta base desechable.
     atrasarRecepcion(gb.id, 3);
@@ -20,7 +20,7 @@ module.exports = async (aud) => {
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: R.id, guard_id: gc.id, notes: 'Prueba de Claude',
       starts_at: new Date(empieza).toISOString(), ends_at: new Date(empieza + 6 * 3600e3).toISOString() });
 
-    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal'));
+    await entrar(admin, S, ga, S.puesto('Garita principal'));
     aud.anota(`- respuesta al primer latido: ${JSON.stringify(await ga.conSenal())}`);
     const adm = await aud.entrar('company_admin'), sup = await aud.entrar('supervisor', 'sg', { geo: GEO }), mon = await aud.entrar('monitoreo');
     const SENAL = 'Sin señales del guarda', GPS = 'Guarda sin ubicación';

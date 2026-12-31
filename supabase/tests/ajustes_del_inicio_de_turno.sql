@@ -9,6 +9,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
 end $f$;
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.sitio(co uuid, sup uuid, p_min int, p_dos boolean, out s uuid, out garita uuid, out porton uuid,
                               out a uuid, out b uuid, out c uuid, out d uuid) language plpgsql as $f$
 declare u uuid; t0 timestamptz := now() - make_interval(mins => p_min);
@@ -221,7 +222,7 @@ begin
       perform pg_temp.cubre(sup2, t);
       update public.shift_events set happened_at = happened_at - interval '10 minutes' where shift_id = t and event = 'covered' and covered_by = sup2;
       if caso = 'el otro ya llegó' then j := pg_temp.manda(sup2, t, pg_temp.llave(sup2), gen_random_uuid(), k); end if;
-      if caso = 'un guarda recibió el puesto' then h := pg_temp.acta(x.a, x.porton, 'reception', now()); end if;
+      if caso = 'un guarda recibió el puesto' then h := pg_temp.acta(x.b, x.porton, 'reception', now()); end if;
       e := gen_random_uuid();
       j := pg_temp.manda(sup, t, case when c = 'vencida' then 'vieja' || t::text else '' end, e, k);
       r := pg_temp.t(r, 'V1 ' || caso || ', llave ' || c || ': pide otra y todavía no decide nada', j ->> 'need_key' = 'true'
@@ -353,6 +354,7 @@ begin
   x := pg_temp.sitio(co, sup, 300, true);
   h := pg_temp.acta(x.a, x.garita, 'delivery', now() - interval '300 minutes', '{"age_s":18000}');
   h := pg_temp.acta(x.b, x.porton, 'reception', now() - interval '290 minutes', '{"age_s":17400}');
+  perform pg_temp.sigue_en(x.b, x.garita, interval '200 minutes');  -- quien manda le pasó el turno a Garita
   perform pg_temp.como(x.b);
   execute format('select public.rotate_post(p_client_id => gen_random_uuid(), p_from_post => %L, p_from_items => ''[]'', p_to_post => %L, p_to_items => ''[]'', p_happened_at => %L%s)',
     x.porton, x.garita, now() - interval '200 minutes', case when pg_temp.sabe('rotate_post') then format(', p_clock => %L', '{"age_s":12000}') else '' end);
@@ -363,8 +365,8 @@ begin
   -- Puesto lleno: el que lo pierde lee la hora en que el otro recibió.
   x := pg_temp.sitio(co, sup, 300, false);
   h := pg_temp.acta(x.b, x.garita, 'reception', now() - interval '290 minutes', '{"age_s":17400}');
-  r := pg_temp.t(r, 'W11 el aviso a quien perdió el puesto dice esa hora', exists (select 1 from public.site_log where site_id = x.s and body like '%(puesto lleno)%'
-    and position(' a las ' || private.hora(co, now() - interval '290 minutes') || ' ' in body) > 0 and happened_at = now() - interval '290 minutes'));
+  r := pg_temp.t(r, 'W11 el aviso a quien perdió el puesto dice esa hora', exists (select 1 from public.site_log where site_id = x.s and body like '%quedó sin puesto sin haberlo entregado%'
+    and position(' a las ' || private.hora(co, now() - interval '290 minutes') || '.' in body) > 0 and happened_at = now() - interval '290 minutes'));
   -- El puesto manda: el teléfono con el que recibió es el del turno, con señal o con un acta que entró tarde. Otro teléfono suyo no se lo queda.
   foreach v_min in array array[0, 45] loop
     x := pg_temp.sitio(co, sup, 60, true);
