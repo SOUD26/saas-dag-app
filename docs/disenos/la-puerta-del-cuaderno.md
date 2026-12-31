@@ -1,10 +1,17 @@
 # Diseño: una sola puerta para lo que el teléfono tenía guardado
 
-Parte 2 de la comunicación madre. Versión 12, 30 de diciembre de 2026, leída sobre `app-login` 656b398, con la parte 1 ya publicada (`docs/disenos/la-hora-del-toque.md`). **Se programó y se probó en una base local, sin subirlo:** de ahí salen los cambios de esta versión. Se sube cuando esté aprobada.
+Parte 2 de la comunicación madre. Versión 13, 31 de diciembre de 2026. **La parte 2 ya está publicada (PR 317) con la versión 12.** Esta versión no cambia nada de la base ni de la puerta: dice qué dio la medida en staging, corrige lo que se exige con ella y escribe cómo vuelve el teléfono, que se construye en la parte 3.
 
 Reglas: base 33, base 32 (teléfono compartido), base 15, R7, R10 y R12 de turnos. Condominios no se toca. Beto y Juan son guardas, Sahir supervisor, Josselyn administradora.
 
-**Qué cambia de la versión 11 a la 12.** Una sola cosa, por la observación 1 a la 11:
+**Qué cambia de la versión 12 a la 13.** Sale de la medida en staging:
+
+- **MD1. La medida de 100 teléfonos no pasa en la máquina gratis, y la causa es la memoria de esa máquina.** Está medida, no deducida ("La medida del freno").
+- **MD2. Se exige en dos momentos.** Con 10 teléfonos, para empezar la parte 3. Con 100, en la máquina de 2 GB, antes del primer cliente. Es aflojar lo que pedía la versión 12, y ahí se dice por qué.
+- **MD3. "Si no pasa, bajan el 4 y el 2" no era la salida.** El freno contesta desde adentro de la base, y lo que se llena es antes.
+- **MD4. Cómo vuelve el teléfono:** repartido, y cada vez más despacio si nadie contesta.
+
+**Qué cambió de la versión 11 a la 12.** Una sola cosa, por la observación 1 a la 11:
 
 - **L4. Cuál es el aviso de "Todavía no se guarda" se decide en un solo lugar.** Lo buscaban con la misma condición `public.report_op_saved`, `public.report_rejected_op` y, desde la 11, la puerta. Nace `private.op_retry_alert`, y las tres le preguntan. Contesta lo mismo que hoy.
 
@@ -229,10 +236,12 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 |---|---|
 | `aplicada`, `por_revisar` | La borra |
 | `no_aplicada` | La muestra con su motivo y borra la foto cuando la base confirme que la tiene |
-| `espera`, `otra_vez` | La conserva y la manda en la próxima pasada, la de hoy |
+| `espera` | La conserva y la manda en la próxima pasada |
+| `otra_vez` | La conserva y espera los segundos que le dijeron |
+| Nada: no hubo respuesta | La conserva y espera cada vez más ("Cómo vuelve el teléfono") |
 
 - **Los avisos son los de hoy y los abren las mismas funciones:** `public.report_rejected_op` y, cuando entra, `public.report_op_saved`. Hoy los pide el teléfono; por la puerta los pide la base, a nombre de Beto. **Suenan a los mismos y por lo mismo.** Los extras internos (ubicación de un registro, "se guardó") no avisan, como hoy. Lo de la garita tampoco: hoy esos avisos son solo de guardas.
-- **Quién dispara los 10 minutos (T6):** el intento que llega pasados 10 minutos del primer fallo, que está en el renglón. Con la app abierta hay uno cada 45 segundos, como hoy. Con la app cerrada, el que toque: Android no deja despertar una tarea más seguido que [cada 15 minutos](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
+- **Quién dispara los 10 minutos (T6):** el intento que llega pasados 10 minutos del primer fallo, que está en el renglón. Con la app abierta hay uno cada 45 segundos, como hoy, o cada 5 minutos como mucho si la base no contesta. Con la app cerrada, el que toque: Android no deja despertar una tarea más seguido que [cada 15 minutos](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
 - **Lo que decía una `no_aplicada` (T8):** se guarda entero 90 días, con su foto, y luego quedan solo clase, quién, hora y motivo. Lo "por revisar" se queda entero hasta que alguien lo resuelva.
 
 ### El freno: `private.note_turn`
@@ -243,8 +252,51 @@ Esa llave del pánico viaja en los datos, como hoy, porque es la que hace que de
 - **Por la puerta se piden los mismos candados que hoy y en el mismo orden**, porque llama a las mismas funciones. Los lugares del freno no entran en ese orden: se piden con `pg_try_advisory_xact_lock`, que contesta en el acto y no espera a nadie. La prueba lo exige: si `private.note_turn` esperara, o si otra función pidiera esos lugares, sale en rojo.
 - **Dos avisos en una misma llamada.** Si no se acepta una acción que ya tenía su alerta, `public.report_rejected_op` y `public.report_op_saved` pueden tocar una segunda alerta. En ese caso lo que hizo la función rechazada ya se deshizo, y con ello sus candados. **Cuando la anotación sí entra después de un "Todavía no se guarda", no se deshizo nada:** ahí la puerta le pregunta a `private.op_retry_alert` cuál es y lo pide con `for no key update nowait`. Si alguien lo tiene, la llamada falla entera, no queda nada a medias, y el teléfono la conserva y la manda otra vez. Nunca se corta el pánico ni a quien atiende el aviso. Por eso `public.note_send`, `public.report_rejected_op` y `public.report_op_saved` quedan declaradas en la lista de la prueba, con ese motivo.
 - **El pánico no lo pregunta, porque no pasa por aquí.**
-- **Medida que aprueba esta parte, y sin ella no empieza la 3:** 100 teléfonos con 200 anotaciones cada uno suben a la vez, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. Primero en base local y después en staging, sola. Si no pasa, bajan el 4 y el 2.
-- **Ya medido en base local, con los 100 teléfonos en la misma empresa, que es lo peor (ahí entran solo 2 a la vez):** las 20,000 entraron en 182 segundos, una vez cada una; de 36 pánicos, el peor tardó 56 milésimas; de 36 "Voy", 19; ningún latido falló. Eran novedades, ingresos y ubicaciones. En cada PR corre una vuelta corta con las mismas exigencias. Falta staging.
+
+### La medida del freno (C22)
+
+**Qué se exige.** Los teléfonos suben a la vez lo que guardaron, con un pánico y un "Voy" cada 5 segundos por su carril. Pasa si los dos quedan guardados en menos de 1 segundo en 95 de cada 100 y nunca en más de 3; no falla ningún latido; no se pierde ni se repite nada; y todo sube en menos de 30 minutos. **Esos límites no cambian con la cantidad de teléfonos ni con la máquina.**
+
+| Cuándo | Con qué | Qué frena si no pasa |
+|---|---|---|
+| Antes de programar la parte 3 | 10 teléfonos con 200 anotaciones, en staging, con la máquina de hoy | La parte 3 no empieza |
+| Antes del primer cliente | 100 teléfonos con 200 anotaciones, en staging con una máquina igual a la que tendrá la real (2 GB) | No entra el primer cliente |
+
+**Lo medido:**
+
+| Dónde | Teléfonos | Resultado |
+|---|---|---|
+| Base local, por dentro | 100, todos de una empresa | Pasa. 20,000 anotaciones en 182 segundos, una vez cada una; el peor pánico, 56 milésimas |
+| Base local, por la dirección pública | 100 | Pasa. 20,000 en 124 segundos; el peor pánico, 154 milésimas |
+| Staging, máquina gratis | 10, con 30 anotaciones | Pasa. 300 en 24 segundos; el peor pánico, 404 milésimas |
+| Staging, máquina gratis | 30, con 30 | No pasa. Una vez subió todo en 63 segundos, con el peor "Voy" en 7 segundos; otras dos se atoró antes del minuto y medio |
+| Staging, máquina gratis | 100, con 30 | No pasa. 69 de 3,000 en 7 minutos, y casi ningún pánico recibe respuesta |
+| Staging, máquina gratis | 100, sin nada que subir | No pasa. 95 de cada 100 pánicos en 6.5 segundos, y falla un latido |
+
+**La causa es la memoria.** La máquina gratis tiene 406 MB. En reposo ya tiene 473 MB pasados al disco. Con 100 teléfonos el procesador pasa 8 de cada 10 momentos esperando a que la memoria vaya y venga del disco, y nada le quita procesador desde afuera. Sin filas por candados: la misma consulta que tarda milésimas tarda segundos. Se ve en `ci/staging-maquina.mjs`, corrida 52950582225.
+
+**Por qué no se arregla con el 4 y el 2.** `private.note_turn` contesta cuando la llamada ya tiene una de las 5 conexiones, y son las conexiones las que se llenan. Además, 100 teléfonos sin nada que subir ya la pasan: ahí el freno ni participa.
+
+**Por qué se empieza la parte 3 sin los 100.** Nada de la parte 3 le devuelve memoria a esa máquina, y la máquina de 2 GB está decidida para el primer cliente. Hoy se usan pocos teléfonos a la vez, todos de prueba. Esperar los 100 en la gratis es esperar algo que ningún código da. **Lo que no se afloja:** ningún cliente entra sin los 100 en verde.
+
+### Cómo vuelve el teléfono (parte 3)
+
+Con la base lenta, insistir seguido la termina de atorar. Lo decide un solo lugar del teléfono, para todo lo que está en el cuaderno:
+
+| Qué pasó | Cuándo manda |
+|---|---|
+| Volvió la señal, o se abrió la app con cosas guardadas | En un momento al azar de los primeros 45 segundos |
+| Entró | La siguiente, de una en una y en orden |
+| `otra_vez` | Pasados los segundos que le dijeron |
+| Sin respuesta, o error del servidor | La misma, con el mismo id, a los 45 segundos; después a los 90, a los 180, y cada 5 minutos como mucho. De cada espera, la segunda mitad es al azar |
+| Volvió a contestar | La cuenta empieza de cero |
+| El guarda toca "Intentar ahora" | En el acto |
+
+- **Lo que el guarda anota en el momento, con señal y sin nada pendiente, sale en el acto, como hoy.** Repartirse es solo para lo que estaba guardado.
+- **El pánico, el "Voy" y el latido no esperan nada de esto:** van por su carril.
+- **En pantalla sigue diciendo lo que falta por subir,** como hoy. Nada se borra por haber esperado.
+- Hoy la app hace una pasada cada 45 segundos y la corta si no hay respuesta, sin esperar más cada vez. Eso se reemplaza, no se suma.
+- Su prueba, en la parte 3: con un servidor que no contesta, las esperas crecen y nunca pasan de 5 minutos; con 100 teléfonos, ningún segundo junta más de unos pocos envíos; con el cuaderno esperando, el pánico sale en el acto. La medida ya usa este ritmo (`e2e/medida-cuaderno/medir.mjs`).
 
 ### Las fotos: función `note-photo`
 
@@ -386,7 +438,9 @@ Una migración: agrega tablas, columnas y funciones, y cambia las que están en 
 - Lo de otra persona no lo entrega un cliente ni un condómino, y hasta 1,000 por día.
 - La foto pedida va con el id de su anotación. Si dos guardas contestan el mismo pedido, vale la del primero que llega completo; la del segundo queda `aplicada` y su foto se borra a los 90 días.
 - La foto pasa por `note-photo` (V1), y el mensaje tardío dice a qué hora se escribió (V3).
-- El freno: 4 y 2, sujeto a la medida.
+- El freno: 4 y 2.
+- La medida se exige con 10 teléfonos ahora y con 100 antes del primer cliente (MD2).
+- El ritmo con que vuelve el teléfono (MD4).
 
 La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a quién le suena ni quién responde`.
 
@@ -395,6 +449,7 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 - **"Voy" con más de 30 minutos y "fue un error" que se reintenta** (filas del pánico en la tabla de errores, y T7). Van en la parte 5, por el carril del pánico. Ahí `public.panic_coming` y `public.panic_guard_cancel` recibirán la hora del toque. Un "Voy" que entra tarde queda anotado con su hora, **no pone a nadie "en camino ahora" ni calla nada.**
 - **El botón "Aplicar"** (N3), que Isaac ya aprobó (regla base 33): lo ven el supervisor del sitio y administración, primero corrigen la causa y después lo tocan. Entra a nombre de su dueño y con su hora, queda quién lo tocó y la marca "inicio sin asignación" para el administrador. Se construye en la parte 3. Esta parte ya le deja lo que necesita: la anotación completa, su hora, su motivo y quién la entregó.
 - **Una pregunta que "Aplicar" sí abre y se contesta en la parte 3:** un inicio sin asignación hoy espera sin sonar y entra solo al asignarlo (R12). Con "Aplicar", ¿sigue entrando solo o espera el toque?
+- **Que el latido le cueste menos a la base.** La medida mostró que casi todo su tiempo es la pregunta "¿cómo está este turno?" (`private.shift_facts`), que se hace unas 8 veces por latido y se prepara de cero cada vez. Baja el tiempo, no la memoria, y toca turnos: va en su propio diseño.
 
 ## Respuesta a las revisiones
 
@@ -425,4 +480,4 @@ La primera ya se le mostró a Isaac. Las demás: `no cambia quién puede, a qui�
 
 ## Qué no se comprobó
 
-Está corrido en una base local y contra un Storage local, no en staging ni en un teléfono. La medida del freno se repite en staging, sola, antes de la parte 3. Que el Storage de la nube se porte igual que el local se deduce de que es el mismo programa. Que la memoria segura funcione igual en los teléfonos reales (Redmi, Huawei, Samsung) se comprueba en la parte 3.
+Las fotos se probaron contra un Storage local, no en staging, y nada en un teléfono. Que 100 teléfonos pasen con 2 GB no está medido: se mide antes del primer cliente. Que el Storage de la nube se porte igual que el local se deduce de que es el mismo programa. Que la memoria segura funcione igual en los teléfonos reales (Redmi, Huawei, Samsung) se comprueba en la parte 3.
