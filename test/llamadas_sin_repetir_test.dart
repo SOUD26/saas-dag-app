@@ -93,6 +93,12 @@ void main() {
     expect(find.textContaining('upervisor'), findsNothing);
   });
 
+  test('C22: con el pánico cerrado la lista es Policía y supervisor, sin nada detrás', () {
+    final b = emergencyButtons(local: [site('Encargado', '777', 'client')], supervisorPhone: '55550000', closed: true);
+    expect(phones(b.main), ['110', '55550000']);
+    expect(b.more, isEmpty);
+  });
+
   testWidgets('C22: pánico cerrado: Policía y supervisor, como hoy', (t) async {
     final now = DateTime.now().toUtc().toIso8601String();
     await open(t, supervisor: '55550000', row: <String, dynamic>{'id': 'p1', 'closed_at': now});

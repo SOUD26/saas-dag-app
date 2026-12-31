@@ -105,11 +105,12 @@ Future<void> callNumber(String phone) async {
 }
 
 /// Los números que se ofrecen en una emergencia: [main], botones grandes; [more], detrás de "Más números". Única dueña de cuáles salen,
-/// en qué orden y de que ninguno salga dos veces (docs/disenos/el-sos-nunca-queda-tapado.md).
+/// en qué orden y de que ninguno salga dos veces. Con el pánico [closed] quedan la policía y su supervisor (docs/disenos/el-sos-nunca-queda-tapado.md).
 ({List<EmergencyNumber> main, List<EmergencyNumber> more}) emergencyButtons({
   List<EmergencyNumber> local = const [],
   String? supervisorName,
   String? supervisorPhone,
+  bool closed = false,
 }) {
   final country = EmergencyRules.current;
   final police = country.firstWhere((n) => n.kind == 'police', orElse: () => country.first);
@@ -117,18 +118,22 @@ Future<void> callNumber(String phone) async {
   final sup = (supervisorPhone ?? '').trim();
   final seen = <EmergencyNumber>[];
   // Se queda el que va primero.
-  List<EmergencyNumber> fresh(Iterable<EmergencyNumber> l) => [
-        for (final n in l)
-          if (_digits(n.phone).isNotEmpty && !seen.any((s) => sameNumber(s.phone, n.phone))) (seen..add(n)).last,
-      ];
+  List<EmergencyNumber> fresh(Iterable<EmergencyNumber> l) {
+    final from = seen.length;
+    for (final n in l) {
+      if (_digits(n.phone).isNotEmpty && !seen.any((s) => sameNumber(s.phone, n.phone))) seen.add(n);
+    }
+    return seen.sublist(from);
+  }
+
   return (
     main: fresh([
       EmergencyNumber('police', 'Policía', police.phone),
-      if (fire != null) fire,
+      if (fire != null && !closed) fire,
       if (sup.isNotEmpty)
         EmergencyNumber('supervisor', supervisorName == null ? 'Mi supervisor' : 'Supervisor ${supervisorName.split(' ').first}', sup),
     ]),
-    more: fresh([...local, ...country]),
+    more: closed ? const [] : fresh([...local, ...country]),
   );
 }
 
@@ -372,12 +377,13 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final calls = emergencyButtons(local: widget.local, supervisorName: widget.supervisorName, supervisorPhone: widget.supervisorPhone);
     final lost = _asks && WebAlarmState.lost(_help.silence);
     final row = _st.screen(queued: queued, progress: widget.progress?.value, lostAt: lost ? _help.heardAt : null);
     final tone = row.tone;
     final ink = tone.letter;
     final closed = row.app == PanicLeave.understood;
+    final calls = emergencyButtons(
+        local: widget.local, supervisorName: widget.supervisorName, supervisorPhone: widget.supervisorPhone, closed: closed);
     // Cerrado, es el botón blanco y va primero.
     final leave = FilledButton(
       style: closed
@@ -415,9 +421,7 @@ class _EmergencyCallsPageState extends State<EmergencyCallsPage> {
                 ),
                 const SizedBox(height: 18),
                 if (closed) ...[leave, const SizedBox(height: 18)],
-                // Ya cerrado, la policía y su supervisor.
-                for (final n in calls.main)
-                  if (!closed || n.kind != 'fire') _btn(tone, n, main: !closed),
+                for (final n in calls.main) _btn(tone, n, main: !closed),
                 if (!closed) ...[
                   if (_all)
                     for (final n in calls.more) _btn(tone, n)

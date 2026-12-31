@@ -58,6 +58,7 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
   - El resto queda detrás de "Más números", a un toque.
   - Dos escritos distinto pero iguales al marcar son uno solo: se comparan los dígitos, y con 8 o más basta con que uno termine en el otro ("+502 5555 0000" y "5555-0000"). Se queda el que va primero.
   - Un país sin número de bomberos no enseña un botón vacío.
+  - Con el pánico ya cerrado quedan solo Policía y Mi supervisor, como hoy, y no hay "Más números". Lo contesta la misma función, no la pantalla.
 - **`panic_screens.dart`: qué hace un botón que calla.** El texto completo sale una vez, debajo de "SOLO CALLAR". Los otros dos llevan uno corto: "También calla solo este teléfono; no atiende el pánico."
 
 ## Qué se borra
@@ -68,7 +69,9 @@ La ubicación ya tenía su excepción (`_gpsCleared`: "una vez completo, quitar 
 ## Qué más cambia
 
 - `lib/auth/auth_gate.dart`: `PanicHost` por fuera de la puerta.
-- `lib/panic/panic.dart`: usa el texto corto donde toca.
+- `lib/panic/panic.dart`: usa el texto corto donde toca. Además, el envío del SOS deja de depender de que el botón siga en la pantalla: quien completó el gesto ya pidió auxilio. Antes, si el botón se quitaba mientras se leía la ubicación, el envío se abandonaba callado; con la preparación pasaría cada vez que se cierra sola al dar el último permiso. Las ventanas que siguen al gesto cuelgan del navegador de la app y no del botón. Vale para todos los roles con SOS y para todas las pantallas que llevan el botón. No cambia el gesto, el tiempo para decir "fue un error" ni a quién le suena.
+- `lib/screens/guard/guard_home.dart`: la vuelta de 45 segundos y el aviso de caso abierto arrancan sin esperar a que la persona acepte el aviso del latido, porque esa vuelta también manda lo que quedó en la cola. El aviso del latido espera a que se quite la preparación, y el de seguimiento espera a que el del latido esté aceptado y a que la preparación no esté encima.
+- `lib/screens/guard/guard_session.dart`: si un envío termina cuando la pantalla del guarda ya se cerró, lo guardado vale igual y no se avisa a una pantalla que ya no existe.
 - `docs/mapa-de-pantallas.md` y `docs/alertas-y-panico.md`: lo que ve cada rol.
 - Sin migración, sin función de servidor y sin cambio en Android nativo.
 

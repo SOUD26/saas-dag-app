@@ -87,8 +87,6 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
     if (_missing != null && _setup.registers) unawaited(_register());
   }
 
-  bool get _gpsPermitted => _gps == GpsState.ok || _gps == GpsState.serviceOff;
-
   @override
   void initState() {
     super.initState();
@@ -444,7 +442,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
             ),
             if (PhoneSetup.hasSos(_role))
               _Step(
-                ok: _gpsPermitted,
+                ok: _has(SetupItem.location),
                 title: '6. Ubicación (GPS)',
                 body: !_isGuard
                     ? 'Para que, si usted aprieta SOS, quienes van a ayudarle sepan dónde está. Sin este permiso su SOS sale sin ubicación. '
@@ -454,7 +452,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
                 action: _gps.action.isEmpty ? 'Dar permiso' : _gps.action,
                 onTap: () => _fix(SetupItem.location),
               ),
-            if (PhoneSetup.hasSos(_role) && _gpsPermitted)
+            if (PhoneSetup.hasSos(_role) && _has(SetupItem.location))
               _Step(
                 ok: _has(SetupItem.alwaysLocation),
                 title: 'Ubicación todo el tiempo',
