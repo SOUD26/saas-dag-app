@@ -37,7 +37,7 @@ No cambia quién puede cargar turnos ni a quién le suena una alerta. Un turno v
 - Cuál es el horario de un puesto entre dos horas: `private.post_hours`
 - Si un puesto pide guarda a una hora: `private.post_needs_guard`
 - Un puesto no deja afuera los turnos que ya tiene: `private.post_keeps_shifts`
-- Qué turno es una cobertura: columna `public.shifts.is_cover`
+- Qué turno es una cobertura: `public.site_cover_open`, la única que lo marca
 - La llave del aviso de un turno que no empezó: `private.late_key`
 
 ## Cómo decide
