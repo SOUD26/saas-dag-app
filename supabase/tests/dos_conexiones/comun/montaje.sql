@@ -243,6 +243,10 @@ begin
     when 'entrega' then perform public.record_handover(gen_random_uuid(), c.p2, 'delivery', '[]'::jsonb);
     when 'rota' then perform public.rotate_post(gen_random_uuid(), c.p2, '[]'::jsonb, c.p1, '[]'::jsonb);
     when 'mueve' then perform public.post_move(c.sh_ana, cruces.patio(c), true);
+    when 'cuaderno' then  -- lo mismo que "rota", guardado en el teléfono. Si espera más de un segundo cede la llamada entera y el teléfono la repite: eso no es un choque
+      begin
+        perform public.note_send(gen_random_uuid(), 'rotate', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb), now());
+      exception when lock_not_available then null; end;
     when 'cierra_turno' then perform public.duty_close_by_admin((select h.id from public.post_handovers h where h.post_id = c.p2 and h.actor_id = c.ana and h.kind = 'reception' limit 1), 'prueba de cruces');
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
