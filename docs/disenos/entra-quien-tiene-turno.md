@@ -94,7 +94,7 @@ El teléfono le dice por qué, qué hacer, y le da el botón para llamar a su su
 - En `private.register_verification_do`: exigir la asignación al sitio
 - En `private.handover_displace`: el cupo
 - En `private.cover_temp_assign`: su copia de cómo dar la entrada, depender del inicio estricto, y callar el error
-- En `private.shift_events_from_handover` y `private.shift_events_from_verification`: adivinar el turno con `private.shift_for`
+- En `private.shift_events_from_handover` y `private.shift_events_from_verification`: adivinar el turno más cercano (paso 5 de la tabla de arriba). La función que lo adivina sigue: la usan otras siete, que preguntan otra cosa
 - `private.post_hours_now`: quedó sin nadie que la use desde el paso anterior
 - En `private.handover_displace`: su copia del texto "Abra la app para recibir otro puesto"
 - En `public.shift_clock_review`: volver a buscar cuál es la llegada que se revisa
@@ -115,6 +115,7 @@ El teléfono le dice por qué, qué hacer, y le da el botón para llamar a su su
 - `private.shift_facts`: la hora por revisar puede ser de cualquier llegada de ese turno, no solo de la primera
 - `public.record_handover`: una recepción con la hora sin comprobar deja su renglón en la bitácora
 - Tabla `private.shift_was`, disparador `trg_shift_was` y función `private.shift_was_write`
+- Tablas `public.post_handovers`, `public.post_stays` y `public.shifts`: no cambia ninguna columna. Al final de la migración se toman unos segundos para cambiar los disparadores `a_handover_displace` y `trg_shift_was` y poner el índice `post_stays_delivered`. Solo se espera la primera, sin tener ninguna en la mano; si alguna está ocupada, se sueltan y se vuelve a intentar
 - Columna `public.shift_verifications.shift_id`
 - `private.temp_assign_tick`: también abre la entrada
 - `public.guard_context`: manda lo que contesta `private.post_entry` en cada sitio
