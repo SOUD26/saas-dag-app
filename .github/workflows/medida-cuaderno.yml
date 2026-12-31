@@ -66,7 +66,8 @@ jobs:
         run: |
           [[ "$TELEFONOS" =~ ^[0-9]{1,3}$ && "$NOTAS" =~ ^[0-9]{1,3}$ && "$MINUTOS" =~ ^([1-9]|[12][0-9]|30)$ ]] || { echo "::error::Los minutos van de 1 a 30. Los otros dos valores son números de hasta 3 cifras."; exit 1; }
           bash ci/staging-medir.sh /tmp/base-durante-la-medida.txt & MIDE=$!
-          trap 'kill $MIDE 2>/dev/null || true' EXIT
+          node ci/staging-maquina.mjs /tmp/maquina-durante-la-medida.txt & MAQUINA=$!
+          trap 'kill $MIDE $MAQUINA 2>/dev/null || true' EXIT
           API_URL="https://$STG_REF.supabase.co" bash e2e/medida-cuaderno/en-staging.sh
       # También si la medida falla o se cancela, y solo si tuvo su turno. Primero los relojes: así ninguno abre algo después del cierre.
       - name: Apagar los relojes del staging
@@ -81,6 +82,8 @@ jobs:
         if: always()
         with:
           name: base-durante-la-medida
-          path: /tmp/base-durante-la-medida.txt
+          path: |
+            /tmp/base-durante-la-medida.txt
+            /tmp/maquina-durante-la-medida.txt
           retention-days: 7
           if-no-files-found: ignore

@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 const { API_URL, ANON_KEY, CLAVE } = process.env;
-const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = +(process.env.MINUTOS || 30) * 60_000, PANICOS_MINIMO = 20;
+const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = +(process.env.MINUTOS || 30) * 60_000, PANICOS_MINIMO = 20, MINIMO = +(process.env.MINIMO || 65) * 1000;
 const { telefonos } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const inicio = Date.now(), hace = () => Date.now() - inicio;
@@ -97,7 +97,7 @@ const sigue = setInterval(() => console.log(`${Math.round(hace() / 1000)} s: ${s
 const latiendo = telefonos.map(late), pidiendo = auxilio();
 await Promise.all(telefonos.map(sube));
 const tardo = Math.round(hace() / 1000);
-if (hace() < 65_000) await espera(65_000 - hace()); // que cada teléfono alcance a latir
+if (hace() < MINIMO) await espera(MINIMO - hace()); // que cada teléfono alcance a latir
 fin = true; await Promise.all([pidiendo, ...latiendo]); clearInterval(sigue);
 const mide = (v) => { const o = [...v].sort((a, b) => a - b); return { veces: o.length, medio: Math.round(o[Math.ceil(o.length * 0.5) - 1]), p95: Math.round(o[Math.ceil(o.length * 0.95) - 1]), peor: Math.round(o.at(-1)) }; };
 writeFileSync(process.argv[3], JSON.stringify({ telefonos: telefonos.length, notas: NOTAS, total: telefonos.length * NOTAS, subidas, tardo, reintentos, repetidasAProposito, latidos, latidosMal, panico: mide(panicos), voy: mide(voy), fallos }));
