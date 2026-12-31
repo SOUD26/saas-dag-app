@@ -4,7 +4,7 @@
 // que quitarse sola. El aviso ("Ya no vaya") se mira en la cola: Firebase no llega a un emulador.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, resultados } = require('../pendientes')(aud);
+  const { GEO, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, resultados, entrar } = require('../pendientes')(aud);
   const t = require('../telefono')(aud);
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const sql = (q) => execFileSync('psql', [process.env.E2E_DB_URL, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
@@ -27,7 +27,7 @@ module.exports = async (aud) => {
     if (v) await admin.rpc('duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Prueba de Claude: se fue sin entregar' });
     for (const x of await admin.get(`shifts?site_id=eq.${S.id}&guard_id=eq.${g.id}&cancelled=eq.false&select=id`)) await admin.patch(`shifts?id=eq.${x.id}`, { cancelled: true });
   };
-  const recibe = async () => { await gc.iniciar(S.id); await gc.puesto(garita); await gc.conSenal(); };
+  const recibe = async () => { await entrar(admin, S, gc, garita); await gc.conSenal(); };
   const reabrir = async () => {
     t.sh(`am force-stop ${t.APP}`); t.abrir(); await dormir(12000);
     t.maestro('- runFlow: { when: { visible: "Preparar este teléfono" }, commands: [ { scrollUntilVisible: { element: "Continuar de todos modos" } }, { tapOn: "Continuar de todos modos" } ] }', { callado: true });

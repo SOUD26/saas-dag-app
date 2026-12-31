@@ -1,6 +1,7 @@
 -- Prueba (contrato de turnos R15): "Voy a cubrir" va por PUESTO, y "El puesto sigue sin guarda" es un hecho del puesto. Un sitio
 -- con Garita y Portón, los dos solos: ir a uno nunca apaga la roja del otro. Se deshace sola (INFORME). Todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -10,6 +11,7 @@ begin
 end $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.dale_turno(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
@@ -95,6 +97,7 @@ begin
   reset role;
   r := pg_temp.t(r, 'K1c llega al Portón: ese queda cubierto y la Garita sigue roja', pg_temp.motor(cb) = 'por_decidir' and pg_temp.motor(ca) = 'nueva');
   -- C recibe la Garita: la cobertura del Portón no termina
+  perform pg_temp.dale_turno(x.c, x.garita);
   perform pg_temp.como(x.c);
   perform public.record_handover(gen_random_uuid(), x.garita, 'reception', '[]'::jsonb, p_lat => 14.6, p_lng => -90.5);
   reset role;
@@ -151,8 +154,10 @@ begin
   update public.post_handovers set kind = 'delivery' where site_id = x.s;  -- A entregó
   perform private.start_tick();
   perform pg_temp.recibe(x.c, x.garita);
+  set local session_replication_role = replica;  -- el turno de B pudo cortarse al darle el puesto a otro
   update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
+  set local session_replication_role = origin;
   perform private.start_tick();
   r := pg_temp.t(r, 'K3a a los 30 min no nace "El puesto sigue sin guarda" con C dentro; la falta de B sigue en su aviso',
     (select count(*) = 1 and bool_and(q.severity = 'orange' and q.guard_id = x.b) from public.alerts q where q.site_id = x.s and q.source = 'late_start'));
@@ -202,6 +207,7 @@ begin
   r := pg_temp.t(r, 'K4e A toca "Iniciar turno": el supervisor sigue en camino', not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
   perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'K4f A recibe otra vez: el supervisor sigue en camino', not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
+  perform pg_temp.pasa_turno(uid, x.c);
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'K4g C sí lo releva: el supervisor queda libre', pg_temp.libre(uid));
@@ -210,8 +216,10 @@ begin
   x := pg_temp.sitio(co, sup, 20, false);
   perform private.start_tick();
   perform pg_temp.recibe(x.a, x.garita);
+  set local session_replication_role = replica;  -- el turno de B pudo cortarse al darle el puesto a otro
   update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
+  set local session_replication_role = origin;
   perform private.start_tick();
   r := pg_temp.t(r, 'K4h A recibe otra vez antes de los 30 min: la roja sale igual y dice que sigue él',
     exists (select 1 from public.alerts q where q.site_id = x.s and q.guard_id = x.b and q.severity = 'red'
@@ -231,6 +239,7 @@ begin
   r := pg_temp.t(r, 'K4i cobertura avisada antes: A inicia otra vez y no libera', not pg_temp.libre(uid));
   perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'K4j ni recibiendo otra vez', not pg_temp.libre(uid));
+  perform pg_temp.pasa_turno(uid, x.c);
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'K4k y C sí lo releva', pg_temp.libre(uid));
@@ -278,8 +287,14 @@ begin
   perform pg_temp.inicia(x.b, x.s, 14.6);
   r := pg_temp.t(r, 'K5c B inicia y no recibe: quien va al Portón no queda libre ni el caso "Cubierto"',
     not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
-  perform pg_temp.recibe(x.b, x.garita);
-  r := pg_temp.t(r, 'K5d B recibe la Garita, no el Portón: la cobertura del Portón sigue', not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
+  begin
+    perform pg_temp.como(x.b);
+    perform public.record_handover(gen_random_uuid(), x.garita, 'reception', '[]'::jsonb);
+    n := 0;
+  exception when others then n := case when sqlerrm like 'Su turno es en Portón, no en Garita.%' then 1 else 0 end;
+  end;
+  reset role;
+  r := pg_temp.t(r, 'K5d B intenta recibir la Garita, que no es su puesto: no entra y la cobertura del Portón sigue', n = 1 and not pg_temp.libre(uid) and pg_temp.motor(cb) = 'tomada');
   perform pg_temp.recibe(x.b, x.porton);
   r := pg_temp.t(r, 'K5e B recibe el Portón sin mandar ubicación, como hace la app: queda libre (el inicio ya lo ubicó en el sitio)', pg_temp.libre(uid));
   r := pg_temp.t(r, 'K5f y se dice qué pasó', exists (select 1 from public.shift_events e where e.event = 'cover_ended' and e.shift_id = uid
@@ -315,6 +330,7 @@ begin
     x := pg_temp.sitio(co, sup, 40, true);
     perform private.start_tick();
     j := pg_temp.cierra(adm, x.s, x.a);
+    perform pg_temp.con_turno(x.c, x.garita, '-40 minutes', '7 hours');
     select id into ca from public.alerts where site_id = x.s and guard_id = x.a;
     perform pg_temp.como(sup);
     uid := public.site_cover_open(p_site => x.s, p_covered_by => x.d, p_until => now() + interval '4 hours', p_note => 'Va D',

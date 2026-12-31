@@ -231,7 +231,9 @@ void main() {
   testWidgets('C38: ver el caso y falsa alarma callan, no atienden, y la pantalla lo dice', (t) async {
     server(falseAlarm: true);
     await open(t, AppRole.supervisor);
-    expect(find.text(PanicScreens.hushes(web: false)), findsNWidgets(3), reason: 'falsa alarma, solo callar y ver el caso');
+    expect(find.text(PanicScreens.hushes(web: false)), findsOneWidget, reason: 'C23 (el SOS nunca queda tapado): el párrafo sale una vez');
+    expect(find.text(PanicScreens.alsoHushes(web: false)), findsNWidgets(2), reason: 'falsa alarma y ver el caso');
+    expect(PanicScreens.alsoHushes(web: false), 'También calla solo este teléfono; no atiende el pánico.');
     expect(PanicScreens.hushes(web: false),
         'Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar.');
     await t.tap(button('VER CASO Y MÁS OPCIONES'));

@@ -715,6 +715,7 @@ async function escribir(p, textoNota) {
     const puesto = (await api.rest('admin', `site_posts?site_id=eq.${sitio}&active=eq.true&select=id`))[0];
     await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [{ guard_id: guardId, post_id: puesto.id }] });
     try {
+      await setup.leToca(sitio, puesto.id);
       await api.rpc('guard', 'record_verification', {
         p_client_id: api.uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
         p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
@@ -771,12 +772,14 @@ async function escribir(p, textoNota) {
     await api.rpc('admin', 'set_site_guards', { p_site: sitio, p_items: [{ guard_id: guardId, post_id: puestos[0].id }] });
     await api.rpc('admin', 'set_site_supervisors', { p_site: sitio, p_supervisor_ids: [supId] });
     try {
+      await setup.leToca(sitio, puestos[0].id);
       await api.rpc('guard', 'record_verification', {
         p_client_id: api.uuid(), p_site_id: sitio, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback',
         p_face_score: null, p_matched_guard_id: null, p_lat: SITE_GEO.lat, p_lng: SITE_GEO.lng,
         p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: null, p_happened_at: new Date().toISOString(),
       });
       for (const p of puestos) {
+        if (p !== puestos[0]) await setup.leToca(sitio, p.id);
         await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: p.id, p_kind: 'reception', p_items: [] });
         const v = await api.rpc('admin', 'duty_close_preview', { p_site: sitio, p_guard: guardId });
         await api.rpc('admin', 'duty_close_by_admin', { p_reception: v.reception_id, p_reason: 'Simulacro automatico: se fue sin entregar' });
@@ -804,6 +807,7 @@ async function escribir(p, textoNota) {
         ? a.attend_state === 'en_camino' && a.alert_card.unattended === false : a.attend_state === null && a.alert_card.unattended === true));
       if (!bien) throw new Error(`Va a ${elegido}: solo ese puesto debía quedar en camino, y quedó ${JSON.stringify(despues)}`);
       // Un guarda recibe ese puesto: el supervisor queda libre (su turno de cobertura se cancela solo) y el otro sigue en rojo.
+      await setup.leToca(sitio, va);
       await api.rpc('guard', 'record_handover', { p_client_id: api.uuid(), p_post_id: va, p_kind: 'reception', p_items: [] });
       const cubriendo = await api.rest('admin', `shifts?site_id=eq.${sitio}&guard_id=eq.${supId}&cancelled=eq.false&select=id`);
       if (cubriendo.length) throw new Error(`Un guarda recibió ${elegido} y el supervisor no quedó libre`);

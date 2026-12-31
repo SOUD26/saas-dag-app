@@ -53,7 +53,6 @@ abre_caso:responde abre_caso:escribe_caso abre_caso:reabre_caso sube_caso:reabre
 # numera = va en camino un guarda; numera_sup = va en camino una supervisora, y su ida tiene que terminar; resumen = llegó tarde.
 DEL_NUMERO="sube_caso:llega:40:numera cierra_caso:llega:40:numera sube_caso:latido:40:numera cierra_caso:latido:40:numera
 sube_caso:recibe:40:numera_sup cierra_caso:recibe:40:numera_sup abre_caso:recibe:40:numera_sup
-sube_caso:inicia:40:numera_sup cierra_caso:inicia:40:numera_sup abre_caso:inicia:40:numera_sup
 marca:recibe:40:resumen marca:cierra_tarde:40:resumen marca:inicia_tarde:40:resumen"
 
 [ -n "${YA_PREPARADA:-}" ] || q -f "$COMUN/montaje.sql" || { echo "INFORME: FALLA no se pudo preparar"; exit 1; }

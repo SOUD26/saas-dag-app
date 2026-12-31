@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
@@ -24,6 +24,7 @@ import '../../phone_clock.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../push/notice_router.dart';
+import '../../push/phone_setup.dart' show SetupCover;
 import '../../push/push.dart' show ensureAlarmReady;
 import '../../push/push_status.dart';
 import '../../panic/panic_sms.dart';
@@ -51,6 +52,7 @@ import 'guard_beat.dart';
 import 'track_notice.dart';
 import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
+import 'my_entry.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
@@ -98,8 +100,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     unawaited(PanicVoy.resume());
     unawaited(_voyNotice());
     _open();
-    // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
-    if (NativeAlarm.available) Permission.sms.request();
   }
 
   @override
@@ -417,10 +417,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     try {
       _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
     } catch (_) {}
+    // La vuelta de 45 s no espera a ningún aviso: también manda lo que quedó en la cola.
+    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+    unawaited(_openCaseNotice());
     await _askBeatNotice();
     unawaited(_askTrackNotice());
-    unawaited(_openCaseNotice());
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
 
   /// "Voy" tocado en la alarma de pánico de un compañero: se registra YA (no espera a ninguna pantalla) y se muestra a quién va.
@@ -492,6 +493,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     final key = 'beat_notice:${widget.profile.id}';
     if (prefs.getBool(key) != true) {
+      await SetupCover.clear();
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -516,7 +518,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   final _trackNotice = TrackNotice();
   Future<void> _askTrackNotice() async {
     final beat = _beat;
-    if (beat == null || !mounted || _voying) return;
+    if (beat == null || !beat.enabled || !mounted || _voying || SetupCover.on) return;
     if (await _trackNotice.ask(context, guard: widget.profile.id, asked: beat.trackNotice)) beat.trackNotice = 0;
   }
 
@@ -587,87 +589,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     return here;
   }
 
-  /// Elegir puesto: cada uno dice cuántos guardas lleva y quién está (si hay señal). Un puesto completo se puede
-  /// recibir igual (el saliente pudo irse sin entregar), pero se avisa antes a quién deja sin puesto.
-  Future<Map<String, dynamic>?> _choosePost(List<Map<String, dynamic>> posts) async {
-    final s = _s;
-    final occ = <String, Map<String, dynamic>>{};
-    try {
-      final rows = await supabase.rpc('post_occupancy', params: {'p_site': s?.siteId}).timeout(const Duration(seconds: 6));
-      for (final r in rows as List<dynamic>) {
-        final m = Map<String, dynamic>.from(r as Map);
-        occ[m['post_id'] as String] = m;
-      }
-    } catch (_) {
-      // Sin señal: se elige sin ver quién está.
-    }
-    if (!mounted) return null;
-    final me = supabase.auth.currentUser?.id;
-    List<Map<String, dynamic>> others(Map<String, dynamic>? o) => [
-          for (final g in (o?['guards'] as List<dynamic>? ?? const []))
-            if ((g as Map)['guard_id'] != me) Map<String, dynamic>.from(g),
-        ];
-    String? occText(Map<String, dynamic>? o) {
-      if (o == null) return null;
-      final cupo = (o['cupo'] as num?)?.toInt() ?? 1;
-      final all = [for (final g in (o['guards'] as List<dynamic>? ?? const [])) Map<String, dynamic>.from(g as Map)];
-      final names = all.map((g) => (g['guard_id'] == me ? 'usted' : '${g['name'] ?? 'Guarda'}')).join(', ');
-      if (all.isEmpty) return 'Libre · lleva $cupo ${cupo == 1 ? 'guarda' : 'guardas'}';
-      if (all.length < cupo) return '${all.length} de $cupo · $names';
-      return 'Completo · $names';
-    }
-
-    Map<String, dynamic>? chosen;
-    if (posts.length == 1) {
-      chosen = posts.first;
-    } else {
-      chosen = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (ctx) => guardFrame(
-          ctx,
-          Dialog(
-            insetPadding: const EdgeInsets.all(18),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const GuardTitle('¿En qué puesto está?'),
-                  for (final p in posts)
-                    GuardButton(
-                      icon: Icons.shield_rounded,
-                      label: p['name'] as String? ?? 'Puesto',
-                      sub: occText(occ[p['id']]),
-                      color: gNavy,
-                      height: 76,
-                      onTap: () => Navigator.of(ctx).pop(p),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    if (chosen == null || !mounted) return null;
-    final o = occ[chosen['id']];
-    final there = others(o);
-    final cupo = (o?['cupo'] as num?)?.toInt() ?? 1;
-    if (o != null && there.length >= cupo) {
-      final oldest = there.first; // la lista viene por hora de llegada: el que lleva más tiempo va primero
-      final who = there.map((g) => '${g['name'] ?? 'Otro guarda'}').join(', ');
-      final ok = await askYesNo(context, '${chosen['name']} está completo',
-          sub: '$who ya ${there.length == 1 ? 'lo tiene' : 'lo tienen'}. Lo correcto es que primero se lo entreguen. '
-              'Si lo recibe igual, ${oldest['name'] ?? 'el otro guarda'} queda sin puesto y su supervisor recibe un aviso.',
-          yes: 'Recibirlo igual',
-          no: 'Elegir otro',
-          color: gRed);
-      if (!ok) return null;
-    }
-    return chosen;
-  }
-
   /// Sin ubicación no se inicia el turno (decisión de Isaac, 2026-12-05): se explica qué falta y el botón lo arregla.
   Future<bool> _ensureGps() async {
     var g = await readGpsState();
@@ -694,7 +615,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (g.isOk) return true;
     if (mounted) {
       await showDone(context,
-          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí y toque "Iniciar turno".', color: gOrange, icon: Icons.location_off_rounded);
+          title: 'Falta la ubicación', sub: 'Cuando la active, vuelva aquí e intente recibir otra vez.', color: gOrange, icon: Icons.location_off_rounded);
     }
     return false;
   }
@@ -923,8 +844,9 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           title: 'Este sitio no tiene puestos', sub: 'Llame a su supervisor.', color: gOrange, icon: Icons.info_rounded);
       return;
     }
-    final post = await _choosePost(posts.length > 1 ? posts : [s.myPost ?? posts.first]);
-    if (post == null || !mounted) return;
+    // El puesto no se escoge: es el de su turno, el que contestó el servidor.
+    final post = s.entryPost;
+    if (post == null) return;
     final siteId = site['site_id'] as String;
 
     // 1. Llegada con GPS (sin cara mientras no exista el reconocimiento facial).
@@ -1415,15 +1337,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty == null && s.dutyEnded != null) DutyEndedBanner(ended: s.dutyEnded!),
         // Salió sin entregar: su turno sigue abierto y se le dice cómo seguir.
         if (duty == null && s.staleReception) OpenTurnBanner(post: s.serverPostName),
-        // "Iniciar turno" siempre arriba: antes de los mensajes.
+        // Recibir su puesto, siempre arriba: antes de los mensajes.
         if (duty == null) ...[
           EntryQrNotice(siteId: s.siteId),
-          GuardMainButton(label: DutyEndedBanner.canTakeAnother(s.dutyEnded) ? 'Recibir otro puesto' : 'Iniciar turno', onTap: _startShift),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: const Text('Recibir el puesto y revisar el equipo',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: gSoft)),
-          ),
+          ReceivePost(entries: s.entries, people: CallPerson.of(site), onReceive: _startShift, onCall: _call, onAgain: s.refresh, now: s.serverNow),
         ],
         if (duty != null && s.moveTo != null) PostMovedBanner(from: duty['name'] as String? ?? 'su puesto', to: s.moveTo!, onMove: _rotate),
         ReturnQuestionBanner(session: s),
@@ -1598,7 +1515,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         color: const Color(0xFFFDECEA),
         border: gRed,
         child: const Text(
-            'Su inicio de turno no quedó registrado en el servidor. Toque "Iniciar turno" otra vez. '
+            'Su inicio de turno no quedó registrado en el servidor. Vuelva a recibir su puesto. '
             'Mientras tanto no está contado como de turno.',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
       );

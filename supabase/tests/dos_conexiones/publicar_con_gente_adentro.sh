@@ -225,7 +225,10 @@ if [ -n "$HORA" ]; then
     t "C16 $n: el pánico, el acta y la novedad entran una vez, cada una con la hora de antes entera o la nueva entera ($sale) $(errores)" \
       "$([ "$(cat "$TMP/publica.rc")" = 0 ] && [ -z "$(errores)" ] && [[ "$sale" =~ ^1\ (24|30)\ (2|10)$ ]] && echo 1)"
   done
-  nueva $N; for x in $SIGUEN; do aplica "$x"; done; tarde; wait; sale="$(horas)"
+  # Con todo publicado entra quien tiene turno: g3 lo tenía en el Portón hace 30 horas.
+  nueva $N; for x in $SIGUEN; do aplica "$x"; done
+  b -c "insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.u('empresa'), prueba.u('porton-sitio'), prueba.u('porton'), prueba.u('g3'), now() - interval '31 hours', now() - interval '20 hours')" > /dev/null
+  tarde; wait; sale="$(horas)"
   t "C16 con todo publicado: el acta queda hace 30 h y la novedad hace 10 h ($sale) $(errores)" "$([ -z "$(errores)" ] && [ "$sale" = "1 30 10" ] && echo 1)"
 fi
 # C19 de docs/disenos/version-del-guarda-en-la-conversacion.md (regla base 36): el guarda no acepta la consecuencia mientras se publica quién lee su
@@ -339,6 +342,44 @@ if [ -n "$ESTANCIA" ]; then
     "$([ -z "$cayo$(errores)" ] && [[ "$antes" != *" 0 con otra hora"* ]] && [[ "$sale" = *" 0 con otra hora, 0 sin anotar" ]] && echo 1)"
   sed -n '/^-- Las estancias que ya existen/,$p' "$ESTANCIA" > "$TMP/corrige.sql"; b -1 -f "$TMP/corrige.sql" > "$TMP/publica" || cayo="$(grep -m1 ERROR "$TMP/publica")"
   t "C11 volver a corregir las estancias que ya existían no cambia ninguna $cayo" "$([ -z "$cayo" ] && grep -q '^update' "$TMP/corrige.sql" && [ "$(foto)" = "$foto" ] && echo 1)"
+fi
+# "Lo que ya había empezado", de docs/disenos/entra-quien-tiene-turno.md (reglas base 1, 3 y 4; C22): se pone la puerta mientras g2, que tiene turno, inicia y recibe
+# Garita, y g3, que no tiene ninguno, recibe el Portón. Quien empezó antes espera su candado, termina con el texto de antes y se queda con su puesto. Quien toca
+# con la migración hecha y sin guardar se juzga con la puerta puesta. Nadie ve otro error, ni se queda la migración esperando a un guarda que la espera a ella.
+PUERTA="$(ls supabase/migrations/*_entra_quien_tiene_turno.sql 2>/dev/null)"
+if [ -n "$PUERTA" ]; then
+  acta() { haz "$1: select r_id from public.record_handover(gen_random_uuid(), prueba.u(''$2''), ''$3'', ''[]''::jsonb, p_lat => 14.6, p_lng => -90.5)"; }
+  quien() { b -c "select string_agg(sp.name || ': ' || coalesce((select string_agg(pr.full_name, ' y ' order by pr.full_name) from public.post_stays s join public.profiles pr on pr.id = s.guard_id where s.post_id = sp.id and s.ended_at is null), 'nadie'), ', ' order by sp.name)
+    from public.site_posts sp where sp.id in (prueba.u('garita'), prueba.u('porton'))"; }
+  for cuando in antes durante; do
+    nueva $N; for x in $SIGUEN; do [ "$x" = "$PUERTA" ] && break; aplica "$x"; done; rm -f "$TMP/publica.rc"
+    b -c "create table prueba.suelta ()" -c "update public.shifts set ends_at = now() where guard_id = prueba.u('g1') and ends_at > now()" \
+      -c "insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values (prueba.u('empresa'), prueba.u('garita-sitio'), prueba.u('garita'), prueba.u('g2'), now(), now() + interval '8 hours')" \
+      -c "delete from public.guard_sites where guard_id = prueba.u('g3') and site_id <> prueba.u('porton-sitio')" > "$TMP/ins"; cayo="$(grep -m1 ERROR "$TMP/ins")"
+    if [ $cuando = antes ]; then
+      ( b -c "begin" -c "select private.post_person_lock(prueba.u('g2'))" -c "select private.post_person_lock(prueba.u('g3'))" -c "do \$\$ begin for i in 1..1200 loop exit when exists (select 1 from prueba.suelta); perform pg_sleep(0.05); end loop; end \$\$" -c "commit" > /dev/null ) &
+      for i in $(seq 200); do [ "$(b -c "select count(*) from pg_locks where locktype = 'advisory' and granted")" -ge 2 ] && break; sleep 0.02; done
+      acta g2 garita reception & acta g3 porton reception &
+      for i in $(seq 200); do esperan="$(b -c "select count(*) from pg_locks where locktype = 'advisory' and not granted")"; [ "$esperan" -ge 2 ] && break; sleep 0.02; done
+      b -1 -f "$PUERTA" > "$TMP/publica"; echo $? > "$TMP/publica.rc"; b -c "insert into prueba.suelta default values" > /dev/null
+    else
+      ( b -1 -f "$PUERTA" -c "select pg_sleep(1.5) as publicando" > "$TMP/publica"; echo $? > "$TMP/publica.rc" ) &
+      for i in $(seq 1500); do [ "$(b -c "select count(*) from pg_stat_activity where datname = current_database() and query like 'select pg_sleep(1.5) as publicando%' and state = 'active'")" = 1 ] && break; sleep 0.02; done
+      b -c "select prueba.haz('g2: ' || prueba.inicia('g2', 'garita-sitio', 'inicia-g2'))" > /dev/null & acta g2 garita reception & acta g3 porton reception &
+      for i in $(seq 60); do esperan="$(b -c "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'")"; [ "$esperan" -ge 2 ] && break; sleep 0.02; done
+    fi
+    wait; sale="$(quien)"; cayo="$cayo$(errores)"; [ "$(cat "$TMP/publica.rc")" = 0 ] || cayo="$cayo $(grep -m1 ERROR "$TMP/publica")"
+    if [ $cuando = antes ]; then
+      t "PUERTA (C22) quien estaba recibiendo desde antes de publicar entra, con turno o sin él, y a nadie se le quita ($sale; esperaban $esperan)$cayo" \
+        "$([ -z "$cayo" ] && [ "$esperan" -ge 2 ] && [ "$sale" = "Garita: Guarda Dos, Portón: Guarda Tres" ] && echo 1)"
+      acta g3 porton delivery; cayo="$(errores)"; acta g3 porton reception; sale="$(quien)"
+      t "PUERTA (C22) con la puerta puesta, g3 entrega y ya no puede volver a recibir sin turno ($sale; lee: $(errores))$cayo" \
+        "$([ -z "$cayo" ] && [ "$sale" = "Garita: Guarda Dos, Portón: nadie" ] && [[ "$(errores)" = *"No tiene turnos asignados en "* ]] && echo 1)"
+    else
+      t "PUERTA (C22) quien toca con la migración hecha y sin guardar espera y se juzga con la puerta puesta: g2 inicia y entra, y g3 lee por qué no ($sale; esperaban $esperan)$cayo" \
+        "$([[ "$cayo" =~ ^ERROR\ 42501\ No\ tiene\ turnos\ asignados\ en\ [^/]*$ ]] && [ "$esperan" -ge 2 ] && [ "$sale" = "Garita: Guarda Dos, Portón: nadie" ] && echo 1)"
+    fi
+  done
 fi
 # C22 de docs/disenos/una-sola-pregunta-de-panicos.md: se publica el índice de los pánicos abiertos con un "VOY" a medias, que tiene ocupada la fila
 # de su pánico 3 segundos, y mientras tanto entran más SOS. El "VOY" queda, ningún SOS se pierde y ninguno espera más que un intento corto.

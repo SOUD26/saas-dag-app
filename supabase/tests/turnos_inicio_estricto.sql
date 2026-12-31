@@ -1,5 +1,6 @@
 -- Pruebas: Turnos A3 (candado sin excepción), A9 (inicio con GPS dentro / selfie), A4 (puesto sin entrega) y guarda de
 -- emergencia (asignación temporal). Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/turnos.sql
 \ir dos_conexiones/comun/mover_los_hechos.sql
 \ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
@@ -63,7 +64,9 @@ begin
     private.shift_rule(c1, 'strict_start') and private.shift_rule(c1, 'strict_end')
     and exists (select 1 from public.audit_log where company_id = c1 and action = 'shift_rules'));
 
+  perform pg_temp.le_toca(g1, post1);
   -- A3: candado sin excepción de atraso. A9: perímetro.
+  perform pg_temp.le_toca(g1, post1);
   perform pg_temp.as_user(g1);
   r := pg_temp.t(r, 'A3a teléfono NO registrado y registro atrasado 40 min: rechazado (22023)',
     pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now() - interval '40 minutes', %L)$q$,
@@ -97,6 +100,7 @@ begin
   -- A9: sin GPS con selfie (guarda 2).
   v_cid := gen_random_uuid();
   v_path := c1::text || '/' || s1::text || '/' || v_cid::text || '.jpg';
+  perform pg_temp.le_toca(g2, post1);
   perform pg_temp.as_user(g2);
   select * into h from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, null, null, 'x', v_path, now(), k1);
   reset role;
@@ -104,6 +108,7 @@ begin
   select * into al from public.alerts where source = 'verification' and source_id = v_id;
   r := pg_temp.t(r, 'A9f sin GPS + selfie: inicia "sin ubicación" y avisa (alerta naranja con la selfie)',
     (select location_state from public.shift_verifications where id = v_id) = 'pending' and al.severity = 'orange' and al.photo_path = v_path);
+  perform pg_temp.le_toca(g2, post1);
   perform pg_temp.as_user(g2);
   r := pg_temp.t(r, 'A9g el mismo registro repetido por la cola no duplica',
     (select r_id from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, null, null, 'x', v_path, now(), k1)) = v_id);
@@ -122,6 +127,7 @@ begin
   perform pg_temp.as_user(g4);
   reset role;
   update public.guard_sites set active = true where guard_id = g3;
+  perform pg_temp.le_toca(g3, post1);
   perform pg_temp.as_user(g3);
   select * into h from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, 14.9, -90.9, 'x', v_path, now(), k1, 400);
   reset role;
@@ -132,6 +138,7 @@ begin
 
   -- A9: primer latido FUERA = roja.
   v_cid := gen_random_uuid(); v_path := c1::text || '/' || s1::text || '/' || v_cid::text || '.jpg';
+  perform pg_temp.le_toca(g3, post1);
   perform pg_temp.as_user(g3);
   select * into h from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, null, null, 'x', v_path, now(), k1);
   reset role;
@@ -145,6 +152,7 @@ begin
   -- A9: 10 minutos sin ubicación = roja.
   update public.shift_verifications set location_state = null where guard_id = g1;
   v_cid := gen_random_uuid(); v_path := c1::text || '/' || s1::text || '/' || v_cid::text || '.jpg';
+  perform pg_temp.le_toca(g1, post1);
   perform pg_temp.as_user(g1);
   select * into h from public.record_verification(v_cid, s1, null, 'shift_start', 'password_fallback', null, null, null, null, 'x', v_path, now() - interval '11 minutes', k1);
   reset role;
@@ -154,10 +162,12 @@ begin
     and exists (select 1 from public.alerts where source = 'verification' and guard_id = g1 and severity = 'red' and title like '%sin ubicación (10 min)%'));
 
   -- Recibir el puesto con el candado (A3): sin llave, aun con interruptor de empresa y llegada atrasada.
+  perform pg_temp.le_toca(g4, post2);
   perform pg_temp.as_user(g4);
   r := pg_temp.t(r, 'A3z (apagado) recibir sin haber iniciado turno sigue permitido como hoy',
     (select r_id from public.record_handover(gen_random_uuid(), post2, 'reception', '[]'::jsonb)) is not null);
   reset role;
+  perform pg_temp.le_toca(g3, post1);
   perform pg_temp.as_user(g3);
   r := pg_temp.t(r, 'A3c recibir puesto sin llave de teléfono: rechazado (22023)',
     pg_temp.fails(format($q$select * from public.record_handover(%L, %L, 'reception', '[]'::jsonb)$q$, gen_random_uuid(), post1), '22023'));
@@ -168,6 +178,7 @@ begin
     pg_temp.fails(format($q$select * from public.record_handover(%L, %L, 'reception', '[]'::jsonb, null, null, null, false, null, null, now(), %L)$q$,
       gen_random_uuid(), post1, k1), '22023'));
   reset role;
+  perform pg_temp.le_toca(g2, post1);
   perform pg_temp.as_user(g2);
   select * into h from public.record_handover(gen_random_uuid(), post1, 'reception', '[]'::jsonb, null, null, null, false, null, null, now(), k1);
   r := pg_temp.t(r, 'A3e inició turno aceptado + teléfono registrado: recibe el puesto', h.r_id is not null);
@@ -189,6 +200,7 @@ begin
   r := pg_temp.t(r, 'T3 el administrador aún puede aprobar el teléfono desde esa alerta', (j ->> 'applies') = 'true');
 
   -- Interruptor APAGADO (empresa suelta): todo como hoy.
+  perform pg_temp.le_toca(g4, post2);
   perform pg_temp.as_user(g4);
   select * into h from public.record_verification(gen_random_uuid(), s2, null, 'shift_start', 'password_fallback', null, null, 14.61, -90.5, 'x', null, now() - interval '40 minutes', k2);
   r := pg_temp.t(r, 'A0 apagado: teléfono no registrado, atrasado y lejos: se acepta como siempre (sin cambios)', h.r_id is not null);
@@ -200,6 +212,9 @@ begin
     pg_temp.fails(format($q$select * from public.record_verification(%L, %L, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now(), %L)$q$,
       gen_random_uuid(), s1, k1), '42501'));
   reset role;
+  set local session_replication_role = replica;
+  update public.shifts set cancelled = true where site_id = s1;  -- los de arriba ya se midieron: queda solo el que se va a cubrir
+  set local session_replication_role = origin;
   sh := gen_random_uuid();
   insert into public.shifts (id, company_id, site_id, guard_id, starts_at, ends_at)
   values (sh, c1, s1, g3, now() - interval '30 minutes', now() + interval '6 hours');
@@ -216,6 +231,7 @@ begin
     (select assigned_by from public.guard_temp_assignments where guard_id = gc and site_id = s1) = u_sup
     and (select assigned_by_name from public.guard_temp_assignments where guard_id = gc and site_id = s1) = 'Supervisor Estricta'
     and (select assigned_at from public.guard_temp_assignments where guard_id = gc and site_id = s1) > now() - interval '1 minute');
+  update public.shift_events set happened_at = now() where covered_by = gc;  -- en una sola transacción, el envío quedaba después del toque
   perform pg_temp.as_user(gc);
   select * into h from public.record_verification(gen_random_uuid(), s1, null, 'shift_start', 'password_fallback', null, null, 14.6, -90.5, 'x', null, now(), k1);
   r := pg_temp.t(r, 'E4 ya asignado, con el teléfono del sitio y dentro del perímetro: inicia', h.r_id is not null);

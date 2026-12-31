@@ -3,6 +3,7 @@
 -- puede llegar, repitiendo la misma acción, y antes y después de que nazca la alerta. Se deshace sola (INFORME). Todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
 \ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -12,6 +13,7 @@ begin
 end $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.le_dan(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
@@ -35,6 +37,8 @@ end $f$;
 create function pg_temp.sonidos(a uuid) returns int language sql as $f$
   select coalesce((select ring_count from private.alarm_rings where subject_id = a), 0) $f$;
 create function pg_temp.motor(a uuid) returns text language sql as $f$ select private.alert_status(x) from public.alerts x where x.id = a $f$;
+create function pg_temp.primero(p_site uuid, p_guard uuid) returns uuid language sql as $f$
+  select x.id from public.shifts x where x.site_id = p_site and x.guard_id = p_guard order by x.starts_at limit 1 $f$;
 -- Un sitio: A tenía la Garita (su turno terminó hace p_min) y B debía entrar entonces al puesto p_b. C y D, libres.
 create function pg_temp.sitio(co uuid, sup uuid, p_min int, p_dos boolean, out s uuid, out garita uuid, out porton uuid,
                               out a uuid, out b uuid, out c uuid, out d uuid) language plpgsql as $f$
@@ -56,8 +60,8 @@ begin
   insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values
     (co, s, garita, a, t0 - interval '8 hours', t0),
     (co, s, coalesce(porton, garita), b, t0, t0 + interval '8 hours');
-  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at)
-  values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours');
+  insert into public.post_handovers (company_id, site_id, post_id, kind, actor_id, created_at, happened_at, shift_id)
+  values (co, s, garita, 'reception', a, t0 - interval '8 hours', t0 - interval '8 hours', pg_temp.primero(s, a));
 end $f$;
 create function pg_temp.rojas(p uuid) returns int language sql as $f$
   select count(*)::int from public.alerts a where a.post_id = p and a.severity = 'red' and private.alert_unattended(a) $f$;
@@ -74,7 +78,8 @@ begin
   s := x.s; garita := x.garita; porton := x.porton; a := x.a; b := x.b; c := x.c;
   select id into t1 from public.shifts where site_id = s and guard_id = a;
   select id into t2 from public.shifts where site_id = s and guard_id = b;
-  update public.shifts set guard_id = a, post_id = case when p_otro then porton else garita end where id = t2;
+  -- Ese turno es de A desde siempre: dentro de una sola transacción no hay un "antes" del cambio.
+  set local session_replication_role = replica; update public.shifts set guard_id = a, post_id = case when p_otro then porton else garita end where id = t2; set local session_replication_role = origin;
   if p_sin then -- un turno viejo, de antes de que la base exigiera el puesto
     set local session_replication_role = replica; update public.shifts set post_id = null where id = t2; set local session_replication_role = origin;
   end if;
@@ -271,10 +276,11 @@ begin
   perform private.start_tick();
   r := pg_temp.t(r, 'D5b el turno no dice puesto: vale el que tiene, sin roja', (select count(*) = 1 and bool_and(severity = 'orange' and post_id = x.garita) from public.alerts where site_id = x.s));
   -- D6: otra persona inicia turno: no confirma el de A
-  x := pg_temp.doble(co, sup, 12, false);
+  x := pg_temp.doble(co, sup, 12, true);
   perform pg_temp.late(x.a, x.s, 1);
+  perform pg_temp.con_turno(x.c, x.porton);
   perform pg_temp.inicia(x.c, x.s, 14.6);
-  r := pg_temp.t(r, 'D6 C inicia turno: el de A sigue sin confirmar', private.shift_state(x.t2) ->> 'state' = 'sin_llegada');
+  r := pg_temp.t(r, 'D6 C inicia el suyo en otro puesto: el de A sigue sin confirmar', private.shift_state(x.t2) ->> 'state' = 'sin_llegada');
   -- D7: no es doble si el primero no tuvo llegada, o si pasaron más de 2 h
   x := pg_temp.doble(co, sup, 12, false);
   update public.shifts set starts_at = starts_at - interval '3 hours', ends_at = ends_at - interval '3 hours' where id = x.t1;
@@ -301,23 +307,31 @@ begin
   -- D10: el primero está por terminar y el guarda vuelve a tocar algo (iniciar o recibir): eso es del turno que corre
   foreach v in array array['mismo puesto', 'sin puesto en el turno'] loop
     x := pg_temp.doble(co, sup, 12, false, p_sin => v <> 'mismo puesto');
+    set local session_replication_role = replica;
     update public.shifts set starts_at = now() + interval '1 minute' where id = x.t2;
     update public.shifts set starts_at = now() - interval '3 hours', ends_at = now() + interval '1 minute' where id = x.t1;
+    set local session_replication_role = origin;
     perform pg_temp.inicia(x.a, x.s, 14.6);
     perform pg_temp.recibe(x.a, x.garita);
     perform pg_temp.como(x.a);
     j := public.guard_context() -> 'stay';
     reset role;
     r := pg_temp.t(r, 'D10a ' || v || ': un minuto antes no confirma por adelantado, y la app ya sabe que sigue', jsonb_array_length(j) = 1 and j -> 0 ->> 'shift_id' = x.t2::text);
+    set local session_replication_role = replica;
     update public.shifts set starts_at = starts_at - interval '1 hour', ends_at = ends_at - interval '1 hour' where id = x.t1;
     update public.shifts set starts_at = starts_at - interval '1 hour' where id = x.t2;
+    set local session_replication_role = origin;
     update public.post_handovers set created_at = created_at - interval '1 hour' where site_id = x.s;
     perform pg_temp.inicia(x.a, x.s, 14.6);
-    r := pg_temp.t(r, 'D10b ' || v || ': ya empezado, el toque sí es del segundo: turno doble', (select double_shift and late_minutes = 0 from public.shift_log where shift_id = x.t2));
+    -- Un turno viejo sin puesto (ya no se pueden crear) no toma un "Iniciar turno" suelto: solo lo que recibió en sus horas.
+    r := pg_temp.t(r, 'D10b ' || v || case when v = 'mismo puesto' then ': ya empezado, el toque sí es del segundo: turno doble' else ': un toque sin acta de recepción no le cuenta como llegada' end,
+      (select case when v = 'mismo puesto' then double_shift and late_minutes = 0 else arrived_at is null and not coalesce(double_shift, false) end from public.shift_log where shift_id = x.t2));
   end loop;
   x := pg_temp.doble(co, sup, 12, true, p_otro => true);
+  set local session_replication_role = replica;
   update public.shifts set starts_at = now() + interval '1 minute' where id = x.t2;
   update public.shifts set starts_at = now() - interval '3 hours', ends_at = now() + interval '1 minute' where id = x.t1;
+  set local session_replication_role = origin;
   perform pg_temp.inicia(x.a, x.s, 14.6);
   r := pg_temp.t(r, 'D10c el siguiente es en otro puesto: como siempre, vale para el que empieza', private.shift_facts(x.t2) ->> 'server_at' is not null);
 
@@ -349,6 +363,7 @@ begin
   perform pg_temp.inicia(x.a, x.s, 14.6);
   perform pg_temp.recibe(x.a, x.garita);
   r := pg_temp.t(r, 'D9b pero el supervisor avisó después: A repitiendo no lo libera', not pg_temp.libre(uid));
+  perform pg_temp.le_dan(x.c, x.garita);
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
   r := pg_temp.t(r, 'D9c C, que llega ahora, sí', pg_temp.libre(uid));
@@ -519,7 +534,7 @@ begin
   update public.shift_events set happened_at = happened_at - interval '1 minute' where shift_id = uid;
   perform pg_temp.como(adm);
   ca := public.site_cover_open(p_site => x.s, p_covered_by => x.c, p_until => now() + interval '4 hours', p_note => 'Va C a relevarlo', p_post => x.garita);
-  reset role;
+  reset role; perform pg_temp.ya();
   r := pg_temp.t(r, 'S8a con C en camino el supervisor sigue contando', (select bool_or(counts and guard_id = sup) from private.post_guards(x.garita)));
   perform pg_temp.inicia(x.c, x.s, 14.6);
   perform pg_temp.recibe(x.c, x.garita);
@@ -535,6 +550,7 @@ begin
     perform pg_temp.cubre(sup, uid);
     j := pg_temp.llega(sup, uid);
     perform pg_temp.pasan(x.s, 5);
+    perform pg_temp.le_dan(x.c, x.porton);
     if v <> 'sin GPS' then perform pg_temp.inicia(x.c, x.s, case v when 'a 150 m' then 14.60135 else 14.6 end); end if;
     perform pg_temp.recibe(x.c, x.porton);
     r := pg_temp.t(r, 'S13a C recibe OTRO puesto ' || v || ': quien cubre la Garita sigue', not pg_temp.libre(uid));

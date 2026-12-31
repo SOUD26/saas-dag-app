@@ -43,7 +43,7 @@ end $f$;
 
 do $$
 declare
-  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); garita uuid := gen_random_uuid();
+  co uuid := gen_random_uuid(); s uuid := gen_random_uuid(); garita uuid := gen_random_uuid(); porton uuid := gen_random_uuid();
   adm uuid := gen_random_uuid(); sup uuid := gen_random_uuid(); mon uuid := gen_random_uuid();
   a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); baja uuid := gen_random_uuid();
   co2 uuid := gen_random_uuid(); otro uuid := gen_random_uuid();
@@ -68,14 +68,14 @@ begin
   insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Casa', 14.6, -90.5, 100);
   insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (sup, s, co);
   insert into public.guard_sites (guard_id, site_id, company_id) values (a, s, co), (b, s, co), (baja, s, co);
-  insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 2);
-  insert into public.shifts (company_id, site_id, guard_id, starts_at, ends_at)
-  values (co, s, a, now() - interval '1 hour', now() + interval '7 hours');
+  insert into public.site_posts (id, company_id, site_id, name, guards_required) values (garita, co, s, 'Garita', 1), (porton, co, s, 'Portón', 1);
+  insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
+  values (co, s, garita, a, now() - interval '1 hour', now() + interval '7 hours'), (co, s, porton, b, now() - interval '1 hour', now() + interval '7 hours');
   insert into private.panic_tickets (token_hash, guard_id, company_id)
   values (encode(extensions.digest(tk_a, 'sha256'), 'hex'), a, co);
-  -- B tiene el puesto recibido: es compañero de A en Casa.
+  -- B tiene Portón recibido: es compañero de A en Casa.
   perform pg_temp.como(b);
-  perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
+  perform public.record_handover(gen_random_uuid(), porton, 'reception', '[]'::jsonb);
   reset role;
   -- Motor nuevo encendido, como en Seguridad Guatemala: el pánico nace con número de caso.
   insert into public.company_alert_engine (company_id, new_engine) values (co, true)

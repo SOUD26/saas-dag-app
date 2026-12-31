@@ -82,9 +82,12 @@ ${g ? `- tapOn: "Soy guarda de seguridad"
 - extendedWaitUntil: { notVisible: "Ingresar", timeout: 60000 }
 ${PRIMERA_VEZ}`);
   }
+  // El botón de Inicio dice el puesto de su turno: "Recibir Garita principal". "Recibir el puesto" es el del equipo, después.
+  const RECIBIR = 'Recibir (?!el puesto).*';
   // Inicia el turno y recibe el puesto, pasando por las pantallas que salgan.
   const iniciarTurno = () => maestro(`
-- tapOn: "Iniciar turno"
+- scrollUntilVisible: { element: "${RECIBIR}", timeout: 30000 }
+- tapOn: "${RECIBIR}"
 - repeat:
     while: { notVisible: "(?s).*En turno.*" }
     times: 20

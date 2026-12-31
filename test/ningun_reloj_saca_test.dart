@@ -14,7 +14,7 @@ import 'support/load_fail.dart' show person, settle, show, texts;
 /// Quien se fue sin entregar lee que su turno sigue abierto y qué hacer (docs/disenos/ningun-reloj-saca-del-puesto.md, C20; regla base 27).
 /// Cuándo suelta el turno el teléfono lo dice la base; la app solo le hace caso.
 void main() {
-  const dice = 'Usted salió de Garita sin entregar el puesto y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y toque Iniciar turno. '
+  const dice = 'Usted salió de Garita sin entregar el puesto y su turno sigue abierto. Si va a seguir ahí, vuelva al sitio y toque Recibir Garita. '
       'Si ya terminó, avise a su supervisor.';
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
 
@@ -50,6 +50,7 @@ void main() {
         {
           'site_id': 's1', 'name': 'Casa', 'lat': 14.6, 'lng': -90.5, 'radius_m': 50, 'my_post_id': 'p1',
           'posts': [{'id': 'p1', 'name': 'Garita'}],
+          'entries': [{'post_id': 'p1', 'from_at': desde.toUtc().toIso8601String(), 'until_at': 'infinity', 'ok': true, 'code': 'yours', 'say': null}],
         },
       ],
       'shifts': <Object>[],
@@ -73,14 +74,14 @@ void main() {
     final lee = await inicio(tester, suelta: true);
     expect(lee, contains('Su turno sigue abierto'));
     expect(lee, contains(dice));
-    expect(lee, contains('Iniciar turno'));
+    expect(lee, contains('Recibir Garita'));
     expect(lee.where((x) => x.contains('En su puesto')), isEmpty);
   });
 
   testWidgets('C1 lleva 40 horas y sigue ahí: su teléfono no le suelta el turno', (tester) async {
     final lee = await inicio(tester, suelta: false);
     expect(lee, isNot(contains('Su turno sigue abierto')));
-    expect(lee, isNot(contains('Iniciar turno')));
+    expect(lee, isNot(contains('Recibir Garita')));
     expect(lee.where((x) => x.startsWith('En turno desde')), isNotEmpty);
   });
 

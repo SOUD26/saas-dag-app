@@ -17,7 +17,7 @@ Future<Map<String, dynamic>?> loadShiftRules() async {
   }
 }
 
-/// ¿Por qué ya no tiene el puesto? {reason, post_id, post, site_id, at, by}; vacío = no lo ha perdido.
+/// ¿Por qué ya no tiene el puesto? {reason, post_id, post, site_id, at, by, say}; vacío = no lo ha perdido.
 /// null = no se pudo preguntar: quien llama no debe concluir nada ("todavía no sé").
 Future<Map<String, dynamic>?> loadDutyEnded() async {
   try {

@@ -3,7 +3,7 @@
 // lenta. Lo que se repite solo no hace fila: una igual en camino, o dos si es urgente, y lo que espera cada página no crece.
 module.exports = async (aud) => {
   const fs = require('fs'), path = require('path');
-  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, resultados } = require('../pendientes')(aud);
+  const { dormir, persona, paso, guarda, sitio, limpiar, soltarTelefonos, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const DEMORA = 20e3, LENTA = 10, MUDA = 8; // ms que se atrasa cada respuesta; minutos con la base lenta y sin contestar
   const VUELTA = 55e3; // una vez por minuto, con holgura para el reloj del navegador
@@ -73,7 +73,7 @@ module.exports = async (aud) => {
       await ui.tap(p, /^Activar sonido/, { timeout: 8000 }).catch(() => {}); // con sonido la página pregunta por sus alarmas
       await mirar(p);
     }
-    await ga.iniciar(S.id); await ga.puesto(S.puesto('Garita principal')); await ga.conSenal();
+    await entrar(admin, S, ga, S.puesto('Garita principal')); await ga.conSenal();
     await dormir(30e3);
 
     await paso('C20 Con la base sana, 2 min: cada página pregunta por sus alarmas cada 15 s, aunque tenga dos relojes', todos, async () => {

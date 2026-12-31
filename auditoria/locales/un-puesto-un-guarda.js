@@ -4,7 +4,7 @@
 // todavía manda dos guardas a la vez.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, dormir, persona, paso, guarda, limpiar, soltarTelefonos, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, dormir, persona, paso, guarda, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor');
   const ga = guarda(1);
@@ -83,7 +83,7 @@ module.exports = async (aud) => {
       await admin.rpc('set_site_supervisors', { p_site: S.id, p_supervisor_ids: [yoSup.id] });
       // El supervisor ve un solo sitio: así "Abrir el sitio" en su Inicio abre este.
       for (const x of await admin.get('sites?name=in.("PRUEBA Sitio A","PRUEBA Sitio B")&select=id')) await admin.rpc('set_site_supervisors', { p_site: x.id, p_supervisor_ids: [] });
-      await ga.iniciar(S.id); await ga.puesto(S.posts[0].id); await ga.conSenal();
+      await entrar(admin, S, ga, S.posts[0].id); await ga.conSenal();
       await pantalla(adm, /^Sitios/); await ui.tapText(adm, new RegExp(SITIO), { wait: 5000 });
       await ui.recargar(sup); await pantalla(sup, /Inicio/); await ui.tap(sup, /^Abrir el sitio$/, { wait: 6000 });
       for (const p of [adm, sup]) { await lee(p, 'Garita 2 sin guarda'); await lee(p, ga.nombre); await noLee(p, /nadie · 0 de|\b\d de 1\b/); }

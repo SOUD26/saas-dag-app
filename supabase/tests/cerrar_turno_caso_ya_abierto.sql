@@ -2,7 +2,7 @@
 -- (el relevo no inició, "No entregó el puesto", una persona ya lo cerró). El puesto queda solo: siempre hay un caso rojo
 -- abierto que dice la verdad, suena una vez más y se cierra al llegar el relevo. Se deshace sola (INFORME). Todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
-\ir dos_conexiones/comun/cupo_de_dos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language plpgsql as $f$
@@ -12,6 +12,7 @@ begin
 end $f$;
 create function pg_temp.recibe(u uuid, p uuid) returns void language plpgsql as $f$
 begin
+  perform pg_temp.dale_turno(u, p);
   perform pg_temp.como(u);
   perform public.record_handover(gen_random_uuid(), p, 'reception', '[]'::jsonb);
   execute 'reset role';
@@ -104,8 +105,10 @@ begin
     al.severity = 'orange' and al2.severity = 'red' and al2.title = 'Puesto sin guarda' and al2.detail like '%Nadie tiene el puesto%'
     and pg_temp.sonidos(al.id) = n + 1 and j ->> 'alert' = 'red');
   perform pg_temp.recibe(x.c, x.p);
+  set local session_replication_role = replica;  -- el turno de B se cortó al dárselo a C y ya dura menos de una hora
   update public.shifts set ends_at = ends_at - interval '15 minutes' where site_id = x.s and guard_id = x.a;
   update public.shifts set starts_at = starts_at - interval '15 minutes' where site_id = x.s and guard_id = x.b;
+  set local session_replication_role = origin;
   perform private.start_tick();
   r := pg_temp.t(r, 'O2 lo recibe un tercero: se resuelve, y a los 30 min no nace "El puesto sigue sin guarda"',
     (select q.resolved_at is not null from public.alerts q where q.id = al.id)
@@ -144,19 +147,6 @@ begin
   r := pg_temp.t(r, 'P2 y esa también deja de sonar al llegar el relevo; queda por decidir la falta',
     (select private.alert_status(q) from public.alerts q where q.id = al.id) = 'por_decidir');
 
-  -- ===== Q: igual, pero queda otro guarda: el caso ya decidido no vuelve =====
-  x := pg_temp.sitio(co, sup, 60);
-  update public.shifts set cancelled = true where site_id = x.s and guard_id = x.b;
-  update public.site_posts set guards_on_duty = 2, guards_required = 2 where id = x.p;
-  perform pg_temp.recibe(x.c, x.p);
-  select id into ra from public.post_handovers where actor_id = x.a;
-  insert into public.alerts (company_id, site_id, post_id, guard_id, source, source_id, severity, title, detail, kind)
-  values (co, x.s, x.p, x.a, 'relief', md5(ra::text || '|noentrego')::uuid, 'yellow', 'No entregó el puesto', 'Portón.', 'puesto_no_entregado') returning id into uid;
-  update public.alerts set reviewed_at = now(), reviewed_by = adm, review_outcome = 'justified', review_note = 'Lo revisé' where id = uid;
-  j := pg_temp.cierra(adm, x.s, x.a);
-  r := pg_temp.t(r, 'Q1 la web sabe que ese caso ya estaba cerrado y no se inventa otro',
-    not (j ->> 'empty')::boolean and j ->> 'alert' = 'closed' and (select count(*) from public.alerts q where q.site_id = x.s) = 1);
-
   -- ===== H: abre la app al día siguiente =====
   update public.post_holder_ends set ended_at = now() - interval '20 hours' where guard_id = x.a;
   update public.post_handovers set created_at = now() - interval '28 hours' where actor_id = x.a;
@@ -164,7 +154,7 @@ begin
   r := pg_temp.t(r, 'H1 20 h después su teléfono todavía sabe que lo cerró la administración', public.guard_duty_ended() ->> 'post_id' = x.p::text);
   reset role;
 
-  -- ===== J: otro guarda recibió el puesto lleno (reemplazo), o el sistema lo liberó: también sabe por qué =====
+  -- ===== J: otro guarda recibió el puesto (relevo), o el sistema lo liberó: también sabe por qué =====
   x := pg_temp.sitio(co, sup, 5);
   perform pg_temp.recibe(x.c, x.p);
   perform pg_temp.como(x.a);
