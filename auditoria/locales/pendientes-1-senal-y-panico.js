@@ -2,7 +2,7 @@
 // Lista de Isaac sin el teléfono, parte 1: PR 195 (un guarda mudo no queda tapado), PR 193 (tarjeta, corte a mano, GPS,
 // ahorro de batería, pánico a distancia) y el paso 7 del PR 197 (el relevo no llegó a los 30 min). Tiempos REALES.
 module.exports = async (aud) => {
-  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados, entrar } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, min, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados, leToca, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitor = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -12,11 +12,12 @@ module.exports = async (aud) => {
   const R = await sitio(admin, 'PRUEBA Relevo', ['Garita principal'], [gb.id, gc.id], [idSup]);
   try {
     // ---- 197-7: gb tiene el puesto, a gc le toca y no llega. Corre de fondo; se mira al final. ----
-    await entrar(admin, R, gb, R.puesto('Garita principal')); await gb.conSenal();
+    // Su turno empezó hace 3 horas y termina en 2 minutos, justo cuando empieza el de gc: en un puesto los turnos no se enciman.
+    const garitaR = R.puesto('Garita principal'), empieza = Date.parse((await leToca(admin, R, gb, garitaR, 2 / 60, 185)).ends_at);
+    await gb.iniciar(R.id); await gb.puesto(garitaR); await gb.conSenal();
     // Quien recibió hasta 2 h antes del turno cuenta como el relevo que llegó (private.is_relief_for): para ser "el
     // anterior que se quedó" tiene que llevar más. Es lo único que se atrasa a mano, en esta base desechable.
     atrasarRecepcion(gb.id, 3);
-    const empieza = Date.now() + 60e3;
     await admin.post('shifts', { company_id: (await admin.ya()).company_id, site_id: R.id, guard_id: gc.id, notes: 'Prueba de Claude',
       starts_at: new Date(empieza).toISOString(), ends_at: new Date(empieza + 6 * 3600e3).toISOString() });
 

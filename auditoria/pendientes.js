@@ -106,6 +106,7 @@ module.exports = (aud) => {
   }
   // Entra quien tiene turno (docs/disenos/entra-quien-tiene-turno.md): si a esta hora ese puesto no le toca, administración le carga su
   // turno, como en la web, y cancela el que choque (el de quien va a cubrir no choca). A quien ya le toca, por turno o porque lo mandaron a cubrir, no le carga nada.
+  // Devuelve el turno que cargó.
   async function leToca(admin, s, g, post, horas = 8, desdeMin = 0.5) {
     const mio = ((await g.rpc('guard_context')).sites || []).find((x) => x.site_id === s.id);
     if (mio && (mio.entries || []).some((e) => e.post_id === post && e.ok)) return;
@@ -114,7 +115,7 @@ module.exports = (aud) => {
     for (const t of await admin.get(`shifts?company_id=eq.${company_id}&cancelled=eq.false&ends_at=gt.${desde}&starts_at=lt.${hasta}&or=(guard_id.eq.${g.id},and(post_id.eq.${post},is_cover.eq.false))&select=id`)) {
       await admin.patch(`shifts?id=eq.${t.id}`, { cancelled: true });
     }
-    await admin.post('shifts', { company_id, site_id: s.id, guard_id: g.id, post_id: post, notes: 'Prueba de Claude', starts_at: desde, ends_at: hasta });
+    return (await admin.post('shifts', { company_id, site_id: s.id, guard_id: g.id, post_id: post, notes: 'Prueba de Claude', starts_at: desde, ends_at: hasta }))[0];
   }
   async function entrar(admin, s, g, post) { await leToca(admin, s, g, post); await g.iniciar(s.id); return g.puesto(post); }
   // `color` y `grupo` son los que pinta la app (alert_card). `severity` es con qué nació: no cambia porque alguien vaya en camino.
