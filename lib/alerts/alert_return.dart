@@ -12,6 +12,36 @@ String closedLabel(String? outcome, String? closedRole, {String fault = 'Falta d
         ? 'Se cerró sola'
         : 'Justificada';
 
+/// ¿El caso está cerrado? Lo dice su estado. Que la alerta ya no urja ([alertOver]) no lo cierra: puede faltar decidir la falta.
+bool caseClosed(Map<String, dynamic>? a) {
+  final state = a?['case_state'];
+  return state == 'closed' || state == null && a?['resolved_at'] != null;
+}
+
+/// Ya no hay a qué ir ni por qué sonar: el caso se cerró, o alguien la reportó y falta decidir.
+bool alertOver(Map<String, dynamic>? a) => a?['resolved_at'] != null || caseClosed(a);
+
+/// Cómo terminó la alerta, dicho al pie de su conversación. Vacío si sigue viva. Quien la cerró es `closed_name`;
+/// `resolved_name` es quien hizo que dejara de sonar, y puede ser otra persona. [hint] es lo que falta decidir, según la base.
+String? endedText(Map<String, dynamic>? a, {String? hint}) {
+  if (!alertOver(a)) return null;
+  if (!caseClosed(a)) return hint ?? 'Ya no suena. El caso sigue abierto.';
+  final note = ((a?['case_note'] as String?) ?? (a?['resolved_note'] as String?) ?? '').trim();
+  final who = a?['closed_name'] as String?;
+  final how = a?['closed_role'] == 'system' ? 'Este caso se cerró solo' : 'Este caso está cerrado${who == null ? '' : ' por $who'}';
+  // Un solo punto al final aunque la persona ya lo haya puesto.
+  final said = note.isEmpty ? '.' : ': $note${RegExp(r'[.!?…]$').hasMatch(note) ? '' : '.'}';
+  return '$how$said Un caso cerrado solo se cambia reabriéndolo desde administración.';
+}
+
+/// Por qué la tiene la administración, en una fila. "Nadie atendió" solo si nadie había respondido cuando subió.
+String passedLabel(Map<String, dynamic> a) {
+  if (a['escalated_auto'] != true || AlertReturn.parse(a['alert_return_card'])?.needsPerson == true) return 'Pasado al administrador';
+  final first = DateTime.tryParse('${a['first_response_at']}'), passed = DateTime.tryParse('${a['escalated_at']}');
+  if (first == null) return 'Escalado (nadie atendió)';
+  return passed != null && first.isAfter(passed) ? 'Escalado (nadie atendió a tiempo)' : 'Pasado al administrador';
+}
+
 /// Lo que se sabe de una alerta cuya causa terminó sola (`alert_return_info`): cuánto duró, qué dijo el guarda
 /// y qué guardó su teléfono. Las reglas (si queda en pausa, si no coincide, si se repite) las da el servidor.
 class AlertReturn {
