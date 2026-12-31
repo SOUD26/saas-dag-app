@@ -2,6 +2,7 @@
 -- pero solo en una conexión por la que no hubiera pasado antes un cambio con entrega: por eso P8 de varios_guardas_por_puesto.sql salía bien.
 -- Aquí cada cambio se hace como en una conexión nueva (`discard plans`). Datos propios; se deshace sola (termina con el INFORME).
 \ir dos_conexiones/comun/mover_los_hechos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
   select r || E'\n' || nombre || ': ' || case when coalesce(cond, false) then 'ok' else 'FALLA' end $f$;
 create function pg_temp.como(u uuid) returns void language sql as $f$
@@ -23,7 +24,7 @@ end $f$;
 
 do $$
 declare
-  co uuid := gen_random_uuid(); s uuid; garita uuid; porton uuid; ana uuid; beto uuid; uid uuid; id2 uuid;
+  co uuid := gen_random_uuid(); s uuid; garita uuid; porton uuid; ana uuid; beto uuid; uid uuid; id2 uuid; ta uuid; tb uuid;
   r text := ''; j1 jsonb; j2 jsonb; j3 jsonb; n int; k record;
 begin
   insert into public.companies (id, name) values (co, 'Empresa Cruce');
@@ -43,9 +44,11 @@ begin
     insert into public.sites (id, company_id, name, lat, lng, radius_m) values (s, co, 'Sitio ' || k.n, 14.6, -90.5, 100);
     insert into public.guard_sites (guard_id, site_id, company_id) values (ana, s, co), (beto, s, co);
     insert into public.site_posts (id, company_id, site_id, name) values (garita, co, s, 'Garita'), (porton, co, s, 'Portón');
+    ta := pg_temp.con_turno(ana, garita, '-3 hours'); tb := pg_temp.con_turno(beto, porton, '-3 hours');
     perform pg_temp.como(ana); perform public.record_handover(gen_random_uuid(), garita, 'reception', '[]'::jsonb);
     perform pg_temp.como(beto); perform public.record_handover(gen_random_uuid(), porton, 'reception', '[]'::jsonb);
     update public.post_handovers set created_at = now() - interval '2 hours', happened_at = now() - interval '2 hours' where site_id = s;
+    perform set_config('request.jwt.claims', '{}', true); perform pg_temp.cruza(ta, tb);  -- quien manda los cambió: el puesto ya no lo escoge el guarda
 
     if k.al_reves then
       j1 := pg_temp.cambia(gen_random_uuid(), beto, porton, garita, k.hace_beto);

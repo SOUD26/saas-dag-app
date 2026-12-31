@@ -54,9 +54,10 @@ select b, co, 'guard', 'Guarda B', 'ocupadb' || left(b::text, 8), null, '5020000
 insert into public.sites (id, company_id, name, lat, lng, radius_m) select s, co, 'Casa', 14.6, -90.5, 100 from x;
 insert into public.supervisor_sites (supervisor_id, site_id, company_id) select sup, s, co from x;
 insert into public.guard_sites (guard_id, site_id, company_id) select a, s, co from x union all select b, s, co from x;
-insert into public.site_posts (id, company_id, site_id, name, guards_required) select garita, co, s, 'Garita', 2 from x;
+insert into public.site_posts (id, company_id, site_id, name, guards_required) select garita, co, s, 'Garita', 1 from x;
 insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
-select co, s, garita, a, now() - interval '1 hour', now() + interval '7 hours' from x;
+select co, s, garita, a, now() - interval '1 hour', now() + interval '20 minutes' from x union all
+select co, s, garita, b, now() + interval '20 minutes', now() + interval '8 hours' from x;  -- su relevo, que ya puede recibir
 insert into private.panic_tickets (token_hash, guard_id, company_id)
 select encode(extensions.digest('llave-base-ocupada-' || a, 'sha256'), 'hex'), a, co from x;
 insert into public.company_alert_engine (company_id, new_engine) select co, true from x

@@ -5,7 +5,7 @@
 // Los avisos se miran en la cola de envío (que suenen con la pantalla bloqueada solo se ve en un teléfono de verdad).
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados } = require('../pendientes')(aud);
+  const { GEO, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, atrasarRecepcion, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -37,7 +37,7 @@ module.exports = async (aud) => {
   const roja = async (post) => (await vivas(post)).find((a) => a.color === 'rojo' && /Puesto sin guarda|sigue sin guarda/.test(a.title) && !a.review_pending);
   const pendiente = async (g) => (await g.rpc('my_cover_pending', {}))[0];
   const mandar = (jefe, g, post, eta = 15) => jefe.rpc('site_cover_open', { p_site: S.id, p_covered_by: g ? g.id : null, p_until: hasta(180), p_note: 'Prueba de Claude: vaya a cubrir', p_eta: hasta(eta), p_post: post, p_replace: false });
-  const entra = async (g, post) => { await g.iniciar(S.id); await g.puesto(post); await g.conSenal(); };
+  const entra = async (g, post) => { await entrar(admin, S, g, post); await g.conSenal(); };
   const llega = async (g) => {
     const p = await pendiente(g); await g.conSenal();
     if (!(await pendiente(g))) return; // su teléfono, al reportar dentro del sitio, ya la marcó
@@ -152,7 +152,7 @@ module.exports = async (aud) => {
       R = await sitio(admin, 'PRUEBA Relevo', ['Caseta'], [gc.id], [yoSup.id]);
       const caseta = R.puesto('Caseta'), { company_id } = yoAdm, fin = Date.now() + 90e3;
       await admin.post('shifts', { company_id, site_id: R.id, guard_id: gc.id, post_id: caseta, notes: 'Prueba de Claude', starts_at: new Date(fin - 6 * 3600e3).toISOString(), ends_at: new Date(fin).toISOString() });
-      await gc.iniciar(R.id); await gc.puesto(caseta); await gc.conSenal(); atrasarRecepcion(gc.id, 5);
+      await entrar(admin, R, gc, caseta); await gc.conSenal(); atrasarRecepcion(gc.id, 5);
       // La tarjeta nace a los 15 min de la hora de salida. Se espera la tarjeta y no una alerta con ese título: con "No
       // entregó el puesto" abierta, alert_one_case mete ahí "El relevo no llegó" y la lista no lo dice (falla aparte, ya pasada).
       await esperar('la tarjeta dice que el relevo no llegó', async () => (await admin.rpc('relief_status', { p_site: R.id })).some((r) => r.coverage), { max: 1500, cada: 10 });

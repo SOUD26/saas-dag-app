@@ -36,9 +36,9 @@ module.exports = async (aud) => {
   aud.anota(`  - cámaras del teléfono: ${t.sh('dumpsys media.camera | grep -E "Number of camera devices|Facing" | head -5').replace(/\s+/g, ' ')}`);
 
   let inicio;
-  await paso('206-2a GPS apagado: el inicio avisa del QR y "Iniciar turno" abre la cámara', [], async () => {
+  await paso('206-2a GPS apagado: el inicio avisa del QR y "Recibir Garita principal" abre la cámara', [], async () => {
     t.entrar(yo.email); t.ver('para iniciar turno se escanea el QR de la entrada', 60); t.foto('206-2a-aviso');
-    t.tocar('Iniciar turno', true); t.ver('Apunte la cámara al QR de la entrada', 60); await dormir(4000); t.foto('206-2a-camara');
+    t.tocar('Recibir Garita principal', true); t.ver('Apunte la cámara al QR de la entrada', 60); await dormir(4000); t.foto('206-2a-camara');
   });
   await paso('206-2b Un QR de ronda lo rechaza', [], async () => {
     frente('DAG1:11111111-2222-4333-8444-555555555555'); await dormir(3000); t.foto('206-2b-camara'); t.ver('Este QR no es el de la entrada de este sitio', 60); t.foto('206-2b-rechazado');

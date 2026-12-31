@@ -2,6 +2,7 @@
 -- candado también al recibir puesto, respuesta a caso cerrado guardada, caso cerrado sin "mensaje nuevo",
 -- pánico rojo hasta la llegada y casos abiertos por sitio. Se deshace sola (termina con el INFORME). Esperado: todo "ok".
 \ir dos_conexiones/comun/mover_los_hechos.sql
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.as_user(p uuid) returns void language plpgsql as $f$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);
@@ -35,6 +36,7 @@ begin
     (co, k_bad, 'Pendiente', 'pending'), (co, k_ok, 'Aprobado', 'approved');
 
   -- ── 1) Candado al recibir el puesto ──
+  perform pg_temp.con_turno(g1, p1);
   perform pg_temp.as_user(g1);
   begin
     perform public.record_handover(gen_random_uuid(), p1, 'reception', '[]'::jsonb, null, null, null, false, null, null,
@@ -62,6 +64,7 @@ begin
   r := pg_temp.t(r, 'C4 entregar el puesto nunca se bloquea',
                  exists (select 1 from public.post_handovers where actor_id = g1 and kind = 'delivery'));
 
+  perform pg_temp.turno_en(g1, p2);
   perform pg_temp.as_user(g1);
   begin
     perform public.record_handover(gen_random_uuid(), p2, 'reception', '[]'::jsonb, null, null, null, false, null, null, now(), k_ok);
@@ -72,6 +75,7 @@ begin
   r := pg_temp.t(r, 'C5 teléfono aprobado sí recibe el puesto', err = 'sin error');
 
   -- Llamada sin clave (cambiar de puesto estando de turno / app vieja): igual que antes.
+  perform pg_temp.turno_en(g1, p1);
   perform pg_temp.as_user(g1);
   begin
     perform public.record_handover(gen_random_uuid(), p1, 'reception', '[]'::jsonb, null, null, null, false, null, null, now());
@@ -83,6 +87,7 @@ begin
 
   -- Sitio sin exigencia: cualquier teléfono recibe.
   update public.companies set phones_required = false where id = co;
+  perform pg_temp.turno_en(g1, p2);
   perform pg_temp.as_user(g1);
   begin
     perform public.record_handover(gen_random_uuid(), p2, 'reception', '[]'::jsonb, null, null, null, false, null, null, now(), k_bad);

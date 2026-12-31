@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prueba con dos conexiones: Ana y Beto tocan "Cambiar de puesto" en el mismo instante, cada uno hacia el puesto del otro.
 # Ninguno puede ser rechazado por choque (40P01) y cada uno queda en el puesto nuevo. Lo corre correr_todo.sh al final.
+# Entra quien tiene turno (docs/disenos/entra-quien-tiene-turno.md): antes de cada cruce, el turno de cada uno pasa al puesto del otro, como cuando administración los intercambia.
 # DB: una base con todas las migraciones. Los datos son propios y se quedan (la base de la réplica se borra en cada corrida).
 set -u
 DB="${DB:?falta DB}"
@@ -34,9 +35,17 @@ select public.rotate_post(gen_random_uuid(), '$2', '[]'::jsonb, '$3', '[]'::json
 commit;
 SQL
 }
-recibe "$ANA" "$GARITA"; recibe "$BETO" "$PORTON"
+turnos() {  # el puesto de Ana, el de Beto: les toca desde ahora
+  q <<SQL
+update public.shifts set cancelled = true where company_id = '$CO' and not cancelled;
+insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at) values
+  ('$CO', '$S', '$1', '$ANA', now(), now() + interval '8 hours'), ('$CO', '$S', '$2', '$BETO', now(), now() + interval '8 hours');
+SQL
+}
+turnos "$GARITA" "$PORTON"; recibe "$ANA" "$GARITA"; recibe "$BETO" "$PORTON"
 A=$GARITA; B=$PORTON; T=$(mktemp -d)
 for i in $(seq $VUELTAS); do
+  turnos "$B" "$A"
   H=$(q -c "select clock_timestamp() + interval '400 milliseconds'")
   cambia "$ANA" "$A" "$B" "$H" >"$T/a" & cambia "$BETO" "$B" "$A" "$H" >"$T/b" & wait
   grep -hq "deadlock detected" "$T/a" "$T/b" && choques=$((choques+1))

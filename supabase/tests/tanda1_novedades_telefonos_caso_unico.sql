@@ -1,5 +1,6 @@
 -- Tanda 1 (2026-12-15): novedades del guarda, teléfonos por sitio, un solo caso por incidente, registro rechazado reportado.
 -- Datos propios; se deshace sola (INFORME). Esperado: todo "ok".
+\ir dos_conexiones/comun/turnos.sql
 \ir replica/con_telefono.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null, p_client uuid default null) returns uuid
 language plpgsql as $f$
@@ -161,6 +162,8 @@ begin
   perform pg_temp.as_user(u_admin2);
   r := pg_temp.t(r, 'P3e admin de otra empresa tampoco', pg_temp.fails(format('select public.set_site_phones_policy(%L, %L)', s1, 'allow'), '42501'));
   reset role;
+  insert into public.site_posts (company_id, site_id, name) values (c1, s1, 'Garita');
+  perform pg_temp.le_toca(u_guard, (select sp.id from public.site_posts sp where sp.site_id = s1 limit 1));
   perform pg_temp.as_user(u_guard);
   r := pg_temp.t(r, 'P4 inicio de turno en sitio exigente sin teléfono registrado se rechaza',
     pg_temp.fails(format('select * from public.record_verification(%L,%L,null,%L,%L,null,null,14.6,-90.5,null,null,now(),%L)', gen_random_uuid(), s1, 'shift_start', 'password_fallback', k1), '22023'));

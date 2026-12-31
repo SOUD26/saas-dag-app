@@ -118,8 +118,9 @@ begin
   perform est.va(32); perform est.rota('Leo', 'Garita', 'Portón'); perform est.va(33); perform est.recibe('Juan', 'Garita'); perform pg_temp.pasa(50);
   perform pg_temp.es('C4 se cruzan y no nace ninguna alerta', pg_temp.alertas(null, false), 'ninguna');
   perform pg_temp.es('C4 cada uno en su puesto', est.abiertas(), 'Juan tiene Garita | Leo tiene Portón');
-  perform pg_temp.dia(); perform pg_temp.turno('Juan', 'Portón', 0, 300); perform est.recibe('Juan', 'Portón'); perform pg_temp.pasa(5); perform est.rota('Leo', 'Garita', 'Portón');
-  perform pg_temp.es('C5 si nadie los cambió, "Relevo sin entrega" sale como hoy', pg_temp.alertas('Portón'), 'Relevo sin entrega · Portón');
+  perform pg_temp.dia(); perform pg_temp.turno('Juan', 'Portón', 0, 300); perform est.recibe('Juan', 'Portón'); perform pg_temp.pasa(5);
+  perform pg_temp.es('C5 si nadie los cambió, Leo no se pasa solo y Juan sigue en Portón', est.pide('Leo', format('select public.rotate_post(gen_random_uuid(), %L, ''[]'', %L, ''[]'')', est.i('Garita'), est.i('Portón'))) || ' ' || est.abiertas(),
+    'ERROR 42501 Su turno es en Garita, no en Portón. Si debe estar aquí, llame a su supervisor. Juan tiene Portón | Leo tiene Garita');
 end $$;
 
 -- C6 (reglas base 5 y 36): el dueño de Portón no ha llegado.
@@ -241,7 +242,7 @@ do $$
 declare t uuid;
 begin
   perform est.mundo(); perform est.recibe('Leo', 'Garita'); t := pg_temp.turno('Leo', 'Garita', 120, 600); perform pg_temp.pasa(125);
-  perform est.pide('Leo', 'select public.record_verification(gen_random_uuid(), est.i(''Casa''), null, ''shift_start'', ''password_fallback'', null, null, 14.6, -90.5, null, null, reloj.now())');
+  perform est.ya('Leo', 'select public.record_verification(gen_random_uuid(), est.i(''Casa''), null, ''shift_start'', ''password_fallback'', null, null, 14.6, -90.5, null, null, reloj.now())');
   perform est.va(195); perform pg_temp.pasa(200); perform pg_temp.mueve('Sahir', t, 'Portón'); perform est.va(202); perform est.rota('Leo', 'Garita', 'Portón'); perform pg_temp.pasa(204);
   perform pg_temp.es('C14 (R16) el segundo turno sigue contando como doble y sin atraso', pg_temp.lista(), 'Leo 0-120 a_tiempo, Leo 120-600 a_tiempo doble cambió');
 end $$;
@@ -309,8 +310,8 @@ begin
   perform est.recibe('Eva', 'Garita'); perform pg_temp.pasa(60);
   perform pg_temp.es('C22 ya con el puesto: tampoco', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'ERROR 22023 A Leo lo está cubriendo Eva en Garita. Se puede cambiar cuando Leo reciba el puesto.');
   perform pg_temp.es('C22 Eva sigue en Garita', est.abiertas(), 'Eva tiene Garita');
-  perform est.va(70); perform est.recibe('Leo', 'Garita');
-  perform pg_temp.es('C23 Leo llega y recibe: en ese momento ya se puede', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'Sahir pasó a Leo de Garita a Portón');
+  perform est.va(70); perform est.entrega('Eva', 'Garita'); perform est.recibe('Leo', 'Garita');
+  perform pg_temp.es('C23 Leo llega, Eva le entrega y él recibe: en ese momento ya se puede', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'Sahir pasó a Leo de Garita a Portón');
 end $$;
 
 -- C24 y C28: Portón es de Juan y lo cubre Eva.
@@ -398,7 +399,7 @@ end $$;
 do $$
 declare j uuid; t uuid; w text;
 begin
-  perform est.mundo(false); t := pg_temp.turno('Leo', 'Garita', 0, 600); perform pg_temp.turno('Beto', 'Portón', -120, 0); perform est.recibe('Beto', 'Portón'); j := pg_temp.turno('Juan', 'Portón', 0, 600); perform est.recibe('Leo', 'Garita'); perform pg_temp.pasa(40);
+  perform est.mundo(false); t := pg_temp.turno('Leo', 'Garita', 0, 600); perform pg_temp.turno('Beto', 'Portón', -120, 0); perform est.va(-60); perform est.recibe('Beto', 'Portón'); perform est.va(0); j := pg_temp.turno('Juan', 'Portón', 0, 600); perform est.recibe('Leo', 'Garita'); perform pg_temp.pasa(40);
   perform est.pide('Josselyn', format('select public.close_shift_absence(%L, ''fault'', ''no vino'')', j)); w := private.shift_state(j) ->> 'state';
   perform pg_temp.es('C27 tampoco se puede', pg_temp.mueve('Sahir', t, 'Portón', true), 'ERROR 22023 Portón no se puede intercambiar ahora. Ya se anotó que Juan no vino a este turno. Para lo que falta, mande a otro guarda a cubrir Portón.');
   perform pg_temp.es('C27 y la falta se conserva', private.shift_state(j) ->> 'state', w);

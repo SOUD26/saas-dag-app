@@ -1,5 +1,6 @@
 -- Pruebas de regresión de auditoría de seguridad (puntos a, b, c, d, e).
 -- Se deshace al final: termina con excepción INFORME; pasa si todas las líneas terminan en "ok" y no hay "FALLA".
+\ir dos_conexiones/comun/turnos.sql
 do $$
 declare
   co_a uuid := gen_random_uuid();
@@ -18,6 +19,7 @@ declare
   v_role public.app_role;
   v_active boolean;
   v_client uuid;
+  p_a2 uuid := gen_random_uuid();
   rec record;
   r text := '';
 begin
@@ -44,6 +46,10 @@ begin
   insert into public.guard_sites (guard_id, site_id, company_id) values
     (u_guard_a, s_a1, co_a),
     (u_guard_a, s_a2, co_a);
+
+  -- El guarda tiene su turno en A2: sin él no puede iniciar (E1 y E2).
+  insert into public.site_posts (id, company_id, site_id, name) values (p_a2, co_a, s_a2, 'Garita');
+  perform pg_temp.con_turno(u_guard_a, p_a2);
 
   -- ===== Punto a) company_admin no puede asignar client_id de otra empresa =====
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin_a, 'role', 'authenticated')::text, true);

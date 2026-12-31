@@ -1,5 +1,6 @@
 -- Pruebas del botón de pánico (como cada rol real), con datos propios creados aquí dentro.
 -- Se deshace sola: termina en error con el INFORME. Esperado: todo "ok".
+\ir dos_conexiones/comun/turnos.sql
 create function pg_temp.mk(p_role text, p_co uuid, p_name text, p_user text default null) returns uuid
 language plpgsql as $f$
 declare u uuid := gen_random_uuid();
@@ -269,6 +270,7 @@ begin
   select count(*) into m from public.post_checklist(p_a);
   r := r || format('G1 guarda lee implementos directo=%s, lista a ciegas=%s (esperado 0 y 2); ', n, m);
 
+  perform pg_temp.le_toca(u_guard, p_a);
   begin
     select * into h from public.submit_handover(p_a, 'reception', jsonb_build_array(
       jsonb_build_object('implement_id', i_radio, 'status', 'ok'),
@@ -289,6 +291,7 @@ begin
   exception when others then r := r || 'H3 ok bloqueado; '; end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', u_guard2, 'role', 'authenticated')::text, true);
+  perform pg_temp.le_toca(u_guard2, p_a);
   begin
     select * into h from public.submit_handover(p_a, 'reception', jsonb_build_array(
       jsonb_build_object('implement_id', i_radio, 'status', 'missing'),
@@ -311,12 +314,14 @@ begin
     r := r || format('H6 recepción que cuadra (con licencia): %s/%s (esperado issues/-); ', h.r_result, coalesce(h.r_severity, '-'));
   exception when others then r := r || 'H6 FALLÓ ' || sqlerrm || '; '; end;
 
+  perform pg_temp.le_toca(u_guard2, p_b);
   begin
     perform public.submit_handover(p_b, 'reception', jsonb_build_array(
       jsonb_build_object('implement_id', i_flash, 'status', 'ok'),
       jsonb_build_object('implement_id', i_keys, 'status', 'ok', 'counted', 3)));
   exception when others then r := r || 'H7a FALLÓ ' || sqlerrm || '; '; end;
   perform set_config('request.jwt.claims', json_build_object('sub', u_guard, 'role', 'authenticated')::text, true);
+  perform pg_temp.le_toca(u_guard, p_b);
   begin
     select * into h from public.submit_handover(p_b, 'reception', jsonb_build_array(
       jsonb_build_object('implement_id', i_flash, 'status', 'ok'),
