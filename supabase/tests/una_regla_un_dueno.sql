@@ -109,6 +109,10 @@
 --      private.post_entry. Qué turnos y envíos tenía alguien a una hora se lo dice private.guard_slots; quién tenía el puesto, private.post_held_at.
 --      Recibir e iniciar turno pasan por private.entry_gate. La entrada a un sitio que no es suyo la da solo private.site_access_give, y a quien
 --      estaba lo saca solo private.handover_displace, antes de que se escriba la estancia.
+--   R34 "¿Quién avisa que alguien llegó y no puede recibir, y quién lo deja entrar antes de su hora?" (docs/disenos/llego-y-no-puede-recibir.md,
+--      C11; reglas base 4, 5 y 27): lo avisa solo public.guard_no_entry; el sí lo escribe solo public.shift_early_ok y lo lee private.post_entry;
+--      desde cuándo espera lo dice private.waiting_since; el margen del relevo lo cambia solo public.set_site_relief_early. Una alerta que
+--      venció sin que nadie la atendiera la cierra private.alert_expire, y solo se lo piden los relojes que saben cuándo vence cada una.
 --   R26 "¿Quién decide si hubo falta?" (docs/disenos/quien-decide-la-falta.md, C23 y C39; regla base 36): dueña private.fault_decides. Le
 --      preguntan las tres puertas (case_close, case_change y case_consequence_set) y el candado, private.alert_case_sync: nadie más pone un
 --      resultado con nombre ni una consecuencia. Si una alerta está por decidir lo contesta solo private.fault_undecided; cómo queda,
@@ -305,6 +309,7 @@ insert into pg_temp.titulos values
     ('public.guard_alert_threads', 2, 'solo lo muestra'),
     ('public.guard_context', 2, 'solo lo muestra'),
     ('public.guard_faults', 2, 'solo lo muestra'),
+    ('public.guard_no_entry', 1, 'dice el título que se verá'),
     ('public.guard_phone_claim', 1, 'dice el título que se verá'),
     ('public.my_cover_off', 2, 'otro título: no es el de una alerta'),
     ('public.my_notices', 2, 'otro título: no es el de una alerta'),
@@ -344,7 +349,7 @@ insert into pg_temp.escalera values
   (7, 'escribe "Ya no vaya"', 'Ya no vaya', array['private.cover_off_text', 'private.post_entry']),
   -- Todo lo que manda un aviso al teléfono. Una función nueva que mande uno tiene que entrar aquí a propósito: si es una alerta, no entra
   -- (la hace sonar private.alert_ring).
-  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['public.post_move', 'private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
+  (8, 'manda un aviso', '\mpush_enqueue\s*\(', array['public.post_move', 'public.guard_no_entry', 'public.shift_early_ok', 'private.alert_ring', 'private.alert_case_auto_event', 'private.alert_return_settle', 'private.cover_arrive_do', 'private.cover_arrived_apply', 'private.cover_keep',
       'private.cover_off_notify', 'private.entry_alert_open', 'private.entry_apply_pass', 'private.handover_displace', 'private.monitor_gap_tick', 'private.on_account_deactivated',
       'private.overstay_tick', 'private.panic_arrive_do', 'private.panic_message_notify', 'private.panic_ring', 'private.patrol_alarm_missed', 'private.patrol_notify',
       'private.photo_notify_one', 'private.photo_remind_due', 'private.photo_request_guard_msg', 'private.photo_request_outcome', 'private.presence_check',
@@ -668,7 +673,7 @@ create function pg_temp.mueven_turno() returns text language sql as $f$
 create function pg_temp.entran() returns text language sql as $f$
   select nullif(concat_ws('; ',
     'decide quién entra: ' || pg_temp.usan('private\.(guard_slots|post_held_at)\s*\(', array['private.post_entry', 'private.handover_displace']),
-    'le pregunta a la dueña sin pasar por la puerta: ' || pg_temp.usan('private\.post_entry\s*\(', array['private.entry_gate', 'public.guard_context']),
+    'le pregunta a la dueña sin pasar por la puerta: ' || pg_temp.usan('private\.post_entry\s*\(', array['private.entry_gate', 'public.guard_context', 'public.guard_no_entry', 'public.shift_early_ok']),
     'usa la puerta: ' || pg_temp.usan('private\.entry_gate\s*\(', array['private.submit_handover_do', 'private.register_verification_do']),
     'lee cómo era un turno: ' || pg_temp.usan('private\.shift_was\M', array['private.guard_slots', 'private.shift_was_write']),
     'da la entrada a un sitio: ' || pg_temp.usan('(?i)insert\s+into\s+(public\.)?(guard_temp_assignments|guard_sites)\M', array['private.site_access_give', 'public.save_site', 'private.guard_site_put']),
@@ -680,6 +685,14 @@ create function pg_temp.entran() returns text language sql as $f$
                 and g.tgenabled <> 'D' and (g.tgtype & 2) = 0) is distinct from array['a_handover_displace', 'a_post_stay']
            or exists (select 1 from pg_trigger g join pg_proc p on p.oid = g.tgfoid where g.tgrelid = 'public.post_handovers'::regclass and p.proname = 'handover_displace' and g.tgname <> 'a_handover_displace')
          then 'la estancia se escribe antes de decidir quién se queda' end), '') $f$;
+-- R34: quién hace por su cuenta algo de "llegó y no puede recibir".
+create function pg_temp.avisan_llegada() returns text language sql as $f$
+  select nullif(concat_ws('; ',
+    'abre o busca el aviso: ' || pg_temp.usan('''llego_sin_turno''', array['public.guard_no_entry', 'private.waiting_since', 'private.no_entry_tick', 'private.start_ends']),
+    'usa el sí de antes de hora: ' || pg_temp.usan('''early_ok''', array['public.shift_early_ok', 'private.post_entry']),
+    'pregunta desde cuándo espera: ' || pg_temp.usan('private\.waiting_since\s*\(', array['public.guard_no_entry', 'public.site_cover_open', 'private.shift_cover_do']),
+    'usa el margen del relevo: ' || pg_temp.usan('\mrelief_early_min\M', array['public.set_site_relief_early', 'private.post_entry']),
+    'cierra una vencida: ' || pg_temp.usan('private\.alert_expire\s*\(', array['private.no_entry_tick', 'private.location_marks_tick'])), '') $f$;
 -- R30: funciones que vuelven a deducir algo que el turno o el puesto ya dicen. Una por pregunta; nada = todo bien.
 create function pg_temp.turno_deducido(p_que text) returns text language sql as $f$
   select string_agg(q, ', ' order by q) from (
@@ -810,7 +823,9 @@ declare
     'private.panic_site_for', 'private.post_broken', 'private.post_no_shift', 'private.post_on_way', 'private.post_people', 'private.post_stay_place',
     'private.shift_apply', 'private.shift_cover_do', 'private.shift_double', 'private.shift_facts', 'private.track_turn',
     'public.alert_contacts', 'public.cover_cant_arrive', 'public.cover_delay', 'public.my_cover_pending', 'public.my_entry_qr',
-    'public.shift_cover_arrive', 'private.guard_slots', 'private.shift_unnamed'];
+    'public.shift_cover_arrive', 'private.guard_slots', 'private.shift_unnamed',
+    -- Dejar entrar antes de hora (R34) es sobre un turno que todavía no empieza.
+    'public.shift_early_ok'];
   -- R2
   pat_cola constant text := 'insert\s+into\s+(public\.|private\.)?push_outbox\M';
   duenas_cola constant text[] := array['private.push_enqueue'];
@@ -889,7 +904,7 @@ declare
     'public.client_patrol_day', 'public.client_visits', 'public.deactivate_unit_member', 'public.gate_devices_list',
     'public.gate_link_create', 'public.gatekeepers_list', 'public.get_site_face_templates', 'public.guard_app_info',
     'public.guard_beat_ticket', 'public.guard_context', 'public.guard_duty_ended', 'public.guard_log_detail',
-    'public.guard_phone_claim', 'public.guard_track_send', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
+    'public.guard_no_entry', 'public.guard_phone_claim', 'public.guard_track_send', 'public.mark_arrival', 'public.mark_late_seen', 'public.monitor_start',
     'public.monitor_status', 'public.my_alert_counts', 'public.my_client_sites', 'public.my_entry_qr',
     'public.novelty_to_incident', 'public.panic_answer', 'public.panic_coming', 'public.panic_lane_info', 'public.panic_route',
     'public.panic_sms_contacts', 'public.panic_sms_report', 'public.panic_ticket_issue', 'public.password_reset_effects',
@@ -1684,6 +1699,20 @@ begin
     v = 'ya no pregunta en la puerta: private.submit_handover_do; la estancia se escribe antes de decidir quién se queda');
   alter trigger b_handover_displace on public.post_handovers rename to a_handover_displace;
   execute w;
+
+  -- R34 (C11 de docs/disenos/llego-y-no-puede-recibir.md, reglas base 4, 5 y 27): quien llegó y no puede recibir.
+  v := pg_temp.avisan_llegada();
+  r := pg_temp.t(r, 'R34 C11 quién avisa que alguien llegó y quién lo deja entrar antes lo decide una sola función cada cosa' || coalesce(' (' || v || ')', ''), v is null);
+  create function private.zz_r34_avisa(p uuid) returns void language sql as $f$ select private.alert_open(p_kind => 'llego_sin_turno', p_company_id => p, p_source => 'other', p_source_id => p, p_severity => 'yellow', p_title => 'x') $f$;
+  create function private.zz_r34_deja(p uuid) returns void language sql as $f$ select private.shift_apply(p, 'early_ok', 'manual', now()) $f$;
+  create function private.zz_r34_espera(p uuid, q uuid) returns timestamptz language sql as $f$ select private.waiting_since(p, q) $f$;
+  create function private.zz_r34_margen(p uuid) returns void language sql as $f$ update public.sites set relief_early_min = 45 where id = p $f$;
+  create function private.zz_r34_vence(p uuid) returns void language sql as $f$ select private.alert_expire(p, 'x') $f$;
+  v := pg_temp.avisan_llegada();
+  r := pg_temp.t(r, 'S34 C11 detecta a quien abre ese aviso, autoriza, cambia el margen o cierra por su cuenta  [' || coalesce(v, 'nada') || ']',
+    v = 'abre o busca el aviso: private.zz_r34_avisa; usa el sí de antes de hora: private.zz_r34_deja; pregunta desde cuándo espera: private.zz_r34_espera; '
+      || 'usa el margen del relevo: private.zz_r34_margen; cierra una vencida: private.zz_r34_vence');
+  drop function private.zz_r34_avisa(uuid); drop function private.zz_r34_deja(uuid); drop function private.zz_r34_espera(uuid, uuid); drop function private.zz_r34_margen(uuid); drop function private.zz_r34_vence(uuid);
 
   -- R28 (C21 de docs/disenos/version-del-guarda-en-la-conversacion.md, regla base 36): la versión del guarda la lee quien diga la dueña.
   v := pg_temp.version_abierta();

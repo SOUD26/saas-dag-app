@@ -53,6 +53,7 @@ import 'track_notice.dart';
 import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
 import 'my_entry.dart';
+import 'no_entry_notice.dart';
 import 'pending_report_banner.dart';
 import 'que_paso.dart';
 import 'phone_gate.dart';
@@ -79,6 +80,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   bool _allThreads = false;
   bool _closing = false;
   bool _coverBusy = false;
+  int _entryTries = 0; // cuántas veces tocó "Revisar otra vez"
   Timer? _timer;
   StreamSubscription<dynamic>? _gpsWatch;
   GuardBeat? _beat;
@@ -1340,7 +1342,17 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         // Recibir su puesto, siempre arriba: antes de los mensajes.
         if (duty == null) ...[
           EntryQrNotice(siteId: s.siteId),
-          ReceivePost(entries: s.entries, people: CallPerson.of(site), onReceive: _startShift, onCall: _call, onAgain: s.refresh, now: s.serverNow),
+          ReceivePost(
+              entries: s.entries,
+              people: CallPerson.of(site),
+              onReceive: _startShift,
+              onCall: _call,
+              onAgain: () async {
+                await s.refresh();
+                if (mounted) setState(() => _entryTries++);
+              },
+              notice: s.siteId == null ? null : NoEntryNotice(session: s, siteId: s.siteId!, tries: _entryTries),
+              now: s.serverNow),
         ],
         if (duty != null && s.moveTo != null) PostMovedBanner(from: duty['name'] as String? ?? 'su puesto', to: s.moveTo!, onMove: _rotate),
         ReturnQuestionBanner(session: s),

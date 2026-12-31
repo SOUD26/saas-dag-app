@@ -5,7 +5,7 @@
 // en un mismo teléfono (los avisos del anterior dejan de llegar ahí). Tiempos reales.
 module.exports = async (aud) => {
   const { execFileSync } = require('child_process');
-  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
+  const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, alertas, limpiar, soltarTelefonos, pantalla, resultados, leToca, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo'), condomino = persona('resident'), cliente = persona('client');
   const ga = guarda(1), gb = guarda(2), gc = guarda(3);
@@ -25,10 +25,13 @@ module.exports = async (aud) => {
     await paso('208-1 Inicio con selfie y sin ubicación, sitio con "sin ubicación" en 7 min (lo normal son 10): a los 6 min no hay roja; sale "Inicio de turno sin ubicación (7 min)"', [adm, sup], async () => {
       sql(`delete from public.site_presence_timing where site_id = '${S.id}' and kind = 'gps';
            insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values ('${yoAdm.company_id}', '${S.id}', 'gps', 60, 420, true)`);
+      const turno = await leToca(admin, S, ga, garita);
       const t0 = Date.now();
       const cid = uuid();
       await ga.rpc('record_verification', { p_client_id: cid, p_site_id: S.id, p_device_id: null, p_kind: 'shift_start', p_method: 'password_fallback', p_face_score: null, p_matched_guard_id: null,
         p_lat: null, p_lng: null, p_fallback_reason: 'reconocimiento facial no instalado', p_photo_path: `${yoAdm.company_id}/${S.id}/${cid}.jpg`, p_happened_at: new Date().toISOString(), p_phone_key: ga.telefono });
+      // Aquí solo se mide la ubicación. Sin quitar el turno saldría también "Puesto sin guarda": nadie recibe Garita en este paso.
+      await admin.patch(`shifts?id=eq.${turno.id}`, { cancelled: true });
       const rojas = async () => (await alertas(admin, S)).filter((a) => /Inicio de turno sin ubicación/.test(a.title) && a.severity === 'red' && new Date(a.created_at).getTime() > t0);
       await dormir(360e3);
       if ((await rojas()).length) throw new Error('salió antes de los 7 min del sitio');

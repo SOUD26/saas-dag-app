@@ -107,11 +107,11 @@ module.exports = async (aud) => {
       const a = await esperar('el aviso sale solo', async () => { const x = await sinGuarda(); return x && x.cover_state !== 'en_camino' && x.color === 'rojo' && x; }, { max: 240, cada: 5 });
       return `${a.severity} · ${(a.detail || '').slice(0, 160)}`;
     });
-    await paso('213-G4 Lo reemplazan: el administrador lo manda y luego cambia a Guarda Tres. Al del teléfono le sale el aviso "Ya no vaya" y se le quita "Va a cubrir"', [], async () => {
+    await paso('213-G4 Lo reemplazan: el administrador lo manda y luego cambia a Guarda Dos. Al del teléfono le sale el aviso "Ya no vaya" y se le quita "Va a cubrir"', [], async () => {
       await manda(ga.id);
       await reabrir();
       t.ver('Va a cubrir PRUEBA Pendientes', 90); await respira();
-      await manda(gc.id, true);
+      await manda(gb.id, true); // Guarda Tres no: su turno de Garita sigue corriendo
       const n = sql(`select count(*) from public.push_outbox where user_id = '${ga.id}' and title ~ 'Ya no vaya'`) * 1;
       await dormir(75e3); await reabrir();
       const s = t.texto(); t.foto('213-g4-reemplazado');
@@ -120,7 +120,7 @@ module.exports = async (aud) => {
       return `avisos "Ya no vaya" en cola: ${n} (que suene con la pantalla bloqueada solo se ve en un teléfono real)`;
     });
     // Queda limpio para el cambio de puesto: nadie en camino y el teléfono otra vez en el sitio.
-    { const [p] = await gc.rpc('my_cover_pending', {}).catch(() => []); if (p) await gc.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'Prueba de Claude: se libera' }).catch(() => {}); }
+    { const [p] = await gb.rpc('my_cover_pending', {}).catch(() => []); if (p) await gb.rpc('cover_cant_arrive', { p_shift: p.shift_id, p_reason: 'otro', p_note: 'Prueba de Claude: se libera' }).catch(() => {}); }
     t.gps.en(GEO); await reabrir();
 
     await paso('218-0 Dos guardas en turno: el del teléfono recibe Garita principal y el otro, Portón', [], async () => {

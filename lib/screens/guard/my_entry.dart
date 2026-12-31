@@ -93,7 +93,7 @@ class CallPerson {
 
 /// Recibir el puesto que le toca, uno solo y sin escoger. Antes de su hora el botón está apagado y dice por qué; se enciende solo.
 class ReceivePost extends StatefulWidget {
-  const ReceivePost({super.key, required this.entries, required this.people, required this.onReceive, required this.onCall, required this.onAgain, this.now = DateTime.now});
+  const ReceivePost({super.key, required this.entries, required this.people, required this.onReceive, required this.onCall, required this.onAgain, this.notice, this.now = DateTime.now});
 
   /// Vacío (`null`): el servidor aún no ha dicho qué puesto le toca; al tocar, contesta él.
   final List<PostEntry>? entries;
@@ -103,6 +103,9 @@ class ReceivePost extends StatefulWidget {
 
   /// Vuelve a preguntarle al servidor: su supervisor acaba de cargarle el turno o de cambiarlo.
   final Future<void> Function() onAgain;
+
+  /// Debajo del motivo, mientras no puede recibir: si ya se avisó que está aquí.
+  final Widget? notice;
   final DateTime Function() now;
 
   @override
@@ -200,6 +203,7 @@ class _ReceivePostState extends State<ReceivePost> {
             style: TextStyle(fontSize: why == null ? 16 : 18, color: why == null ? gSoft : null, fontWeight: why == null ? null : FontWeight.w700)),
       ),
       if (!canTake) ...[
+        if (widget.notice != null) widget.notice!,
         if (widget.people.isNotEmpty) GuardButton(
             icon: Icons.phone_rounded,
             label: widget.people.first.role == 'Supervisor' ? 'Llamar a mi supervisor' : 'Llamar a ${widget.people.first.role.toLowerCase()}',

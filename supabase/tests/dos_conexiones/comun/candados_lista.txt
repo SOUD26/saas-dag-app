@@ -122,6 +122,7 @@ segunda private.alert_cause_thaw
 segunda private.alert_climb
 segunda private.alert_commit
 segunda private.alert_commit_write
+segunda private.alert_expire
 segunda private.alert_fact
 segunda private.alert_one_case
 segunda private.alert_first_response
@@ -139,7 +140,6 @@ segunda private.emergency_numbers_changed
 segunda private.entry_scan_add
 segunda private.fault_report
 segunda private.late_start_close
-segunda private.location_marks_tick
 segunda private.monitor_gap_tick
 segunda private.outside_to_case
 segunda private.panic_arrive_do
