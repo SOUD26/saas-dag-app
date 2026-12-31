@@ -62,13 +62,13 @@ Future<bool> moveGuard(BuildContext context, Map<dynamic, dynamic> g, List<PostS
   while (context.mounted) {
     final to = options.length == 1 ? options.first : await _pick(context, guard, options);
     if (to == null || !context.mounted) return false;
-    final go = await _ask(context, '¿Pasar a $guard a ${to.name}?', moveNotice(guard: guard, from: from, to: to), yes: 'Cambiar', no: 'Cancelar');
+    final go = await _ask(context, '¿Pasar a $guard a ${to.name}?', moveNotice(guard: guard, from: from, to: to), yes: 'Cambiar', no: 'No cambiar');
     if (!go) return false;
     try {
       var move = await _move(shift, to.id, swap: false);
       if (move.taken case final taken?) {
         if (!context.mounted) return false;
-        final swap = await _ask(context, '${to.name} es de otro guarda', taken, yes: 'Intercambiar', no: options.length == 1 ? 'Cancelar' : 'Escoger otro');
+        final swap = await _ask(context, '${to.name} es de otro guarda', taken, yes: 'Intercambiar', no: options.length == 1 ? 'No cambiar' : 'Escoger otro');
         if (!swap) {
           if (options.length == 1) return false;
           continue;

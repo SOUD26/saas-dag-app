@@ -77,7 +77,7 @@ void main() {
         find.text('Leo pasa de Garita a Portón. Tiene 5 minutos para recibirlo: si no, Portón va a sonar. '
             'Garita queda sin guarda cuando salga y también suena si nadie la recibe.'),
         findsOneWidget);
-    await tap(t, 'Cancelar');
+    await tap(t, 'No cambiar');
     expect(FakeSupabase.asked, isNot(contains('rpc/post_move')));
     expect(changed, isFalse);
     await tap(t, 'abrir');
