@@ -16,10 +16,14 @@ Cierra la tercera parte de "El turno es del puesto". Se publica el mismo día qu
 - Desde cuándo espera: `private.waiting_since`
 - Dejarlo entrar antes de su hora: `public.shift_early_ok`
 - Terminar el aviso que nadie atendió: `private.no_entry_tick`
+- Cerrar sola una alerta amarilla que venció: `private.alert_expire`
+- Cambiar el margen del relevo de un sitio: `public.set_site_relief_early`
 
 ## Cómo decide
 
 El teléfono manda `public.guard_no_entry` por la misma cola de siempre, apenas la puerta dice que no. El aviso no puede salir del rechazo: al rechazar, la base deshace todo lo de esa petición, también el aviso.
+
+Con GPS sale solo, sin tocar nada: al abrir la app, al volver a ella y con "Revisar otra vez". Desde su casa no se manda. Donde se marca con QR y el GPS no lo pone adentro, el guarda toca "Avisar que ya llegué" y escanea el de la entrada; una foto no vale. En la web no hay cámara para el QR, así que ese botón solo sale en el APK.
 
 - **A quién:** aviso corto y sin sirena al supervisor del sitio (regla base 4). Sin supervisor, a monitoreo; sin monitoreo, a administración (regla base 14). Queda en la lista de los tres. No sube de paso ni suena después.
 - **Cuándo:** no tiene turno, ya terminó, llegó más de 2 horas antes, o está alguien a quien le toca. Solo si el GPS dice que está en el sitio; donde se marca con QR, si escaneó el de la entrada. Uno abierto por guarda, aunque lo intente diez veces.
@@ -42,6 +46,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 ## Qué se borra
 
 - En `private.post_entry`: los 30 minutos escritos en el código
+- En `private.location_marks_tick`: el cierre de una alerta vencida, escrito ahí mismo. Pasa a `private.alert_expire`, que usan los dos relojes
 
 ## Qué más cambia
 
@@ -53,8 +58,12 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 - `private.start_ends`: el aviso termina cuando inicia o recibe
 - `public.site_cover_open` y `private.shift_cover_do`: si ya estaba esperando, cuentan desde que llegó
 - `lib/screens/guard/guard_store.dart`: la cola lleva el aviso
-- `lib/screens/guard/guard_home.dart`: dice que ya se avisó
-- `lib/screens/sites/alert_chat.dart`: los botones de ese aviso
+- `lib/screens/guard/no_entry_notice.dart` (nuevo): manda el aviso y dice que ya se avisó. `lib/screens/guard/my_entry.dart` y `lib/screens/guard/guard_home.dart` lo ponen debajo del motivo
+- `lib/screens/sites/no_entry_actions.dart` (nuevo): los botones de ese aviso. `lib/screens/sites/alert_chat.dart` los muestra
+- `lib/screens/sites/case_panel.dart`: en este aviso el botón de cerrar se llama "Cerrar aviso"
+- `lib/screens/supervisor/shift_cover.dart`: la ventana de cubrir puede abrir con un guarda ya escogido
+- `lib/screens/sites/site_data.dart`: lee el margen de la ficha
+- `test/guardados_clasificados_test.dart`: los tres guardados nuevos, en su lista
 - `supabase/tests/una_regla_un_dueno.sql`: nadie más abre `llego_sin_turno` ni escribe `early_ok`, con su función plantada
 - `supabase/tests/dos_conexiones/comun/candados_lista.txt`: los caminos nuevos
 
@@ -63,6 +72,9 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | Quién | Cuándo | Texto |
 |---|---|---|
 | Guarda | Le avisaron al supervisor | Debajo del motivo: "Ya le avisamos que usted está aquí." |
+| Guarda | Está en el sitio y no hay señal | "No hay señal. Apenas vuelva, le avisamos que usted está aquí." |
+| Guarda | Sitio con QR, el GPS no lo pone adentro | Botón "Avisar que ya llegué", y debajo "Escanee el QR de la entrada" |
+| Guarda | No pudo leer el QR | "No se pudo avisar. Sin leer el QR de la entrada no se puede avisar que usted está aquí. Llame a su supervisor." |
 | Guarda | Lo autorizan | "Ya puede recibir su puesto. Sahir lo autorizó a entrar antes de su hora. Abra la app y toque «Recibir Garita»." |
 | Supervisor | Aviso | "Ana llegó a Casa y no puede recibir. Toque para ver por qué y qué puede hacer." |
 | Los tres | En la lista, sin turno, terminado u ocupado | "Ana llegó a Casa a las 12:00 PM. La app le dijo: «No tiene turnos asignados en Casa. Por favor llame a su supervisor.» Si hay un puesto que pide guarda, asígneselo. Si no, llámelo para decirle qué hacer y cierre este aviso." |
@@ -73,7 +85,8 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | Quien autoriza | Listo | "Ana ya puede recibir Garita. Le avisamos a su teléfono." |
 | Quien autoriza | El turno ya no está | "Ese turno ya no existe o ya terminó." |
 | Quien autoriza | Sin permiso | "Usted no puede asignar puestos en este sitio. Llame a la administración." |
-| Administrador | Ficha del sitio | "El relevo puede recibir desde __ minutos antes de su hora (de 10 a 120)." |
+| Administrador | Ficha del sitio | "Minutos antes para el relevo", y debajo "El relevo puede recibir desde estos minutos antes de su hora (de 10 a 120)." |
+| Administrador | Escribe menos de 10 o más de 120 | "El relevo puede recibir desde 10 hasta 120 minutos antes de su hora." |
 
 ## Casos
 
@@ -88,7 +101,7 @@ Es una fila propia en la tabla de alertas (regla base 18): `llego_sin_turno`. Si
 | C7 | Autorizar antes de hora: el guarda y un supervisor de otro sitio, no; el del sitio y administración, sí; monitoreo, solo con permiso. Después, el guarda entra 5 horas antes | `supabase/tests/llego_y_no_puede_recibir.sql` |
 | C8 | Sitio con el margen en 60 minutos: el relevo entra a los 50. Fuera de 10 a 120 no se guarda | `supabase/tests/llego_y_no_puede_recibir.sql` |
 | C9 | Llegó sin señal: el aviso sale cuando vuelve y dice desde qué hora está. Si para entonces ya recibió, no sale | `supabase/tests/llego_y_no_puede_recibir.sql` |
-| C10 | Está dentro de la app a 360 píxeles: se lee el motivo, el aviso y el botón | `test/llego_y_no_puede_recibir_test.dart` |
+| C10 | Está dentro de la app a 360 píxeles: el aviso sale solo y se lee el motivo, que ya se avisó y el botón de llamar. Desde su casa no sale. Si la base no avisó a nadie, no dice que sí | `test/llego_y_no_puede_recibir_test.dart` |
 | C11 | Una función nueva que abra ese aviso o autorice por su cuenta sale en rojo | `supabase/tests/una_regla_un_dueno.sql` |
 | C12 | Leo tiene turno en Garita y toca Portón: lee "Su turno es en Garita, no en Portón" y no nace ningún aviso. Ningún aviso nace sin motivo escrito | `supabase/tests/llego_y_no_puede_recibir.sql` |
 | C13 | Ana sin turno y todos los puestos con guarda: el aviso no ofrece asignar, dice por qué, y se puede llamar y cerrar. Si alguien lo intenta igual, la base lo rechaza | `supabase/tests/llego_y_no_puede_recibir.sql` y `test/llego_y_no_puede_recibir_test.dart` |
