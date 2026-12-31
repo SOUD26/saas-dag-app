@@ -10,7 +10,7 @@ q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 r=""; t() { if [ "$2" = "1" ]; then r="$r"$'\n'"$1: ok"; else r="$r"$'\n'"$1: FALLA"; fi; }
 id() { cat /proc/sys/kernel/random/uuid; }
 q -c "grant usage on schema extensions to public" -f "$COMUN/latido.sql" -f "$COMUN/puerta.sql" -c "grant usage on schema puerta, latido to public" \
-  -c "create table puerta.casos (n text primary key, c latido.caso, juan uuid, llave text)" > "$TMP/prep" || { echo "INFORME: FALLA no se pudo preparar: $(grep -m1 ERROR "$TMP/prep")"; exit 1; }
+  -c "create table puerta.casos (n text primary key, c latido.caso, juan uuid, llave text) with (autovacuum_enabled = false)" > "$TMP/prep" || { echo "INFORME: FALLA no se pudo preparar: $(grep -m1 ERROR "$TMP/prep")"; exit 1; }
 nuevo() { q -c "insert into puerta.casos (n, c) select '$1', latido.caso()" -c "update puerta.casos set juan = puerta.otro_guarda(c), llave = puerta.llave((c).g, (c).k) where n = '$1'" > /dev/null; }
 de() { q -c "select $2 from puerta.casos where n = '$1'"; }
 # Una anotación de Beto, de hace una hora. Quién la lleva: "llave", "beto" o "juan" (con su sesión, lo de Beto). Imprime la respuesta.

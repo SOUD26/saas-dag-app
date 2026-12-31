@@ -17,7 +17,7 @@ PGB="$(command -v pgbench || ls /usr/lib/postgresql/*/bin/pgbench 2>/dev/null | 
 TOTAL=$((TELEFONOS * NOTAS))
 # Cada teléfono con su guarda, su sitio y sus dos llaves; un compañero del mismo sitio para el "Voy". Las anotaciones, con el id que les puso el teléfono.
 q -c "set request.jwt.claims = '{}'" -c "grant usage on schema extensions to public" -f "$COMUN/latido.sql" -f "$COMUN/puerta.sql" -c "grant usage on schema puerta, latido to public" \
-  -c "create table puerta.tel (n int primary key, c latido.caso, juan uuid, llave text)" \
+  -c "create table puerta.tel (n int primary key, c latido.caso, juan uuid, llave text) with (autovacuum_enabled = false)" \
   -c "insert into puerta.tel (n, c) select i, latido.caso() from generate_series(0, $TELEFONOS - 1) i" \
   -c "set session_replication_role = replica; do \$\$ declare x record; co uuid; begin for x in select * from puerta.tel where n >= $EMPRESAS loop
         select (c).co into co from puerta.tel where n = x.n % $EMPRESAS;
@@ -28,7 +28,7 @@ q -c "set request.jwt.claims = '{}'" -c "grant usage on schema extensions to pub
   -c "select puerta.modulos((c).co) from puerta.tel where n < $EMPRESAS" -c "update public.sites set visitor_control = true" \
   -c "update puerta.tel set juan = puerta.otro_guarda(c), llave = puerta.llave((c).g, (c).k)" \
   -c "insert into public.post_handovers (company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select (c).co, (c).s, (c).po, juan, 'reception', now(), now() from puerta.tel" \
-  -c "create table puerta.nota as select t.n, i, gen_random_uuid() as id, null::uuid as antes, '' as clase from puerta.tel t, generate_series(1, $NOTAS) i" \
+  -c "create table puerta.nota with (autovacuum_enabled = false) as select t.n, i, gen_random_uuid() as id, null::uuid as antes, '' as clase from puerta.tel t, generate_series(1, $NOTAS) i" \
   -c "alter table puerta.nota add primary key (n, i)" \
   -c "update puerta.nota x set clase = case x.i % 4 when 0 then 'entry' when 3 then 'evidence' else 'log' end, antes = (select a.id from puerta.nota a where a.n = x.n and a.i = x.i - 1)" \
   -c "alter table puerta.nota add d jsonb, add dicho interval" \
