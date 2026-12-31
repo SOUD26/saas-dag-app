@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
@@ -24,6 +24,7 @@ import '../../phone_clock.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../push/notice_router.dart';
+import '../../push/phone_setup.dart' show SetupCover;
 import '../../push/push.dart' show ensureAlarmReady;
 import '../../push/push_status.dart';
 import '../../panic/panic_sms.dart';
@@ -99,8 +100,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     unawaited(PanicVoy.resume());
     unawaited(_voyNotice());
     _open();
-    // SMS de respaldo del pánico: se pide el permiso una vez (solo en el APK).
-    if (NativeAlarm.available) Permission.sms.request();
   }
 
   @override
@@ -418,10 +417,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     try {
       _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
     } catch (_) {}
+    // La vuelta de 45 s no espera a ningún aviso: también manda lo que quedó en la cola.
+    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
+    unawaited(_openCaseNotice());
     await _askBeatNotice();
     unawaited(_askTrackNotice());
-    unawaited(_openCaseNotice());
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
   }
 
   /// "Voy" tocado en la alarma de pánico de un compañero: se registra YA (no espera a ninguna pantalla) y se muestra a quién va.
@@ -493,6 +493,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     final key = 'beat_notice:${widget.profile.id}';
     if (prefs.getBool(key) != true) {
+      await SetupCover.clear();
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -517,7 +518,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   final _trackNotice = TrackNotice();
   Future<void> _askTrackNotice() async {
     final beat = _beat;
-    if (beat == null || !mounted || _voying) return;
+    if (beat == null || !beat.enabled || !mounted || _voying || SetupCover.on) return;
     if (await _trackNotice.ask(context, guard: widget.profile.id, asked: beat.trackNotice)) beat.trackNotice = 0;
   }
 
