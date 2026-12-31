@@ -29,8 +29,8 @@ const listaSql = 'supabase/tests/orden_de_las_listas.sql';
 /// Una consulta con orden: archivo, tabla, forma, columna y desempate.
 typedef Consulta = (String, String, String, String, String);
 
-final _forma = RegExp(r"\.(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo)\(([^()]*)\)");
-final _llamada = RegExp(r"\.\s*(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo)\b"); // toda mención, se pueda leer o no
+final _forma = RegExp(r"\.(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo|primeroLoPendiente)\(([^()]*)\)");
+final _llamada = RegExp(r"\.\s*(ordenDeLaEmpresa|alfabetico|primeroLoMasViejo|primeroLoMasNuevo|primeroLoPendiente)\b"); // toda mención, se pueda leer o no
 final _tabla = RegExp(r"supabase\s*\.from\(\s*'(\w+)'\s*\)");
 
 /// Las consultas con orden de un archivo. Lanza si la columna no está escrita ahí mismo: no se podría comprobar.
@@ -120,11 +120,13 @@ void main() {
     await supabase.from('sites').select().alfabetico('name');
     await supabase.from('sites').select().primeroLoMasViejo('created_at', desempate: 'id');
     await supabase.from('sites').select().primeroLoMasNuevo('created_at');
+    await supabase.from('sites').select().primeroLoPendiente('closed_at', desempate: 'created_at');
     expect(pedidos, [
       'sort_order.asc.nullslast,name.asc.nullslast',
       'name.asc.nullslast',
       'created_at.asc.nullslast,id.asc.nullslast',
       'created_at.desc.nullslast',
+      'closed_at.desc.nullsfirst,created_at.desc.nullslast',
     ]);
   });
 

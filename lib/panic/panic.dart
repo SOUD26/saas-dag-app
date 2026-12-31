@@ -679,46 +679,87 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  static String get _since => DateTime.now().toUtc().subtract(const Duration(hours: 12)).toIso8601String();
   static String? get _me => supabase.auth.currentUser?.id;
   static List<Map<String, dynamic>> _maps(Object? rows) => List<Map<String, dynamic>>.from(rows as List);
 
   // ─── Qué se lee, y qué hace sonar ───
   //
-  // La sirena se decide apenas contesta [_list]. Lo que acompaña (ayuda en camino, franja, quién dijo "Voy") son lecturas
-  // aparte: si se cuelgan, no detienen nada.
+  // UNA pregunta, urgente: los pánicos sin cerrar que esta persona puede ver. De la misma respuesta salen lo que suena, lo que
+  // atiende ([panicParts]) y la franja, en ese orden: primero la sirena. Lo que acompaña (si le toca, quién dijo "Voy", teléfonos,
+  // qué pasó con uno que ya no viene) son lecturas aparte: si se cuelgan, no detienen nada.
 
-  /// Los pánicos sin atender. Sin señal se queda lo que había, y sigue sonando.
+  /// "Sin cerrar" se decide aquí y en ningún otro lado. Lo que nadie atiende viene siempre delante: uno viejo que el servidor
+  /// reabre no queda detrás de los casos que la empresa no ha cerrado.
+  Future<List<Map<String, dynamic>>> _askOpen(int most) async => _maps(await supabase
+      .from('panic_events')
+      .select('*, sites(name, lat, lng)') // toda la fila: sigue sirviendo si la base aún no tiene una columna nueva
+      .isFilter('closed_at', null)
+      .primeroLoPendiente('attended_at', desempate: 'created_at')
+      .limit(most));
+
+  /// Cuántos trae cada vuelta: lo que pesa no crece con lo que la empresa deja sin cerrar.
+  static const _page = 100;
+
+  /// Sin señal se queda lo que había, y sigue sonando.
   late final _list = Ritmo.urgent(
     () async {
       final knows = {..._taken}; // sale después de contestarlos: lo que diga de ellos ya es lo nuevo
-      final rows = await supabase
-          .from('panic_events')
-          .select('*, sites(name, lat, lng)')
-          .isFilter('attended_at', null)
-          .gt('created_at', _since)
-          .primeroLoMasNuevo('created_at')
-          .limit(kMaxRows);
-      return (knows: knows, rows: _maps(rows));
+      return (knows: knows, rows: await _askOpen(_page));
     },
     every: Every.panics,
     got: (r) {
-      _rows = r.rows;
+      _first = r.rows;
+      _more = r.rows.length == _page && r.rows.last['attended_at'] == null; // hasta el último está sin atender: puede haber más
+      _beyond = [if (_more) for (final e in _beyond) if (!r.knows.contains(e['id'])) e];
       _taken.removeAll(r.knows);
-      _decide();
+      _sort();
+      // Si acaba de contestar uno, lo que venía en camino salió antes y lo haría sonar otra vez.
+      if (_more) r.knows.isEmpty ? _moreList.notice() : unawaited(_moreList.renew());
       if (_unsure.isNotEmpty) _turnMine.notice();
       final acted = _acted;
       _acted = false;
-      for (final x in [_mineList, if (_hasBanner) _bannerList, _peersList]) {
-        acted ? unawaited(x.now()) : x.notice();
-      }
+      acted ? unawaited(_peersList.now()) : _peersList.notice();
       return true;
     },
     onBeat: () {
       if (_ownContacts) _freshContacts();
     },
   );
+
+  /// Los que no cupieron en [_list]. Sale solo si los primeros están todos sin atender, y no los detiene: ya sonaron.
+  late final _moreList = Ritmo.urgent(
+    () => _askOpen(kMaxRows),
+    every: Every.panics,
+    clock: false, // sale con cada respuesta de la lista
+    got: (rows) {
+      if (!_more) return true; // ya caben todos en la primera
+      _beyond = rows;
+      _sort();
+      if (_unsure.isNotEmpty) _turnMine.notice();
+      _morePeers();
+      return true;
+    },
+  );
+
+  List<Map<String, dynamic>> _first = const [], _beyond = const [];
+  bool _more = false;
+
+  /// Los que nadie atiende.
   List<Map<String, dynamic>> _rows = const [];
+
+  /// Reparte la respuesta. La sirena va primero: un error en lo que sigue ya no la calla ni la atrasa.
+  void _sort() {
+    final ids = {for (final e in _first) e['id']};
+    final all = [..._first, for (final e in _beyond) if (!ids.contains(e['id'])) e];
+    // Uno recién contestado aquí: esta respuesta salió antes, así que de ese no dice nada.
+    final told = {for (final e in all) if (!_taken.contains(e['id'])) e['id'] as String: e};
+    final parts = panicParts(told.values, me: _me, now: PanicHost.time());
+    _rows = parts.waiting;
+    _decide(told: told);
+    _keepMine(parts.mine, told);
+    _follow();
+    if (_hasBanner) setState(() => _banner = PanicOpenBanner.sortForBanner(all));
+  }
 
   /// ¿Le toca a esta persona lo que [_unsure] no puede saber? Al administrador, si está cubriendo monitoreo (le suena en la primera
   /// ola, como a cualquier operador). Al supervisor, el SOS de un guarda que no está de turno, si el servidor lo dice.
@@ -741,6 +782,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         ..addAll(r.mine);
       _answered.addAll(r.about);
       _decide();
+      _follow();
       _morePeers();
       return true;
     },
@@ -750,6 +792,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       if (_isAdmin) return;
       _toldMine.addAll(_asking);
       _decide();
+      _follow();
     },
   );
   Set<String> _asking = const {};
@@ -763,8 +806,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   bool get _isAdmin => widget.profile.role == AppRole.companyAdmin;
 
   /// Orden de aviso (Isaac): primero el supervisor del sitio; la administración solo si nadie lo atendió en 2 min o si el sitio no
-  /// tiene supervisor (el servidor marca escalated_at). Cerrado o propio no es alarma para esta persona. Se filtra aquí y no en la
-  /// consulta para que la pantalla siga sirviendo si la base aún no tiene la columna `closed_at`.
+  /// tiene supervisor (el servidor marca escalated_at). El propio no es alarma para esta persona.
   /// [sure]: solo lo que le toca sin preguntar nada más.
   List<Map<String, dynamic>> _alarms({required bool sure}) => panicAlarmRows(
         [for (final e in _rows) if (!_taken.contains(e['id'])) e],
@@ -779,9 +821,10 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     return {for (final e in _alarms(sure: false)) if (!sure.contains(e['id'])) e['id'] as String};
   }
 
-  /// Qué suena y qué se ve, con lo que se sabe ahora.
-  void _decide() {
+  /// Qué suena y qué se ve, con lo que se sabe ahora. [told]: los pánicos de la respuesta que acaba de llegar.
+  void _decide({Map<String, Map<String, dynamic>> told = const {}}) {
     final before = _open;
+    final big = {for (final e in _full) e['id']}; // lo que tenía en la pantalla grande
     final unsure = _unsure;
     _toldMine.retainAll(unsure);
     _answered.retainAll(unsure);
@@ -796,59 +839,50 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       _mineHidden.remove(e['id']);
       _left.remove(e['id']);
     }
-    // Estaba a la vista y ya no viene: hay que saber por qué.
+    _syncAlarm();
+    // Estaba a la vista y ya no suena: la misma respuesta dice por qué. Si ya no viene, hay que preguntarlo.
     for (final e in before) {
       final id = e['id'] as String;
       if (_open.any((x) => x['id'] == id)) continue;
-      _left[id] = _LeftPanic(e, _answers[id], big: !_minimized.containsKey(id));
+      final x = _left[id] = _LeftPanic(e, _answers[id], big: big.contains(id));
       if (_answers[id] != PanicStep.sending) _answers.remove(id);
+      if (told[id] case final now?) setState(() => _leave(id, x, now, byMe: false));
     }
+  }
+
+  /// Lo que hace falta preguntar después de repartir.
+  void _follow() {
     _whatHappened();
     _askNums();
-    _syncAlarm();
   }
 
   /// "Ayuda en camino" vive en el servidor, no solo en la memoria de la app: si quien atendió sale de la app (o
   /// el teléfono la cierra), al volver la pantalla naranja regresa con su "LLEGUÉ AL SITIO". A monitoreo, que atiende a
   /// distancia y no marca llegada, le vuelve reducida a la pastilla. Si deja de venir, sigue a la vista hasta saber por qué.
-  late final _mineList = Ritmo(
-    () async => _me == null
-        ? null
-        : _maps(await supabase
-            .from('panic_events')
-            .select('*, sites(name, lat, lng)')
-            .eq('attended_by', _me!)
-            .isFilter('closed_at', null)
-            .gt('created_at', _since)
-            .primeroLoMasNuevo('created_at')
-            .limit(kMaxRows)),
-    every: Every.panics,
-    clock: false,
-    got: (rows) {
-      if (rows == null) return true;
-      final ids = {for (final e in rows) e['id'] as String};
-      setState(() {
-        for (final e in rows) {
-          final id = e['id'] as String;
-          // La ayuda ya llegó: solo sigue en pantalla para quien acaba de marcarlo, hasta que lo oculte.
-          if (e['help_arrived_at'] != null && !(_arrived.contains(id) && _mine.containsKey(id))) {
-            _mine.remove(id);
-            continue;
-          }
-          if (_remote && !_mine.containsKey(id)) _mineHidden.add(id);
-          _mine[id] = e;
-        }
-        for (final m in _mine.entries) {
-          if (!ids.contains(m.key)) _left.putIfAbsent(m.key, () => _LeftPanic(m.value, PanicStep.done, big: !_mineHidden.contains(m.key)));
-        }
-      });
-      _mineHidden.removeWhere((id) => !_mine.containsKey(id));
-      _whatHappened();
-      _morePeers();
-      _askNums();
-      return true;
-    },
-  );
+  void _keepMine(List<Map<String, dynamic>> rows, Map<String, Map<String, dynamic>> told) {
+    final ids = {for (final e in rows) e['id']};
+    setState(() {
+      rows.forEach(_takeMine);
+      for (final m in [..._mine.entries]) {
+        if (ids.contains(m.key) || _taken.contains(m.key) || _left.containsKey(m.key)) continue;
+        final x = _left[m.key] = _LeftPanic(m.value, PanicStep.done, big: !_mineHidden.contains(m.key));
+        if (told[m.key] case final now?) _leave(m.key, x, now, byMe: false);
+      }
+    });
+    _mineHidden.removeWhere((id) => !_mine.containsKey(id));
+  }
+
+  /// La fila [e], que esta persona atiende.
+  void _takeMine(Map<String, dynamic> e) {
+    final id = e['id'] as String;
+    // La ayuda ya llegó: solo sigue en pantalla para quien acaba de marcarlo, hasta que lo oculte.
+    if (e['help_arrived_at'] != null && !(_arrived.contains(id) && _mine.containsKey(id))) {
+      _mine.remove(id);
+      return;
+    }
+    if (_remote && !_mine.containsKey(id)) _mineHidden.add(id);
+    _mine[id] = e;
+  }
 
   /// Un pánico que estaba a la vista dejó de venir: se lee su fila y [PanicAnswer.after] dice qué queda. Si no se pudo leer,
   /// no se dice nada y se pregunta otra vez. A quien lee "ahora lo atiende otro" se le sigue diciendo lo que pase.
@@ -888,6 +922,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
         }
       });
       if (_asksLeft.isEmpty) _leftList.pause();
+      _morePeers();
       return true;
     },
   );
@@ -908,13 +943,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     } else if (e['attended_at'] == null) {
       what = PanicFact.rings;
     } else if (e['attended_by'] == _me) {
-      // Quedó, desde aquí o desde otro teléfono: su pantalla es "ayuda en camino", y la trae [_mineList].
+      // Quedó, desde aquí o desde otro teléfono: su pantalla es "ayuda en camino", hasta que deja de ser reciente.
       _left.remove(id);
-      if (x.step == PanicStep.done) {
-        _mine.remove(id); // tiene más de 12 horas: ya no se trae
-      } else {
-        unawaited(_mineList.renew());
-      }
+      panicIsFresh(e, PanicHost.time()) ? _takeMine(e) : _mine.remove(id);
       return;
     } else {
       what = PanicFact.other;
@@ -954,23 +985,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   PanicScreen _openRow(Map<String, dynamic> e, bool mine) =>
       PanicScreens.of(!mine ? 'suena' : (_arrived.contains(e['id']) ? 'llego' : PanicStep.done.key), _eye);
 
-  /// Pánicos abiertos que este usuario puede ver (los permisos de la base deciden cuáles), atendidos o no y sin
-  /// tope de horas: mientras el caso siga abierto, la franja sigue arriba.
-  late final _bannerList = Ritmo(
-    () async => _maps(await supabase
-        .from('panic_events')
-        .select('*, sites(name)') // toda la fila: sigue sirviendo si la base aún no tiene una columna nueva
-        .isFilter('closed_at', null)
-        .primeroLoMasNuevo('created_at')
-        .limit(20)),
-    every: Every.panics,
-    clock: false,
-    got: (rows) {
-      setState(() => _banner = PanicOpenBanner.sortForBanner(rows));
-      return true;
-    },
-  );
-
   Set<String> get _peersOf => {for (final e in _open) e['id'] as String, ..._mine.keys};
   Set<String> _peersAsked = const {};
 
@@ -1005,9 +1019,9 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
     },
   );
 
-  List<Ritmo<Object?>> get _all => [_list, _turnMine, _mineList, _bannerList, _peersList, _numsList, _leftList];
+  List<Ritmo<Object?>> get _all => [_list, _moreList, _turnMine, _peersList, _numsList, _leftList];
 
-  bool _acted = false; // lo que acompaña a la lista tampoco espera su turno
+  bool _acted = false; // quién dijo "Voy" tampoco espera su turno
 
   /// La persona hizo algo (atendió, cerró, volvió de un caso): se pone al día ya. Termina cuando contestó la lista.
   Future<void> _load() {
@@ -1224,7 +1238,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
   /// En qué va la respuesta a cada pánico que esta persona tocó atender. Qué se calla y qué se dice: [PanicAnswer].
   final Map<String, PanicStep> _answers = {};
 
-  /// Contestados aquí. Dejan de ser alarma hasta que conteste una lista que salió después: tarde lo que tarde, y falle lo que falle.
+  /// Contestados aquí ("VOY" o "LLEGUÉ", y el servidor aceptó). Lo que diga de ellos una lista que salió antes no cuenta: tarde lo
+  /// que tarde, y falle lo que falle.
   final Set<String> _taken = {};
 
   /// Avisa primero y calla después: la sirena sigue hasta que el servidor conteste.
@@ -1267,7 +1282,6 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       _open.removeWhere((x) => x['id'] == id);
     });
     _taken.add(id);
-    if (r.answer == true) unawaited(_mineList.renew()); // la que venía en camino todavía no lo trae como suyo
     _syncAlarm();
     if (r.answer == false) _whatHappened();
     await _load();
@@ -1291,7 +1305,8 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
       if (m['closed'] == true) await _load(); // ya se cerró: la pantalla se va sola
       if (m['ok'] == true) {
         _arrived.add(e['id'] as String);
-        unawaited(_mineList.renew()); // la que venía en camino todavía no trae la llegada
+        _taken.add(e['id'] as String); // la respuesta que venía en camino todavía no trae la llegada
+        unawaited(_load());
       } else {
         // Sin lectura, el motivo del teléfono (permiso, GPS apagado) es más útil que el genérico del servidor.
         _say(e, gps.problem ?? '${m['message'] ?? 'No se pudo marcar la llegada.'}');
