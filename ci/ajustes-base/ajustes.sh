@@ -66,7 +66,7 @@ case "$QUE" in
         and ((has("db_pool") | not) or (.db_pool | type == "number" and . >= 4 and . <= 20))
         and ((has("shared_buffers") | not) or .shared_buffers == null or (.shared_buffers | type == "string" and test("^[0-9]+MB$") and (rtrimstr("MB") | tonumber) >= 96)))' "$VALORES" >/dev/null \
       || { echo "::error::valores.json: solo shared_buffers (desde 96MB, o null = automático) y db_pool (4 a 20; no acepta null)"; exit 1; }
-    for c in shared_buffers db_pool; do
+    for c in db_pool shared_buffers; do # db_pool primero: con la base recién reiniciada, la API no alcanza a tomarlo y contesta 500
       if ! jq -e --arg b "$CUAL" --arg c "$c" '.[$b] // {} | has($c)' "$VALORES" >/dev/null; then echo "$CUAL $c: no está en valores.json, no se toca"; continue; fi
       quiero=$(jq -c --arg b "$CUAL" --arg c "$c" '.[$b][$c]' "$VALORES"); habia=$(hay "$c")
       if [ "$quiero" = "$habia" ]; then echo "$CUAL $c: ya está en $quiero"; continue; fi

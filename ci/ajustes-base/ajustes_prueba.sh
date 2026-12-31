@@ -24,6 +24,7 @@ de_cero() { rm -f "$J/caida" "$J/rechaza" "$J/ignora"; echo '{}' > "$J/pg"; echo
 V='{"staging":{"shared_buffers":"128MB","db_pool":5}}'
 de_cero; caso "aplica los dos en staging" 0 "$V" staging aplicar
 mira "le habla solo a staging, con reinicio" 'grep -q "PUT .*vculw.*restart_database" "$J/pedidos" && ! grep -q tkjga "$J/pedidos"'
+mira "las conexiones van antes del reinicio" '[ "$(grep -oE "^(PATCH|PUT)" "$J/pedidos" | tr "\n" " ")" = "PATCH PUT " ]'
 caso "repetir no cambia nada" 0 "$V" staging aplicar;  mira "sin PUT ni PATCH al repetir" '! grep -qE "^(PUT|PATCH)" "$J/pedidos"'
 de_cero; caso "la real, si no está en el archivo, no se toca" 0 "$V" real aplicar; mira "la real no recibió cambios" '! grep -qE "^(PUT|PATCH)" "$J/pedidos"'
 de_cero; echo '{"shared_buffers":"128MB","work_mem":"4MB"}' > "$J/pg"; echo '{"db_pool":5}' > "$J/api"; caso "volver atrás" 0 '{"real":{"shared_buffers":null,"db_pool":10}}' real aplicar

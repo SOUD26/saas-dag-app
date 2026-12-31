@@ -88,8 +88,8 @@ jobs:
             bash ci/ajustes-base/ajustes.sh staging memoria
           }
           {
-            fase "automático 1" /tmp/automatico.json "" && fase "ajustado 1" ci/ajustes-base/valores.json 1 &&
-            fase "automático 2" /tmp/automatico.json "" && fase "ajustado 2" ci/ajustes-base/valores.json 1
+            fase "ajustado 1" ci/ajustes-base/valores.json 1 && fase "automático 1" /tmp/automatico.json "" &&
+            fase "ajustado 2" ci/ajustes-base/valores.json 1 && fase "automático 2" /tmp/automatico.json ""
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Dejar el staging como dice el archivo
         if: always() && steps.fila.outcome == 'success'
