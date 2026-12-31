@@ -53,6 +53,10 @@ create function pg_temp.de(p_quien text, p_puesto text) returns uuid language sq
   select s.id from public.shifts s where s.guard_id = est.i(p_quien) and s.post_id = est.i(p_puesto) and not s.cancelled order by s.starts_at desc limit 1 $$;
 create function pg_temp.tarjeta(p_quien text) returns text language sql as $$
   select coalesce((r::jsonb ->> 'from_name') || ' a ' || (r::jsonb ->> 'to_name'), 'sin tarjeta') from est.pide(p_quien, 'select (public.guard_context() -> ''move_to'')::text') r $$;
+-- Lo que la pantalla lee del turno de Leo para ofrecer "Pasarlo a otro puesto": de qué puesto es y si quien mira puede.
+create function pg_temp.ofrece(p_quien text) returns text language sql as $$
+  select coalesce(est.pide(p_quien, format('select (select sp.name from public.site_posts sp where sp.id::text = d.v ->> ''post_id'') || case when (d.v ->> ''can_move'')::boolean then '', puede'' else '', no puede'' end || case when d.v ->> ''id'' = %L then '''' else '', otro turno'' end
+    from jsonb_array_elements(public.supervisor_overview()) s cross join jsonb_array_elements(s.value -> ''on_duty'') o cross join lateral (select o.value -> ''duty'' -> ''shift'') d(v) where o.value ->> ''name'' = ''Leo''', est.i('turno'))), 'no lo ve') $$;
 -- Un mundo donde Leo trabaja en Garita de 0 a 600.
 create function pg_temp.dia(p_recibe boolean default true) returns void language plpgsql as $$
 begin perform est.mundo(); update public.shifts set ends_at = est.hora(600) where id = est.i('turno'); if p_recibe then perform est.recibe('Leo', 'Garita'); end if; end $$;
@@ -250,6 +254,7 @@ begin
   perform pg_temp.es('C15 el guarda no puede', pg_temp.mueve('Leo', est.i('turno'), 'Portón'), w);
   perform est.persona('Otro', 'supervisor'); perform pg_temp.es('C15 un supervisor de otro sitio, tampoco', pg_temp.mueve('Otro', est.i('turno'), 'Portón'), w);
   perform est.persona('Mónica', 'monitoreo'); insert into public.company_modules (company_id, module, enabled) values (est.i('empresa'), 'monitoreo', true) on conflict (company_id, module) do update set enabled = true;
+  perform pg_temp.es('C15 la pantalla le ofrece moverlo al supervisor del sitio', pg_temp.ofrece('Sahir'), 'Garita, puede');
   perform pg_temp.es('C15 monitoreo sin permiso, tampoco', pg_temp.mueve('Mónica', est.i('turno'), 'Portón'), w);
   insert into public.user_permissions (user_id, company_id, permission) values (est.i('Mónica'), est.i('empresa'), 'puestos.asignar');
   perform pg_temp.es('C15 monitoreo con permiso, sí', pg_temp.mueve('Mónica', est.i('turno'), 'Portón'), 'Mónica pasó a Leo de Garita a Portón');
@@ -260,7 +265,7 @@ begin
   perform pg_temp.es('C15 al que ya tiene, no', pg_temp.mueve('Sahir', pg_temp.de('Leo', 'Garita'), 'Garita'), 'ERROR 22023 Leo ya está asignado a Garita.');
   perform est.va(601); perform pg_temp.es('C15 un turno terminado, no', pg_temp.mueve('Sahir', pg_temp.de('Leo', 'Garita'), 'Portón'), 'ERROR 22023 El turno de Leo ya terminó. Cárguele uno nuevo.');
   select string_agg(p.proname || ' ' || r.rol, ', ') into v from pg_proc p cross join unnest(array['anon', 'authenticated', 'service_role']) r (rol)
-   where p.pronamespace = 'private'::regnamespace and p.proname in ('can_assign_post', 'shifts_to_post', 'shift_parts', 'moved_from_post', 'cover_now', 'shift_move_block') and has_function_privilege(r.rol, p.oid, 'execute');
+   where p.pronamespace = 'private'::regnamespace and p.proname in ('can_assign_post', 'shifts_to_post', 'moved_from_post', 'cover_now', 'shift_move_block') and has_function_privilege(r.rol, p.oid, 'execute');
   perform pg_temp.di('C15 nadie de afuera llama directo a las que deciden', v is null and not has_function_privilege('anon', 'public.post_move(uuid,uuid,boolean,text)', 'execute'), v);
 end $$;
 

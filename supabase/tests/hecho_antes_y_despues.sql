@@ -125,6 +125,16 @@ end $f$;
 create table prueba.llaves (quien text primary key, llave text) with (autovacuum_enabled = false);
 create function prueba.llave(p text) returns text language sql stable security definer as $f$ select llave from prueba.llaves where quien = p $f$;
 
+-- Lo que "el turno de quien está" gana en docs/disenos/el-puesto-lo-cambia-quien-manda.md, por nombre: de qué turno es, de qué puesto
+-- y si quien mira puede cambiarlo. Solo se quita del dato que trae can_move; lo que dicen lo mira el_puesto_lo_cambia_quien_manda.sql.
+create function prueba.sin_lo_nuevo(j jsonb) returns jsonb language plpgsql immutable as $f$
+begin
+  return case jsonb_typeof(j)
+    when 'object' then (select coalesce(jsonb_object_agg(k, prueba.sin_lo_nuevo(v)), '{}') from jsonb_each(case when j ? 'can_move' then j - 'can_move' - 'id' - 'post_id' else j end) x(k, v))
+    when 'array' then (select coalesce(jsonb_agg(prueba.sin_lo_nuevo(v) order by n), '[]') from jsonb_array_elements(j) with ordinality x(v, n))
+    else j end;
+end $f$;
+
 -- Hace una orden: "quién: consulta" (con su sesión y sus permisos), "reloj: consulta" (como la base), "pasa: minutos",
 -- "calla: quién minutos" o "datos: sentencia" (lo que la pantalla de administración ya dejó cargado).
 create function prueba.haz(p text) returns void language plpgsql as $f$
@@ -144,7 +154,7 @@ begin
     end if;
     if q <> 'reloj' then perform prueba.como(q); execute 'set local role authenticated'; end if;
     execute 'select jsonb_agg(to_jsonb(x) order by regexp_replace(to_jsonb(x)::text, ''[0-9a-f]{8}-[0-9a-f-]{27}'', ''#'', ''g'') collate "C") from (' || o || ') x' into j;
-    v := jsonb_strip_nulls(j)::text;
+    v := jsonb_strip_nulls(prueba.sin_lo_nuevo(j))::text;
   exception when others then
     get stacked diagnostics e1 = returned_sqlstate, e2 = message_text;
     if q in ('datos', 'pasa', 'calla', 'llave') then raise exception 'PASO MAL ESCRITO: % → % %', p, e1, e2; end if;
