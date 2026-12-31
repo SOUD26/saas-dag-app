@@ -1,4 +1,4 @@
--- El puesto lo cambia quien manda (docs/disenos/el-puesto-lo-cambia-quien-manda.md, casos C1 a C17 y C22 a C31). Usa las puertas de verdad, con
+-- El puesto lo cambia quien manda (docs/disenos/el-puesto-lo-cambia-quien-manda.md, casos C1 a C17 y C22 a C35). Usa las puertas de verdad, con
 -- los permisos de cada persona, y un reloj de prueba. Esperado: todo "ok". Cada caso va en su propia transacción: en una sola, dos toques
 -- seguidos quedarían con la misma hora. Lo que escribe se queda, y por eso corre en su propia copia de la base, como todas.
 begin;
@@ -343,6 +343,55 @@ begin
     if m = 0 then v := w; end if;
   end loop;
   perform pg_temp.di('C26 (regla base 36) al cubrirlo pasa a administración con su falta sugerida, igual que hoy', v = w and w like 'Puesto sin guarda escalated off_site t Juan%', v || ' ## ' || w);
+end $$;
+
+-- C32 y C33 (regla base 36): quien salió del sitio sin entregar. Su teléfono reporta desde fuera.
+create function pg_temp.fuera(p_quien text, p_de int, p_a int) returns void language plpgsql as $$
+begin
+  for v in p_de..p_a loop
+    perform est.va(v - 0.5);
+    update public.guard_presence set last_beat_at = reloj.now(), happened_at = reloj.now(), inside_site = false, outside_since = coalesce(outside_since, reloj.now()) where guard_id = est.i(p_quien);
+    perform pg_temp.pasa(v, array[p_quien]);
+  end loop;
+end $$;
+create function pg_temp.garita() returns text language sql stable as $$
+  select string_agg(concat_ws(' ', a.title, a.case_state, a.case_outcome, a.suggested_fault, a.review_pending, p.full_name), ', ' order by a.title) from public.alerts a left join public.profiles p on p.id = a.guard_id where a.post_id = est.i('Garita') and a.detail is distinct from 'prueba' $$;
+do $$
+declare j uuid; v text; w text; m int; k text := 'Leo salió del sitio sin entregar Garita. Llámelo o mande a otro guarda a cubrirlo. Se puede cambiar cuando vuelva.';
+begin
+  -- 0: nadie lo toca. 1: intentan cambiarlo cuando ya se fue. 2: lo cambian a los 5 minutos de salir y no vuelve. 3: lo cambian, y se va sin pasarse.
+  for m in 0..3 loop
+    perform pg_temp.dia(); if m = 1 then j := pg_temp.turno('Juan', 'Portón', 0, 600); perform est.recibe('Juan', 'Portón'); end if; perform pg_temp.pasa(200);
+    if m = 3 then perform pg_temp.es('C33 estaba en su puesto: se cambia', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'Sahir pasó a Leo de Garita a Portón'); end if;
+    perform pg_temp.fuera('Leo', 201, 205);
+    if m = 2 then perform pg_temp.es('C33 lleva 5 minutos fuera, todavía no se da por ido: se cambia', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'Sahir pasó a Leo de Garita a Portón'); end if;
+    perform pg_temp.fuera('Leo', 206, 215);
+    if m = 1 then
+      perform pg_temp.es('C32 salió sin entregar: no se le cambia y dice qué hacer', pg_temp.mueve('Sahir', est.i('turno'), 'Portón', true), 'ERROR 22023 ' || k);
+      perform pg_temp.es('C32 ni para intercambiarlo con Juan', pg_temp.mueve('Sahir', j, 'Garita', true), 'ERROR 22023 Garita no se puede intercambiar ahora. ' || k);
+    end if;
+    if m = 3 then perform pg_temp.es('C33 ya cambiado, tampoco se le cambia otra vez', pg_temp.mueve('Sahir', est.i('turno'), 'Garita'), 'ERROR 22023 ' || k); end if;
+    perform pg_temp.fuera('Leo', 216, 225); perform pg_temp.manda('Garita', 'Eva', 235); perform pg_temp.fuera('Leo', 226, 230);
+    perform est.llega('Eva', null, pg_temp.de('Eva', 'Garita')); perform est.recibe('Eva', 'Garita'); perform pg_temp.fuera('Leo', 231, 236);
+    w := pg_temp.garita();
+    if m = 0 then v := w; perform pg_temp.di('C32 sin tocar nada: la roja con su falta y "Relevo sin entrega"', w like 'Puesto sin guarda escalated off_site t Leo, Relevo sin entrega · Garita open%', w);
+    else perform pg_temp.di(case m when 1 then 'C32' else 'C33' end || ' al cubrir Garita queda igual que sin cambiarlo (' || m || ')', v = w, v || ' ## ' || w); end if;
+  end loop;
+  perform pg_temp.dia(); perform pg_temp.pasa(200); perform pg_temp.fuera('Leo', 201, 215); perform pg_temp.pasa(217);
+  perform pg_temp.es('C34 volvió: ya se le puede cambiar', pg_temp.mueve('Sahir', est.i('turno'), 'Portón'), 'Sahir pasó a Leo de Garita a Portón');
+end $$;
+
+-- C35: un teléfono callado no dice que se fue. Se responde igual con un turno que con dos seguidos.
+do $$
+declare t uuid; m int;
+begin
+  for m in 0..1 loop
+    perform pg_temp.dia(); t := est.i('turno');
+    if m = 1 then update public.shifts set ends_at = est.hora(210) where id = t; t := pg_temp.turno('Leo', 'Portón', 210, 600); end if;
+    perform pg_temp.pasa(208); perform pg_temp.pasa(222, '{Leo}');
+    perform pg_temp.di('C35 lleva 14 minutos sin reportar y sigue con Garita (' || m || ')', (select g.outside is false and (m = 0 or not g.counts) from private.post_people(est.i('Garita')) g where g.guard_id = est.i('Leo')));
+    perform pg_temp.es('C35 callado: se le cambia, no se afirma que se fue (' || m || ')', pg_temp.mueve('Sahir', t, case m when 0 then 'Portón' else 'Garita' end), case m when 0 then 'Sahir pasó a Leo de Garita a Portón' else 'Sahir pasó a Leo de Portón a Garita' end);
+  end loop;
 end $$;
 
 -- C27 (regla base 36): ya se decidió la falta de Juan.

@@ -39,8 +39,8 @@ String moveNotice({required String guard, required String from, required PostSta
     return '${to.name} lo tiene $there. Si es su turno, en el siguiente paso puede intercambiarlos. '
         'Si no, $guard pasa de $from a ${to.name} y lo releva cuando lo reciba.';
   }
-  return '$guard pasa de $from a ${to.name}. Tiene 5 minutos para recibirlo: si no, ${to.name} va a sonar. '
-      '$from queda sin guarda cuando salga y también suena si nadie la recibe.';
+  return '$guard pasa de $from a ${to.name}. Al cambiarlo verá hasta qué hora tiene para recibirlo: si no, ${to.name} va a sonar. '
+      '$from queda sin guarda cuando salga y también suena si nadie lo recibe.';
 }
 
 /// Lo que se dice al terminar. [r]: la respuesta de `post_move`.

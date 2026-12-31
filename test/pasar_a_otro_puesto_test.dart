@@ -74,8 +74,8 @@ void main() {
     FakeSupabase.answers['rpc/post_move'] = {'how': 'moved', 'rings_at': rings.toUtc().toIso8601String()};
     await open(t, leo(), two);
     expect(
-        find.text('Leo pasa de Garita a Portón. Tiene 5 minutos para recibirlo: si no, Portón va a sonar. '
-            'Garita queda sin guarda cuando salga y también suena si nadie la recibe.'),
+        find.text('Leo pasa de Garita a Portón. Al cambiarlo verá hasta qué hora tiene para recibirlo: si no, Portón va a sonar. '
+            'Garita queda sin guarda cuando salga y también suena si nadie lo recibe.'),
         findsOneWidget);
     await tap(t, 'No cambiar');
     expect(FakeSupabase.asked, isNot(contains('rpc/post_move')));

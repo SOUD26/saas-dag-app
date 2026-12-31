@@ -42,7 +42,7 @@ module.exports = async (aud) => {
       if (!titulo) throw mal('no pregunta a qué puesto', await ui.text(adm));
       const [mueve, de] = titulo[1] === ga.nombre ? [ga, 'Garita'] : [gb, 'Portón'];
       await escoge(adm, 'Bodega');
-      await lee(adm, `${mueve.nombre} pasa de ${de} a Bodega. Tiene 5 minutos para recibirlo: si no, Bodega va a sonar.`);
+      await lee(adm, `${mueve.nombre} pasa de ${de} a Bodega. Al cambiarlo verá hasta qué hora tiene para recibirlo: si no, Bodega va a sonar.`);
       await aud.captura(adm, 'C1-antes-de-confirmar');
       await boton(adm, 'Cambiar', 0);
       await lee(adm, `Listo. A ${mueve.nombre} le llegó el aviso.`);

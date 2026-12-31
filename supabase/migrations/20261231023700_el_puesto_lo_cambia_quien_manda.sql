@@ -978,14 +978,14 @@ begin
   end if;
   if p_kind = 'reception' and v_post.guards_on_duty = 1 then
     -- A quién releva, y si le entregó, lo dice quién está y quién fue el último, no el último papel que entró: la entrega de quien ya no lo tenía no cuenta.
-    select 'holds' as why, g.guard_id, g.since as at, null::uuid as ref into v_last from private.post_people(p_post_id) g where g.reception_id is not null;
+    select 'holds' as why, g.guard_id, g.since as at, null::uuid as ref, g.outside and not g.counts as gone into v_last from private.post_people(p_post_id) g where g.reception_id is not null;
     if not found then
-      select l.why, l.guard_id, l.at, l.ref into v_last from (select true as covers union all select false) c cross join lateral private.post_last_out(p_post_id, c.covers) l
+      select l.why, l.guard_id, l.at, l.ref, false as gone into v_last from (select true as covers union all select false) c cross join lateral private.post_last_out(p_post_id, c.covers) l
        where l.why <> 'cover' order by c.covers desc limit 1;  -- quien cubrió y se fue sin firmar no debe una entrega: cuenta el de antes
     end if;
     -- Si otro ya lo recibió después, esta acta entró tarde y no releva a nadie.
     if not exists (select 1 from private.post_taken_after(p_post_id, v_uid, coalesce(p_at, clock_timestamp()))) then
-      v_no_delivery := coalesce(v_last.why <> 'delivered' and v_last.guard_id <> v_uid and not private.moved_from_post(v_last.guard_id, p_post_id), false);  -- a quien cambiaron de puesto no se le reclama
+      v_no_delivery := coalesce(v_last.why <> 'delivered' and v_last.guard_id <> v_uid and (v_last.gone or not private.moved_from_post(v_last.guard_id, p_post_id)), false);  -- a quien cambiaron de puesto no se le reclama, salvo que se haya ido del sitio
       -- Se compara con lo último que se dijo de los implementos desde entonces: su entrega, o un inventario.
       select h.id, h.actor_id into v_compare, v_related from public.post_handovers h
        where h.post_id = p_post_id and (h.id = v_last.ref and v_last.why = 'delivered'
@@ -1157,7 +1157,7 @@ CREATE OR REPLACE FUNCTION private.shift_move_block(p_shift uuid)
 AS $function$
 -- ¿Por qué no se le puede cambiar ahora el puesto a la persona de este turno? Vacío: sí se puede.
 -- Una sola respuesta para el que se mueve y para aquel con quien se intercambia.
-declare sh public.shifts%rowtype; f jsonb; v_name text; v_post text; v_cov uuid; v_now text; v_otra uuid;
+declare sh public.shifts%rowtype; f jsonb; v_name text; v_post text; v_cov uuid; v_now text; v_otra uuid; v_left text;
 begin
   select * into sh from public.shifts where id = p_shift;
   if sh.starts_at > now() then return null; end if;
@@ -1167,6 +1167,8 @@ begin
   v_cov := (f ->> 'covered_by')::uuid;
   v_now := private.cover_now(p_shift, v_cov);
   v_otra := (private.guard_covering(sh.guard_id) ->> 'shift_id')::uuid;
+  -- El puesto que todavía tiene a su nombre aunque está comprobado que se fue. Puede no ser el de su turno: quizá se lo cambiaron y no alcanzó a pasarse.
+  select h.post_name into v_left from private.guard_post_held(sh.guard_id, sh.site_id) h cross join lateral private.post_people(h.post_id) g where g.guard_id = sh.guard_id and g.outside and not g.counts limit 1;
   return case
     when v_cov <> sh.guard_id and v_now = 'there' then format('A %s lo está cubriendo %s en %s. Se puede cambiar cuando %1$s reciba el puesto.', v_name, f ->> 'covered_by_name', v_post)
     when v_cov <> sh.guard_id and v_now = 'coming' then format('%2$s va en camino a cubrir a %1$s en %3$s. Se puede cambiar cuando %1$s reciba el puesto.', v_name, f ->> 'covered_by_name', v_post)
@@ -1174,6 +1176,7 @@ begin
     when v_otra <> p_shift and private.cover_now(v_otra, sh.guard_id) is not null then
       format('%s está cubriendo %s. Se puede cambiar cuando quede libre.', v_name, (select sp.name from public.site_posts sp where sp.id = private.shift_post(v_otra)))
     when f ->> 'closed_at' is not null and f ->> 'server_at' is null then format('Ya se anotó que %s no vino a este turno. Para lo que falta, mande a otro guarda a cubrir %s.', v_name, v_post)
+    when v_left is not null then format('%s salió del sitio sin entregar %s. Llámelo o mande a otro guarda a cubrirlo. Se puede cambiar cuando vuelva.', v_name, v_left)
     when f ->> 'delivered_at' is not null and not exists (select 1 from private.guard_post_held(sh.guard_id, sh.site_id)) then
       format('%s ya entregó %s y salió. Para lo que falta, mande a otro guarda a cubrirlo.', v_name, v_post) end;
 end $function$;
