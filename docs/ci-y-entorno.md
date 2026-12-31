@@ -128,6 +128,9 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 - Si la siembra cambia, comparar con lo que espera el simulacro: una alerta de más en el Sitio B (p. ej. "Sitio sin números de emergencia" o "Supervisor sin actividad") rompe el paso 4. Por eso la siembra pone números de emergencia y actividad previa del supervisor.
 - Medidor de solo lectura de staging: `ci/staging-diagnostico.sql` + flujo `staging-diagnostico` (transacción `read only`).
 
+## Simulacro y paso 3 del núcleo de alertas (2026-12-18)
+- El simulacro exige: el aviso nace sin número de caso; el número del supervisor baja al tocar "Voy a cubrir"; monitoreo lo ve en "En curso"; "Abrir caso" da número (se mira en el expediente: el aviso flotante queda tapado por la hoja); al pasar al administrador recibe número; el pánico nace con número y el administrador lo cierra.
+
 ## Staging inalcanzable no frena la publicación (2026-12-21, "cambio 2")
 - `build.yml` corre primero `staging-sonda`: 3 intentos de conectar al staging (`select 1`). Si contesta, todo igual que antes (staging primero, luego la real). Si NO contesta, se salta el job `staging`, la real se migra igual y el resumen del run muestra "Staging inalcanzable: NO probado en staging".
 - Si el staging contesta y rechaza una migración, `staging` falla y la real NO se toca (esa protección sigue).

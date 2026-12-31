@@ -38,3 +38,14 @@ Líneas se refieren al `CLAUDE.md` anterior (159 líneas). Cero pérdida: cada l
 Solo se descartaron los encabezados «Cómo trabajar» y «Estado y pendientes» (sus líneas se reparten arriba) y se agregó el índice en `CLAUDE.md`.
 
 Texto nuevo (no estaba antes): sección «Cuándo pedir permiso» en `CLAUDE.md`, pedida por Isaac el 2026-12-18.
+
+## Segundo recorte (2026-12-30)
+
+| Sección que salió de `CLAUDE.md` | Ahora en |
+|---|---|
+| Cierre obligatorio de cada PR | `.github/pull_request_template.md`, `docs/hoja-constructor.md` |
+| Módulos separados: Condominios no toca Seguridad | `docs/condominio/reglas-del-modulo.md` (en `CLAUDE.md` queda el resumen) |
+| Contrato primero y revisor independiente | `docs/contrato-y-revision.md`, `docs/hoja-revisor.md` |
+| Simulacro y paso 3 del núcleo de alertas | `docs/ci-y-entorno.md` |
+
+Borrado a propósito: la línea de la auditoría de Gemini (ya está en `docs/ci-y-entorno.md`) y la segunda copia de la regla de fechas de migración (queda una en `CLAUDE.md`).
