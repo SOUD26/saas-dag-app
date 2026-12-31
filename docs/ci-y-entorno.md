@@ -115,7 +115,7 @@ Para GitHub, un paso saltado no cuenta como falla y un trabajo saltado cuenta co
 - La real no se toca: el guion se niega si la dirección no es la del staging. Prueba: `ci/staging-relojes-prueba.sh` (en `pruebas-sql`).
 
 ## Medida de los 100 teléfonos (2026-12-31)
-- Flujo `medida-cuaderno`, solo a mano y de noche: 100 teléfonos suben por internet, al staging, lo que guardaron sin señal, con un pánico y un "Voy" cada 5 segundos. Es la medida del caso C22 de `docs/disenos/la-puerta-del-cuaderno.md`; sin ella en verde no empieza la parte 3. Espera en la fila `ci/fila-e2e.sh`, crea su propia empresa ("PRUEBA carga del cuaderno (borrar)", sin teléfonos anotados: ningún aviso puede salir) y al terminar la cierra con nota, sin borrar nada.
+- Flujo `medida-cuaderno`, solo a mano y en el horario de `ci/noche.sh` (de día, marcar `a_cualquier_hora`): 100 teléfonos suben por internet, al staging, lo que guardaron sin señal, con un pánico y un "Voy" cada 5 segundos. Es la medida del caso C22 de `docs/disenos/la-puerta-del-cuaderno.md`; sin ella en verde no empieza la parte 3. Espera en la fila `ci/fila-e2e.sh`, crea su propia empresa ("PRUEBA carga del cuaderno (borrar)", sin teléfonos anotados: ningún aviso puede salir) y al terminar la cierra con nota, sin borrar nada.
 - En una base local: `DB_URL=… API_URL=… ANON_KEY=… e2e/medida-cuaderno/correr.sh`, con `TELEFONOS` y `NOTAS`. Con menos de 10 teléfonos el pánico sale en rojo sin falla: la base no acepta más de 5 pánicos sin sesión de la misma persona en 10 minutos.
 
 ## Auditoría en staging (2026-12-20)

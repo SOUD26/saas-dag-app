@@ -5,7 +5,6 @@ select json_build_object(
   'aplicadas', count(*) filter (where i.answer = 'aplicada'),
   'otras', (select json_object_agg(k, c) from (select coalesce(answer, 'sin respuesta') || ' ' || coalesce(reason, '') as k, count(*) as c
               from private.note_inbox where company_id = :'empresa' and answer is distinct from 'aplicada' group by 1) x),
-  'intentos', sum(i.tries),
   -- El registro de verdad de cada anotación, y a nombre de quien la escribió.
   'registros', (select count(*) from private.note_inbox n join public.site_log l on l.id = n.id and l.author_id = n.person_id where n.company_id = :'empresa')
              + (select count(*) from private.note_inbox n join public.access_entries e on e.id = n.id where n.company_id = :'empresa')

@@ -3,10 +3,14 @@ name: medida-cuaderno
 # Vuelve la señal para muchos a la vez, contra el STAGING y entrando por internet (docs/disenos/la-puerta-del-cuaderno.md, C22): 100 teléfonos
 # suben 200 anotaciones cada uno mientras entra un pánico y un "Voy" cada 5 segundos. Qué mide y cuándo pasa: e2e/medida-cuaderno/medir.mjs.
 # Solo a mano, nunca en un PR ni por horario: ocupa el staging hasta media hora. Crea su propia empresa y la cierra al terminar.
-# De noche (11 p.m. a 5 a.m. de Guatemala), por la fila de siempre: así corre sola.
+# Por la fila de siempre, así corre sola, y solo en el horario de ci/noche.sh: si no cabe, sale en rojo sin tocar el staging.
 on:
   workflow_dispatch:
     inputs:
+      a_cualquier_hora:
+        description: 'Correr ya, aunque sea de día (el staging queda lento mientras dure)'
+        type: boolean
+        default: false
       telefonos:
         description: 'Cuántos teléfonos'
         default: '100'
@@ -43,6 +47,7 @@ jobs:
         timeout-minutes: 175
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO_DE_NOCHE: ${{ !inputs.a_cualquier_hora && 'medida-cuaderno' || '' }}
         run: bash ci/fila-e2e.sh
       - name: Prender los relojes del staging (solo durante la prueba)
         timeout-minutes: 5
@@ -59,15 +64,15 @@ jobs:
           bash ci/staging-medir.sh /tmp/base-durante-la-medida.txt & MIDE=$!
           trap 'kill $MIDE 2>/dev/null || true' EXIT
           API_URL="https://$STG_REF.supabase.co" bash e2e/medida-cuaderno/en-staging.sh
-      # También si la medida falla o se cancela, y solo si tuvo su turno.
-      - name: Cerrar la empresa de la medida
-        if: always() && steps.fila.outcome == 'success'
-        timeout-minutes: 5
-        run: bash e2e/medida-cuaderno/en-staging.sh cerrar
+      # También si la medida falla o se cancela, y solo si tuvo su turno. Primero los relojes: así ninguno abre algo después del cierre.
       - name: Apagar los relojes del staging
         if: always() && steps.fila.outcome == 'success'
         timeout-minutes: 5
         run: bash ci/staging-relojes.sh apagar
+      - name: Cerrar la empresa de la medida
+        if: always() && steps.fila.outcome == 'success'
+        timeout-minutes: 5
+        run: bash e2e/medida-cuaderno/en-staging.sh cerrar
       - uses: actions/upload-artifact@v4
         if: always()
         with:

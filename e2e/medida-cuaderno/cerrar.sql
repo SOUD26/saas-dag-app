@@ -3,11 +3,11 @@
 \set ON_ERROR_STOP on
 set statement_timeout = '5min';
 begin;
-create temp table suyas on commit drop as select id from public.companies where name = 'PRUEBA carga del cuaderno (borrar)' and active;
+create temp table suyas on commit drop as select id from public.companies where name = 'PRUEBA carga del cuaderno (borrar)';
 update public.shifts set cancelled = true where company_id in (select id from suyas) and ends_at > now() and not cancelled;
 update public.profiles set active = false where company_id in (select id from suyas) and active;
 update public.alerts set case_state = 'closed', reviewed_at = now(), review_outcome = 'justified', closed_at = now(), review_note = 'Medida del cuaderno'
  where company_id in (select id from suyas) and case_state <> 'closed';
-update public.companies set active = false where id in (select id from suyas);
-select 'Empresas de la medida cerradas: ' || count(*) from suyas;
+update public.companies set active = false where id in (select id from suyas) and active;
+select 'Empresas de la medida: ' || count(*) || ', sin nada abierto' from suyas;
 commit;
