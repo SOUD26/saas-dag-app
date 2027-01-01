@@ -15,6 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show settle, show;
+import 'support/notebook.dart';
 
 // Cambio de clave: la app solo cierra la sesión si el servidor dice que ya no existe, nunca por falta de señal ni por una falla suya.
 void main() {
@@ -47,7 +48,10 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('saasdag/alarm'), (_) async => null);
 
-    setUpAll(() => FakeSupabase.start(timed: true));
+    setUpAll(() async {
+    await FakeSupabase.start(timed: true);
+    await freshNotebook();
+  });
 
     /// [user] contesta "¿sigue viva mi sesión?" y [renew] la renovación; null = bien.
     http.Response? Function()? user, renew;

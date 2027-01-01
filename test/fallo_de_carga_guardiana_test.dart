@@ -180,6 +180,8 @@ void main() {
           // Con toast ya se le dijo a la persona en el momento.
           skip: (l) => l.contains('toast(')),
       const {
+        'lib/notebook/note_door.dart': (1, 'null = la foto no entra sola: su registro sigue y el servidor contesta por ella'),
+        'lib/notebook/old_notebooks.dart': (1, 'el cuaderno viejo ilegible ya se apartó sin borrarlo, y queda reportado como fallo'),
         'lib/util/ritmo.dart': (1, 'false = no se pudo: antes le pasa el error a quien pinta (failed)'),
         'lib/alerts/case_watch.dart': (1, 'el caso ya se cerró: no hay a quién decirle'),
         'lib/alerts/web_alarm_web.dart': (1, 'notificación del navegador: queda reportado como fallo'),

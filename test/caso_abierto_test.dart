@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:saas_dag_app/alerts/alert_live.dart';
 import 'package:saas_dag_app/alerts/case_watch.dart';
+import 'package:saas_dag_app/models/profile.dart' show AppRole;
 import 'package:saas_dag_app/screens/sites/alert_chat.dart';
 import 'package:saas_dag_app/screens/sites/case_panel.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
@@ -15,6 +16,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show SignOutScope, Supab
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show down, notUpdated;
+import 'support/notebook.dart';
 
 /// Un caso abierto en pantalla hace una sola pregunta chica cada 10 segundos y solo se vuelve a cargar si algo cambió
 /// (docs/disenos/el-caso-abierto-no-se-pide-solo.md; los números C son los de sus casos). Aquí la conexión en vivo no
@@ -814,16 +816,17 @@ void main() {
 
   testWidgets('C17: "Llegué al sitio" de quien cubre recarga la conversación, el expediente y la lista ya', (t) async {
     await conSesion(t);
+    await t.runAsync(() => openApp(AppRole.supervisor));
+    final got = serverDoor((_) => const {'answer': 'aplicada', 'result': {'ok': true}});
     FakeSupabase.answers.addAll({
       'alerts': [alerta({'source': 'relief', 'site_id': 's1', 'attend_state': 'en_camino', 'cover_shift': 't1', 'alert_card': quienVa(how: 'cubre', valid: true, mine: true)})],
-      'rpc/shift_cover_arrive': {'ok': true},
     });
     await abrir(t, const AlertChatPage(alertId: 'a1'));
     final antes = AlertLive.instance.tick.value;
     FakeSupabase.asked.clear();
     await t.tap(find.text('Llegué al sitio'));
     await pasan(t, 1);
-    expect(veces('rpc/shift_cover_arrive'), 1);
+    expect([for (final n in got) n['p_kind']], ['cover_arrive']);
     expect(veces('alerts'), 2, reason: 'la conversación y el expediente, una vez cada uno');
     expect(AlertLive.instance.tick.value, greaterThan(antes), reason: 'la lista');
     await FakeSupabase.closeScreen(t);

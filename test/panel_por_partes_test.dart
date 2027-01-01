@@ -131,8 +131,8 @@ void main() {
       duty: [
         'alert_respond', 'alert_arrive', 'alert_case_open', 'case_change', 'case_close', 'case_consequence_set', 'case_escalate',
         'case_reopen', 'review_alert', 'reopen_alert', 'review_verification', 'reopen_verification', 'phone_grant_decide',
-        'novelty_to_incident', 'shift_cover', 'site_cover_open', 'shift_cover_arrive', 'shift_cover_leave', 'cover_delay',
-        'cover_cant_arrive', 'post_move', 'relief_decide', 'mark_arrival', 'mark_late_seen', 'shift_clock_review', 'duty_close_by_admin', 'note_apply',
+        'novelty_to_incident', 'shift_cover', 'site_cover_open', 'note_send', 'shift_cover_leave',
+        'post_move', 'relief_decide', 'mark_arrival', 'mark_late_seen', 'shift_clock_review', 'duty_close_by_admin', 'note_apply',
         'close_shift_absence', 'shifts',
       ],
       ['alerts', 'shift_verifications']: ['presence_justification_confirm'],

@@ -9,14 +9,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show person, settle, show, texts;
+import 'support/notebook.dart';
 
 /// Llegó y no puede recibir (docs/disenos/llego-y-no-puede-recibir.md), en pantalla. A quién se avisa y quién autoriza lo decide el
 /// servidor (`supabase/tests/llego_y_no_puede_recibir.sql`); aquí, qué manda el teléfono y qué se le ofrece a quien lo atiende.
 void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   var lat = 14.6;
+  var got = <Map<String, dynamic>>[];
+  void door([Map<String, dynamic>? result]) => got = serverDoor((n) => {'answer': 'aplicada', 'result': n['p_kind'] == 'no_entry' ? result : null});
   setUpAll(() async {
     await FakeSupabase.start();
+    await freshNotebook();
     await FakeSupabase.signIn();
     messenger.setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/geolocator'),
@@ -31,12 +35,14 @@ void main() {
     messenger.setMockMethodCallHandler(const MethodChannel('flutter.baseflow.com/permissions/methods'),
         (c) async => c.method == 'requestPermissions' ? {for (final p in c.arguments as List) p: 1} : 1);
   });
-  setUp(() {
+  setUp(() async {
     lat = 14.6;
     SharedPreferences.setMockInitialValues({});
     FakeSupabase.answers.clear();
     FakeSupabase.failures.clear();
     FakeSupabase.sent.clear();
+    await openApp();
+    door();
   });
 
   const none = 'No tiene turnos asignados en Casa. Por favor llame a su supervisor.';
@@ -62,47 +68,50 @@ void main() {
     return texts(t);
   }
 
-  Map? mandado() => FakeSupabase.sent['rpc/guard_no_entry'] as Map?;
+  Map? mandado() => got.where((n) => n['p_kind'] == 'no_entry').map((n) => n['p_data'] as Map).firstOrNull;
 
   testWidgets('C10 está en el sitio y no puede recibir: sale el aviso solo, y a 360 px se lee el motivo, que ya se avisó y a quién llamar', (t) async {
-    FakeSupabase.answers['rpc/guard_no_entry'] = {'ok': false, 'code': 'none', 'say': none, 'told': told};
+    door({'ok': false, 'code': 'none', 'say': none, 'told': told});
     expect(await guard(t), containsAllInOrder([none, told, 'Llamar a mi supervisor']));
-    expect([mandado()!['p_site_id'], mandado()!['p_lat'], mandado()!['p_happened_at'] != null], ['s1', 14.6, true]);
+    expect([mandado()!['p_site_id'], mandado()!['p_lat']], ['s1', 14.6]);
     expect(t.widget<Text>(find.text(told)).maxLines, isNull);
   });
 
   testWidgets('C10 desde su casa no manda nada; al llegar, "Revisar otra vez" sí avisa', (t) async {
-    FakeSupabase.answers['rpc/guard_no_entry'] = {'ok': false, 'code': 'none', 'say': none, 'told': told};
+    door({'ok': false, 'code': 'none', 'say': none, 'told': told});
     lat = 14.7;
     expect(await guard(t), isNot(contains(told)));
     expect(mandado(), isNull);
     lat = 14.6;
     await t.tap(find.text('Revisar otra vez'));
     await settle(t);
-    expect([mandado()!['p_site_id'], mandado()!['p_lat'], mandado()!['p_happened_at'] != null], ['s1', 14.6, true]);
+    expect([mandado()!['p_site_id'], mandado()!['p_lat']], ['s1', 14.6]);
     expect(texts(t), contains(told));
   });
 
   testWidgets('C10 si el servidor no avisó a nadie, no se dice que sí', (t) async {
-    FakeSupabase.answers['rpc/guard_no_entry'] = {'ok': false, 'code': 'early_relief', 'say': none, 'told': null};
+    door({'ok': false, 'code': 'early_relief', 'say': none, 'told': null});
     expect(await guard(t), isNot(contains(told)));
-    expect([mandado()!['p_site_id'], mandado()!['p_lat'], mandado()!['p_happened_at'] != null], ['s1', 14.6, true]);
+    expect([mandado()!['p_site_id'], mandado()!['p_lat']], ['s1', 14.6]);
   });
 
   testWidgets('C10 sin señal: dice que la app avisa sola cuando vuelva, y a quién', (t) async {
-    FakeSupabase.failures['rpc/guard_no_entry'] = const {'code': '57014', 'message': 'x'};
+    FakeSupabase.failures['rpc/note_send'] = const {'code': '57014', 'message': 'x'};
     expect(await guard(t), contains('No hay señal. Cuando la señal vuelva, la app le avisa sola a su supervisor que usted está aquí.'));
+    await FakeSupabase.closeScreen(t);
   });
 
   // El mismo orden que `private.step_people` en el servidor: supervisor, monitoreo, administración, sin importar cómo venga la lista.
   testWidgets('C10 sin señal y sin supervisor en el sitio: a monitoreo', (t) async {
-    FakeSupabase.failures['rpc/guard_no_entry'] = const {'code': '57014', 'message': 'x'};
+    FakeSupabase.failures['rpc/note_send'] = const {'code': '57014', 'message': 'x'};
     const admin = {'name': 'Eva', 'phone': '50000003', 'wave': 2}, monitor = {'name': 'Mario', 'phone': '50000002', 'wave': 1};
     expect(await guard(t, people: {'sms_contacts': [admin, monitor]}), contains('No hay señal. Cuando la señal vuelva, la app le avisa sola a monitoreo que usted está aquí.'));
+    await FakeSupabase.closeScreen(t);
   });
   testWidgets('C10 sin señal, sin supervisor ni monitoreo: a la administración', (t) async {
-    FakeSupabase.failures['rpc/guard_no_entry'] = const {'code': '57014', 'message': 'x'};
+    FakeSupabase.failures['rpc/note_send'] = const {'code': '57014', 'message': 'x'};
     expect(await guard(t, people: {'sms_contacts': [{'name': 'Eva', 'phone': '50000003', 'wave': 2}]}), contains('No hay señal. Cuando la señal vuelva, la app le avisa sola a la administración que usted está aquí.'));
+    await FakeSupabase.closeScreen(t);
   });
 
   Future<List<String>> notice(WidgetTester t, {String? shift, List posts = const []}) async {

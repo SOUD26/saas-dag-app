@@ -22,6 +22,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show healthy, person, settle, show, texts;
+import 'support/notebook.dart';
 
 /// Lo que ve y puede hacer quien perdió la sesión sin cerrarla (docs/disenos/una-falla-no-borra-lo-que-ya-habia.md).
 void main() {
@@ -35,7 +36,10 @@ void main() {
   late FutureOr<http.Response> Function() server;
   final network = PanicTicket.post;
 
-  setUpAll(() => FakeSupabase.start(timed: true));
+  setUpAll(() async {
+    await FakeSupabase.start(timed: true);
+    await freshNotebook();
+  });
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SessionGuard.entered();

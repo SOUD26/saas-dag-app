@@ -150,6 +150,9 @@ List<Map<String, dynamic>> serverDoor([Object? Function(Map<String, dynamic> n)?
   return got;
 }
 
+/// El cuaderno de la app, vacío y en memoria, para las pruebas que no lo miran.
+Future<void> freshNotebook() => Notebook.openForTest(MemoryFiles());
+
 /// El cuaderno y el cartero de la app, vacíos y con la persona que entró.
 Future<MemoryFiles> openApp([AppRole? role = AppRole.guard]) async {
   quietPhone();

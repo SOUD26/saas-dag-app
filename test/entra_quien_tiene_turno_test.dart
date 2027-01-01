@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 import 'support/load_fail.dart' show person, settle, show, texts;
+import 'support/notebook.dart';
 
 /// Entra quien tiene turno (docs/disenos/entra-quien-tiene-turno.md, reglas base 1 y 4), en el teléfono del guarda. Quién puede recibir lo
 /// decide el servidor (`supabase/tests/entra_quien_tiene_turno.sql`); aquí, qué lee y cuándo se enciende el botón.
@@ -19,6 +20,7 @@ void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   setUpAll(() async {
     await FakeSupabase.start();
+    await freshNotebook();
     await FakeSupabase.signIn();
     messenger.setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/geolocator'),

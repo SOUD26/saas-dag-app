@@ -33,6 +33,7 @@ diario  -       pr221-ya-no-vaya.emulador            teléfono simulado
 diario  -       pr249-panico-e-informe               teléfono simulado
 diario  -       pr254-numeros-del-panico             teléfono simulado
 diario  -       pantalla-roja-del-panico             teléfono simulado
+diario  -       la-app-sube-por-la-puerta            pesado: el guarda pasa 10 minutos sin red
 diario  -       relevo-y-recepcion-tardia            sumaría unos 8 min al grupo de turnos (tope de 5)
 diario  -       caso-abierto-pedidos                 sumaría unos 8 min al grupo de pánico, que ya tarda 34 (tope de 5)
 diario  -       sirena-del-panico                    teléfono simulado

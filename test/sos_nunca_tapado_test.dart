@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show healthy, person, settle;
+import 'support/notebook.dart';
 
 /// "Preparar este teléfono" va encima de la app y nunca la quita (docs/disenos/el-sos-nunca-queda-tapado.md).
 class _Alive extends StatefulWidget {
@@ -63,6 +64,7 @@ void main() {
 
   setUpAll(() async {
     await FakeSupabase.start(timed: true);
+    await freshNotebook();
     await FakeSupabase.signIn();
     PushStatus.registering.addListener(counts);
   });

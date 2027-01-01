@@ -134,7 +134,10 @@ void main() {
     await p.wait(301);
     expect(p.sender.trouble, SendTrouble.none);
     var tries = 0;
-    p.door.answer = (_) => [tries++, throw StateError('502')].first as DoorAnswer;
+    p.door.answer = (_) {
+      tries++;
+      throw StateError('502');
+    };
     await p.add('log');
     await p.wait(50);
     expect(tries, inInclusiveRange(2, 3), reason: 'vuelve a empezar desde 45 segundos');
@@ -204,7 +207,11 @@ void main() {
     testWidgets('la renueva y siguen', (t) async {
       var old = true;
       final p = await Phone.on(t);
-      p.door.answer = (_) => old ? [old = false, throw const DoorClosed(expired: true)].first as DoorAnswer : applied;
+      p.door.answer = (_) {
+        if (!old) return applied;
+        old = false;
+        throw const DoorClosed(expired: true);
+      };
       await p.start();
       await p.add('log', id: 'a');
       await p.add('log', id: 'b');

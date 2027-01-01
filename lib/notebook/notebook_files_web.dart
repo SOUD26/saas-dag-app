@@ -45,7 +45,7 @@ class PageFiles implements NotebookFiles {
   @override
   Future<void> putPhoto(String id, String path) async {
     final bytes = await kept.readPhoto(path);
-    if (bytes == null) throw const NotSaved('no se pudo leer la foto');
+    if (bytes == null) throw const NotSaved('foto ilegible');
     await _put('$_photo$id', base64Encode(bytes));
   }
 
