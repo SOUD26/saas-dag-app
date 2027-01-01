@@ -87,14 +87,16 @@ class ErrorReporter {
 
   /// Como [report], pero ignora lo que es solo "no hay señal" (eso es normal en el sitio y no es un fallo de la app).
   static void reportUnlessOffline(Object error, StackTrace? stack, {String area = 'app'}) {
-    if (error is TimeoutException || isOffline(error)) return;
-    report(error, stack, area: area);
-  }
-
-  /// El teléfono no logró ni conectarse. Que se tarde en contestar no lo prueba.
-  static bool isOffline(Object error) {
     final t = error.toString();
-    return const ['SocketException', 'ClientException', 'Failed host lookup', 'Connection', 'XMLHttpRequest'].any(t.contains);
+    if (error is TimeoutException ||
+        t.contains('SocketException') ||
+        t.contains('ClientException') ||
+        t.contains('Failed host lookup') ||
+        t.contains('Connection') ||
+        t.contains('XMLHttpRequest')) {
+      return;
+    }
+    report(error, stack, area: area);
   }
 
   /// Quita lo que pueda ser personal: correos, teléfonos/documentos (números largos) y coordenadas.

@@ -5,9 +5,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../entry_qr/entry_qr.dart';
 import '../../models/profile.dart';
-import '../../notebook/note_sender.dart';
-import '../../notebook/notebook.dart';
-import '../../push/native_alarm.dart';
 import '../../supabase.dart';
 import '../../util/orden.dart';
 import 'guard_store.dart';
@@ -104,16 +101,10 @@ DutyState dutyStateOf({
 /// Estado del guarda en el teléfono: lo que bajó del servidor, el sitio elegido y la cola de envío.
 /// Con señal se actualiza solo; sin señal trabaja con lo guardado.
 class GuardSession extends ChangeNotifier {
-  GuardSession(this.store, this.profile) {
-    _answers = store.book.answered.listen(_answered);
-    store.book.addListener(notifyListeners);
-    _sender.addListener(_sending);
-  }
+  GuardSession(this.store, this.profile);
 
   final GuardStore store;
   final Profile profile;
-  final _sender = NoteSender.instance;
-  late final StreamSubscription<Note> _answers;
   // Al abrir, todavía no se sabe si hay red: eso no es "sin señal". Solo un intento real que falla lo es.
   bool _online = false;
   bool onlineKnown = false;
@@ -246,7 +237,7 @@ class GuardSession extends ChangeNotifier {
       for (final p in all is List ? all : [if (one is Map) one])
         if (p is Map &&
             !store.doneReports.contains(p['panic_id']) &&
-            !store.pendingNotes.any((n) => n.kind == 'incident' && n.data['p_panic_id'] == p['panic_id']))
+            !store.outbox.any((o) => o.kind == 'incident' && o.params['p_panic_id'] == p['panic_id']))
           Map<String, dynamic>.from(p),
     ];
   }
@@ -329,7 +320,7 @@ class GuardSession extends ChangeNotifier {
 
   /// Inicios de turno hechos desde que se abrió la app: el servidor ya aceptó uno, pero puede que todavía no se haya vuelto
   /// a bajar el contexto que lo dice.
-  final List<Note> _starts = [];
+  final List<GuardOp> _starts = [];
 
   /// Su siguiente turno en el mismo puesto, sin confirmar todavía (turno doble).
   StayShift? get stay => stayShiftOf(ctx?['stay'],
@@ -337,8 +328,8 @@ class GuardSession extends ChangeNotifier {
       postId: store.dutyPostId,
       now: DateTime.now(),
       confirmedAt: [
-        for (final n in [...store.pendingNotes, ..._starts.where((n) => store.book.stateOf(n.id) == NoteState.applied)])
-          if (n.data['p_kind'] == 'shift_start' && n.site == siteId) n.at,
+        for (final o in [...store.outbox, ..._starts.where((o) => store.results[o.id] != null)])
+          if (o.params['p_kind'] == 'shift_start' && o.params['p_site_id'] == siteId) o.at,
       ]);
 
   /// Si cubre el turno de otro guarda en este sitio: {for_name, since, ends_at, site_name}.
@@ -350,14 +341,9 @@ class GuardSession extends ChangeNotifier {
     return Map<String, dynamic>.from(c);
   }
 
-  /// Lo contestado que todavía no lee.
-  int get unread => store.book.answeredOf(store.person).where((n) => !n.read && !n.cover).length;
-
-  /// Su último inicio desde que se abrió la app.
-  Note? get lastStart => _starts.lastOrNull;
-
-  /// Lo que falta por subir. Al cerrar sesión se queda en el teléfono, esperando a esta persona.
-  int get pending => store.book.pendingOf(store.person).length + store.panics.length;
+  int get pending => store.outbox.length;
+  int get rejectedCount => store.rejected.length;
+  int get heldCount => store.held.length;
 
   Future<void> chooseSite(String id) async {
     await store.setSiteId(id);
@@ -365,7 +351,7 @@ class GuardSession extends ChangeNotifier {
     await refresh();
   }
 
-  /// Baja todo lo necesario para trabajar sin señal.
+  /// Baja todo lo necesario para trabajar sin señal y envía lo pendiente.
   /// Responde si el turno de este teléfono quedó comparado con el del servidor: no, si falló antes de llegar, o si el
   /// servidor no tiene turno y no se pudo leer por qué (la copia se queda sin decidir). Lo que falle después no lo cambia.
   Future<bool> refresh() async {
@@ -388,7 +374,6 @@ class GuardSession extends ChangeNotifier {
       await store.setContext(fresh);
       await store.markContextFresh(DateTime.now());
       online = true;
-      _sender.signalBack();
       lastRefresh = DateTime.now();
       final s = site;
       if (s != null) _adoptServerDuty(s); // apenas llega: una lista que falle abajo no deja el turno sin comparar
@@ -412,8 +397,7 @@ class GuardSession extends ChangeNotifier {
     } catch (_) {
       online = false;
     }
-    await store.syncPanics();
-    notifyListeners();
+    await sync();
     return compared;
   }
 
@@ -430,13 +414,13 @@ class GuardSession extends ChangeNotifier {
     final since = store.clockGoodAt;
     if (last != null && since != null && (offset - last).abs() > 180) {
       final id = newId();
-      await store.note(
+      await store.enqueue(GuardOp(
         id: id,
         kind: 'clock_jump',
         label: 'Aviso: la hora del teléfono cambió',
-        site: siteId,
-        data: {'p_id': id, 'p_since': since.toIso8601String(), 'p_offset_s': (offset - last).round()},
-      );
+        at: DateTime.now(),
+        params: {'p_id': id, 'p_since': since.toIso8601String(), 'p_offset_s': (offset - last).round()},
+      ));
     }
     await store.setClockOffset(offset, DateTime.now());
     _serverClockCheck();
@@ -487,17 +471,12 @@ class GuardSession extends ChangeNotifier {
         store.context,
         localPost: store.dutyPostId!,
         localSince: store.dutySince,
-        handoverPending: _movePending,
-        verificationPending: store.pendingNotes.any((n) => n.kind == 'verification'),
+        // Un cambio retenido no cuenta: el servidor ya contestó que no, y manda el puesto que él le tiene.
+        handoverPending: store.outbox.any((o) => o.kind == 'handover' || o.kind == 'rotate' && o.error == null),
+        verificationPending: store.outbox.any((o) => o.kind == 'verification'),
         now: DateTime.now(),
       )) {
         case LocalDuty.keep:
-          // Le aplicaron un cambio que había quedado por revisar: ya está en el otro puesto.
-          final duty = store.context?['duty'];
-          if (!_movePending && duty is Map && duty['post_id'] != store.dutyPostId && _inReview('rotate').any((n) => n.data['p_to_post'] == duty['post_id'])) {
-            store.setDuty(duty['post_id'] as String, since: DateTime.tryParse('${duty['since']}'));
-            unawaited(store.book.dismiss((n) => n.person == store.person && n.kind == 'rotate' && n.end?.answer == NoteAnswer.review));
-          }
           return;
         case LocalDuty.ended:
           store.setDuty(null);
@@ -511,7 +490,8 @@ class GuardSession extends ChangeNotifier {
       }
       return;
     }
-    if (store.pendingNotes.any((n) => n.kind == 'handover' && n.data['p_kind'] == 'delivery')) return;
+    final pendingDelivery = store.outbox.any((o) => o.kind == 'handover' && o.params['p_kind'] == 'delivery');
+    if (pendingDelivery) return;
     final duty = store.context?['duty'];
     if (duty is! Map) return;
     if (duty['stale'] == true) {
@@ -520,27 +500,13 @@ class GuardSession extends ChangeNotifier {
     }
     final postId = duty['post_id'] as String?;
     if (postId != null && postById(postId) != null) {
-      // El teléfono no tenía el turno y el servidor sí: queda con la hora real de recepción, no la de ahora.
-      final since = DateTime.tryParse('${duty['since']}')?.toLocal();
-      store.setDuty(postId, since: since);
-      if (_inReview('verification', 'handover').isNotEmpty) {
-        // Su inicio había quedado por revisar y se lo aplicaron: no se perdió nada.
-        store.setStartApplied('${postById(postId)!['name']}', since ?? DateTime.now());
-        unawaited(store.book.dismiss((n) => n.person == store.person && const {'verification', 'handover'}.contains(n.kind) && n.end?.answer == NoteAnswer.review));
-      } else if (!_ownMove) {
-        // Lo que anotó sin señal antes pudo perderse: se le dice. Si la recepción la acaba de mandar este mismo teléfono, no.
-        store.setRecovered(DateTime.now());
-      }
+      // El teléfono no tenía el turno y el servidor sí: se recupera con la hora real de recepción (no la de ahora) y
+      // se le dice al guarda que lo que anotó sin señal antes pudo perderse. Si la recepción la acaba de enviar este
+      // mismo teléfono (la tenía retenida y el servidor por fin la aceptó), no se perdió nada: no se avisa.
+      store.setDuty(postId, since: DateTime.tryParse('${duty['since']}'));
+      if (!store.sentKinds.contains('handover') && !store.sentKinds.contains('rotate')) store.setRecovered(DateTime.now());
     }
   }
-
-  bool get _movePending => store.pendingNotes.any((n) => n.kind == 'handover' || n.kind == 'rotate');
-
-  Iterable<Note> _inReview(String kind, [String? other]) =>
-      store.book.answeredOf(store.person).where((n) => n.end!.answer == NoteAnswer.review && (n.kind == kind || n.kind == other));
-
-  /// Su inicio de turno ya está en el sistema, pero no cuenta todavía: falta que alguien lo revise.
-  Note? get startInReview => _inReview('verification').lastOrNull;
 
   Future<List<InsideEntry>> refreshInside() async {
     final id = siteId;
@@ -563,9 +529,6 @@ class GuardSession extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
-    _answers.cancel();
-    store.book.removeListener(notifyListeners);
-    _sender.removeListener(_sending);
     super.dispose();
   }
 
@@ -575,105 +538,78 @@ class GuardSession extends ChangeNotifier {
     if (!_gone) super.notifyListeners();
   }
 
-  void _sending() {
-    if (_sender.trouble == SendTrouble.noSignal) online = false;
-    notifyListeners();
-  }
+  bool _confirming = false;
 
-  /// Llegó la respuesta de algo que anotó, ahora o mucho después.
-  void _answered(Note n) {
-    if (n.person != store.person) return;
-    online = true;
-    unawaited(store.followEntry(n));
-    if (const {'patrol_scan', 'patrol_photo'}.contains(n.kind)) unawaited(NativeAlarm.trackNow());
-    if (const {'verification', 'handover', 'rotate'}.contains(n.kind)) _confirming = _afterDuty(n, _confirming);
-  }
-
-  Future<void> _confirming = Future.value();
-  bool _ownMove = false;
-  final Map<String, Map<String, dynamic>?> _before = {}; // el puesto que tenía al tocar, por si no se acepta
-
-  /// Con la respuesta de un inicio o de un movimiento se relee el turno: qué puesto tiene lo dice el servidor. Mientras contesta, si no
-  /// entró, el teléfono vuelve a como estaba. Si hay otro movimiento después sin respuesta, manda ese.
-  Future<void> _afterDuty(Note n, Future<void> previous) async {
-    final before = _before.remove(n.id);
-    final entered = n.end!.answer == NoteAnswer.applied;
-    final later = store.pendingNotes.any((o) => o.seq > n.seq && (o.kind == 'handover' || o.kind == 'rotate'));
-    if (!later && n.kind == 'rotate') {
-      final from = n.data['p_from_post'] as String?, to = n.data['p_to_post'] as String?;
-      if (store.dutyPostId == (entered ? from : to)) await store.setDuty(entered ? to : from, keepSince: true);
-    } else if (!later && n.kind == 'handover' && !entered) {
-      final reception = n.data['p_kind'] == 'reception';
-      if (store.dutyPostId == (reception ? n.data['p_post_id'] : null)) {
-        await (before == null ? store.setDuty(null) : store.restoreDuty(before));
+  Future<SyncResult> sync() async {
+    store.sentKinds.clear();
+    final r = await store.sync();
+    if (r.online != null) online = r.online!;
+    // Todo rechazo queda avisado en el servidor (alerta para supervisor/administrador); nunca en silencio.
+    await store.reportRejected();
+    // Si salió un inicio de turno o un puesto, se relee el turno al servidor para confirmarlo. Si un cambio de puesto no entró,
+    // también: qué puesto tiene lo dice el servidor.
+    final duty = {'verification', 'handover', 'rotate'};
+    if (!_confirming && (store.askDuty || store.sentKinds.any(duty.contains))) {
+      _confirming = true;
+      store.askDuty = false;
+      try {
+        await refresh();
+      } finally {
+        _confirming = false;
       }
     }
-    await previous;
-    _ownMove = true; // después de la anterior, que lo apaga al terminar
-    await refresh();
-    _ownMove = false;
-  }
-
-  /// Guarda lo que acaba de hacer. Lanza [NotSaved] si el teléfono está lleno.
-  Future<Note> note({
-    required String kind,
-    required String label,
-    required Map<String, dynamic> data,
-    String? id,
-    DateTime? at,
-    Object? site,
-    String? photo,
-    Attached? attached,
-  }) async {
-    final n = await store.note(kind: kind, label: label, data: data, id: id, at: at, site: site ?? siteId, photo: photo, attached: attached);
-    if (kind == 'verification') _starts.add(n);
-    return n;
-  }
-
-  /// Espera la respuesta de lo que se acaba de tocar, con el turno ya releído si hacía falta, o a saber que por ahora no sale.
-  Future<NoteState> sent(Note n) async {
-    final state = await _sender.settled(n.id);
-    await _confirming;
     notifyListeners();
-    return state;
+    return r;
   }
 
-  /// Recibe ([reception]) o entrega un puesto. El teléfono anota el cambio al tocar: al confirmar, el servidor contesta con el puesto ya
-  /// cambiado y, si el teléfono no lo tiene anotado, parece un turno que se perdió y sale un aviso falso.
-  Future<Note> handover({required String label, required Map<String, dynamic> data, required String postId, required bool reception}) async {
+  /// Recibe ([reception]) o entrega un puesto. El teléfono anota el cambio ANTES de enviarlo: al confirmar, el servidor
+  /// contesta con el puesto ya cambiado y, si el teléfono no lo tiene anotado, parece un turno que se perdió y sale un
+  /// aviso falso ("Su turno se recuperó del servidor" al recibir, "Su inicio no quedó registrado" al entregar).
+  /// Si el servidor no lo acepta, el teléfono vuelve a como estaba.
+  Future<void> handover(GuardOp op, {required String postId, required bool reception}) async {
     final before = store.dutyRaw;
-    final n = await note(kind: 'handover', label: label, data: data, id: data['p_client_id'] as String);
-    if (store.book.isPending(n.id)) {
-      _before[n.id] = before;
-      await store.setDuty(reception ? postId : null, since: n.at);
+    await enqueue(op);
+    await store.setDuty(reception ? postId : null, since: op.at);
+    await sync();
+    if (![...store.held, ...store.rejected].any((o) => o.id == op.id)) return;
+    if (before != null) {
+      await store.restoreDuty(before);
+    } else if (reception) {
+      await store.setDuty(null);
     }
-    await sent(n);
-    return n;
   }
 
   /// "Cambiar de puesto". Mientras no salga, el teléfono trabaja con el puesto nuevo (rondas, consignas) y la pantalla dice que
-  /// falta confirmarlo ([unconfirmedMove]).
-  Future<NoteState> rotate({required String label, required Map<String, dynamic> data}) async {
-    final n = await note(kind: 'rotate', label: label, data: data, id: data['p_client_id'] as String);
-    // Si ya contestó, el puesto es el que dijo la respuesta.
-    if (store.book.isPending(n.id)) await store.setDuty(data['p_to_post'] as String, keepSince: true);
-    return sent(n);
+  /// falta confirmarlo ([unconfirmedMove]). Lo que conteste el servidor, ahora o después, lo sigue la cola.
+  Future<void> rotate(GuardOp op) async {
+    await enqueue(op);
+    // Pudo salir ya con un envío que estaba en marcha: entonces la cola ya puso el puesto que es.
+    if (store.outbox.any((o) => o.id == op.id && o.error == null)) {
+      await store.setDuty(op.params['p_to_post'] as String, keepSince: true);
+    }
+    await sync();
   }
 
   /// Su cambio de puesto que falta por confirmar, y qué puesto le tiene el servidor mientras tanto (null: no hay cambio por
   /// confirmar, o antes va otro registro del turno que el servidor tampoco conoce).
   UnconfirmedMove? get unconfirmedMove {
-    final q = store.pendingNotes.where((n) => const {'verification', 'handover', 'rotate'}.contains(n.kind)).toList();
-    if (dutyConfirmed || q.isEmpty || q.any((n) => n.kind != 'rotate') || q.last.data['p_to_post'] != store.dutyPostId) return null;
+    final q = store.outbox.where((o) => o.error == null && const {'verification', 'handover', 'rotate'}.contains(o.kind)).toList();
+    if (dutyConfirmed || q.isEmpty || q.any((o) => o.kind != 'rotate') || q.last.params['p_to_post'] != store.dutyPostId) return null;
     final duty = ctx?['duty'];
     return UnconfirmedMove(
-      from: _postName(q.first.data['p_from_post']),
+      from: _postName(q.first.params['p_from_post']),
       to: _postName(store.dutyPostId),
       has: duty is Map && duty['stale'] != true ? _postName(duty['post_id']) : null,
     );
   }
 
   String _postName(Object? id) => '${postById(id as String?)?['name'] ?? 'su puesto'}';
+
+  Future<void> enqueue(GuardOp op) async {
+    if (op.kind == 'verification') _starts.add(op);
+    await store.enqueue(op);
+    notifyListeners();
+  }
 }
 
 /// "Cambiar de puesto" sin confirmar. [has]: el puesto que le tiene el servidor (null: ninguno, ya lo recibió otro).

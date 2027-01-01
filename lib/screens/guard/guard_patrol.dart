@@ -5,11 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:image_picker/image_picker.dart';
 
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart';
 import '../../supabase.dart';
+import 'files.dart';
 import '../../widgets/qr_scan_page.dart';
 import 'guard_session.dart';
 import 'guard_store.dart';
@@ -169,8 +168,9 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     for (final raw in (round['points'] as List<dynamic>? ?? const [])) {
       final p = Map<String, dynamic>.from(raw as Map);
       if (p['retry'] != true || p['done'] == true) continue;
-      final queued = _store.pendingNotes.any((n) =>
-          (n.kind == 'patrol_photo' && n.data['p_point'] == p['id']) || (n.kind == 'patrol_scan' && patrolHash('${n.data['p_code']}') == p['h']));
+      final queued = _store.outbox.any((o) =>
+          (o.kind == 'patrol_photo' && o.params['p_point'] == p['id']) ||
+          (o.kind == 'patrol_scan' && patrolHash('${o.params['p_code']}') == p['h']));
       if (!queued) await _store.removePatrolLocalDone(id, p['id'] as String);
     }
   }
@@ -215,7 +215,7 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
     if (_busy || _round == null) return;
     final raw = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const QrScanPage.patrol()));
     if (raw == null || !mounted) return;
-    final scannedAt = DateTime.now();
+    final scannedAt = DateTime.now().toUtc();
     final code = patrolCodeFrom(raw);
     final points = _points;
     final h = code == null ? null : patrolHash(code);
@@ -251,9 +251,12 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
       if (!mounted || !await _nearEnough(hit, pos)) return;
       final id = newId();
       final roundId = _round!['id'] as String;
-      final n = await saving(
-        context,
-        () => widget.session.note(id: id, kind: 'patrol_scan', label: 'Ronda · ${hit['name']}', at: scannedAt, data: {
+      await widget.session.enqueue(GuardOp(
+        id: id,
+        kind: 'patrol_scan',
+        label: 'Ronda · ${hit['name']}',
+        at: DateTime.now(),
+        params: {
           'p_id': id,
           '_post': widget.session.roundPost(_round),
           'p_code': code,
@@ -261,19 +264,20 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
           'p_lng': pos.lng,
           'p_accuracy_m': pos.accuracyM,
           'p_is_mocked': pos.mocked,
-        }),
-      );
-      if (n != null && mounted) await _pointDone(roundId, hit, n);
+          'p_happened_at': scannedAt.toIso8601String(),
+        },
+      ));
+      await _pointDone(roundId, hit);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _pointDone(String roundId, Map<String, dynamic> point, Note n) async {
+  Future<void> _pointDone(String roundId, Map<String, dynamic> point) async {
     await _store.addPatrolLocalDone(roundId, point['id'] as String);
     if (!mounted) return;
     setState(() {});
-    unawaited(widget.session.sent(n).then((_) => _load()));
+    unawaited(widget.session.sync().then((_) => _load()));
     final left = _points.where((p) => p['done'] != true).length;
     await showDone(context,
         title: left == 0 ? '¡Ronda completa!' : 'Punto hecho: ${point['name']}',
@@ -313,16 +317,27 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
       return;
     }
     if (x == null || !mounted) return;
-    final takenAt = DateTime.now();
+    final takenAt = DateTime.now().toUtc();
     setState(() => _busy = true);
     try {
       final pos = await _where();
       if (!mounted || !await _nearEnough(point, pos)) return;
       final id = newId();
+      final kept = await keepPhoto(x.path, 'ronda_$id');
+      if (kept == null) {
+        if (mounted) {
+          await showDone(context, title: 'No se pudo guardar la foto', sub: 'Tómela otra vez.', color: gRed, icon: Icons.error_rounded);
+        }
+        return;
+      }
       final roundId = _round!['id'] as String;
-      final n = await saving(
-        context,
-        () => widget.session.note(id: id, kind: 'patrol_photo', label: 'Ronda · ${point['name']}', at: takenAt, photo: x!.path, data: {
+      await widget.session.enqueue(GuardOp(
+        id: id,
+        kind: 'patrol_photo',
+        label: 'Ronda · ${point['name']}',
+        at: DateTime.now(),
+        params: {
+          'local_path': kept,
           'path': '$prefix/$id.jpg',
           'p_id': id,
           '_post': widget.session.roundPost(_round),
@@ -331,10 +346,11 @@ class _PatrolPanelState extends State<PatrolPanel> with WidgetsBindingObserver {
           'p_lng': pos.lng,
           'p_accuracy_m': pos.accuracyM,
           'p_is_mocked': pos.mocked,
-        }),
-      );
-      if (n == null || !mounted) return;
-      await _pointDone(roundId, point, n);
+          'p_happened_at': takenAt.toIso8601String(),
+        },
+      ));
+      if (!mounted) return;
+      await _pointDone(roundId, point);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

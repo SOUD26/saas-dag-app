@@ -130,8 +130,6 @@
 --      Y lo que no entró solo (docs/disenos/aplicar-lo-que-no-entro.md): private.note_site (de qué sitio es), private.note_can (quién lo ve, lo aplica o
 --      lo deja sin aplicar), private.note_run (la única que lo guarda, para la puerta y para "Aplicar"), private.note_fix (qué le toca a quien revisa,
 --      sin decidir la causa) y private.op_alert_done (quita el aviso de algo que al final entró).
---      Y lo que depende de otra anotación (docs/disenos/la-app-sube-por-la-puerta.md): private.note_after (si le toca ya, si espera o si corre la misma
---      suerte) y private.note_left_post (entrega el puesto que quedó atrás por un cambio que sigue por revisar).
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -584,14 +582,9 @@ create function pg_temp.puerta_sobra() returns text language sql as $f$
     'usa las llaves: ' || pg_temp.usan('(?i)private\."?note_keys', array['public.note_key_issue', 'private.note_key_owner', 'private.note_key_close', 'private.note_cleanup', 'public.phone_key_link']),
     'pide la hora: ' || pg_temp.usan('(?i)private\.note_hour\s*\(', array['private.note_judged', 'private.note_read', 'private.note_open', 'public.note_key_issue', 'private.cover_beat_store', 'private.guard_beat_store',
       'private.panic_create', 'private.panic_position_set', 'private.panic_sms_note', 'private.track_store']),
-    'decide la puerta: ' || pg_temp.usan('(?i)private\.(note_key_owner|note_turn|note_photo_path|note_kinds|note_open)\s*\(', array['private.note_open', 'private.note_run', 'public.note_send', 'public.note_apply', 'public.note_photo_open', 'public.note_key_issue',
-      -- De qué manera va detrás y qué no se cuenta aparte lo dice la clase.
-      'private.note_after', 'public.notes_review_count', 'public.notes_to_review']),
-    'la guarda o dice qué pasó: ' || pg_temp.usan('(?i)private\.(note_verdict|note_do)\s*\(', array['private.note_run', 'private.note_left_post']),
-    'la hace entrar: ' || pg_temp.usan('(?i)private\.note_run\s*\(', array['public.note_send', 'public.note_apply', 'private.note_left_post']),
-    -- docs/disenos/la-app-sube-por-la-puerta.md: qué va detrás de otra, y entregar el puesto que quedó atrás.
-    'dice qué va detrás de otra: ' || pg_temp.usan('(?i)private\.note_after\s*\(', array['public.note_send', 'public.note_apply', 'private.note_fix', 'public.notes_review_count', 'public.notes_to_review']),
-    'entrega el puesto que quedó atrás: ' || pg_temp.usan('(?i)private\.note_left_post\s*\(', array['public.note_send']),
+    'decide la puerta: ' || pg_temp.usan('(?i)private\.(note_key_owner|note_turn|note_photo_path|note_kinds|note_open)\s*\(', array['private.note_open', 'private.note_run', 'public.note_send', 'public.note_apply', 'public.note_photo_open', 'public.note_key_issue']),
+    'la guarda o dice qué pasó: ' || pg_temp.usan('(?i)private\.(note_verdict|note_do)\s*\(', array['private.note_run']),
+    'la hace entrar: ' || pg_temp.usan('(?i)private\.note_run\s*\(', array['public.note_send', 'public.note_apply']),
     'dice de qué sitio es: ' || pg_temp.usan('(?i)private\.note_site\s*\(', array['private.note_open']),
     'dice quién la aplica: ' || pg_temp.usan('(?i)private\.note_can\s*\(', array['public.note_apply', 'public.note_leave', 'public.notes_review_count', 'public.notes_to_review']),
     'dice qué corregir: ' || pg_temp.usan('(?i)private\.note_fix\s*\(', array['public.note_apply', 'public.notes_to_review']),
@@ -1502,11 +1495,10 @@ begin
 
   -- R21 (C19 de docs/disenos/estancias-en-el-puesto.md): quién está en cada puesto, guardado.
   v := pg_temp.estancias();
-  -- public.rotate_post lee una sola cosa: si quien se cambia ya había soltado, después de esa hora, el puesto de donde sale (R7, docs/disenos/la-app-sube-por-la-puerta.md).
   r := pg_temp.t(r, 'R21 C19 C21 las estancias tienen dos que escriben, y las leen solo quien dice quién está, quien dice quién fue el último y quien las mantiene (' || v || ')',
     v = 'escribe: private.post_stay_close, private.post_stay_open; lee: private.can_deliver, private.cover_place, private.guard_covering, private.guard_post_held, private.guard_turn_site, private.handover_displace, private.patrol_round_for, '
       || 'private.post_entry, private.post_held_at, private.post_known_since, private.post_last_out, private.post_manned_since, private.post_move_lock, private.post_need, private.post_people, private.post_stay_place, '
-      || 'private.post_stay_write, private.shift_double, private.shift_unnamed, private.track_turn, public.rotate_post; pregunta si terminó: private.post_stay_close, private.post_stay_open');
+      || 'private.post_stay_write, private.shift_double, private.shift_unnamed, private.track_turn; pregunta si terminó: private.post_stay_close, private.post_stay_open');
   v := pg_temp.usan(pat_turno, preguntan_turno);
   r := pg_temp.t(r, 'R21 C21 nadie nuevo le pregunta el puesto al turno: dónde está quien llegó lo dice private.cover_place' || coalesce(' (' || v || ')', ''), v is null);
   v := pg_temp.sobran(pat_turno, preguntan_turno);
@@ -1529,7 +1521,7 @@ begin
   create view private.zz_estan as select post_id, guard_id from public.post_stays where ended_at is null;
   v := pg_temp.estancias();
   r := pg_temp.t(r, 'S20 C19 detecta a quien las escribe, las lee para decidir (también una vista) o pregunta por su cuenta  [' || v || ']',
-    v like 'escribe: %, private.zz_termina; lee: %, private.zz_estan, private.zz_quien, public.rotate_post; pregunta si terminó: %, private.zz_termino');
+    v like 'escribe: %, private.zz_termina; lee: %, private.zz_estan, private.zz_quien; pregunta si terminó: %, private.zz_termino');
   drop view private.zz_estan; drop function private.zz_termina(uuid); drop function private.zz_quien(uuid); drop function private.zz_termino(uuid);
   -- R29 (C18 de docs/disenos/ningun-reloj-saca-del-puesto.md, reglas base 27 y 28): del puesto se sale entregando, porque otro lo recibe o porque
   -- administración cierra el turno; de cubrir, yéndose o cuando lo relevan. Las dos de la lista miran horas solo de quien no ha llegado.
@@ -1756,7 +1748,7 @@ begin
   v := pg_temp.puerta_sobra();
   r := pg_temp.t(r, 'R29 C25 la puerta: cada tabla y cada pregunta, solo quien le toca' || coalesce(' (' || v || ')', ''), v is null);
   select string_agg(x, ', ') into v from unnest(array['note_key_owner', 'note_verdict', 'note_turn', 'note_photo_path', 'note_kinds', 'note_read', 'note_key_close', 'note_open', 'note_do', 'note_send', 'note_photo_open', 'note_current', 'note_said', 'note_photo_used', 'op_retry_alert',
-    'note_site', 'note_can', 'note_run', 'note_fix', 'op_alert_done', 'note_apply', 'note_leave', 'note_after', 'note_left_from', 'note_left_post']) x
+    'note_site', 'note_can', 'note_run', 'note_fix', 'op_alert_done', 'note_apply', 'note_leave']) x
    where (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.proname = x) <> 1;
   r := pg_temp.t(r, 'R29 C25 de una anotación no puede haber dos avisos abiertos: la base lo impide', exists (select 1 from pg_index i where i.indrelid = 'public.alerts'::regclass and i.indisunique and i.indpred is null and pg_get_indexdef(i.indexrelid) ~ '\(source, source_id\)$'));
   r := pg_temp.t(r, 'R29 C25 las dueñas están, cada una una sola vez' || coalesce(' (' || v || ')', ''), v is null);
@@ -1776,9 +1768,7 @@ begin
   create function private.zz_agrega(p text) returns text language plpgsql as $f$ begin return private.note_said(p, null, now(), now(), true, true); end $f$;
   create function private.zz_busca(p uuid) returns uuid language plpgsql as $f$ begin return (select a.id from public.alerts a where a.source_id = private.op_retry_key(p)); end $f$;
   create function private.zz_guarda(p private.note_inbox) returns jsonb language plpgsql as $f$ begin return private.note_do(p.kind, p.body, p.said_at, p.clock, p.phone_key, null, null); end $f$;
-  create function private.zz_aplica(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_run(p, p.kind, p.body) x); end $f$;
-  create function private.zz_detras(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_after(p) x); end $f$;
-  create function private.zz_atras(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_left_post(p, p.body) x); end $f$;
+  create function private.zz_aplica(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_run(p, p.body) x); end $f$;
   create function private.zz_puede(p uuid) returns boolean language plpgsql as $f$ begin return (select c.applies from private.note_can(p, null, 'log', null, false) c); end $f$;
   create function private.zz_explica(p private.note_inbox) returns text language plpgsql as $f$ begin return (select f.why from private.note_fix(p, true, true) f); end $f$;
   create function private.zz_quita(p uuid) returns boolean language plpgsql as $f$ begin return private.op_alert_done(p, 'x'); end $f$;
@@ -1787,10 +1777,9 @@ begin
   v := pg_temp.puerta_sobra();
   r := pg_temp.t(r, 'S29 C25 detecta a quien escribe en lo recibido, mira una llave, pide la hora, la guarda, la aplica o contesta por su cuenta  [' || coalesce(v, 'nada') || ']',
     v = 'escribe lo recibido: private.zz_recibe; usa las llaves: private.zz_mira_llave; pide la hora: private.zz_pide_hora; la guarda o dice qué pasó: private.zz_contesta, private.zz_guarda; la hace entrar: private.zz_aplica; '
-      || 'dice qué va detrás de otra: private.zz_detras; entrega el puesto que quedó atrás: private.zz_atras; '
       || 'dice quién la aplica: private.zz_puede; dice qué corregir: private.zz_explica; private.note_fix busca la causa por su cuenta; private.note_fix lee el texto del motivo; quita el aviso de lo que ya entró: private.zz_quita; dice cuál es la anotación en curso: private.zz_en_curso; le pone la hora a un mensaje: private.zz_agrega; busca el aviso que se sigue intentando: private.zz_busca');
   drop function private.zz_recibe(uuid); drop function private.zz_mira_llave(text); drop function private.zz_pide_hora(timestamptz); drop function private.zz_contesta(text); drop function private.zz_en_curso(uuid); drop function private.zz_agrega(text); drop function private.zz_busca(uuid);
-  drop function private.zz_guarda(private.note_inbox); drop function private.zz_aplica(private.note_inbox); drop function private.zz_detras(private.note_inbox); drop function private.zz_atras(private.note_inbox); drop function private.zz_puede(uuid); drop function private.zz_explica(private.note_inbox); drop function private.zz_quita(uuid);
+  drop function private.zz_guarda(private.note_inbox); drop function private.zz_aplica(private.note_inbox); drop function private.zz_puede(uuid); drop function private.zz_explica(private.note_inbox); drop function private.zz_quita(uuid);
   execute coalesce(w, 'select 1');
 
   raise exception E'\nINFORME:%', r;

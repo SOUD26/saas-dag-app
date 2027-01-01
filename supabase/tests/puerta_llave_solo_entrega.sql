@@ -90,7 +90,7 @@ begin
   j := puerta.pide_foto(juan, null, k2, 'report', d, '1 minute'); ruta := j ->> 'path';
   r := puerta.t(r, 'C31 dos contestan el mismo pedido: cada foto en su archivo', v like '%' || k || '.jpg' and ruta like '%' || k2 || '.jpg');
   j := puerta.manda(juan, null, k2, 'report', d, '1 minute');
-  r := puerta.t(r, 'C31 ... y mientras la de Juan no llegue, no se toma la de Beto por suya', j ->> 'answer' = 'no_aplicada' and j ->> 'reason' like 'la foto no llegó%' and (select status = 'pending' from public.photo_tasks where id = tk));
+  r := puerta.t(r, 'C31 ... y mientras la de Juan no llegue, no se toma la de Beto por suya', j ->> 'answer' = 'por_revisar' and (select status = 'pending' from public.photo_tasks where id = tk));
   k2 := gen_random_uuid(); j := puerta.pide_foto(juan, null, k2, 'report', d, '1 minute'); ruta := j ->> 'path'; insert into storage.objects (bucket_id, name) values ('photo_reports', coalesce(ruta, 'nada 2'));
   j := puerta.manda(juan, null, k2, 'report', d, '1 minute');
   r := puerta.t(r, 'C31 ... el pedido queda hecho con la de Juan', j ->> 'answer' = 'aplicada' and (select photo_path = ruta and done_by = juan from public.photo_tasks where id = tk));

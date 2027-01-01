@@ -5,8 +5,6 @@
 # Lo que empieza en note_send es lo mismo de siempre entrando por la puerta del cuaderno (docs/disenos/la-puerta-del-cuaderno.md). Sus avisos salen de report_rejected_op y
 # report_op_saved en la misma llamada. El segundo aviso se pide sin esperar: si está ocupado cede la puerta entera, y el teléfono la manda otra vez (C35).
 # Lo que empieza en note_apply es lo mismo cuando una persona lo aplica después (docs/disenos/aplicar-lo-que-no-entro.md); el aviso se quita igual, sin esperar.
-# note_left_post: toma la persona y los dos puestos antes de tocar nada; las dos entregas los vuelven a pedir ya tomados (docs/disenos/la-app-sube-por-la-puerta.md, C66).
-# set_log_photo: entra detrás de su incidente en la misma llamada; la alerta que toca es la que ese incidente acaba de crear, no otra.
 duena private.cover_lock a1a95867f81258669bc99517a4fcba7a
 duena private.next_case_no 247f076a06b5d90ea4744cecd556f503
 duena private.post_person_lock 99de1ff420416a3d3d4863d651ae2b82
@@ -47,7 +45,6 @@ mide candado: shift_rules_tick > temp_assign_tick > «trg_guard_sites_keep_post�
 mide candado: site_cover_open > shift_cover_do > cover_link > alert_commit > cover_lock
 mide candado: site_cover_open > shift_cover_do > cover_lock
 mide persona: note_apply > note_run > note_do > rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
-mide persona: note_send > note_left_post > note_run > note_do > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide persona: note_send > note_run > note_do > rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide persona: rotate_post > record_handover > submit_handover_do > post_move_lock > post_person_lock
 mide puesto: alert_ladder_tick > alert_commit > cover_lock
@@ -66,7 +63,7 @@ mide puesto: my_cover_off_close > cover_lock
 mide puesto: note_apply > note_run > note_do > cover_cant_arrive > alert_commit > cover_lock
 mide puesto: note_apply > note_run > note_do > cover_cant_arrive > cover_lock
 mide puesto: note_apply > note_run > note_do > cover_delay > cover_lock
-mide puesto: note_apply > note_run > note_do > my_cover_off_close > cover_lock
+mide puesto: note_apply > note_run > note_do > record_verification > register_verification_do > cover_lock
 mide puesto: note_apply > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
 mide puesto: note_apply > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
 mide puesto: note_apply > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|update shift_coverages
@@ -74,7 +71,7 @@ mide puesto: note_apply > note_run > note_do > shift_cover_arrive > cover_arrive
 mide puesto: note_send > note_run > note_do > cover_cant_arrive > alert_commit > cover_lock
 mide puesto: note_send > note_run > note_do > cover_cant_arrive > cover_lock
 mide puesto: note_send > note_run > note_do > cover_delay > cover_lock
-mide puesto: note_send > note_run > note_do > my_cover_off_close > cover_lock
+mide puesto: note_send > note_run > note_do > record_verification > register_verification_do > cover_lock
 mide puesto: note_send > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_release|insert shift_events
 mide puesto: note_send > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|insert shift_events
 mide puesto: note_send > note_run > note_do > record_verification > register_verification_do > «trg_cover_release_verification» > cover_release_from_verification > cover_release > cover_stand_down > cover_stand_down|update shift_coverages
@@ -194,4 +191,3 @@ segunda public.record_verification
 segunda public.relief_decide
 segunda public.report_rejected_op
 segunda public.set_company_module
-segunda public.set_log_photo

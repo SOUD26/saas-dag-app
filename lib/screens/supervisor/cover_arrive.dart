@@ -1,12 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../entry_qr/entry_outbox.dart';
 import '../../entry_qr/entry_qr.dart';
 import '../../entry_qr/entry_scan.dart';
-import '../../notebook/note_sender.dart';
-import '../../notebook/notebook.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart';
 import '../../supabase.dart';
@@ -16,7 +17,6 @@ import '../admin/admin_ui.dart' show toast;
 import '../guard/readers.dart' show newId;
 import 'cover_cant_arrive.dart';
 import 'cover_delay.dart';
-import 'cover_notes.dart';
 
 /// Cambia cada vez que esta persona dice que cubre, llega o se va: las franjas se actualizan al momento.
 final coverChanged = ValueNotifier<int>(0);
@@ -37,7 +37,7 @@ String coverHintFor(String? siteId, {bool? button}) => EntryQr.hashFor(siteId) !
     ? '$entryScanHint${button ?? coverButtonHere ? '' : ' Se escanea desde la app del teléfono.'}'
     : (button ?? coverButtonHere ? coverAppHint : coverWebHint);
 
-/// El botón de llegada con el nombre que toca. Si la llegada ya se marcó y espera, lo dice en vez del botón.
+/// El botón de llegada con el nombre que toca. Si la llegada ya se escaneó y espera señal, lo dice en vez del botón.
 class CoverArriveAction extends StatelessWidget {
   const CoverArriveAction({super.key, required this.shiftId, required this.siteId, required this.builder});
   final String shiftId;
@@ -46,9 +46,9 @@ class CoverArriveAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([EntryQr.sites, CoverNotes.changes]),
-        builder: (_, __) => CoverNotes.waiting(CoverNotice.arrive, shiftId) is Note
-            ? Text(_hint(CoverNotes.waiting(CoverNotice.arrive, shiftId)!.id), style: const TextStyle(fontWeight: FontWeight.w700))
+        listenable: Listenable.merge([EntryQr.sites, EntryOutbox.waiting]),
+        builder: (_, __) => EntryOutbox.waiting.value.contains(shiftId)
+            ? const Text(coverWaitingHint, style: TextStyle(fontWeight: FontWeight.w700))
             : EntryQr.hashFor(siteId) != null
                 ? builder(entryScanLabel, Icons.qr_code_scanner_rounded)
                 : builder('Llegué al sitio', Icons.where_to_vote_rounded),
@@ -74,82 +74,103 @@ Future<Place> placeNow() async {
   return at == null || DateTime.now().difference(at) > const Duration(minutes: 2) ? Place.none : p;
 }
 
-/// "Llegué al sitio". Guarda la llegada con la ubicación del momento y su hora, y la manda con la llave de este teléfono. El servidor
-/// decide: adentro, llegó; lejos o sin ubicación, no, y dice qué hacer. Donde se trabaja sin GPS se acepta sin ubicación (contrato de
-/// turnos R17) y, si tiene QR en la entrada, escaneándolo (R18). Sin señal, la llegada espera en el teléfono. Devuelve true si quedó
-/// marcada o guardada.
+/// "Llegué al sitio". Manda la ubicación del momento y la llave de este teléfono. El servidor decide: adentro, llegó; lejos o
+/// sin ubicación, no, y dice qué hacer. En un sitio marcado sin GPS se acepta sin ubicación, con la llave (contrato de turnos
+/// R17) y, si tiene QR en la entrada, escaneándolo (R18): el servidor contesta `need_qr`; sin internet se usa lo último que se
+/// supo del sitio y la llegada espera en el teléfono. Muestra el resultado y devuelve true si quedó marcada o guardada.
 Future<bool> coverArrive(BuildContext context, String shiftId, {required String? siteId}) async {
   final place = await askLocationForCover() ? await placeNow() : Place.none;
   if (place.hasFix) unawaited(sendPlaceEvidence('arrival', shiftId, place));
-  if (!context.mounted) return false;
-  if (EntryQr.hashFor(siteId) != null) return _arriveWithQr(context, shiftId, siteId!, place);
-  // No se sabe de un QR en la entrada: si lo hay, el servidor lo pide.
-  final said = await _say(context, newId(), shiftId, siteId, place, const {'ask': true});
-  if (said == null || !context.mounted) return said != null;
-  if (CoverNotes.learnQr(siteId, said.result) && siteId != null) return _arriveWithQr(context, shiftId, siteId, place);
-  return _tellArrival(context, said);
+  try {
+    Map<String, dynamic> m;
+    try {
+      m = await sendCoverArrival(shiftId, place, const {'ask': true});
+    } catch (e) {
+      // Sin red o con el servidor caído, en un sitio con QR se escanea igual y la llegada espera en el teléfono.
+      if (EntryOutbox.isFinal(e) || EntryQr.hashFor(siteId) == null) rethrow;
+      m = const {'need_qr': true};
+    }
+    if (m['need_qr'] == true && siteId != null) {
+      if (m['h'] != null) EntryQr.know(siteId, '${m['h']}');
+      return context.mounted ? await _arriveWithQr(context, shiftId, siteId, place) : false;
+    }
+    final ok = m['ok'] == true;
+    if (ok) coverChanged.value++;
+    if (context.mounted) {
+      if (ok) {
+        toast(context, m['already'] == true ? 'Su llegada ya estaba marcada.' : _arrived);
+      } else {
+        await coverNotArrived(context, '${m['message'] ?? 'No se pudo marcar la llegada.'}');
+      }
+    }
+    return ok;
+  } catch (e) {
+    if (context.mounted) {
+      toast(
+          context,
+          e is PostgrestException && e.message.isNotEmpty && !e.message.startsWith('no autorizado')
+              ? e.message
+              : 'No se pudo marcar la llegada. Revise su conexión e intente de nuevo.');
+    }
+    return false;
+  }
 }
 
 const _arrived = 'Llegada marcada. El puesto queda cubierto.';
 
-/// Lo que se dice mientras una llegada sin internet espera en el teléfono.
+/// Lo que se dice mientras una llegada escaneada sin internet espera en el teléfono.
 const coverWaitingHint = 'Su llegada está guardada en este teléfono con su hora: se envía sola al volver la señal, con la app abierta.';
-
-/// Hay señal, pero el servidor todavía no la puede guardar.
-const coverHeldHint = 'Su llegada está guardada, pero todavía no entra. Se sigue intentando. Avise por teléfono que ya está en el puesto.';
-
-String _hint(String noteId) => NoteSender.instance.heldAlone(noteId) ? coverHeldHint : coverWaitingHint;
 
 Future<bool> _arriveWithQr(BuildContext context, String shiftId, String siteId, Place place) async {
   final id = newId();
   final proof = await askEntry(context, siteId: siteId, id: id);
   if (proof == null) return false;
-  final last = await lastKnownPlace();
-  if (!context.mounted) return false;
-  final said = await _say(context, id, shiftId, siteId, place, proof.toJson(id, now: place, last: last), photo: proof.photo);
-  if (said == null || !context.mounted) return said != null;
-  return _tellArrival(context, said);
-}
-
-Future<CoverSaid?> _say(BuildContext context, String id, String shiftId, String? siteId, Place place, Map<String, dynamic> entry, {String? photo}) async {
-  final said = await CoverNotes.say(
-    context,
-    CoverNotice.arrive,
-    {
-      'p_shift': shiftId,
-      'p_lat': place.lat,
-      'p_lng': place.lng,
-      'p_accuracy_m': place.accuracyM,
-      'p_is_mocked': place.mocked,
-      'p_entry': entry,
-    },
-    id: id,
-    site: siteId,
-    // La base pone la empresa; del lugar de la foto lee el sitio y la llegada.
-    attached: photo == null ? null : (kind: 'cover_photo', label: 'Foto de su llegada', data: {'_arrival': id, 'path': '-/$siteId/$id.jpg'}, photo: photo),
-  );
+  final r = await EntryOutbox.add(
+      id: id, shiftId: shiftId, place: place, photo: proof.photo, entry: proof.toJson(id, now: place, last: await lastKnownPlace()));
   coverChanged.value++;
-  return said;
+  if (context.mounted) {
+    switch (r.state) {
+      case EntryState.sent:
+        toast(context, _arrived);
+      case EntryState.waiting:
+        toast(context, coverWaitingHint);
+      case EntryState.late || EntryState.refused:
+        await _tell(context, r);
+    }
+  }
+  return r.state == EntryState.sent || r.state == EntryState.waiting;
 }
 
-Future<bool> _tellArrival(BuildContext context, CoverSaid said) async {
-  final r = said.result;
-  switch (said.state) {
-    case NoteState.waiting:
-      toast(context, _hint(said.id));
-      return true;
-    case NoteState.applied when r is! Map || r['late'] != true:
-      toast(context, r is Map && r['already'] == true ? 'Su llegada ya estaba marcada.' : _arrived);
-      return true;
-    case NoteState.applied:
-      await CoverNotes.arrivalNotCounted(context, NoteAnswer.applied, said.message);
-    case NoteState.review:
-      await CoverNotes.arrivalNotCounted(context, NoteAnswer.review, said.message);
-    case NoteState.refused:
-      await CoverNotes.arrivalNotCounted(context, NoteAnswer.refused, said.message);
+Future<void> _tell(BuildContext context, EntryResult r) => coverNotArrived(context, r.message ?? 'No se pudo marcar la llegada.',
+    title: r.state == EntryState.late ? 'Su llegada no cuenta como cobertura' : 'La llegada no quedó marcada');
+
+/// Manda las llegadas que esperaban señal y dice las que no quedaron como llegada.
+Future<void> flushCoverArrivals(BuildContext context) async {
+  final before = EntryOutbox.waiting.value;
+  final noticesBefore = CoverOutbox.waiting.value;
+  final tell = await EntryOutbox.flush();
+  // Lo que dijo quien va ("no puedo llegar", "me atraso") y esperaba señal sale por el mismo camino.
+  final notices = await CoverOutbox.flush();
+  if (!setEquals(before, EntryOutbox.waiting.value) || !setEquals(noticesBefore, CoverOutbox.waiting.value)) coverChanged.value++;
+  for (final r in notices) {
+    if (!context.mounted) return;
+    await tellCover(context, r.state == CoverNoticeState.refused ? '${r.kind.label} no se registró' : 'Su aviso ya salió',
+        r.message ?? 'El servidor no lo aceptó.');
   }
-  return false;
+  for (final r in tell) {
+    if (context.mounted) await _tell(context, r);
+  }
 }
+
+/// La llegada no se aceptó: por qué y qué hacer. Se queda en pantalla hasta que la persona la lea.
+Future<void> coverNotArrived(BuildContext context, String message, {String title = 'La llegada no quedó marcada'}) => showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Entendido'))],
+      ),
+    );
 
 /// Una cobertura en camino (una fila de `my_cover_pending`). [onArrive] null = ocupado; en la web no hay botón.
 class CoverPendingCard extends StatelessWidget {

@@ -64,8 +64,10 @@ const kSaves = <String, Set<AdminPart>>{
   // Cubrir, relevo, llegada, cierre y turnos.
   'shift_cover': _duty,
   'site_cover_open': _duty,
+  'shift_cover_arrive': _duty,
   'shift_cover_leave': _duty,
-  'note_send': _duty, // de quien tiene este panel, aquí solo sale lo de ir a cubrir: llegó, se atrasa o no puede
+  'cover_delay': _duty,
+  'cover_cant_arrive': _duty,
   'post_move': _duty,
   'relief_decide': _duty,
   'mark_arrival': _duty,

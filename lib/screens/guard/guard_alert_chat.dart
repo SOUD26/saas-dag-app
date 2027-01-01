@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import '../../util/clock.dart';
 
 import 'guard_faults_page.dart';
 import 'guard_session.dart';
+import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
@@ -125,21 +124,23 @@ class _GuardAlertChatPageState extends State<GuardAlertChatPage> with WidgetsBin
     setState(() => _sending = true);
     final s = widget.session;
     final id = newId();
-    final n = await saving(context,
-        () => s.note(id: id, kind: 'alert_reply', label: 'Respuesta al supervisor', data: {'p_id': id, 'p_alert_id': _alertId, 'p_body': t}));
-    if (!mounted) return;
-    if (n == null) return setState(() => _sending = false);
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'alert_reply',
+      label: 'Respuesta al supervisor',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': _alertId, 'p_body': t},
+    ));
     setState(() {
       _msgs.add({'role': 'guard', 'name': null, 'kind': 'guard_reply', 'body': t, 'at': DateTime.now().toUtc().toIso8601String(), 'local': true});
       _text.clear();
     });
-    final state = await s.sent(n);
+    await s.sync();
     await s.refresh();
     if (!mounted) return;
     setState(() => _sending = false);
-    if (state == NoteState.refused || state == NoteState.review) return showSent(context, s.store.book, n, state, title: '');
     // El supervisor ya había cerrado el caso: el mensaje SÍ quedó guardado y se le avisó, pero el guarda debe saberlo.
-    final res = s.store.book.endOf(id)?.result;
+    final res = s.store.results[id];
     if (res is Map && res['closed'] == true) {
       await _reload();
       if (!mounted) return;

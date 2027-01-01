@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../alerts/alert_fault.dart';
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import 'guard_session.dart';
+import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
@@ -90,17 +89,16 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     setState(() => _busy = true);
     final s = widget.session;
     final id = newId();
-    await _save(() => s.note(id: id, kind: 'fault_reply', label: 'Mi versión de una falta', data: {'p_id': id, 'p_alert_id': f['alert_id'], 'p_body': text}));
-  }
-
-  Future<void> _save(Future<Note> Function() save) async {
-    final s = widget.session;
-    final n = await saving(context, save);
-    final state = n == null ? null : await s.sent(n);
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'fault_reply',
+      label: 'Mi versión de una falta',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': f['alert_id'], 'p_body': text},
+    ));
+    await s.sync();
     await s.refresh();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (state != null && state != NoteState.applied) await showSent(context, s.store.book, n!, state, title: 'Guardado en el teléfono');
+    if (mounted) setState(() => _busy = false);
   }
 
   static const _consNames = {
@@ -137,11 +135,16 @@ class _GuardFaultsPageState extends State<GuardFaultsPage> {
     setState(() => _busy = true);
     final s = widget.session;
     final id = newId();
-    await _save(() => s.note(
-        id: id,
-        kind: 'consequence_answer',
-        label: sign ? 'Firma de una consecuencia' : 'Desacuerdo con una consecuencia',
-        data: {'p_id': id, 'p_alert_id': f['alert_id'], 'p_action': sign ? 'sign' : 'disagree', 'p_comment': comment}));
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'consequence_answer',
+      label: sign ? 'Firma de una consecuencia' : 'Desacuerdo con una consecuencia',
+      at: DateTime.now(),
+      params: {'p_id': id, 'p_alert_id': f['alert_id'], 'p_action': sign ? 'sign' : 'disagree', 'p_comment': comment},
+    ));
+    await s.sync();
+    await s.refresh();
+    if (mounted) setState(() => _busy = false);
   }
 
   Widget _consequence(Map<String, dynamic> f, Map<String, dynamic> c) {

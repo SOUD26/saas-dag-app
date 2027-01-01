@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../auth/session_guard.dart';
-import '../errors/error_reporter.dart';
 import '../place.dart';
 import '../screens/guard/guard_store.dart';
 import '../screens/guard/readers.dart' show newId;
@@ -39,7 +38,7 @@ Future<({bool onLane, Map<String, dynamic> params})> fireGuardPanic({
     'p_lng': pos.lng,
     'p_happened_at': pressedAt.toUtc().toIso8601String(),
   };
-  if (site != null) unawaited(_evidence(store, id, site, pos, pressedAt));
+  if (site != null) unawaited(store.enqueueEvidence('panic', id, site, pos, pressedAt));
   final onLane = await PanicLane.fire(
     uid: store.uid,
     id: id,
@@ -52,15 +51,6 @@ Future<({bool onLane, Map<String, dynamic> params})> fireGuardPanic({
     noSession: noSession,
   );
   return (onLane: onLane, params: params);
-}
-
-/// Dónde estaba al apretarlo. Con el teléfono lleno no se guarda, y el pánico sale igual: ya lleva su ubicación.
-Future<void> _evidence(GuardStore store, String id, String site, Place pos, DateTime at) async {
-  try {
-    await store.noteEvidence('panic', id, site, pos, at);
-  } catch (e, st) {
-    ErrorReporter.report(e, st, area: 'evidencia');
-  }
 }
 
 /// Los pánicos de un guarda al que el servidor le cerró la sesión, desde la pantalla de entrar: los que ya estaban en la cola y, si
@@ -96,7 +86,7 @@ class PanicWithoutSession {
       _sending = false;
     }
     if (_closed) return;
-    final left = _store.panics.any((o) => o.kind == 'panic');
+    final left = _store.outbox.any((o) => o.kind == 'panic');
     if (!left) _retry?.cancel();
     _retry = left ? _retry ?? Timer.periodic(every, (_) => unawaited(flush())) : null;
   }
@@ -147,7 +137,7 @@ class PanicWithoutSession {
     progress.value = progress.value.copyWith(onlyWhileOpen: true); // sin carril, lo intenta la app
     _watched[id] = progress;
     final op = GuardOp(id: id, kind: 'panic', label: 'Pánico', at: start, params: fired.params);
-    await _store.enqueuePanic(op);
+    await _store.enqueue(op);
     // Sale ya, sin esperar a otro que se esté intentando; la pantalla cuenta la respuesta cuando llegue.
     unawaited(_store.sendPanicByTicket(op).then((a) => _tell(id, a)));
     if (!_closed) _retry ??= Timer.periodic(every, (_) => unawaited(flush()));
@@ -157,7 +147,7 @@ class PanicWithoutSession {
   /// "Fue un error": el pánico sale igual. La nota necesita la sesión, así que espera en la cola a que el guarda entre.
   Future<void> cancel(String id) async {
     unawaited(PanicLane.cancel(id));
-    await _store.enqueuePanic(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
+    await _store.enqueue(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
   }
 
   ({List<EmergencyNumber> local, String? supName, String? supPhone}) info() {

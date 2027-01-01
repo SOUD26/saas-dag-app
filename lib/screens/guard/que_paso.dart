@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import 'guard_session.dart';
+import 'guard_store.dart';
 import 'guard_ui.dart';
+import 'readers.dart' show newId;
 
 /// "¿Qué pasó?": el teléfono volvió después de un corte y el guarda dice por qué.
 /// Qué cortes se preguntan lo decide el servidor (`guard_return_pending`); aquí solo se muestra y se contesta.
@@ -67,7 +67,7 @@ class _ReturnQuestionBannerState extends State<ReturnQuestionBanner> with Widget
 
   /// Sin las que ya contestó y esperan señal en la cola.
   List<Map<String, dynamic>> get _pending {
-    final sent = {for (final n in widget.session.store.pendingNotes) if (n.kind == 'return_answer') n.data['p_alert']};
+    final sent = {for (final o in widget.session.store.outbox) if (o.kind == 'return_answer') o.params['p_alert']};
     return [for (final x in _items) if (!sent.contains(x['alert_id'])) x];
   }
 
@@ -82,18 +82,21 @@ class _ReturnQuestionBannerState extends State<ReturnQuestionBanner> with Widget
       if (a == null || !mounted) return;
       final s = widget.session;
       final now = DateTime.now();
-      final n = await saving(
-          context,
-          () => s.note(
-              kind: 'return_answer',
-              label: 'Respuesta a "¿Qué pasó?"',
-              at: now,
-              data: {'p_alert': item['alert_id'], 'p_reason': a.reason, 'p_note': a.note}));
-      if (n == null) return;
+      await s.enqueue(GuardOp(
+        id: newId(),
+        kind: 'return_answer',
+        label: 'Respuesta a "¿Qué pasó?"',
+        at: now,
+        params: {
+          'p_alert': item['alert_id'],
+          'p_reason': a.reason,
+          'p_note': a.note,
+          'p_happened_at': now.toUtc().toIso8601String(),
+        },
+      ));
       if (mounted) setState(() {});
-      final state = await s.sent(n);
+      await s.sync();
       await _load();
-      if (mounted && (state == NoteState.refused || state == NoteState.review)) await showSent(context, s.store.book, n, state, title: '');
     } finally {
       _showing = false;
     }

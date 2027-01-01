@@ -5,12 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../errors/error_reporter.dart';
-import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
 import 'cover_arrive.dart' show coverChanged;
 import 'cover_cant_arrive.dart';
-import 'cover_notes.dart';
 
 /// "Ya no vaya": queda donde estaba "Va a cubrir" para quien iba y ya no va, con el mismo texto de la notificación. El texto, a
 /// quién llamar y hasta cuándo sale los decide el servidor (`my_cover_off`). Se va al cerrarla, también sin señal.
@@ -81,22 +79,22 @@ class _CoverOffCardState extends State<CoverOffCard> {
   }
 
   Future<void> _close(String event) async {
-    final said = await CoverNotes.say(context, CoverNotice.off, {'p_event': event});
-    if (said == null) return;
-    final no = said.state == NoteState.refused || said.state == NoteState.review;
-    if (!no) await _save(null);
+    final r = await CoverOutbox.closeOff(event);
+    if (r.state != CoverNoticeState.refused) await _save(null);
     if (!mounted) return;
-    if (no) return tellCover(context, '${CoverNotice.off.label} no se registró', said.message ?? 'El servidor no lo aceptó.');
-    if (said.state == NoteState.applied) setState(() => _off = null);
+    if (r.state == CoverNoticeState.refused) {
+      return tellCover(context, '${r.kind.label} no se registró', r.message ?? 'El servidor no lo aceptó.');
+    }
+    if (r.state == CoverNoticeState.sent) setState(() => _off = null);
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: CoverNotes.changes,
-        builder: (context, _) {
+  Widget build(BuildContext context) => ValueListenableBuilder<Set<String>>(
+        valueListenable: CoverOutbox.waiting,
+        builder: (context, _, __) {
           final off = _off;
           // Cerrada sin señal: se va de una vez y el dato sale después.
-          if (off == null || CoverNotes.waiting(CoverNotice.off, '${off['event_id']}') != null) return const SizedBox.shrink();
+          if (off == null || CoverOutbox.isWaiting(CoverNotice.off, '${off['event_id']}')) return const SizedBox.shrink();
           final phone = widget.supervisorPhone ?? '';
           final canCall = off['call'] == 'su supervisor' && phone.isNotEmpty && widget.onCall != null;
           return Padding(

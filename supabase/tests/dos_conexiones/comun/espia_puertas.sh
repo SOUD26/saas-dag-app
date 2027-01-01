@@ -67,7 +67,6 @@ for via in nota aplica; do
 m llega:${via}1; llave ${via}1; entra llega c.beto cover_arrive "$(llegue c.sh ${via}1)"
 m no_llega:${via}2; entra no_llega c.beto cover_cant "jsonb_build_object('p_shift', c.sh, 'p_reason', 'averia')"
 m atrasa:${via}3; entra atrasa c.beto cover_delay "jsonb_build_object('p_id', gen_random_uuid(), 'p_shift', c.sh, 'p_eta', now() + interval '20 minutes', 'p_note', 'Hay tráfico')"
-m cierra_aviso:${via}7; entra cierra_aviso c.beto cover_off_close "jsonb_build_object('p_event', cruces.envio(c))"
 m rota:${via}4; entra rota "cruces.quien(c, 'rota')" rotate "jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb)"
 for q in se_va manda; do m "$q:${via}5"
   x "set session_replication_role = replica; insert into public.post_handovers (id, company_id, site_id, post_id, actor_id, kind, created_at, happened_at) select gen_random_uuid(), c.co, c.s, c.p1, c.titular, 'reception', now(), now() $C; select hechos.recarga(c.co) $C"
