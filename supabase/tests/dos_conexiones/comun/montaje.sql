@@ -23,12 +23,13 @@ $$ select set_config('request.jwt.claims', json_build_object('sub', p, 'role', '
 create function cruces.tarde(c cruces.caso) returns uuid language sql as $$ select md5(c.sh::text || 'tarde')::uuid $$;
 -- El tercer puesto, que es de Luis (solo para "mueve").
 create function cruces.patio(c cruces.caso) returns uuid language sql as $$ select md5(c.s::text || 'patio')::uuid $$;
+create function cruces.nota(c cruces.caso) returns uuid language sql as $$ select md5(c.s::text || 'nota')::uuid $$;
 -- Un sitio con dos puestos: en Garita el titular no llegó y Beto va en camino a cubrirla; en Fase 1 está Ana, que recibió.
--- Entra quien tiene turno: Nuevo es el siguiente de Garita y ya está en su margen para relevar. Con "rota" o "cuaderno", Ana es quien
+-- Entra quien tiene turno: Nuevo es el siguiente de Garita y ya está en su margen para relevar. Con "rota", "cuaderno" o "aplica", Ana es quien
 -- sigue en Garita después de él: por eso puede pasarse mientras esté sola.
 create function cruces.montar(p_pareja text, p_n int) returns void language plpgsql as $$
 declare c cruces.caso; v_co uuid := gen_random_uuid(); v_adm uuid; v_q uuid; v_sh uuid; v_luis uuid;
-  v_rota boolean := p_pareja ~ '(rota|cuaderno)';
+  v_rota boolean := p_pareja ~ '(rota|cuaderno|aplica)';
 begin
   insert into public.companies (id, name) values (v_co, 'Cruces ' || p_pareja);
   insert into public.clients (company_id, name) values (v_co, 'Cliente');
@@ -102,9 +103,13 @@ begin
       values (v_co, c.s, c.p1, c.sh_ana, c.ana, 'stayed', c.titular, c.sh, now());
     end if;
     -- Con Ana en Fase 1 no se puede apagar el sitio: para "apagar" el puesto queda solo, salvo que el otro lado sea ella.
-    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|ausente|entrega|rota|cierra_turno|desactiva)' then
+    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|ausente|entrega|rota|aplica|cierra_turno|desactiva)' then
       perform cruces.soy(c.ana);
       perform public.record_handover(gen_random_uuid(), c.p2, 'reception', '[]'::jsonb);
+    end if;
+    if p_pareja ~ 'aplica' then  -- el cambio de Ana a Garita no entró solo: quedó por revisar y lo aplica la administración
+      insert into private.note_inbox (id, person_id, company_id, site_id, kind, said_at, at, sure, answer, reason, body)
+      select cruces.nota(c), c.ana, v_co, c.s, 'rotate', h, h, true, 'por_revisar', 'prueba', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb) from clock_timestamp() h;
     end if;
     if p_pareja ~ '(^|:)qr(:|$)' then  -- el QR de la entrada solo existe en sitios sin GPS
       insert into public.site_presence_timing (company_id, site_id, kind, orange_s, red_s, enabled) values (v_co, c.s, 'gps', 60, 600, false);
@@ -254,6 +259,8 @@ begin
       begin
         perform public.note_send(gen_random_uuid(), 'rotate', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb), now());
       exception when lock_not_available then null; end;
+    when 'aplica' then  -- lo mismo, aplicado después por otra persona. También cede si espera más de un segundo, y la pantalla lo repite
+      begin perform public.note_apply(cruces.nota(c)); exception when lock_not_available then null; end;
     when 'cierra_turno' then perform public.duty_close_by_admin((select h.id from public.post_handovers h where h.post_id = c.p2 and h.actor_id = c.ana and h.kind = 'reception' limit 1), 'prueba de cruces');
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)
