@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs";
 const [m, b, antes, despues] = process.argv.slice(2, 6).map((f) => JSON.parse(readFileSync(f, "utf8")));
 const puntos = [
   [`Suben las ${m.total} anotaciones de ${m.telefonos} teléfonos, una vez cada una y a nombre de su dueño (${b.recibidas} recibidas, ${b.aplicadas} aplicadas, ${b.registros} registros; ${m.repetidasAProposito} mandadas dos veces a propósito)${b.otras ? " " + JSON.stringify(b.otras) : ""}`,
-    b.recibidas === m.total && b.aplicadas === m.total && b.registros === m.total],
+    // Además, la visita y su foto pesada; la foto no tiene registro propio.
+    b.recibidas === m.total + 2 && b.aplicadas === m.total + 2 && b.registros === m.total + 1],
   [`Todo sube en menos de 30 minutos: ${m.tardo} s, con ${m.reintentos} "otra vez"`, m.subidas === m.total && m.tardo < 1800],
   ...[["El pánico", m.panico, b.panicos], ['El "Voy"', m.voy, b.voy]].map(([q, x, n]) =>
     [`${q}: ${x.veces} veces, la mitad en ${x.medio} ms, 95 de cada 100 en ${x.p95} ms y el peor en ${x.peor} ms; ${n} guardados`, x.p95 < 1000 && x.peor <= 3000 && n === x.veces]),
+  [`La foto más pesada que su cajón acepta (${m.foto.kb} KB) sube en ${m.foto.ms} ms y queda en su visita (${m.foto.respuestas.join(", ")}; en el cajón, ${b.foto_kb} KB)`,
+    m.foto.guardada && m.foto.respuestas.every((r) => r === "aplicada") && b.foto_kb === m.foto.kb],
   [`Ningún latido falla: ${m.latidos} mandados, ${m.latidosMal} fallidos, ${b.latidos} guardados`, m.latidos >= m.telefonos && m.latidosMal === 0 && b.latidos === m.latidos],
   [`Ningún aviso pudo salir: ${b.telefonos_con_aviso} teléfonos anotados en la empresa de la medida`, b.telefonos_con_aviso === 0]];
 console.log("### Vuelta de la señal para muchos a la vez, por internet (C22)\n");
