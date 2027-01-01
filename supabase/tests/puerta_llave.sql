@@ -149,7 +149,7 @@ begin
   k := gen_random_uuid(); j := puerta.manda(null, beto, k, 'log', puerta.novedad(c, k), '30 minutes', puerta.contador('30 minutes'));
   r := puerta.t(r, 'C18 alguien de otra empresa con ese mismo teléfono no cierra la llave', j ->> 'answer' = 'aplicada');
   k := gen_random_uuid(); j := puerta.manda(null, kj, k, 'log', puerta.novedad(c, k), '30 minutes', puerta.contador('30 minutes'));
-  r := puerta.t(r, 'C18 ... ni escribe en este sitio con la suya', j ->> 'answer' = 'espera' and not exists (select 1 from public.site_log where id = k));
+  r := puerta.t(r, 'C18 ... ni escribe en este sitio con la suya', j ->> 'answer' = 'por_revisar' and puerta.dice(format('select (site_id is null)::text from private.note_inbox where id = %L', k)) = 'true' and not exists (select 1 from public.site_log where id = k));
   perform puerta.como(o.g); e := '';
   foreach q in array array['private.note_keys', 'private.note_inbox'] loop
     begin execute 'select 1 from ' || q; e := e || 'entra '; exception when insufficient_privilege then e := e || 'no '; when undefined_table then e := e || 'no existe '; end;

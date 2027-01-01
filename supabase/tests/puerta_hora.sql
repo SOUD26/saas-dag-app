@@ -76,7 +76,7 @@ begin
   j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '10 hours');
   r := puerta.t(r, 'C5 la misma, primero sin puerta y después con ella: un registro y una constancia', j ->> 'answer' = 'aplicada' and (select count(*) = 1 from public.site_log where id = k) and puerta.constancias(k) = 1);
   k := gen_random_uuid(); delete from public.post_handovers where actor_id = c.g; update public.guard_sites set active = false where guard_id = c.g; perform puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '3 hours', puerta.contador('3 hours'));
-  update public.guard_sites set active = true where guard_id = c.g; j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '1 hour', puerta.contador('1 hour'));
+  update public.guard_sites set active = true where guard_id = c.g; perform puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '1 hour', puerta.contador('1 hour')); j := puerta.aplica(c.sup, k);
   r := puerta.t(r, 'C5 el segundo envío dice otra hora: vale la del primero', j ->> 'answer' = 'aplicada' and (select happened_at = now() - interval '3 hours' from public.site_log where id = k));
 
   -- ── C6: el piso de "Llegué" ──

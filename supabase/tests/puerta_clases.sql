@@ -1,4 +1,5 @@
--- Lo que se guarda para después (private.note_kinds, docs/disenos/la-puerta-del-cuaderno.md): casos C1 y C30. Cada clase entra primero por su función de
+-- Lo que se guarda para después (private.note_kinds, docs/disenos/la-puerta-del-cuaderno.md): casos C1 y C30. Que nada cambie para el
+-- guarda ni la garita es también el C30 de docs/disenos/aplicar-lo-que-no-entro.md. Cada clase entra primero por su función de
 -- siempre, como la llama hoy el teléfono, se deshace, y entra otra vez por la puerta: tiene que quedar lo mismo en todas las tablas de la empresa.
 -- Todo pasa en una transacción y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
@@ -153,7 +154,7 @@ begin
   execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
   r := puerta.t(r, 'C30 la garita no puede pedir llave (' || e || ')', e = 'no');
   j := puerta.manda(dev, null, k, 'gate_entry', jsonb_build_object('p_id', k, 'p_data', '{"kind":"pedestrian","person_name":"Visita"}'::jsonb, 'p_session_id', k), '10 minutes');
-  r := puerta.t(r, 'C30 un "no" suyo no abre ninguna alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'no_aplicada' and not exists (select 1 from public.alerts where company_id = c.co));
+  r := puerta.t(r, 'C30 un "no" suyo no abre ninguna alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'por_revisar' and not exists (select 1 from public.alerts where company_id = c.co));
 
   raise exception E'\nINFORME lo que se guarda para después:%', r;
 end $$;

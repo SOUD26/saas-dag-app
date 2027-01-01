@@ -24,6 +24,7 @@ import '../../panic/sos_nav_item.dart';
 import '../../modules.dart';
 import '../monitor/monitor_home.dart';
 import '../monitor/monitor_relief.dart';
+import '../sites/notes_review.dart' show NotesReviewRow;
 import '../sites/post_state.dart';
 import '../sites/site_alerts_card.dart';
 import '../sites/site_data.dart';
@@ -419,6 +420,7 @@ class _SupervisorHomeState extends State<SupervisorHome> {
           ),
         const UnreadAlertsBanner(),
         const PushStatusBanner(),
+        const NotesReviewRow(),
         if (covering && mine.isNotEmpty) _group('Sus sitios', mine.length),
         LoadScope(
           good: _state.good,

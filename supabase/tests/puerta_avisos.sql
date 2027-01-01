@@ -56,11 +56,11 @@ begin
   -- ── Lo que hoy no avisa, tampoco por la puerta ──
   c := latido.caso(); k := gen_random_uuid();
   j := puerta.manda(c.g, null, k, 'evidence', jsonb_build_object('p_id', k, 'p_kind', 'log', 'p_ref_id', 'no es un registro', 'p_site_id', c.s, 'p_lat', 14.6, 'p_lng', -90.5), '5 minutes');
-  r := puerta.t(r, 'C10 la ubicación de un registro que no entra no avisa (' || coalesce(j ->> 'answer', '') || ')', j ->> 'answer' = 'no_aplicada' and pg_temp.avisos(c.co) = 'ninguna');
+  r := puerta.t(r, 'C10 la ubicación de un registro que no entra no avisa (' || coalesce(j ->> 'answer', '') || ')', j ->> 'answer' = 'por_revisar' and pg_temp.avisos(c.co) = 'ninguna');
   -- Ya no está en ese sitio: no hay a quién avisar, y la respuesta queda igual.
   delete from public.post_handovers where actor_id = c.g; update public.guard_sites set active = false where guard_id = c.g; k := gen_random_uuid();
   j := puerta.manda(c.g, null, k, 'log', jsonb_build_object('p_id', k, 'p_site_id', 'no es un sitio', 'p_category', 'novedad', 'p_body', 'x'), '5 minutes');
-  r := puerta.t(r, 'C10 si ya no tiene sitio, no hay aviso y la respuesta queda', j ->> 'answer' = 'no_aplicada' and pg_temp.avisos(c.co) = 'ninguna' and puerta.dice(format('select answer from private.note_inbox where id = %L', k)) = 'no_aplicada');
+  r := puerta.t(r, 'C10 si ya no tiene sitio, no hay aviso y la respuesta queda', j ->> 'answer' = 'por_revisar' and pg_temp.avisos(c.co) = 'ninguna' and puerta.dice(format('select answer from private.note_inbox where id = %L', k)) = 'por_revisar');
 
   raise exception E'\nINFORME los avisos de la puerta:%', r;
 end $$;

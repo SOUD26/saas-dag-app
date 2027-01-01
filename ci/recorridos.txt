@@ -12,6 +12,7 @@ turnos  turnos  pr202-206-carga-y-qr
 turnos  turnos  cambiar-de-puesto
 cubrir  turnos  pr213-cubrir-cambiar-no-puedo-llegar
 cubrir  turnos  mandar-a-cubrir-a-quien-acaba-de-salir
+cubrir  turnos  aplicar-lo-que-no-entro
 alertas alertas pr249-numero-de-caso
 alertas alertas reloj-del-latido
 alertas alertas pr237-alertas-iguales

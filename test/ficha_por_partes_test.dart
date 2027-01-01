@@ -142,7 +142,7 @@ void main() {
   final rows = {
     ['save_site', 'set_site_guards', 'set_guard_sites', 'set_site_supervisors', 'set_supervisor_sites']: [..._data, ..._board],
     ['mark_arrival', 'mark_late_seen', 'shift_clock_review', 'shift_cover', 'site_cover_open', 'shift_cover_arrive', 'alert_arrive', 'relief_decide',
-      'duty_close_by_admin']: [..._board, 'site_log'],
+      'duty_close_by_admin', 'note_apply']: [..._board, 'site_log'],
     ['approve_site', 'return_site', 'sites.active', 'save_site_survey', 'set_site_alert_timing', 'clear_entry_photos']: _whole,
   };
 

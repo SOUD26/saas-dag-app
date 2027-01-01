@@ -16,32 +16,38 @@ declare
   c latido.caso; h latido.caso; r text := ''; e text; j jsonb; j2 jsonb; k uuid; k2 uuid; k3 uuid; n int; q record; beto text; d jsonb; p text; tel uuid := gen_random_uuid();
 begin
   -- ── C7: la tabla, y la puerta entera con cada código ──
-  for q in select * from respuestas loop
-    e := coalesce(puerta.dice(format('select coalesce(private.note_verdict(%L, %L), ''falla'')', q.grupo, q.codigo)), 'no existe');
-    r := puerta.t(r, 'C7 ' || q.grupo || ' ' || q.codigo || ': ' || q.pasa || ' (' || e || ')', e = q.pasa);
+  -- La lista dice qué hace hoy el teléfono. En la puerta lo que el teléfono descarta o guarda callado queda por revisar, salvo lo de cubrir, que no se aplica
+  -- después (docs/disenos/aplicar-lo-que-no-entro.md, C11, C12 y C34). Lo que suena no cambia: lo que hoy suena, suena, y lo demás calla.
+  for q in select x.*, case when x.pasa = 'falla' then null when x.grupo = 'guarda' and x.pasa in ('espera', 'no_aplicada') then 'por_revisar' else x.pasa end as puerta,
+                  x.grupo = 'guarda' and x.pasa = 'no_aplicada' as sonaba from respuestas x loop
+    e := coalesce(puerta.dice(format('select concat(x.answer, case when x.rings then '' y suena'' end) from private.note_verdict(%L, %L) x', q.grupo, q.codigo)), 'no existe');
+    r := puerta.t(r, 'C7 (C11 y C34 de "Aplicar") ' || q.grupo || ' ' || q.codigo || ': ' || coalesce(q.puerta, 'falla la llamada') || case when q.sonaba then ' y suena' else '' end || ' (' || e || ')', e = concat(q.puerta, case when q.sonaba then ' y suena' end));
+    e := coalesce(puerta.dice(format('select concat(x.answer, case when x.rings then '' y suena'' end) from private.note_verdict(%L, %L, null, true) x', q.grupo, q.codigo)), 'no existe');
+    r := puerta.t(r, 'C7 (C11 de "Aplicar") ' || q.grupo || ' ' || q.codigo || ', al entrar a un puesto en el momento (' || e || ')', e = concat(case when q.puerta = 'por_revisar' then 'no_aplicada' else q.puerta end, case when q.sonaba then ' y suena' end));
   end loop;
   c := latido.caso();
-  for q in select * from respuestas where grupo = 'guarda' loop
-    k := gen_random_uuid(); j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k, 'falla ' || q.codigo), '1 minute');
-    r := puerta.t(r, 'C7 por la puerta, una novedad que da ' || q.codigo || ' (' || (j ->> 'answer') || ')', case when q.pasa = 'falla' then j ->> 'code' = q.codigo and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0'
-      else j ->> 'answer' = q.pasa and puerta.dice(format('select answer || tries from private.note_inbox where id = %L', k)) = q.pasa || '1' end);
+  for q in select x.*, case when x.pasa in ('espera', 'no_aplicada') then 'por_revisar' else x.pasa end as puerta from respuestas x where grupo = 'guarda' loop
+    k := gen_random_uuid(); select count(*) into n from public.alerts where company_id = c.co; j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k, 'falla ' || q.codigo), '1 minute');
+    r := puerta.t(r, 'C7 por la puerta, una novedad que da ' || q.codigo || ' (' || coalesce(j ->> 'answer', '') || ')', case when q.pasa = 'falla' then j ->> 'code' = q.codigo and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0'
+      else j ->> 'answer' = q.puerta and puerta.dice(format('select answer || tries from private.note_inbox where id = %L', k)) = q.puerta || '1' end
+      and (select count(*) - n = case when q.pasa = 'no_aplicada' then 1 else 0 end from public.alerts where company_id = c.co));
   end loop;
 
-  -- ── C8: sin asignación espera sin sonar, y entra al asignarlo (R12) ──
+  -- ── C8: sin asignación queda por revisar sin sonar, y entra cuando alguien lo aplica (R12) ──
   c := latido.caso(); beto := puerta.llave(c.g, tel); delete from public.post_handovers where actor_id = c.g; update public.guard_sites set active = false where guard_id = c.g;
   select count(*) into n from public.alerts where company_id = c.co; k := gen_random_uuid(); k2 := gen_random_uuid();
   j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '20 minutes', puerta.contador('20 minutes')); j2 := puerta.manda(null, beto, k2, 'log', puerta.novedad(c, k2), '20 minutes', puerta.contador('20 minutes'));
-  r := puerta.t(r, 'C8 sin estar asignado: espera, con sesión y con llave, y no abre ninguna alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'espera' and j2 ->> 'answer' = 'espera' and (select count(*) = n from public.alerts where company_id = c.co));
-  r := puerta.t(r, 'C8 ... y lo que decía no queda en la base mientras espera', puerta.dice(format('select count(*) from private.note_inbox where id in (%L, %L) and body is null', k, k2)) = '2');
+  r := puerta.t(r, 'C8 sin estar asignado: por revisar, con sesión y con llave, y no abre ninguna alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'por_revisar' and j2 ->> 'answer' = 'por_revisar' and (select count(*) = n from public.alerts where company_id = c.co));
+  r := puerta.t(r, 'C8 ... y se guarda completo, para poder aplicarlo', puerta.dice(format('select count(*) from private.note_inbox where id in (%L, %L) and body is not null', k, k2)) = '2');
   update public.guard_sites set active = true where guard_id = c.g;
-  j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '20 minutes', puerta.contador('20 minutes')); j2 := puerta.manda(null, beto, k2, 'log', puerta.novedad(c, k2), '20 minutes', puerta.contador('20 minutes'));
-  r := puerta.t(r, 'C8 al asignarlo entran las dos, con su hora', j ->> 'answer' = 'aplicada' and j2 ->> 'answer' = 'aplicada' and (select count(*) = 2 and bool_and(happened_at = now() - interval '20 minutes') from public.site_log where id in (k, k2)));
+  j := puerta.aplica(c.sup, k); j2 := puerta.aplica(c.sup, k2);
+  r := puerta.t(r, 'C8 al asignarlo y aplicarlas entran las dos, con su hora', j ->> 'answer' = 'aplicada' and j2 ->> 'answer' = 'aplicada' and (select count(*) = 2 and bool_and(happened_at = now() - interval '20 minutes') from public.site_log where id in (k, k2)));
 
   -- ── C9: lo final no se repite; lo demás se intenta de nuevo ──
   j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k, 'Otro texto'), '20 minutes', puerta.contador('20 minutes'));
   r := puerta.t(r, 'C9 aplicada otra vez: la misma respuesta, sin hacer nada', j ->> 'answer' = 'aplicada' and puerta.dice(format('select tries from private.note_inbox where id = %L', k)) = '2' and (select count(*) = 1 from public.site_log where id = k));
   k := gen_random_uuid(); perform puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k, 'falla 22023'), '1 minute'); j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '1 minute');
-  r := puerta.t(r, 'C9 no aplicada otra vez: la misma respuesta y el mismo motivo', j ->> 'answer' = 'no_aplicada' and j ->> 'reason' = 'la base falló' and not exists (select 1 from public.site_log where id = k));
+  r := puerta.t(r, 'C9 por revisar otra vez: la misma respuesta y el mismo motivo', j ->> 'answer' = 'por_revisar' and j ->> 'reason' = 'la base falló' and not exists (select 1 from public.site_log where id = k));
   k := gen_random_uuid(); perform puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k, 'falla XX000'), '1 minute'); j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '1 minute');
   r := puerta.t(r, 'C9 una que falló se vuelve a intentar y entra', j ->> 'answer' = 'aplicada' and exists (select 1 from public.site_log where id = k));
   k2 := puerta.otro_guarda(c); j := puerta.manda(k2, null, k, 'log', puerta.novedad(c, k), '1 minute');
@@ -59,7 +65,7 @@ begin
   j := puerta.manda(h.g, null, k, 'cover_arrive', d, '5 minutes', puerta.contador('5 minutes'));
   r := puerta.t(r, 'C28 sin llave del pánico: espera', j ->> 'answer' = 'espera' and not exists (select 1 from public.shift_events where shift_id = c.sh and event = 'cover_arrived'));
   k3 := gen_random_uuid(); j := puerta.manda(h.g, null, k3, 'cover_arrive', d || jsonb_build_object('p_ticket', h.tk, 'p_lat', 14.7, 'p_entry', jsonb_build_object('id', k3)), '5 minutes', puerta.contador('5 minutes'));
-  r := puerta.t(r, 'C28 lejos: no aplicada, con el mensaje de hoy y sin alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'no_aplicada' and length(j ->> 'reason') > 10
+  r := puerta.t(r, 'C28 (C12 de "Aplicar") lejos: no aplicada, con el mensaje de hoy y sin alerta (' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'no_aplicada' and length(j ->> 'reason') > 10
     and not exists (select 1 from public.alerts where company_id = c.co and kind = 'registro_no_guardado'));
   j := puerta.manda(h.g, null, k, 'cover_arrive', d || jsonb_build_object('p_ticket', h.tk), '5 minutes', puerta.contador('5 minutes'));
   r := puerta.t(r, 'C28 con ella: entra con la hora del toque', j ->> 'answer' = 'aplicada' and (select happened_at = now() - interval '5 minutes' from public.shift_events where shift_id = c.sh and event = 'cover_arrived'));
@@ -67,7 +73,7 @@ begin
   insert into private.site_entry_qr (site_id, company_id, code) values (c.s, c.co, 'QRPUERTA' || upper(left(replace(c.s::text, '-', ''), 12)));
   update public.shifts set cancelled = true where id = c.sh;
   j := puerta.manda(h.g, null, k, 'cover_arrive', d || jsonb_build_object('p_shift', c.sh, 'p_ticket', h.tk, 'p_entry', jsonb_build_object('id', k, 'code', 'QRPUERTA' || upper(left(replace(c.s::text, '-', ''), 12)))), '5 minutes', puerta.contador('5 minutes'));
-  r := puerta.t(r, 'C28 escaneó y el turno ya estaba cancelado: entra tarde, aplicada con su mensaje (' || (j ->> 'answer') || ': ' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'aplicada' and j ->> 'reason' like '%ya estaba cancelado%');
+  r := puerta.t(r, 'C28 (C12 de "Aplicar") escaneó y el turno ya estaba cancelado: aplicada con su mensaje, no cuenta como llegada ni va a la lista (' || (j ->> 'answer') || ': ' || coalesce(j ->> 'reason', '') || ')', j ->> 'answer' = 'aplicada' and j ->> 'reason' like '%ya estaba cancelado%');
   e := '';
   for q in select format('%I.%I', n.nspname, x.relname) as t from pg_class x join pg_namespace n on n.oid = x.relnamespace where n.nspname in ('public', 'private') and x.relkind = 'r' loop
     execute format('select count(*) from %s t where to_jsonb(t)::text like %L', q.t, '%' || h.tk || '%') into n; if n > 0 then e := e || q.t || ' '; end if;

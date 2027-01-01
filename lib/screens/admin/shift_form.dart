@@ -72,9 +72,26 @@ Future<void> showShiftDialog(
   );
 }
 
+/// Un turno nuevo con el guarda, el sitio y el día ya puestos: el que le faltaba a algo que no pudo entrar.
+class ShiftSeed {
+  const ShiftSeed({required this.companyId, required this.guardId, required this.guard, required this.siteId, required this.site, required this.at});
+  final String companyId, guardId, guard, siteId, site;
+  final DateTime at; // a qué hora lo anotó
+
+  /// La hora en punto más cercana, en hora de Guatemala. La persona la puede cambiar.
+  DateTime get from {
+    final t = gtLocal(at).add(const Duration(minutes: 30));
+    return DateTime.utc(t.year, t.month, t.day, t.hour);
+  }
+}
+
+Future<void> showSeededShiftDialog(BuildContext context, ShiftSeed seed, Reload reload) =>
+    showDialog<void>(context: context, builder: (_) => _ShiftDialog(companyId: seed.companyId, reload: reload, seed: seed));
+
 class _ShiftDialog extends StatefulWidget {
-  const _ShiftDialog({required this.d, required this.companyId, required this.reload, this.existing});
-  final AdminData d;
+  const _ShiftDialog({this.d, required this.companyId, required this.reload, this.existing, this.seed}) : assert(d != null || seed != null);
+  final AdminData? d;
+  final ShiftSeed? seed; // con él, el guarda y el sitio ya no se escogen
   final String companyId;
   final Reload reload;
   final AShift? existing;
@@ -105,8 +122,14 @@ class _ShiftDialogState extends State<_ShiftDialog> {
   @override
   void initState() {
     super.initState();
-    final x = widget.existing;
-    if (x != null) {
+    final x = widget.existing, seed = widget.seed;
+    if (seed != null) {
+      _guardId = seed.guardId;
+      _siteId = seed.siteId;
+      _from = seed.from;
+      _to = _from.add(const Duration(hours: 12));
+      _loadPosts();
+    } else if (x != null) {
       _guardId = x.guardId;
       _siteId = x.siteId;
       _from = gtLocal(x.startsAt);
@@ -327,8 +350,14 @@ class _ShiftDialogState extends State<_ShiftDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final guards = widget.d.guards.where((g) => g.active || g.id == _guardId).toList();
-    final sites = widget.d.sites.where((s) => s.active || s.id == _siteId).toList();
+    final seed = widget.seed;
+    final guards = [
+      if (seed != null) (seed.guardId, seed.guard) else for (final g in widget.d!.guards) if (g.active || g.id == _guardId) (g.id, g.name),
+    ];
+    final sites = [
+      if (seed != null) (seed.siteId, seed.site) else for (final s in widget.d!.sites) if (s.active || s.id == _siteId) (s.id, s.name),
+    ];
+    final fixed = _busy || _onlyEnd || seed != null;
     final editing = widget.existing != null;
     final plan = _plan;
     final warn = plan.long || plan.lasts <= Duration.zero || plan.lasts > ShiftDay.maxShift;
@@ -350,8 +379,8 @@ class _ShiftDialogState extends State<_ShiftDialog> {
                 initialValue: _guardId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Guarda'),
-                items: [for (final g in guards) DropdownMenuItem(value: g.id, child: Text(g.name))],
-                onChanged: _busy || _onlyEnd
+                items: [for (final g in guards) DropdownMenuItem(value: g.$1, child: Text(g.$2))],
+                onChanged: fixed
                     ? null
                     : (v) => _edit(() {
                           _guardId = v;
@@ -363,8 +392,8 @@ class _ShiftDialogState extends State<_ShiftDialog> {
                 initialValue: _siteId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Sitio'),
-                items: [for (final s in sites) DropdownMenuItem(value: s.id, child: Text(s.name))],
-                onChanged: _busy || _onlyEnd ? null : _pickSite,
+                items: [for (final s in sites) DropdownMenuItem(value: s.$1, child: Text(s.$2))],
+                onChanged: fixed ? null : _pickSite,
               ),
               const SizedBox(height: 12),
               _post(),

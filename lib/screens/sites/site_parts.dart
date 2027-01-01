@@ -43,6 +43,7 @@ const kSiteSaves = <String, Set<SitePart>>{
   'alert_arrive': _duty,
   'relief_decide': _duty,
   'duty_close_by_admin': _duty,
+  'note_apply': _duty,
   'approve_site': kWholeSite,
   'return_site': kWholeSite,
   'sites.active': kWholeSite,

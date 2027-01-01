@@ -17,6 +17,7 @@ const _notShown = <String, Set<String>>{
     'record_verification', 'register_entry', 'register_exit', 'report_clock_jump', 'report_op_saved', 'report_rejected_op', 'rotate_post',
     'set_entry_photo', 'set_log_photo', 'submit_incident_report', 'ocr-reader',
   },
+  'Solo sale de la lista de registros por revisar, que se vuelve a pedir ahí mismo': {'note_leave'},
   'El pánico va por su propio camino, y su alerta llega con el aviso en vivo': {
     'attend_panic', 'panic_arrive', 'panic_coming', 'panic_guard_cancel', 'panic_position', 'panic_route', 'panic_sms_report',
     'panic_ticket_issue', 'trigger_panic',

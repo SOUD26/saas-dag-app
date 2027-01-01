@@ -76,6 +76,7 @@ const kSaves = <String, Set<AdminPart>>{
   'duty_close_by_admin': _duty,
   'close_shift_absence': _duty,
   'shifts': _duty,
+  'note_apply': _duty,
   'presence_justification_confirm': {AdminPart.verifs},
   // Sitios y asignaciones.
   'save_site': _site,
