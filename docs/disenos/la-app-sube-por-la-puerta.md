@@ -58,7 +58,7 @@ Uno para toda la app. Manda de una en una y en orden, por `public.note_send`. La
 | La sesión venció | La renueva y sigue. Si no puede, espera: nada se borra y nadie sale por eso |
 | No está autorizado | Le pregunta a `lib/auth/session_guard.dart` si la cuenta sigue viva, como hoy. Si la desactivaron, se cierra con su mensaje de siempre y el cuaderno queda en el teléfono |
 
-**Cada envío dice de quién es.** Lleva siempre el dueño de la anotación (`p_owner` en `public.note_send`, y lo mismo en la foto), no solo la sesión. Si Ana entra en el teléfono mientras sube algo de Beto, lo que alcance a salir con la sesión de Ana no cambia de nombre: la base contesta que espera a su dueño y lo de Beto sigue guardado para cuando él entre. Lo que le toca a Ana sale con sus propias esperas.
+**Cada envío dice de quién es.** Lleva siempre el dueño de la anotación (`p_owner` en `public.note_send`, y lo mismo en la foto), no solo la sesión. Si Ana entra en el teléfono mientras sube algo de Beto, lo que alcance a salir con la sesión de Ana no cambia de nombre: la base contesta que espera a su dueño y lo de Beto sigue guardado para cuando él entre. Si lo anotó hace más de 48 horas, queda "por revisar", a nombre de Beto y con quién lo entregó, como ya dice el diseño de la puerta. Lo que le toca a Ana sale con sus propias esperas.
 
 **De quién es el cartero lo decide un solo lugar,** `lib/auth/auth_gate.dart`, y conoce a la garita, que no tiene perfil. Con señal o sin ella, la garita que entra tiene su cartero.
 
