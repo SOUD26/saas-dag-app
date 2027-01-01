@@ -170,4 +170,14 @@ void main() {
     expect(notices.single['p_id'], 'z');
     expect(await left(), isEmpty);
   });
+
+  test('C79 entra otra persona mientras se pasa un cuaderno: cada anotación queda una sola vez', () async {
+    final old = phone();
+    SharedPreferences.setMockInitialValues(old);
+    final book = await Notebook.openForTest(MemoryFiles());
+    await Future.wait([bring(book), bring(book, ana)]);
+    final ids = [for (final who in [beto, ana]) for (final n in [...book.pendingOf(who), ...book.answeredOf(who)]) n.id];
+    expect(ids, containsAll(['inicio', 'novedad', 'sinver', 'llegue', 'tarde', 'ingreso', 'foto', 'salida']));
+    expect(ids.length, ids.toSet().length, reason: '$ids');
+  });
 }

@@ -156,5 +156,34 @@ begin
   j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '5 minutes', null, c.g);
   r := puerta.t(r, 'App C68 y al volver él, entra a su nombre (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'aplicada' and puerta.dice(format('select person_id from private.note_inbox where id = %L', k)) = c.g::text);
 
+  -- ── C76: cada clase que lleva foto, sin su archivo en la base ──
+  for q in execute 'select kind, tells, roles from private.note_kinds() where bucket is not null and not roles = array[''gate'']' loop
+    c := latido.caso(); perform puerta.modulos(c.co); update public.sites set visitor_control = true where id = c.s; k := gen_random_uuid(); k2 := gen_random_uuid();
+    if q.kind = 'report' then
+      insert into public.photo_points (id, company_id, site_id, name) values (k2, c.co, c.s, 'Bodega');
+      insert into public.photo_tasks (id, company_id, site_id, point_id, kind, status, notify_at, expires_at) values (k, c.co, c.s, k2, 'scheduled', 'pending', now() - interval '30 minutes', now() + interval '30 minutes');
+    end if;
+    d := jsonb_build_object('path', concat_ws('/', c.co, c.s, k || '.jpg'), '_site', c.s, '_label', 'Foto', 'entry_id', k, 'p_log_id', k, 'p_verification_id', k, 'p_task', k, 'p_id', k2);
+    j := puerta.manda(c.g, null, k2, q.kind, d, '20 minutes', puerta.contador('20 minutes')); j2 := puerta.manda(c.g, null, k2, q.kind, d, '20 minutes', puerta.contador('20 minutes'));
+    select count(*) into n from public.alerts where company_id = c.co;
+    r := puerta.t(r, 'App C76 ' || q.kind || ': no entra y dice por qué, igual al repetir, ' || case when q.tells then 'con un solo aviso' else 'sin aviso' end || ' (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'no_aplicada' and j = j2
+      and j ->> 'reason' like 'la foto%no llegó al sistema y ya no está en el teléfono%' and n = q.tells::int and not exists (select 1 from public.alerts where company_id = c.co and title not like 'No se guardó%'));
+  end loop;
+  begin perform private.note_do('gate_photo', jsonb_build_object('entry_id', k), now(), null, null, 'visitor_docs', 'no/está.jpg'); e := 'entró'; exception when others then e := sqlstate; end;
+  r := puerta.t(r, 'App C76 gate_photo: la foto de la garita, igual (' || e || ')', e = 'FOTO1');
+  -- Lo que ya había entrado sigue adentro: la visita sin foto, el inicio y la llegada.
+  c := latido.caso(); perform puerta.modulos(c.co); update public.sites set visitor_control = true where id = c.s; k := gen_random_uuid(); k2 := gen_random_uuid();
+  j := puerta.manda(c.g, null, k, 'entry', jsonb_build_object('p_id', k, 'p_site_id', c.s, 'p_data', '{"kind":"pedestrian","person_name":"Visita"}'::jsonb, '_label', 'Visita'), '20 minutes', puerta.contador('20 minutes'));
+  j2 := puerta.manda(c.g, null, k2, 'photo', jsonb_build_object('entry_id', k, 'path', concat_ws('/', c.co, c.s, k || '.jpg'), '_after', k, '_site', c.s), '20 minutes', puerta.contador('20 minutes'));
+  r := puerta.t(r, 'App C76 la visita entra y no queda con una foto que no existe (' || concat_ws(' ', j ->> 'answer', j2 ->> 'answer') || ')', j ->> 'answer' = 'aplicada' and j2 ->> 'answer' = 'no_aplicada' and (select doc_photo_path is null from public.access_entries where id = k));
+  k := gen_random_uuid(); k2 := gen_random_uuid(); d := puerta.inicio(c, k) || jsonb_build_object('p_photo_path', concat_ws('/', c.co, c.s, k || '.jpg'));
+  j := puerta.manda(c.g, null, k, 'verification', d, '15 minutes', puerta.contador('15 minutes')); j2 := puerta.manda(c.g, null, k2, 'verif_photo', jsonb_build_object('path', d ->> 'p_photo_path', '_after', k, '_site', c.s), '15 minutes', puerta.contador('15 minutes'));
+  r := puerta.t(r, 'App C76 el inicio sigue adentro (' || concat_ws(' ', j ->> 'answer', j2 ->> 'answer') || ')', j ->> 'answer' = 'aplicada' and j2 ->> 'answer' = 'no_aplicada' and exists (select 1 from public.shift_verifications where client_id = k));
+  c := latido.caso(); h := latido.va_en_camino(c); k := gen_random_uuid(); k2 := gen_random_uuid();
+  j := puerta.manda(h.g, null, k, 'cover_arrive', jsonb_build_object('p_shift', c.sh, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10, 'p_is_mocked', false, 'p_ticket', h.tk, 'p_entry', jsonb_build_object('id', k)), '5 minutes', puerta.contador('5 minutes'));
+  j2 := puerta.manda(h.g, null, k2, 'cover_photo', jsonb_build_object('path', concat_ws('/', c.co, c.s, k || '.jpg'), '_after', k, '_site', c.s), '5 minutes', puerta.contador('5 minutes'));
+  r := puerta.t(r, 'App C76 la llegada sigue adentro y a quien cubre se le dice (' || concat_ws(' ', j ->> 'answer', j2 ->> 'answer', j2 ->> 'reason') || ')', j ->> 'answer' = 'aplicada' and puerta.dice(format('select answer from private.note_inbox where id = %L', k)) = 'aplicada'
+    and j2 ->> 'answer' = 'no_aplicada' and j2 ->> 'reason' = 'la foto de su llegada no llegó al sistema y ya no está en el teléfono. Su llegada sí quedó guardada. No tiene que hacer nada');
+
   raise exception E'\nINFORME qué contesta la puerta:%', r;
 end $$;

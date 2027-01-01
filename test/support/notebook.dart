@@ -68,7 +68,7 @@ class FakeDoor extends NoteDoor {
   @override
   Future<void> renew() async {
     log.add('renovar sesión');
-    if (renewFails case final e?) throw e;
+    if (renewFails case final e?) throw NoAnswer(e, StackTrace.current);
   }
 
   @override
@@ -82,7 +82,18 @@ class FakeDoor extends NoteDoor {
   @override
   Future<DoorAnswer> send(Note n) async {
     sent.add(n);
-    return await answer?.call(n) ?? applied;
+    return _said(() async => await answer?.call(n) ?? applied);
+  }
+
+  /// Como la de verdad: lo que falla hablando con el servidor es que no contestó.
+  static Future<T> _said<T>(Future<T> Function() f) async {
+    try {
+      return await f();
+    } on DoorClosed {
+      rethrow;
+    } catch (e, st) {
+      throw NoAnswer(e, st);
+    }
   }
 
   @override

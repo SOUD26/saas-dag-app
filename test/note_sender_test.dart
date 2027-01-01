@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saas_dag_app/notebook/note_door.dart';
@@ -13,6 +15,24 @@ import 'package:http/http.dart' show ClientException;
 
 import 'support/fake_supabase.dart';
 import 'support/notebook.dart';
+
+/// La foto "foto" da error al leerse las primeras [times] veces.
+class _BadPhoto extends MemoryFiles {
+  _BadPhoto(this.times);
+  int times;
+  @override
+  Future<Uint8List?> photo(String id) async => id == 'foto' && times-- > 0 ? throw const FileSystemException('no se pudo abrir') : super.photo(id);
+}
+
+/// Algo falla en el teléfono, sin llegar a hablar con el servidor.
+class _BrokenDoor extends FakeDoor {
+  _BrokenDoor({this.panic = false, this.account = false, FutureOr<DoorAnswer> Function(Note)? answer}) : super(answer);
+  bool panic, account;
+  @override
+  Future<bool> panicWaiting(String person, String panicId) async => panic ? throw StateError('no se pudo leer') : false;
+  @override
+  Future<void> ask(role) async => [await super.ask(role), if (account) throw StateError('no se pudo leer')];
+}
 
 /// El cartero (docs/disenos/la-app-sube-por-la-puerta.md): cuándo manda, qué hace con cada respuesta y cuándo insiste.
 void main() {
@@ -484,6 +504,86 @@ void main() {
     await p.wait(300);
     expect(p.door.sent, isEmpty);
     expect(p.book.pendingOf(beto).length, 1);
+    await p.off();
+  });
+
+  for (final (:times, :uploaded) in [(times: 2, uploaded: 1), (times: 99, uploaded: 0)]) {
+    testWidgets('C74 la foto da error al leerse ${times == 2 ? 'dos veces: sube entera' : 'siempre: a la tercera va sin ella'}', (t) async {
+      final files = _BadPhoto(times);
+      final p = await Phone.on(t, files: files, door: FakeDoor((n) => n.id == 'foto' && uploaded == 0 ? says(NoteAnswer.refused, reason: 'la foto no llegó') : applied));
+      await t.runAsync(() => p.add('log_photo', id: 'foto', photo: 'x'));
+      await p.add('log', id: 'novedad');
+      await p.start();
+      await p.wait(46);
+      expect(p.door.ids, ['novedad'], reason: 'lo que iba después no la espera');
+      expect(p.sender.trouble, SendTrouble.none);
+      expect(files.photos, isNotEmpty);
+      await p.wait(50);
+      await p.wait(100);
+      expect(p.door.ids, ['novedad', 'foto']);
+      expect(p.door.photos.length, uploaded);
+      expect(p.book.pendingOf(beto), isEmpty);
+      expect(files.photos, isEmpty);
+      await p.off();
+    });
+  }
+
+  for (final gone in [true, false]) {
+    testWidgets('C75 ${gone ? 'la foto ya no está' : 'el servidor no acepta la foto por pesada'}: se manda una vez y la respuesta la cierra', (t) async {
+      final p = await Phone.on(t, door: FakeDoor((_) => says(NoteAnswer.refused, reason: 'la foto no llegó')));
+      await t.runAsync(() => p.add('log_photo', id: 'foto', photo: 'x'));
+      if (gone) p.files.photos.clear();
+      await p.start();
+      await p.wait(600);
+      expect(p.door.ids, ['foto']);
+      expect(p.door.photos.length, gone ? 0 : 1);
+      expect(p.book.pendingOf(beto), isEmpty);
+      expect(p.files.photos, isEmpty);
+      await p.off();
+    });
+  }
+
+  testWidgets('C77 falla en el teléfono la pregunta por un pánico: lo demás sale, y el parte cuando se pueda', (t) async {
+    final door = _BrokenDoor(panic: true), p = await Phone.on(t, door: door);
+    await p.start();
+    await p.add('incident', id: 'parte', data: {'p_panic_id': 'sos'});
+    await p.add('log', id: 'novedad');
+    await p.wait(1);
+    expect(door.ids, ['novedad']);
+    expect(p.sender.trouble, SendTrouble.none);
+    door.panic = false;
+    await p.wait(46);
+    expect(door.ids, ['novedad', 'parte']);
+    await p.off();
+  });
+
+  testWidgets('C77 falla en el teléfono la pregunta por la cuenta: se vuelve a intentar solo', (t) async {
+    final door = _BrokenDoor(account: true, answer: (_) => throw const DoorClosed(expired: false)), p = await Phone.on(t, door: door);
+    await p.start();
+    await p.add('log', id: 'novedad');
+    await p.wait(1);
+    expect(door.log, ['preguntar por la cuenta']);
+    door.answer = null;
+    await p.wait(46);
+    expect(p.book.pendingOf(beto), isEmpty);
+    await p.off();
+  });
+
+  testWidgets('C78 la misma persona entra, sale y vuelve a entrar mientras se pasa lo viejo: un solo cartero, y al salir no queda nadie escuchando', (t) async {
+    final ok = {'id': 'vieja', 'kind': 'log', 'label': 'x', 'at': '2027-01-01T10:00:00', 'params': {}};
+    final p = await Phone.on(t, old: {'guard1:$beto:outbox': jsonEncode([ok])});
+    unawaited(p.sender.start(beto));
+    p.sender.stop();
+    await p.start();
+    await p.wait(46);
+    await p.add('log', id: 'nueva');
+    await p.wait(46);
+    expect(p.door.ids, ['vieja', 'nueva']);
+    p.sender.stop();
+    await p.add('log', id: 'otra');
+    await p.wait(300);
+    expect(p.door.ids, ['vieja', 'nueva']);
+    expect(t.takeException(), isNull);
     await p.off();
   });
 }

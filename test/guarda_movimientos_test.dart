@@ -208,4 +208,23 @@ void main() {
     expect(s.store.recoveredAt, isNull);
     expect(s.startInReview, isNull);
   });
+
+  test('C80 entrega y recibe, y las dos respuestas llegan casi a la vez: no lee que su turno "se recuperó" y pudo perder algo', () async {
+    await open();
+    var up = false;
+    serverDoor((_) => up ? null : throw ClientException('sin red'));
+    await handover('e', 'delivery', 'p1');
+    await handover('r', 'reception', 'p2');
+    await s.store.setDuty('p2', since: DateTime.now().subtract(const Duration(minutes: 10))); // lo anotó hace rato, sin señal
+    serverHas('p2');
+    // La primera relectura salió antes de que entrara la recepción, y se lee cuando ya entró.
+    var reads = 0;
+    FakeSupabase.answers['rpc/guard_context'] = (Uri _) => ++reads == 1 ? Future.delayed(const Duration(milliseconds: 200), () => context(null)) : context('p2');
+    up = true;
+    await NoteSender.instance.tryNow();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(reads, greaterThanOrEqualTo(2));
+    expect(s.store.dutyPostId, 'p2');
+    expect(s.store.recoveredAt, isNull);
+  });
 }

@@ -23,7 +23,15 @@ class DoorClosed implements Exception {
   final bool expired;
 }
 
-/// Con qué habla el cartero, separado para poder probarlo sin servidor. Lo que lance aquí, salvo [DoorClosed], es que no hubo respuesta.
+/// Se le habló al servidor y no hubo respuesta que valga. [why]: lo que pasó.
+class NoAnswer implements Exception {
+  const NoAnswer(this.why, this.at);
+  final Object why;
+  final StackTrace at;
+}
+
+/// Con qué habla el cartero, separado para poder probarlo sin servidor. [DoorClosed] y [NoAnswer] son del servidor; cualquier otra cosa que
+/// lance aquí le pasó al teléfono armando o buscando algo.
 abstract class NoteDoor {
   const NoteDoor();
 
@@ -60,40 +68,53 @@ class SupabaseDoor extends NoteDoor {
   }
 
   @override
-  Future<void> renew() async => supabase.auth.refreshSession();
+  Future<void> renew() => _server(supabase.auth.refreshSession);
+
+  /// Todo lo que se le manda al servidor pasa por aquí.
+  static Future<T> _server<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on DoorClosed {
+      rethrow;
+    } catch (e, st) {
+      throw NoAnswer(e, st);
+    }
+  }
 
   @override
   Future<void> ask(AppRole? role) => SessionGuard.verify(role: role);
 
   @override
   Future<DoorAnswer?> photo(Note n, Uint8List bytes) async {
-    final Object? r;
-    try {
-      r = (await supabase.functions.invoke('note-photo',
-              body: {'note': jsonEncode(await _note(n))}, files: [http.MultipartFile.fromBytes('photo', bytes, filename: '${n.id}.jpg')])
-          .timeout(const Duration(seconds: 60)))
-          .data;
-    } on FunctionException catch (e) {
-      final code = e.details is Map ? (e.details as Map)['code'] as String? : null;
-      if (e.status == 401 || _closed(code)) throw DoorClosed(expired: code != '42501');
-      if (code == '22023') return null;
-      rethrow;
-    }
-    final a = r is Map ? NoteAnswer.of(r['answer']) : null;
-    return a == NoteAnswer.again || a == NoteAnswer.wait ? _read(r as Map) : null;
+    final body = {'note': jsonEncode(await _note(n))}, files = [http.MultipartFile.fromBytes('photo', bytes, filename: '${n.id}.jpg')];
+    return _server(() async {
+      final Object? r;
+      try {
+        r = (await supabase.functions.invoke('note-photo', body: body, files: files).timeout(const Duration(seconds: 60))).data;
+      } on FunctionException catch (e) {
+        final code = e.details is Map ? (e.details as Map)['code'] as String? : null;
+        if (e.status == 401 || _closed(code)) throw DoorClosed(expired: code != '42501');
+        if (code == '22023') return null;
+        rethrow;
+      }
+      final a = r is Map ? NoteAnswer.of(r['answer']) : null;
+      return a == NoteAnswer.again || a == NoteAnswer.wait ? _read(r as Map) : null;
+    });
   }
 
   @override
   Future<DoorAnswer> send(Note n) async {
     final j = await _note(n);
-    try {
-      return _read(await supabase.rpc('note_send', params: {
-        'p_id': j['id'], 'p_kind': j['kind'], 'p_data': j['data'], 'p_said': j['said'], 'p_clock': j['clock'], 'p_owner': j['owner'],
-      }).timeout(const Duration(seconds: 20)) as Map);
-    } on PostgrestException catch (e) {
-      if (_closed(e.code)) throw DoorClosed(expired: e.code != '42501');
-      rethrow;
-    }
+    return _server(() async {
+      try {
+        return _read(await supabase.rpc('note_send', params: {
+          'p_id': j['id'], 'p_kind': j['kind'], 'p_data': j['data'], 'p_said': j['said'], 'p_clock': j['clock'], 'p_owner': j['owner'],
+        }).timeout(const Duration(seconds: 20)) as Map);
+      } on PostgrestException catch (e) {
+        if (_closed(e.code)) throw DoorClosed(expired: e.code != '42501');
+        rethrow;
+      }
+    });
   }
 
   static bool _closed(String? code) => code == '42501' || code == '401' || (code?.startsWith('PGRST3') ?? false);

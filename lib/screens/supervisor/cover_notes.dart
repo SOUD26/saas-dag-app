@@ -103,7 +103,12 @@ abstract final class CoverNotes {
       if (i != null) actions[i].$2();
       return;
     }
-    if (n.kind == 'cover_photo') return; // su llegada ya dijo lo suyo
+    if (n.kind == 'cover_photo') {
+      // Si la llegada no entró, ella ya dijo lo suyo.
+      if (n.end!.answer != NoteAnswer.refused || const {NoteAnswer.refused, NoteAnswer.review}.contains(Notebook.current?.endOf(n.after ?? '')?.answer)) return;
+      await tell(context, 'La foto de su llegada no quedó guardada', reasonOf(n.end));
+      return;
+    }
     final what = CoverNotice.values.firstWhere((c) => c.kind == n.kind), said = _message(n.end);
     if (what == CoverNotice.arrive) {
       learnQr(n.site, n.end?.result);

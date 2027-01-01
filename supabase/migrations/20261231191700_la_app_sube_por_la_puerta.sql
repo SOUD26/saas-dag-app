@@ -59,6 +59,12 @@ declare
   v_phone constant uuid := coalesce(p_phone_key, (d ->> 'p_phone_key')::uuid);
   v_out jsonb;
 begin
+  -- El teléfono manda la anotación de una foto cuando ya terminó con el archivo. Si no está, no va a llegar: es un "no" para siempre (FOTO1).
+  if p_bucket is not null and not exists (select 1 from storage.objects f where f.bucket_id = p_bucket and f.name = p_path) then
+    raise exception '%', case p_kind when 'cover_photo' then 'la foto de su llegada no llegó al sistema y ya no está en el teléfono. Su llegada sí quedó guardada. No tiene que hacer nada'
+      when 'report' then 'la foto no llegó al sistema y ya no está en el teléfono. Si todavía se la piden, tómela otra vez'
+      else 'la foto no llegó al sistema y ya no está en el teléfono' end using errcode = 'FOTO1';
+  end if;
   case p_kind
   when 'verification' then
     select to_jsonb(r) into v_out from public.record_verification((d ->> 'p_client_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_device_id')::uuid, d ->> 'p_kind', d ->> 'p_method',
@@ -93,10 +99,7 @@ begin
   when 'photo' then perform public.set_entry_photo((d ->> 'entry_id')::uuid, p_path);
   when 'gate_photo' then perform public.gate_set_entry_photo((d ->> 'entry_id')::uuid, p_path);
   when 'log_photo' then perform public.set_log_photo((d ->> 'p_log_id')::uuid, p_path);
-  when 'verif_photo', 'cover_photo' then  -- su ruta ya quedó escrita con el inicio o la llegada: solo falta que el archivo esté
-    if not exists (select 1 from storage.objects f where f.bucket_id = p_bucket and f.name = p_path) then
-      raise exception 'la foto no ha llegado' using errcode = 'P0002';
-    end if;
+  when 'verif_photo', 'cover_photo' then null;  -- su ruta ya quedó escrita con el inicio o la llegada: solo faltaba que el archivo esté
   when 'report' then
     v_out := public.photo_submit((d ->> 'p_task')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, d ->> 'p_issue', p_said, (d ->> 'p_device_id')::uuid);
   when 'patrol_photo' then
@@ -112,6 +115,27 @@ begin
   end case;
   return v_out;
 end $$;
+
+create or replace function private.note_verdict(p_group text, p_code text, p_result jsonb default null, p_now boolean default false, p_door text default null,
+  out answer text, out rings boolean)
+language sql immutable set search_path = ''
+as $$
+  -- p_door: lo que la puerta ya decidió sin preguntarle a la base. p_now: pide entrar o moverse de un puesto en el momento y con señal; esa persona
+  -- está ahí y lee por qué no. Respuesta nula: no es de esta anotación, falla la llamada entera.
+  select v.a, case when p_door is not null then p_door = 'no_aplicada'
+                   else p_group = 'guarda' and v.a in ('no_aplicada', 'por_revisar') and p_code not in ('42501', 'P0001') end
+    from (select case
+      when p_door is not null then p_door
+      when p_code is null and p_group = 'cubrir' and p_result ->> 'need_key' = 'true' then 'espera'
+      when p_code is null and p_group = 'cubrir' and p_result ->> 'ok' = 'false' then 'no_aplicada'
+      when p_code is null then 'aplicada'
+      when left(p_code, 2) in ('08', '25', '53', '57', '58') then null
+      when p_code = 'FOTO1' then 'no_aplicada'
+      when p_group = 'cubrir' then case when p_code in ('42501', 'P0001', '22023', '22P02', '23503') then 'no_aplicada' else 'otra_vez' end
+      when p_code not in ('42501', 'P0001', '22023', '22P02', '23503', '23505', '23514') then 'otra_vez'
+      when p_now then 'no_aplicada'
+      else 'por_revisar' end as a) v
+$$;
 
 -- ───────────────────────── 2. Lo que va detrás de otra ─────────────────────────
 create function private.note_after(p_note private.note_inbox, p_apply boolean default false, out answer text, out reason text, out prev private.note_inbox)
@@ -427,6 +451,9 @@ begin
     why := case when v_ronda then 'Es una ronda de ' || a.puesto || ', y su ' || a.nombre || ' ' || case when a.nombre = 'cambio' then 'a' else 'de' end || ' ese puesto no ha entrado.' end;
     fix := case when v_ronda then 'Primero resuelva ' || case a.pron when 'la' then 'la ' else 'el ' end || a.nombre || a.hora || ': aplíque' || a.pron || ' o, si no puede entrar, ' else 'Primero aplique su ' || a.nombre || a.hora || '. Si no puede entrar, ' end
            || case when p_leaves then 'déje' || a.pron || ' sin aplicar.' else 'la administración ' || a.pron || ' deja sin aplicar.' end;
+  when p_note.code = 'FOTO1' then
+    why := 'La foto no llegó al sistema y ya no está en el teléfono. No se puede aplicar.';
+    fix := case when p_leaves then 'Déjela sin aplicar.' else 'La administración la deja sin aplicar.' end;
   when p_note.code = 'after' then
     why := 'Su ' || a.completo || case when (d.prev).answer = 'por_revisar' then ' se dejó sin aplicar.' else ' ya se resolvió.' end;
     fix := case when v_ronda and (d.prev).answer = 'por_revisar' then 'Al aplicar esta ronda, cuenta en el puesto que el sistema le tenía a esa hora, o queda anotada sin contar.'

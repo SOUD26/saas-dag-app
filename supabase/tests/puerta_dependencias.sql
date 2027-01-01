@@ -1,5 +1,5 @@
 -- Lo que va detrás de otra anotación, el cambio de puesto que se quedó atrás y la entrega que arma la base (docs/disenos/la-app-sube-por-la-puerta.md,
--- reglas base 3 y 33, R7 y R13): casos C15 a C17, C19, C21, C22, C36 a C41, C49, C50, C52 y C56 a C62.
+-- reglas base 3 y 33, R7 y R13): casos C15 a C17, C19, C21, C22, C36 a C41, C49, C50, C52, C56 a C62, C72 y C81.
 -- Todo pasa en una transacción y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
@@ -31,6 +31,8 @@ create function pg_temp.ronda(d pg_temp.dia, p_id uuid, p_after uuid) returns js
   select jsonb_build_object('p_id', p_id, 'p_code', d.punto, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10, '_after', p_after, '_site', (d.c).s, '_label', 'Ronda') $f$;
 create function pg_temp.visita(d pg_temp.dia, p_id uuid) returns jsonb language sql as $f$
   select jsonb_build_object('p_id', p_id, 'p_site_id', (d.c).s, 'p_post_id', (d.c).po, 'p_data', jsonb_build_object('kind', 'vehicle', 'person_name', 'Luis', 'plate', 'P123ABC'), '_label', 'Visita') $f$;
+-- El archivo de la foto de una visita, ya en el sistema.
+create function pg_temp.foto(d pg_temp.dia, p_id uuid) returns void language sql as $f$ insert into storage.objects (bucket_id, name) values ('visitor_docs', concat_ws('/', (d.c).co, (d.c).s, p_id || '.jpg')) $f$;
 create function pg_temp.manda(d pg_temp.dia, p_id uuid, p_kind text, p_data jsonb, p_hace interval) returns text language sql as $f$
   select coalesce(j ->> 'code', j ->> 'answer') from puerta.manda((d.c).g, null, p_id, p_kind, p_data, p_hace, puerta.contador(p_hace)) j $f$;
 create function pg_temp.fila(p_id uuid) returns jsonb language plpgsql as $f$
@@ -49,7 +51,7 @@ begin
   -- ── C15: una visita por revisar con su foto, su salida y su ubicación ──
   d := pg_temp.dia(); select array_agg(gen_random_uuid()) into k from generate_series(1, 4); n := pg_temp.avisos(d); perform pg_temp.sitio(d, false);
   e := concat_ws(' ', pg_temp.manda(d, k[1], 'entry', pg_temp.visita(d, k[1]), '30 minutes'));
-  perform pg_temp.sitio(d, true);
+  perform pg_temp.sitio(d, true), pg_temp.foto(d, k[1]);
   e := concat_ws(' ', e, pg_temp.manda(d, k[2], 'photo', jsonb_build_object('entry_id', k[1], 'path', concat_ws('/', (d.c).co, (d.c).s, k[1] || '.jpg'), '_after', k[1]), '30 minutes'),
     pg_temp.manda(d, k[3], 'evidence', jsonb_build_object('p_id', k[3], 'p_kind', 'entry', 'p_ref_id', k[1], 'p_site_id', (d.c).s, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10, '_after', k[1]), '30 minutes'),
     pg_temp.manda(d, k[4], 'exit', jsonb_build_object('p_id', k[1], '_after', k[1], '_site', (d.c).s, '_label', 'Salida'), '20 minutes'));
@@ -140,7 +142,7 @@ begin
 
   -- ── C58: una visita que se dejó sin aplicar ──
   d := pg_temp.dia(); select array_agg(gen_random_uuid()) into k from generate_series(1, 3); perform pg_temp.sitio(d, false); perform pg_temp.manda(d, k[1], 'entry', pg_temp.visita(d, k[1]), '30 minutes'); perform pg_temp.sitio(d, true);
-  perform pg_temp.manda(d, k[2], 'photo', jsonb_build_object('entry_id', k[1], 'path', concat_ws('/', (d.c).co, (d.c).s, k[1] || '.jpg'), '_after', k[1]), '30 minutes'), pg_temp.manda(d, k[3], 'exit', jsonb_build_object('p_id', k[1], '_after', k[1], '_site', (d.c).s, '_label', 'Salida'), '20 minutes');
+  perform pg_temp.foto(d, k[1]), pg_temp.manda(d, k[2], 'photo', jsonb_build_object('entry_id', k[1], 'path', concat_ws('/', (d.c).co, (d.c).s, k[1] || '.jpg'), '_after', k[1]), '30 minutes'), pg_temp.manda(d, k[3], 'exit', jsonb_build_object('p_id', k[1], '_after', k[1], '_site', (d.c).s, '_label', 'Salida'), '20 minutes');
   perform puerta.deja(d.adm, k[1], 'No era una visita'); l := puerta.lista((d.c).sup); j := puerta.aplica((d.c).sup, k[3]);
   r := puerta.t(r, 'C58 su salida la contesta su función, y su foto no sale suelta (' || concat_ws(' ', j ->> 'message', pg_temp.fila(k[3]) ->> 'code', l ? k[3]::text, l ? k[2]::text) || ')', j ->> 'answer' = 'por_revisar' and pg_temp.fila(k[3]) ->> 'code' <> 'after' and l ? k[3]::text and not l ? k[2]::text);
   j := puerta.aplica(d.adm, k[1]);
@@ -229,6 +231,20 @@ begin
   d := pg_temp.dia(); perform pg_temp.manda(d, k[4], 'rotate', pg_temp.mueve(d.porton, d.bodega, k[4], k[4]), '30 minutes'); begin execute 'update private.note_inbox set after_id = id where id = $1' using k[4]; exception when undefined_column then null; end; k[1] := gen_random_uuid();
   e := pg_temp.manda(d, k[1], 'handover', pg_temp.acta(d.bodega, 'delivery', k[1], k[4]), '10 minutes');
   r := puerta.t(r, 'C22 una cadena que da vueltas se corta (' || e || ')', e = 'por_revisar' and pg_temp.tiene(d) = 'Garita');
+
+  -- ── C81: "Aplicar" en algo cuya foto ya no está ──
+  d := pg_temp.dia(); select array_agg(gen_random_uuid()) into k from generate_series(1, 2); delete from public.post_handovers where site_id = (d.c).s; update public.sites set active = false where id = (d.c).s;
+  e := concat_ws(' ', pg_temp.manda(d, k[1], 'verification', puerta.inicio(d.c, k[1]) || jsonb_build_object('p_photo_path', concat_ws('/', (d.c).co, (d.c).s, k[1] || '.jpg')), '30 minutes'),
+    pg_temp.manda(d, k[2], 'verif_photo', jsonb_build_object('p_verification_id', k[1], 'path', concat_ws('/', (d.c).co, (d.c).s, k[1] || '.jpg'), '_after', k[1], '_site', (d.c).s, '_label', 'Foto del inicio'), '30 minutes'));
+  update public.sites set active = true where id = (d.c).s; j := puerta.aplica((d.c).sup, k[1]); l := puerta.lista((d.c).sup);
+  r := puerta.t(r, 'C81 el inicio entra aunque su foto se haya perdido, y solo ella queda en la lista (' || concat_ws(' ', e, j ->> 'answer', pg_temp.fila(k[2]) ->> 'answer') || ')', e = 'por_revisar por_revisar' and j ->> 'answer' = 'aplicada'
+    and exists (select 1 from public.shift_verifications where client_id = k[1]) and l ? k[2]::text and not l ? k[1]::text);
+  r := puerta.t(r, 'C81 al supervisor le dice por qué no entra y a quién le toca (' || concat_ws(' ', l -> k[2]::text ->> 'why', l -> k[2]::text ->> 'fix') || ')',
+    concat_ws(' ', l -> k[2]::text ->> 'why', l -> k[2]::text ->> 'fix') = 'La foto no llegó al sistema y ya no está en el teléfono. No se puede aplicar. La administración la deja sin aplicar.');
+  j := puerta.aplica((d.c).sup, k[2]);
+  r := puerta.t(r, 'C81 si igual la tocan, no entra y dice lo mismo (' || concat_ws(' ', j ->> 'answer', j ->> 'message') || ')', j ->> 'answer' = 'por_revisar' and j ->> 'message' like 'La foto no llegó al sistema%La administración la deja sin aplicar.');
+  l := puerta.lista(d.adm); perform puerta.deja(d.adm, k[2], 'Se perdió');
+  r := puerta.t(r, 'C81 administración lee que la deje sin aplicar, y al hacerlo sale de la lista (' || coalesce(l -> k[2]::text ->> 'fix', '') || ')', l -> k[2]::text ->> 'fix' = 'Déjela sin aplicar.' and not puerta.lista(d.adm) ? k[2]::text);
 
   raise exception E'\nINFORME lo que va detrás de otra:%', r;
 end $$;

@@ -25,6 +25,7 @@ class NoteSender extends ChangeNotifier {
   /// Lo guardado no sale todo junto: cada teléfono escoge un momento de estos segundos.
   static const _spread = 45;
   static const _longest = 300;
+  static const _reads = 3; // cuántas veces se intenta leer una foto
 
   final NoteDoor _door;
   final DateTime Function() _now;
@@ -39,7 +40,11 @@ class NoteSender extends ChangeNotifier {
   int _misses = 0; // seguidas sin respuesta
   DateTime? _pausedUntil;
   final Map<String, ({int times, DateTime until})> _apart = {}; // las que fallan o esperan solas
+  final Map<String, int> _unread = {}; // cuántas veces dio error leer su foto
   Set<String> _known = const {};
+
+  /// Cada arranque es uno nuevo, aunque sea la misma persona: el anterior ya no toca nada.
+  int _shift = 0;
 
   SendTrouble get trouble => _trouble;
   SendTrouble _trouble = SendTrouble.none;
@@ -55,10 +60,12 @@ class NoteSender extends ChangeNotifier {
     if (_person == person) return;
     stop();
     _person = person;
+    final shift = _shift;
     final book = await Notebook.open();
-    if (_person != person) return;
-    await _bringOld(book, person);
-    if (_person != person) return;
+    if (shift != _shift) return;
+    final stuck = await _bringOld(book, person);
+    if (shift != _shift) return;
+    _stuckOld = stuck;
     _book = book..addListener(_noted);
     _known = {for (final n in book.pendingOf(person)) n.id};
     if (_known.isNotEmpty || _stuckOld > 0) _pausedUntil = _in(_random.nextDouble() * _spread);
@@ -67,6 +74,7 @@ class NoteSender extends ChangeNotifier {
   }
 
   void stop() {
+    _shift++;
     _timer?.cancel();
     _book?.removeListener(_noted);
     _book = null;
@@ -74,17 +82,19 @@ class NoteSender extends ChangeNotifier {
     _pausedUntil = null;
     _misses = 0;
     _apart.clear();
+    _unread.clear();
+    _stuckOld = 0;
     _known = const {};
     _trouble = SendTrouble.none;
   }
 
   /// Pase lo que pase con lo viejo, esta persona tiene su cartero.
-  Future<void> _bringOld(Notebook book, String person) async {
+  Future<int> _bringOld(Notebook book, String person) async {
     try {
-      _stuckOld = await OldNotebooks.bring(book, person, savedNotice: _door.savedNotice);
+      return await OldNotebooks.bring(book, person, savedNotice: _door.savedNotice);
     } catch (e, st) {
       ErrorReporter.report(e, st, area: 'cuaderno'); // lo viejo sigue donde estaba, y se intenta otra vez al mandar
-      _stuckOld = 0;
+      return 0;
     }
   }
 
@@ -147,63 +157,84 @@ class NoteSender extends ChangeNotifier {
 
   Future<void> _run() {
     if (_running case final r?) return r;
-    final person = _person;
-    return _running = _pass().whenComplete(() {
+    final shift = _shift;
+    return _running = _pass(shift).whenComplete(() {
       _running = null;
       // Entró otra persona mientras tanto: lo suyo no espera a que anote algo más.
-      _person == person ? _plan() : unawaited(_run());
+      _shift == shift ? _plan() : unawaited(_run());
       notifyListeners();
     });
   }
 
-  Future<void> _pass() async {
+  Future<void> _pass(int shift) async {
     final book = _book, person = _person;
     if (book == null || person == null || _paused) return;
     notifyListeners();
-    await _bringOld(book, person);
-    if (person != _person) return;
+    final stuck = await _bringOld(book, person);
+    if (shift != _shift) return;
+    _stuckOld = stuck;
     if (_stuckOld > 0) {
       _pausedUntil = _in(_wait(1));
       return;
     }
     do {
       _more = false;
-      while (person == _person && !_paused) {
-        final n = await _next(book, person);
+      while (shift == _shift && !_paused) {
+        final n = _next(book, person);
         if (n == null) break;
         try {
+          if (await _panicFirst(n)) {
+            if (shift == _shift) _apart[n.id] = (times: 1, until: _in(_wait(1)));
+            continue;
+          }
           final r = await _deliver(book, n);
-          // Entró otra persona mientras salía: lo contestado vale, y las esperas ya son de ella.
-          person == _person ? await _took(book, n, r) : r.answer.isFinal ? await book.finish(n, _end(r)) : null;
-        } on _NotHere {
-          if (person == _person) _pausedUntil = _in(_wait(1)); // sin su sesión nada sale
-        } on DoorClosed {
-          if (person != _person) return;
-          await _door.ask(_role);
-          _missed(SendTrouble.noAnswer);
+          // Salió mientras se mandaba: lo contestado vale, y las esperas ya son del arranque nuevo.
+          shift == _shift ? await _took(book, n, r) : r.answer.isFinal ? await book.finish(n, _end(r)) : null;
         } catch (e, st) {
-          if (person != _person) return;
-          ErrorReporter.reportUnlessOffline(e, st, area: 'cartero:${n.kind}');
-          _missed(ErrorReporter.isOffline(e) ? SendTrouble.noSignal : SendTrouble.noAnswer);
+          if (shift != _shift) return;
+          await _failed(n, e, st);
         }
       }
-    } while (_more && person == _person && !_paused);
+    } while (_more && shift == _shift && !_paused);
   }
 
-  /// La primera que puede salir. No sale la que va detrás de otra sin respuesta, ni el parte cuyo pánico no ha llegado.
-  Future<Note?> _next(Notebook book, String person) async {
+  /// Único lugar que dice qué detiene a todo el cuaderno y qué aparta solo una. Se separa por quién falló: lo que no es del servidor ni de
+  /// la sesión es del teléfono, con esa anotación, y las demás siguen saliendo.
+  Future<void> _failed(Note n, Object e, StackTrace st) async {
+    switch (e) {
+      case _NotHere():
+        _pausedUntil = _in(_wait(1)); // sin su sesión nada sale
+      case DoorClosed():
+        _missed(SendTrouble.noAnswer);
+        try {
+          await _door.ask(_role);
+        } catch (e, st) {
+          ErrorReporter.reportUnlessOffline(e, st, area: 'cartero:cuenta'); // se vuelve a preguntar en el próximo intento
+        }
+      case NoAnswer(:final why, :final at):
+        ErrorReporter.reportUnlessOffline(why, at, area: 'cartero:${n.kind}');
+        _missed(ErrorReporter.isOffline(why) ? SendTrouble.noSignal : SendTrouble.noAnswer);
+      default:
+        ErrorReporter.report(e, st, area: 'cuaderno:${n.kind}');
+        _later(n);
+    }
+  }
+
+  /// La primera que puede salir. No sale la que va detrás de otra sin respuesta.
+  Note? _next(Notebook book, String person) {
     final now = _now();
     for (final n in [...book.unwrittenOf(person), ...book.pendingOf(person)]) {
       if (_apart[n.id]?.until.isAfter(now) ?? false) continue;
       if (n.after != null && book.isPending(n.after!)) continue;
-      final panic = n.kind == 'incident' ? n.data['p_panic_id'] : n.data['p_kind'] == 'panic' ? n.data['p_ref_id'] : null;
-      if (panic is String && await _door.panicWaiting(person, panic)) {
-        _apart[n.id] = (times: 1, until: _in(_wait(1)));
-        continue;
-      }
       return n;
     }
     return null;
+  }
+
+  /// El parte no sale antes que su pánico.
+  Future<bool> _panicFirst(Note n) async {
+    final panic = n.kind == 'incident' ? n.data['p_panic_id'] : n.data['p_kind'] == 'panic' ? n.data['p_ref_id'] : null;
+    return panic is String && await _door.panicWaiting(n.person, panic);
   }
 
   Future<DoorAnswer> _deliver(Notebook book, Note n) async {
@@ -225,7 +256,7 @@ class NoteSender extends ChangeNotifier {
   Future<DoorAnswer> _once(Notebook book, Note n) async {
     await _here(n);
     if (n.photo && !n.damaged) {
-      final bytes = await book.photoOf(n);
+      final bytes = await _photo(book, n);
       final r = bytes == null ? null : await _door.photo(n, bytes);
       if (r != null) return r;
       await _here(n);
@@ -235,6 +266,18 @@ class NoteSender extends ChangeNotifier {
     await _door.renewKey(n.person);
     await _here(n);
     return _door.send(n);
+  }
+
+  /// Vacío: ya no está, o a la tercera sigue sin poder leerse. Se manda sin ella y la base contesta por las dos.
+  Future<Uint8List?> _photo(Notebook book, Note n) async {
+    try {
+      return await book.photoOf(n);
+    } catch (e, st) {
+      final times = _unread[n.id] = (_unread[n.id] ?? 0) + 1;
+      if (times < _reads) rethrow;
+      ErrorReporter.report(e, st, area: 'cuaderno:${n.kind}');
+      return null;
+    }
   }
 
   Future<void> _took(Notebook book, Note n, DoorAnswer r) async {
@@ -273,8 +316,7 @@ class NoteSender extends ChangeNotifier {
     final left = [...book.unwrittenOf(person), ...book.pendingOf(person)];
     if (left.isEmpty && _stuckOld == 0) return;
     final apart = [for (final n in left) if (_apart[n.id] case final a?) a.until]..sort();
-    final when = _paused ? _pausedUntil : apart.firstOrNull;
-    if (when == null) return;
+    final when = _paused ? _pausedUntil! : apart.firstOrNull ?? _in(_wait(1)); // mientras quede algo, siempre hay una hora
     final gap = when.difference(_now());
     _timer = Timer(gap.isNegative ? Duration.zero : gap + const Duration(milliseconds: 1), () => unawaited(_run()));
   }

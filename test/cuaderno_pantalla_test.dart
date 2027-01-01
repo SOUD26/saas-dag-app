@@ -20,7 +20,7 @@ import 'support/layout_check.dart';
 import 'support/load_fail.dart' show person, settle, show, texts;
 import 'support/notebook.dart';
 
-/// Lo que la persona lee de su cuaderno (docs/disenos/la-app-sube-por-la-puerta.md, C34, C43, C55, C63 y C64).
+/// Lo que la persona lee de su cuaderno (docs/disenos/la-app-sube-por-la-puerta.md, C34, C43, C55, C63, C64 y C76).
 void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   const me = FakeSupabase.uid;
@@ -208,6 +208,31 @@ void main() {
       }
     });
   });
+
+  for (final arrived in [true, false]) {
+    testWidgets('C76 se perdió la foto de la llegada de quien cubre${arrived ? ': se le dice, y que su llegada sí entró' : ', y su llegada no entró: solo se le dice lo de la llegada'}', (t) async {
+      const lost = 'la foto de su llegada no llegó al sistema y ya no está en el teléfono. Su llegada sí quedó guardada. No tiene que hacer nada';
+      await t.runAsync(() async {
+        files = await openApp();
+        serverDoor((n) => n['p_kind'] == 'cover_photo'
+            ? {'answer': 'no_aplicada', 'reason': arrived ? lost : 'su registro no se aceptó', 'told': false}
+            : {'answer': arrived ? 'aplicada' : 'no_aplicada', if (!arrived) 'reason': 'está a 900 m del sitio', 'told': false});
+        await Notebook.current!.add(person: me, kind: 'cover_arrive', label: 'Llegada', data: const {}, at: ten, site: 's1',
+            attached: (kind: 'cover_photo', label: 'Foto', data: const {'path': 'c/s/x.jpg'}, photo: 'x'));
+        await send();
+      });
+      await show(t, const Scaffold(body: Text('inicio')), size: const Size(360, 800));
+      final done = CoverNotes.tellAll(t.element(find.text('inicio')));
+      await settle(t);
+      expect(texts(t), contains(arrived ? '${lost.replaceFirst('la', 'La')}.' : 'Está a 900 m del sitio.'));
+      expect(narrowTexts(t), isEmpty);
+      await t.tap(find.text('Entendido'));
+      await settle(t);
+      expect(find.text('Entendido'), findsNothing);
+      await done;
+      await FakeSupabase.closeScreen(t);
+    });
+  }
 
   group('Con el inicio por revisar', () {
     Map<String, dynamic> context(String? post) {
