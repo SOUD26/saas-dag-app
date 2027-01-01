@@ -59,7 +59,7 @@ Mide de quien llega al punto de `private.panic_where`. El margen es el de hoy pa
 
 - **Nunca hubo un punto de Beto:** se acepta con el GPS de Ana y el caso dice que no se pudo comparar, como hoy en ruta. No se mide contra el sitio.
 - **Al acercarse:** la respuesta a cada punto de Ana trae si ya está dentro del margen. Su teléfono vibra y pregunta, con dos botones: "SÍ, YA LLEGUÉ" y "TODAVÍA NO". Pregunta una vez; si dice que no o no contesta y sigue cerca, otra a los 3 minutos, y no más hasta que se aleje y vuelva. El GPS solo nunca marca la llegada. Con una posición de Ana peor a 100 m no pregunta.
-- **El teléfono de Beto está en otro lado (robo):** Ana encuentra a Beto y su teléfono va a 2 km. Hoy quedaría rechazada para siempre y la sirena volvería cada 10 minutos. **Propuesta, pendiente de Isaac:** después del rechazo sale "ESTOY CON BETO, SIN SU TELÉFONO". Cuenta como llegada, queda escrito a cuántos metros estaba del teléfono, se ve en naranja para monitoreo y administración, y el seguimiento del teléfono continúa. No se programa sin su respuesta.
+- **El teléfono de Beto está en otro lado (robo):** Ana encuentra a Beto y su teléfono va a 2 km. Hoy quedaría rechazada para siempre y la sirena volvería cada 10 minutos. Por eso, debajo de ese rechazo sale "ESTOY CON BETO, SIN SU TELÉFONO" (regla base 24). Cuenta como llegada: la sirena no vuelve, el caso dice a cuántos metros estaba del teléfono y todos los que lo ven lo leen, y el teléfono se sigue rastreando. No abre otra alerta ni suena. La base lo acepta solo con el GPS de Ana y solo si "Llegué" se rechazaría en ese momento por la distancia: no es un atajo. Al teléfono de Beto no le llega "Ana ya llegó", porque lo puede estar leyendo el ladrón.
 
 ### A quién le suena
 
@@ -96,7 +96,7 @@ Con el pánico abierto, la app pregunta a `lib/panic/panic_arrive_gps.dart` al m
 ## Qué más cambia
 
 - `private.panic_arrive_do`: pregunta a la dueña. `public.panic_arrive` y `public.alert_arrive` no cambian por fuera.
-- `public.panic_arrive_without_phone`: solo si Isaac acepta la propuesta.
+- `public.panic_arrive_without_phone`: nueva. Entra por `private.panic_arrive_do`, que es donde se decide toda llegada.
 - `public.panic_peer_ids` y `private.panic_audience`: los compañeros salen de `private.panic_peers_ring`. `private.panic_peers` sigue diciendo quién es compañero.
 - `public.attend_panic` y `private.panic_help_tick`: el renglón del caso dice "Llegué". Mismo plazo de 10 minutos.
 - `lib/panic/panic.dart`, `lib/panic/panic_open_banner.dart`, `lib/screens/sites/case_panel.dart`: el mapa y los avisos. `lib/panic/panic_map.dart`: nuevo.
@@ -128,7 +128,9 @@ Con el pánico abierto, la app pregunta a `lib/panic/panic_arrive_gps.dart` al m
 | Ana | Al acercarse, con el punto viejo | "Está cerca de la última ubicación de Beto, de las 3:42 PM. ¿Ya está con él?" |
 | Ana | "Llegué" lejos | "Está a 320 m de Beto. Acérquese a menos de 100 m y toque otra vez." |
 | Ana | "Llegué" lejos, con el punto viejo | "Está a 320 m de la última ubicación de Beto, de las 3:42 PM." |
-| Ana, pendiente de Isaac | Debajo del rechazo | "ESTOY CON BETO, SIN SU TELÉFONO" |
+| Ana | Debajo del rechazo por distancia | "¿Está con Beto y él no tiene su teléfono?" · "ESTOY CON BETO, SIN SU TELÉFONO" |
+| Ana | Después de tocarlo | "Su llegada quedó marcada. El teléfono de Beto está a 2.1 km y se sigue rastreando." |
+| El caso | Esa llegada | "La ayuda llegó: Ana está con Beto, sin su teléfono (3:50 PM). El teléfono estaba a 2.1 km, ubicación de las 3:49 PM. Se sigue rastreando." |
 | Ana | GPS apagado, antes de tocar | "Para marcar que llegó, encienda la ubicación." · "ENCENDER UBICACIÓN" |
 | Ana | Sin permiso, antes de tocar | "Para marcar que llegó, la app necesita permiso de ubicación." · "DAR PERMISO" |
 | Ana | Sin internet al tocar | "La llegada NO quedó marcada: no hubo respuesta. Toque de nuevo." (como hoy) |
@@ -173,6 +175,9 @@ En la base: `supabase/tests/panico_de_la_persona.sql`. En pantalla: `test/panico
 | P28 | Ana toca "Llegué" sin "VOY" antes: queda como quien atiende solo si se acepta | `supabase/tests/panico_de_la_persona.sql` |
 | P29 | El pánico se cierra, o lo toma otro, mientras se le pregunta: la pregunta se quita | `test/panico_de_la_persona_test.dart` |
 | P30 | Cubrir un puesto: "Llegué" sigue midiéndose contra el sitio (regla 35) | `supabase/tests/panico_de_la_persona.sql` |
+| P31 | Ana a 2 km del teléfono de Beto: "Llegué" se rechaza y "sin su teléfono" se acepta. Cuenta como llegada, la sirena no vuelve, el caso dice los metros, el rastreo sigue y a Beto no le llega aviso | `supabase/tests/panico_de_la_persona.sql` |
+| P32 | "Sin su teléfono" cuando "Llegué" sí se aceptaría, sin GPS de Ana, sin haber rechazo por distancia, o de alguien que no puede atender: la base no lo acepta y dice por qué | `supabase/tests/panico_de_la_persona.sql` |
+| P33 | El botón sale solo después del rechazo por distancia, y se quita si Ana se acerca al teléfono o el caso se cierra | `test/panico_de_la_persona_test.dart` |
 
 ## Lo que queda fuera
 
@@ -186,3 +191,5 @@ En la base: `supabase/tests/panico_de_la_persona.sql`. En pantalla: `test/panico
 - Si no se sabe dónde está, a los compañeros les suena. No cambia a quién le suena: es lo de hoy.
 - Beto no ve por dónde viene la ayuda. No cambia quién puede, a quién le suena ni quién responde.
 - La pregunta al acercarse se repite una vez, a los 3 minutos. No cambia quién puede, a quién le suena ni quién responde.
+- Al teléfono robado de Beto no le llega "Ana ya llegó". No cambia quién puede, a quién le suena ni quién responde.
+- "Estoy con Beto, sin su teléfono" solo vale después de un rechazo por distancia y con el GPS de Ana. No cambia quién puede, a quién le suena ni quién responde.
