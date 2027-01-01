@@ -214,6 +214,7 @@ void main() {
       await pantalla(t, const CoverOffCard());
       expect(find.text(texto), findsNothing);
       FakeSupabase.allDown = null;
+      await t.runAsync(() => NoteSender.instance.start(FakeSupabase.uid)); // vuelve a abrir la app
       await t.runAsync(NoteSender.instance.tryNow);
       expect(llego(), ['cover_off_close']);
       expect((got.single['p_data'] as Map)['p_event'], 'e1');
