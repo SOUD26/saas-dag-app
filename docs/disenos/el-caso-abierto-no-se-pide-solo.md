@@ -114,7 +114,7 @@ Va **después del 269**: cambia los mismos tres archivos y ya tiene su diseño a
 ## Casos
 | Caso | Qué tiene que pasar | Prueba |
 |---|---|---|
-| C1 | Un caso cerrado queda abierto en pantalla y nada cambia: no más de 1,5 veces los pedidos del panel solo. Con administración, supervisor y monitoreo | `auditoria/locales/caso-abierto-pedidos.js` |
+| C1 | Un caso cerrado queda abierto en pantalla y nada cambia: en un minuto, no más de 13 pedidos por encima de los del panel solo. Con administración, supervisor y monitoreo | `auditoria/locales/caso-abierto-pedidos.js` |
 | C2 | Lo mismo con el pánico sin cerrar, mientras nada cambie | `auditoria/locales/caso-abierto-pedidos.js` |
 | C3 | Se llega desde la hoja de la alerta, con dos expedientes montados: una sola pregunta cada 10 s | `test/caso_abierto_test.dart` |
 | C4 | El guarda escribe: se ve en 3 s y queda leído. Los tres roles | `auditoria/locales/caso-abierto-pedidos.js` |

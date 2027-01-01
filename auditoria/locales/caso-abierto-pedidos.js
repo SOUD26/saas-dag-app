@@ -7,7 +7,9 @@ module.exports = async (aud) => {
   const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const MEDIR = 60; // segundos que se cuenta
-  const TOPE = 1.5; // veces lo que pide el panel solo
+  // Pedidos de más que puede costar el caso abierto en ese rato. Es una cantidad y no "tantas veces el panel": el caso cuesta lo
+  // mismo aunque el panel pida menos (el PR 326 le quitó 6 por minuto, y con el tope en veces salió en rojo sin pedir nada más).
+  const DE_MAS = 13;
   const ROJA = /VER CASO Y MÁS OPCIONES/;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2);
@@ -46,13 +48,35 @@ module.exports = async (aud) => {
     aud.anota(`  - cayó la vuelta lenta del panel: se restan sus ${lista.length - queda.length} pedidos a ${rol}`);
     return queda;
   };
-  const contar = async (gente) => {
+  // Lo que el caso enseña a cada uno (la misma huella por la que pregunta la app). `avisos` dice qué timbre cambió, si fue eso.
+  const roles = { company_admin: admin, supervisor, monitoreo };
+  const huella = async (caso) => JSON.stringify(await Promise.all(Object.values(roles).map((q) => q.rpc('alert_case_stamp', { p_alert: caso.id }))));
+  const avisos = (caso) => sql(`select coalesce(string_agg(o.kind || ' ' || p.role || ' intentos ' || o.tries || ' ' || coalesce(o.last_error, '-') || (case when o.web_heard_at is null then '' else ' oído' end), '; ' order by o.created_at, p.role), '') from public.push_outbox o join public.profiles p on p.id = o.user_id where o.subject_id in ('${caso.id}', '${caso.source_id}')`);
+  // Cada pantalla se entera de un cambio en su siguiente pregunta, hasta 10 s después. Si algo cambió justo antes de contar, una
+  // recarga que sí tocaba cae dentro de la cuenta: se empieza cuando el caso lleva una vuelta entera igual.
+  const quieto = async (caso) => {
+    let ultima = await huella(caso), desde = Date.now(), dijo = avisos(caso);
+    const empezo = Date.now();
+    while (seg(desde) < 12) {
+      if (seg(empezo) > 40) throw new Error(`el caso no dejó de cambiar en 40 s: ${avisos(caso)}`);
+      await dormir(1000);
+      const ahora = await huella(caso);
+      if (ahora === ultima) continue;
+      const dice = avisos(caso);
+      aud.anota(`  - el caso cambió a los ${seg(empezo).toFixed(0)} s de abierto: ${dijo} → ${dice}`);
+      [ultima, desde, dijo] = [ahora, Date.now(), dice];
+    }
+    return ultima;
+  };
+  const contar = async (gente, caso) => {
+    const igual = caso && await quieto(caso);
     const antes = JSON.parse(enVivo()), panicosAntes = panicos();
     for (const p of gente) p.pedidos = [];
     await dormir(MEDIR * 1000);
     const despues = JSON.parse(enVivo());
     const otros = Object.keys(despues).filter((k) => despues[k] !== antes[k]);
     if (otros.length) throw new Error(`mientras se contaba cambió ${otros.join(', ')}: esta cuenta no sirve para comparar`);
+    if (caso && await huella(caso) !== igual) throw new Error(`mientras se contaba cambió el caso: esta cuenta no sirve para comparar. Avisos: ${avisos(caso)}`);
     if (panicos() !== panicosAntes) aud.anota('  - mientras se contaba cambió algún pánico del sitio: el panel los vuelve a leer');
     return Object.fromEntries(gente.map((p) => [p.role, sinVueltaLenta(p.role, [...p.pedidos])]));
   };
@@ -66,7 +90,7 @@ module.exports = async (aud) => {
       aud.anota(`  - ${rol}, con el panel solo: ${decir(porTipo(panel[rol]))}`);
       aud.anota(`  - ${rol}, con el caso abierto: ${decir(veces)}`);
       if (!veces['rpc/alert_case_stamp']) pasados.push(`${rol} no preguntó por el caso: no lo tenía abierto`);
-      if (b > a * TOPE) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}`);
+      if (b > a + DE_MAS) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}: más de ${DE_MAS} de diferencia`);
       lineas.push(`${rol} ${b} contra ${a}`);
     }
     if (pasados.length) throw new Error(pasados.join(' · '));
@@ -112,10 +136,8 @@ module.exports = async (aud) => {
       await ui.tap(p, ROJA, { wait: 3000 });
       await ui.see(p, new RegExp(`#${al.case_no}\\b`), { timeout: 20e3 });
     }
-    await dormir(10e3);
-
     await paso('C2 Pánico sin cerrar, abierto en las tres pantallas y sin que nada cambie: casi los mismos pedidos que el panel solo', todos,
-      async () => comparar(panel, await contar(todos)));
+      async () => comparar(panel, await contar(todos, al)));
 
     await paso('C4 El guarda escribe: los tres lo ven en 3 s y queda leído', todos, async () => {
       const texto = 'Ya estoy a salvo en la garita';
@@ -168,10 +190,9 @@ module.exports = async (aud) => {
     const alarmas = (p) => p.pedidos.filter((x) => x === 'rpc/web_listen').length;
     const antes = todos.map(alarmas);
     await esperar('cada página se entera del cierre', async () => todos.every((p, i) => alarmas(p) > antes[i]), { max: 45, cada: 1 });
-    await dormir(10e3);
 
     await paso('C1 El caso ya cerrado sigue abierto en las tres pantallas: casi los mismos pedidos que el panel solo', todos,
-      async () => comparar(panel, await contar(todos)));
+      async () => comparar(panel, await contar(todos, al)));
   } finally {
     await limpiar(admin, S, [ga, gb]).catch((e) => aud.anota(`  - limpieza: ${String(e.message).slice(0, 150)}`));
     await soltarTelefonos(admin, [ga, gb]);
