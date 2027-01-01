@@ -103,11 +103,11 @@ begin
       values (v_co, c.s, c.p1, c.sh_ana, c.ana, 'stayed', c.titular, c.sh, now());
     end if;
     -- Con Ana en Fase 1 no se puede apagar el sitio: para "apagar" el puesto queda solo, salvo que el otro lado sea ella.
-    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|ausente|entrega|rota|aplica|cierra_turno|desactiva)' then
+    if p_pareja !~ '(apagar|cruza)' or p_pareja ~ '(desactiva_dos|recibe_otro|visto|ausente|entrega|rota|aplica|arrastra|cierra_turno|desactiva)' then
       perform cruces.soy(c.ana);
       perform public.record_handover(gen_random_uuid(), c.p2, 'reception', '[]'::jsonb);
     end if;
-    if p_pareja ~ 'aplica' then  -- el cambio de Ana a Garita no entró solo: quedó por revisar y lo aplica la administración
+    if p_pareja ~ '(aplica|arrastra)' then  -- el cambio de Ana a Garita no entró solo: quedó por revisar y lo aplica la administración, o Ana ya se va
       insert into private.note_inbox (id, person_id, company_id, site_id, kind, said_at, at, sure, answer, reason, body)
       select cruces.nota(c), c.ana, v_co, c.s, 'rotate', h, h, true, 'por_revisar', 'prueba', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_from_post', c.p2, 'p_from_items', '[]'::jsonb, 'p_to_post', c.p1, 'p_to_items', '[]'::jsonb) from clock_timestamp() h;
     end if;
@@ -211,8 +211,8 @@ end $$;
 -- Quién toca cada puerta (nulo = un reloj del servidor).
 create function cruces.quien(c cruces.caso, p text) returns uuid language sql as $$
   select case when p = 'sube_caso' and c.pareja ~ '^numera_sup:' then c.sup when p in ('manda', 'abre', 'relevo', 'cruza', 'responde', 'sube_caso', 'abre_caso') then c.sup2 when p in ('llega', 'no_llega', 'atrasa', 'cierra_aviso', 'latido', 'panico_suelto') then c.beto
-              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro') then c.nuevo when p = 'inicia_tarde' then (select x.guard_id from public.shifts x where x.id = cruces.tarde(c)) when p = 'marca' then c.sup
-              when p in ('entrega', 'rota', 'cuaderno') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
+              when p in ('se_va', 'cambia_sitio') then c.sup when p in ('visto', 'latido_cubre') then c.sup when p in ('inicia', 'panico', 'escribe_caso') then c.titular when p in ('recibe', 'recibe_otro', 'no_entra') then c.nuevo when p = 'inicia_tarde' then (select x.guard_id from public.shifts x where x.id = cruces.tarde(c)) when p = 'marca' then c.sup
+              when p in ('entrega', 'rota', 'cuaderno', 'arrastra') then c.ana when p in ('relojes', 'reloj_fuera', 'ausente') then null else c.adm end $$;
 -- El caso de Garita sobre el que se escribe; para "reabrir", el que se cerró en Fase 1.
 -- El envío de Beto a Garita: él no puede leer shift_events, la app se lo da en public.my_cover_off.
 create function cruces.envio(c cruces.caso) returns uuid language sql security definer as $$
@@ -261,6 +261,11 @@ begin
       exception when lock_not_available then null; end;
     when 'aplica' then  -- lo mismo, aplicado después por otra persona. También cede si espera más de un segundo, y la pantalla lo repite
       begin perform public.note_apply(cruces.nota(c)); exception when lock_not_available then null; end;
+    when 'arrastra' then  -- Ana entrega Garita con ese cambio todavía por revisar: la base entrega antes Fase 1, que era donde la tenía (docs/disenos/la-app-sube-por-la-puerta.md, C66)
+      begin
+        perform public.note_send(gen_random_uuid(), 'handover', jsonb_build_object('p_client_id', gen_random_uuid(), 'p_post_id', c.p1, 'p_kind', 'delivery', 'p_items', '[]'::jsonb, '_after', cruces.nota(c)), now());
+      exception when lock_not_available then null; end;
+    when 'no_entra' then perform public.guard_no_entry(gen_random_uuid(), c.s, 14.6, -90.5, 10);
     when 'cierra_turno' then perform public.duty_close_by_admin((select h.id from public.post_handovers h where h.post_id = c.p2 and h.actor_id = c.ana and h.kind = 'reception' limit 1), 'prueba de cruces');
     when 'desactiva' then update public.profiles set active = false where id = c.ana;
     when 'alta_turno' then insert into public.shifts (company_id, site_id, post_id, guard_id, starts_at, ends_at)

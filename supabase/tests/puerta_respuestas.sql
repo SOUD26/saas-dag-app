@@ -1,4 +1,5 @@
 -- Qué contesta la puerta: private.note_verdict (docs/disenos/la-puerta-del-cuaderno.md), casos C7 a C9, C24 y C28.
+-- Y lo que la app necesita de esa respuesta (docs/disenos/la-app-sube-por-la-puerta.md): casos C8, C25, C30, C46, C53, C63 y C64, al final.
 -- Todo pasa en una transacción y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
@@ -101,6 +102,50 @@ begin
     and puerta.dice(format('select count(*) from public.photo_cleanup_batch(500) where kind = ''note'' and path like %L', c.co || '%')) = '0');
   if to_regprocedure('private.note_cleanup()') is not null then execute 'select private.note_cleanup()'; end if;
   r := puerta.t(r, 'C24 y ya sin foto se borra lo aplicado con hora segura', puerta.dice(format('select string_agg(kind, '', '' order by kind) from private.note_inbox where person_id = %L and answer = ''aplicada''', c.g)) = 'ok_dudosa, ok_nueva');
+
+  -- ── Lo que pide docs/disenos/la-app-sube-por-la-puerta.md. C8: la base guardó y la respuesta se perdió ──
+  c := latido.caso(); perform puerta.modulos(c.co); k := gen_random_uuid(); d := jsonb_build_object('p_client_id', k, 'p_post_id', c.po, 'p_kind', 'delivery', 'p_items', '[]'::jsonb, 'p_orders_seen', true, '_label', 'Relevo');
+  j := puerta.manda(c.g, null, k, 'handover', d, '5 minutes', puerta.contador('5 minutes')); j2 := puerta.manda(c.g, null, k, 'handover', d, '5 minutes', puerta.contador('5 minutes'));
+  r := puerta.t(r, 'App C8 al repetir contesta lo mismo, con su detalle, y no queda dos veces (' || coalesce(j::text || ' / ' || j2::text, '') || ')', j ->> 'answer' = 'aplicada' and j = j2 and j ? 'result' and (select count(*) = 1 from public.post_handovers where client_id = k));
+
+  -- ── C53: un registro no aceptado, y se pierde la respuesta ──
+  k := gen_random_uuid(); d := jsonb_build_object('_damaged', true, '_site', c.s, '_label', 'Novedad');
+  j := puerta.manda(c.g, null, k, 'log', d, '5 minutes'); j2 := puerta.manda(c.g, null, k, 'log', d, '5 minutes');
+  r := puerta.t(r, 'App C53 al repetir sigue diciendo que se avisó, y el aviso es uno (' || coalesce(j2::text, '') || ')', j ->> 'answer' = 'no_aplicada' and j ->> 'told' = 'true' and j = j2 and (select count(*) = 1 from public.alerts where company_id = c.co and kind = 'registro_no_guardado'));
+
+  -- ── C25: una llegada rechazada ──
+  c := latido.caso(); h := latido.va_en_camino(c); k := gen_random_uuid(); k2 := gen_random_uuid();
+  j := puerta.manda(h.g, null, k, 'cover_arrive', jsonb_build_object('p_shift', c.sh, 'p_lat', 14.7, 'p_lng', -90.5, 'p_accuracy_m', 10, 'p_is_mocked', false, 'p_ticket', h.tk, 'p_entry', jsonb_build_object('id', k)), '5 minutes', puerta.contador('5 minutes'));
+  j2 := puerta.manda(h.g, null, k2, 'cover_photo', jsonb_build_object('path', concat_ws('/', c.co, c.s, k || '.jpg'), '_after', k, '_site', c.s), '5 minutes', puerta.contador('5 minutes'));
+  r := puerta.t(r, 'App C25 la persona lee por qué, y queda con su hora y su foto (' || coalesce(j ->> 'reason', '') || ' / ' || coalesce(j2 ->> 'answer', '') || ' ' || coalesce(j2 ->> 'reason', '') || ')', j ->> 'answer' = 'no_aplicada' and length(j ->> 'reason') > 10
+    and puerta.dice(format('select count(*) from private.note_inbox where id = %L and at = now() - interval ''5 minutes'' and body is not null', k)) = '1' and puerta.dice(format('select count(*) from private.note_inbox where photo_path like ''%%.jpg'' and after_id = %L and id = %L', k, k2)) = '1');
+
+  -- ── C30: tenía abierto "Todavía no se guarda" desde la app vieja ──
+  c := latido.caso(); k := gen_random_uuid(); perform puerta.como(c.g); perform public.report_rejected_op(k, c.s, 'log', 'Novedad', 'el servidor no lo ha podido guardar; el teléfono lo sigue intentando', now() - interval '20 minutes', true); execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
+  select count(*) into n from public.alerts where company_id = c.co and resolved_at is null and title like 'Todavía no se guarda%';
+  j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k) || '{"_told": true}', '20 minutes', puerta.contador('20 minutes'));
+  r := puerta.t(r, 'App C30 al entrar por la puerta se cierra solo (' || n || ')', j ->> 'answer' = 'aplicada' and n = 1 and not exists (select 1 from public.alerts where company_id = c.co and resolved_at is null and title like 'Todavía no se guarda%'));
+
+  -- ── C46: un archivo dañado de un guarda con dos sitios ──
+  c := latido.caso(); k := gen_random_uuid(); k2 := gen_random_uuid(); k3 := puerta.persona(c.co, 'supervisor', 'Mario');
+  insert into public.sites (id, company_id, name, lat, lng, radius_m) values (k2, c.co, 'Bodega', 14.6, -90.5, 100); insert into public.guard_sites (guard_id, site_id, company_id) values (c.g, k2, c.co); insert into public.supervisor_sites (supervisor_id, site_id, company_id) values (k3, k2, c.co);
+  j := puerta.manda(c.g, null, k, 'log', jsonb_build_object('_damaged', true, '_site', k2, '_label', 'Novedad'), '30 minutes', puerta.contador('30 minutes'));
+  select title || ': ' || detail into e from public.alerts where company_id = c.co and kind = 'registro_no_guardado';
+  r := puerta.t(r, 'App C46 sale con su clase y su hora (' || coalesce(e, 'no sale') || ')', e like 'No se guardó: Novedad%' and e like '%' || to_char((now() - interval '30 minutes') at time zone 'America/Guatemala', 'FMHH12:MI') || '%');
+  e := ''; foreach p in array array[c.sup::text, k3::text] loop perform puerta.como(p::uuid); execute 'select count(*) from public.alerts where kind = ''registro_no_guardado''' into n; execute 'reset role'; perform set_config('request.jwt.claims', '{}', true); e := e || n || ' '; end loop;
+  r := puerta.t(r, 'App C46 lo ve el supervisor de ese sitio y el del otro no (' || e || ')', e = '0 1 ');
+
+  -- ── C63: un archivo dañado de cada clase ──
+  for q in execute 'select kind, tells, roles from private.note_kinds() where not roles = array[''gate'']' loop
+    c := latido.caso(); k := gen_random_uuid(); j := puerta.manda(c.g, null, k, q.kind, jsonb_build_object('_damaged', true, '_site', c.s, '_label', 'Registro'), '5 minutes');
+    select count(*) into n from public.alerts where company_id = c.co;
+    r := puerta.t(r, 'App C63 ' || q.kind || case when q.tells then ': avisa y lo dice' else ': no avisa a nadie y no dice que avisó' end || ' (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'no_aplicada' and j ->> 'reason' = 'el archivo se dañó en el teléfono' and n = q.tells::int and (j ->> 'told' = 'true') = q.tells);
+  end loop;
+
+  -- ── C64: un registro no aceptado que no le avisa a nadie ──
+  c := latido.caso(); k := gen_random_uuid(); k2 := puerta.otro_guarda(c, 'Eva'); delete from public.guard_sites where guard_id = k2;
+  j := puerta.manda(k2, null, k, 'log', jsonb_build_object('_damaged', true, '_site', c.s, '_label', 'Novedad'), '5 minutes');
+  r := puerta.t(r, 'App C64 si no hay a quién avisarle, la respuesta lo dice (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'no_aplicada' and j ->> 'told' = 'false' and not exists (select 1 from public.alerts where company_id = c.co));
 
   raise exception E'\nINFORME qué contesta la puerta:%', r;
 end $$;
