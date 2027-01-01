@@ -29,6 +29,7 @@ El pánico, "Voy", "fue un error" y el latido no se tocan: van por su carril (pa
 - Qué se puede guardar para después: `private.note_kinds`
 - Si un cambio de puesto llega tarde y ya hubo otro movimiento: `public.rotate_post`
 - Entregar el puesto que el sistema le tenía a quien se cambió y se fue: `private.note_left_post`
+- Si la foto de una anotación ya no va a llegar: `private.note_do`
 - Qué le dice la lista a quien revisa algo que va detrás de otro: `private.note_fix`, que se lo pregunta a `private.note_after`
 
 ## Cómo decide
@@ -64,9 +65,32 @@ Uno para toda la app. Manda de una en una y en orden, por `public.note_send`. La
 
 **Si el teléfono está tan lleno que no cabe ni la respuesta,** esa anotación se queda pendiente y se aparta sola; las demás siguen, **también la que iba detrás de ella**: la base ya contestó por la de antes, y dejarla esperando tendría a Beto en un puesto que ya entregó. Su foto sí se borra, porque la base ya la tiene, y eso da espacio. Más tarde se manda otra vez, la base contesta lo mismo y entonces se escribe.
 
+**Qué detiene al cartero y qué no lo decide un solo lugar de `lib/notebook/note_sender.dart`.** Se separa por quién falló, no por el tipo de error:
+
+| Quién falló | Ejemplos | Qué hace |
+|---|---|---|
+| El servidor, o la red: no hubo respuesta a algo que se le mandó o se le preguntó | Sin señal, se cortó, contestó algo que no se entiende | Para todo y espera cada vez más. Es lo único que la pantalla llama "sin señal" o "el sistema no contesta" |
+| La sesión | Venció, entró otra persona, desactivaron la cuenta | Lo que dice la tabla de arriba |
+| **El teléfono, con una anotación.** Todo lo demás cae aquí, también lo que nadie previó | Su foto da error al leerse, no se pudo preguntar por su pánico, no cabe su respuesta | Espera **solo esa**, cada vez más, y queda reportado como fallo de la app. Las demás siguen saliendo. La pantalla no culpa al sistema |
+
+- **El cartero nunca se queda sin reloj.** Mientras quede algo por subir, al terminar cada vuelta hay una hora para la siguiente, haya fallado lo que haya fallado. También si falla la pregunta por la cuenta.
+- **Cada arranque es uno nuevo,** aunque sea la misma persona. Si sale y vuelve a entrar mientras el anterior terminaba, el anterior ya no toca nada: ni las esperas, ni escucha el cuaderno.
+
 **Se borra solo con una respuesta final de la base.** Si se cortó después de guardar y antes de contestar, la manda otra vez con el mismo identificador y recibe la misma respuesta.
 
 **Ya no avisa el teléfono** que algo no se guardó, ni a los 10 minutos: lo hace la base, desde la parte 2. Suena lo mismo y a los mismos.
+
+### Una foto que no va a llegar
+
+El teléfono manda la anotación de una foto **solo cuando ya terminó con el archivo**: lo subió, el servidor no lo acepta por pesado o por su tipo, ya no está, o no se puede leer. Si al llegar esa anotación el archivo no está en la base, no va a llegar nunca.
+
+**Hoy cada función lo decide por su cuenta:** la foto de una novedad, la pedida y la de una ronda lo miran y dan un "no" que quedaría por revisar sin que nadie lo pueda aplicar; la del inicio y la de la llegada piden que se repita, para siempre; la de una visita no lo mira y queda anotada una foto que no existe. **Pasa a decidirlo `private.note_do`, antes de guardar cualquiera que lleve foto.**
+
+- **Sin archivo, la respuesta es final: `no_aplicada`,** con su motivo. `private.note_verdict` la reconoce por su propio código. El registro del que cuelga (el inicio, la visita, la novedad) ya entró y no cambia.
+- **Avisa una vez, y a los mismos:** lo dice `private.note_kinds`. La del inicio, la visita, la novedad, la pedida y la de ronda le avisan al supervisor; la de la garita y la de una llegada, a nadie.
+- **Una foto que da error al leerse no se da por perdida a la primera.** Se aparta sola y se lee otra vez. A la tercera se manda sin ella. Si el archivo no está, va de una vez.
+- **Si ya estaba en la lista "Registros por revisar"** y al tocar "Aplicar" el archivo no está, no entra y dice por qué: `private.note_fix` dice que se deje sin aplicar, porque no hay nada que corregir.
+- Las funciones de siempre conservan su propia revisión: las usa un teléfono sin actualizar.
 
 ### Lo que la pantalla dice después de tocar
 
@@ -233,7 +257,9 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 ## Qué más cambia
 
 - `private.note_kinds` y `private.note_do`: dos clases nuevas, `no_entry` (quien llegó y no puede recibir, por `public.guard_no_entry`) y `cover_off_close` (cerrar la tarjeta "Ya no vaya", por `public.my_cover_off_close`). Que no entren no le avisa a nadie, como hoy
-- `private.note_fix`: lo que va detrás de otro, y lo que quedó suelto
+- `private.note_do`: mira que el archivo esté, para toda anotación que lleva foto
+- `private.note_verdict`: la foto que no va a llegar es un "no" para siempre
+- `private.note_fix`: lo que va detrás de otro, lo que quedó suelto, y la foto que ya no está
 - `private.note_run`: contesta si avisó
 - `private.note_cleanup`: el detalle guardado de la respuesta se borra a los 90 días, con lo anotado
 - `lib/screens/guard/no_entry_notice.dart`, `lib/screens/guard/guard_checklist.dart`, `lib/screens/guard/guard_home.dart` y `lib/screens/guard/guard_alert_chat.dart`: preguntan al cuaderno qué pasó con lo que se tocó
@@ -283,6 +309,12 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | Guarda | Lo mismo, 10 minutos o más | "1 registro no se ha podido guardar. Es una falla del sistema, no de su señal. Se sigue intentando solo. Su supervisor ya fue avisado." |
 | Todos | El teléfono no tiene espacio | "No se guardó: el teléfono está lleno. Borre fotos o videos y toque otra vez." Lo escrito se queda en la pantalla |
 | Todos | La foto que acaba de tomar no se puede leer | "No se pudo leer la foto. Tómela otra vez." Lo escrito se queda en la pantalla |
+| Guarda | Se perdió la foto de su inicio, de una visita, de una novedad o de una ronda | En la lista de lo que no se aceptó: "Foto del inicio, 6:00 AM. La foto no llegó al sistema y ya no está en el teléfono." y "Su supervisor ya tiene el aviso." |
+| Guarda | Se perdió una foto pedida | Lo mismo, y "Si todavía se la piden, tómela otra vez." |
+| Garita | Se perdió la foto de un ingreso | Lo mismo que el guarda, con "Avise a la administración." |
+| Quien va a cubrir | Se perdió la foto de su llegada | "La foto de su llegada no llegó al sistema y ya no está en el teléfono. Su llegada sí quedó guardada. No tiene que hacer nada." |
+| Supervisor | Le sale "No se guardó" | "No se guardó: Foto del inicio de Beto", con ese motivo |
+| Supervisor y administración | Aplican algo cuya foto ya no está | "La foto no llegó al sistema y ya no está en el teléfono. No se puede aplicar." A la administración: "Déjela sin aplicar." Al supervisor: "La administración la deja sin aplicar." |
 | Todos | La base ya contestó y en el teléfono no cabe la respuesta | "1 registro ya llegó al sistema, pero en este teléfono no cabe la respuesta. Borre fotos o videos. No se ha perdido." |
 | Todos | Todo subió | "Todo enviado" |
 | Garita | Falta subir, no se aceptó, o no hay espacio | Los mismos del guarda, sin nombrar al supervisor: a la garita esos avisos hoy no le suenan a nadie. Donde el guarda lee "Llame a su supervisor", la garita lee "Avise a la administración." |
@@ -368,6 +400,14 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C71 | El "Se guardó" viejo de otra persona no sale con la sesión de quien entró: espera a su dueña | `test/pasar_cuadernos_test.dart` |
 | C72 | El cambio tenía "Todavía no se guarda" y quedó por revisar; se va, y la entrega que arma la base entra: ese aviso sigue abierto | `supabase/tests/puerta_dependencias.sql` |
 | C73 | La foto recién tomada no se puede leer: dice que la tome otra vez, no que el teléfono está lleno | `test/cuaderno_pantalla_test.dart` |
+| C74 | La foto guardada da error al leerse: espera sola, la novedad que iba después sale en el acto y la pantalla no dice que el sistema no contesta. A la tercera se manda sin foto y se cierra. Si antes se puede leer, sube entera | `test/note_sender_test.dart` |
+| C75 | La foto ya no está, o el servidor no la acepta por pesada: se manda una vez, la respuesta la cierra y no se repite | `test/note_sender_test.dart` |
+| C76 | Cada clase que lleva foto, sin su archivo en la base: `no_aplicada` con su motivo, igual al repetir, un solo "No se guardó" en las que avisan y nunca "Todavía no se guarda". La visita no queda con una foto que no existe, y el inicio y la llegada siguen adentro | `supabase/tests/puerta_respuestas.sql` |
+| C77 | Falla en el teléfono la pregunta por un pánico, o la pregunta por la cuenta: lo demás sale, y siempre hay una hora para volver a intentar | `test/note_sender_test.dart` |
+| C78 | La misma persona entra, sale y vuelve a entrar mientras se pasa lo viejo: un solo cartero, cada cosa sale una vez, y al salir no queda nadie escuchando | `test/note_sender_test.dart` |
+| C79 | Entra otra persona mientras se pasa un cuaderno viejo: cada anotación queda una sola vez | `test/pasar_cuadernos_test.dart` |
+| C80 | Dos movimientos de puesto seguidos contestan casi a la vez: el guarda no lee que otro le cambió el puesto | `test/guarda_movimientos_test.dart` |
+| C81 | Tocan "Aplicar" en algo cuya foto ya no está: no entra, dice por qué y qué hacer | `supabase/tests/puerta_dependencias.sql` |
 
 Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 
@@ -375,11 +415,11 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 
 | Regla | Qué cumple | Casos |
 |---|---|---|
-| Base 33 | Un solo cuaderno, todo sube, se ve qué falta y se borra solo con respuesta | C1 a C8, C27, C28, C54, C69, C70 |
+| Base 33 | Un solo cuaderno, todo sube, se ve qué falta y se borra solo con respuesta | C1 a C8, C27, C28, C54, C69, C70, C74, C75, C77 a C79 |
 | Base 32 | En un teléfono compartido cada quien ve lo suyo, y nada sube a nombre de otro | C27, C67, C68, C71 |
 | Base 4 | Quien no puede recibir sabe a quién llamar | C20, C33, C53 |
-| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25, C46, C58, C63, C64 |
-| R7 | El orden de los movimientos de puesto | C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62 |
+| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25, C46, C58, C63, C64, C76, C81 |
+| R7 | El orden de los movimientos de puesto | C80, C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62 |
 | R13 | Recibir exige haber iniciado solo si la empresa lo pide | C36, C55 |
 | R12 | Sin asignación no entra: queda en la lista | C15, C42, C43 |
 | R17 | Una llegada que ya no cuenta no cuenta | C25 |
@@ -400,7 +440,9 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 - la pantalla dice "su supervisor ya tiene el aviso" solo cuando la base avisó;
 - el parte espera a su pánico, como hoy;
 - un renglón viejo que no se entiende al actualizar se aparta sin borrarlo y queda reportado como fallo de la app. Nadie lo lee en su pantalla, igual que hoy;
-- lo de Beto que salga con la sesión de Ana después de 48 horas queda "por revisar" con los dos nombres, como ya dice el diseño de la puerta.
+- lo de Beto que salga con la sesión de Ana después de 48 horas queda "por revisar" con los dos nombres, como ya dice el diseño de la puerta;
+- una foto que da error al leerse se intenta tres veces antes de darla por perdida, y entonces se borra del teléfono: no se puede abrir y puede ser la de un documento;
+- una foto perdida es un "no" definitivo y no queda por revisar, porque nadie podría aplicarla. Le avisa a los mismos que hoy.
 
 **Cambia cuándo le suena al supervisor. Isaac lo ve antes de fusionar:**
 - si un registro del guarda se daña en el teléfono, al supervisor de ese sitio le sale la naranja "No se guardó" de siempre, con qué era y a qué hora. Hoy, con la cola en un solo texto, se perdería sin que nadie lo supiera.
