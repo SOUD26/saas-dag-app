@@ -33,4 +33,4 @@ Future<void> carteroVacio() async {
 
 /// Cuánto tardó en guardarse un toque, a la misma lista.
 void medirGuardado(String kind, int ms) =>
-    unawaited(_channel.invokeMethod('guardado', '$kind en $ms ms').then<void>((_) {}, onError: (_) {}));
+    unawaited(_channel.invokeMethod('guardado', '$kind en $ms ms').then<void>((_) {}, onError: (Object e) => debugPrint('cartero-vacio: $e')));
