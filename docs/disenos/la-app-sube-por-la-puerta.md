@@ -62,7 +62,7 @@ Uno para toda la app. Manda de una en una y en orden, por `public.note_send`. La
 
 **De quién es el cartero lo decide un solo lugar,** `lib/auth/auth_gate.dart`, y conoce a la garita, que no tiene perfil. Con señal o sin ella, la garita que entra tiene su cartero.
 
-**Si el teléfono está tan lleno que no cabe ni la respuesta,** esa anotación se queda pendiente y se aparta sola; las demás siguen. Su foto sí se borra, porque la base ya la tiene, y eso da espacio. Más tarde se manda otra vez, la base contesta lo mismo y entonces se escribe.
+**Si el teléfono está tan lleno que no cabe ni la respuesta,** esa anotación se queda pendiente y se aparta sola; las demás siguen, **también la que iba detrás de ella**: la base ya contestó por la de antes, y dejarla esperando tendría a Beto en un puesto que ya entregó. Su foto sí se borra, porque la base ya la tiene, y eso da espacio. Más tarde se manda otra vez, la base contesta lo mismo y entonces se escribe.
 
 **Se borra solo con una respuesta final de la base.** Si se cortó después de guardar y antes de contestar, la manda otra vez con el mismo identificador y recibe la misma respuesta.
 
@@ -361,15 +361,15 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C64 | Un registro no aceptado que no le avisa a nadie: la respuesta lo dice, y la pantalla pide llamar | `supabase/tests/puerta_respuestas.sql` y `test/cuaderno_pantalla_test.dart` |
 | C65 | El parte y su pánico sin señal: el parte sale después del pánico y queda en su caso; lo demás no espera. Si el pánico se rechazó para siempre, el parte sale | `test/note_sender_test.dart` |
 | C66 | La entrega que arma la base y el aviso de quien llegó, a la vez que cada acción que toma el sitio o un puesto: ningún choque | `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` |
-
-Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 | C67 | Ana entra mientras sube una foto de Beto, o entre un intento y el siguiente: lo de Beto sigue pendiente a su nombre, no se borra, y sube cuando él entra. Lo de Ana sale | `test/note_sender_test.dart` |
 | C68 | Lo mismo en la base: la sesión de Ana con algo de Beto, con su dueño dicho. Contesta que espera a su dueño y no escribe nada; la foto, igual | `supabase/tests/puerta_respuestas.sql` |
-| C69 | Teléfono lleno y una que queda por revisar: su foto se borra, ella se aparta, la siguiente sale, y la pantalla lo dice. Al haber espacio, queda su renglón | `test/note_sender_test.dart` |
+| C69 | Teléfono lleno y una que queda por revisar: su foto se borra, ella se aparta, la siguiente sale, también la que va detrás de ella (un cambio por revisar y su entrega), y la pantalla lo dice. Si la app se reinicia, se repite y recibe lo mismo. Al haber espacio, queda su renglón | `test/note_sender_test.dart` |
 | C70 | Un renglón viejo que no se entiende, entre otros: se aparta sin borrarlo; pasan los demás y sale lo nuevo. Un elemento que ni siquiera es un registro no borra el resto | `test/pasar_cuadernos_test.dart` |
 | C71 | El "Se guardó" viejo de otra persona no sale con la sesión de quien entró: espera a su dueña | `test/pasar_cuadernos_test.dart` |
 | C72 | El cambio tenía "Todavía no se guarda" y quedó por revisar; se va, y la entrega que arma la base entra: ese aviso sigue abierto | `supabase/tests/puerta_dependencias.sql` |
 | C73 | La foto recién tomada no se puede leer: dice que la tome otra vez, no que el teléfono está lleno | `test/cuaderno_pantalla_test.dart` |
+
+Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 
 ## Reglas que toca
 
@@ -398,7 +398,9 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 - al dejar un registro sin aplicar, lo que iba detrás queda suelto y se puede aplicar. Hoy el teléfono hacía lo mismo al sacar el cambio de su cola;
 - en la lista, lo que va detrás espera a lo de antes, para que nadie aplique en desorden;
 - la pantalla dice "su supervisor ya tiene el aviso" solo cuando la base avisó;
-- el parte espera a su pánico, como hoy.
+- el parte espera a su pánico, como hoy;
+- un renglón viejo que no se entiende al actualizar se aparta sin borrarlo y queda reportado como fallo de la app. Nadie lo lee en su pantalla, igual que hoy;
+- lo de Beto que salga con la sesión de Ana después de 48 horas queda "por revisar" con los dos nombres, como ya dice el diseño de la puerta.
 
 **Cambia cuándo le suena al supervisor. Isaac lo ve antes de fusionar:**
 - si un registro del guarda se daña en el teléfono, al supervisor de ese sitio le sale la naranja "No se guardó" de siempre, con qué era y a qué hora. Hoy, con la cola en un solo texto, se perdería sin que nadie lo supiera.
