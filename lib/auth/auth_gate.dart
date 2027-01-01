@@ -9,6 +9,7 @@ import '../errors/error_reporter.dart';
 import 'auth_return.dart';
 import '../legal/terms_gate.dart';
 import '../models/profile.dart';
+import '../notebook/note_sender.dart';
 import '../panic/emergency_calls.dart' show EmergencyRules;
 import '../panic/panic.dart';
 import '../push/push.dart';
@@ -131,7 +132,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       _error = null;
       _profile = null;
     });
+    NoteSender.instance.stop();
     if (userId == null) return;
+    _post(null);
     final saved = await ProfileCache.read(userId);
     if (!mounted || userId != _userId) return;
     if (saved != null) {
@@ -143,6 +146,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         _profile = saved;
         _loading = false;
       });
+      _post(saved);
     }
     await _fetch(userId);
   }
@@ -191,6 +195,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         _loading = false;
         _error = null;
       });
+      _post(prof);
     } catch (e) {
       if (!mounted || userId != _userId) return;
       if (_profile != null) {
@@ -202,6 +207,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         _loading = false;
       });
     }
+  }
+
+  /// Único lugar que dice de quién es el cartero, que lleva lo que esta persona guardó en el teléfono. La garita no tiene ficha. Cliente y
+  /// condómino no guardan nada. Con la cuenta desactivada no se manda y se queda guardado.
+  void _post(Profile? p) {
+    if (_isGate) return unawaited(NoteSender.instance.start(supabase.auth.currentUser!.id));
+    const roles = {AppRole.guard, AppRole.supervisor, AppRole.companyAdmin};
+    p != null && p.active && roles.contains(p.role) ? unawaited(NoteSender.instance.start(p.id, role: p.role)) : NoteSender.instance.stop();
   }
 
   Widget _noModule(String name) => NoAccessScreen(

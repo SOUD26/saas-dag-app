@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../phone_clock.dart';
+import '../../notebook/note_ui.dart';
+import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import 'guard_session.dart';
-import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'phone_gate.dart' show PhoneId, ensurePhoneAllowed;
 import 'readers.dart' show newId;
@@ -80,84 +80,62 @@ class _GuardChecklistPageState extends State<GuardChecklistPage> {
       Navigator.of(context).pop(items);
       return;
     }
-    await s.handover(postId: _postId, reception: _reception, GuardOp(
-      id: id,
-      kind: 'handover',
-      label: '${_reception ? 'Recepción' : 'Entrega'} · ${widget.post['name']}',
-      at: DateTime.now(),
-      params: {
-        'p_client_id': id,
-        'p_post_id': _postId,
-        'p_kind': widget.kind,
-        'p_items': items,
-        'p_note': null,
-        'p_device_id': null,
-        'p_shift_id': s.shift?['id'],
-        'p_orders_seen': widget.ordersSeen,
-        'p_lat': null,
-        'p_lng': null,
-        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
-        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
-        // Recibir el puesto pasa por el mismo candado que el inicio de turno (un teléfono no registrado no queda de turno).
-        if (_reception) 'p_phone_key': await PhoneId.get(),
-      },
-    ));
+    final phoneKey = _reception ? await PhoneId.get() : null;
     if (!mounted) return;
+    final n = await saving(
+      context,
+      () => s.handover(
+        postId: _postId,
+        reception: _reception,
+        label: '${_reception ? 'Recepción' : 'Entrega'} · ${widget.post['name']}',
+        data: {
+          'p_client_id': id,
+          'p_post_id': _postId,
+          'p_kind': widget.kind,
+          'p_items': items,
+          'p_note': null,
+          'p_device_id': null,
+          'p_shift_id': s.shift?['id'],
+          'p_orders_seen': widget.ordersSeen,
+          'p_lat': null,
+          'p_lng': null,
+          // Recibir el puesto pasa por el mismo candado que el inicio de turno (un teléfono no registrado no queda de turno).
+          if (phoneKey != null) 'p_phone_key': phoneKey,
+        },
+      ),
+    );
+    if (!mounted) return;
+    if (n == null) return setState(() => _busy = false);
 
-    final res = s.store.results[id];
-    final refused = s.store.rejected.where((o) => o.id == id).toList();
-    final held = s.store.held.where((o) => o.id == id).toList();
-    final why = [...held, ...refused].firstOrNull?.error ?? '';
-    if (refused.isNotEmpty && why.contains('teléfono no registrado')) {
-      // Un solo mensaje: el que explica qué hacer y trae "Pedir registro".
-      if (mounted && await ensurePhoneAllowed(context, siteId: s.siteId) && mounted) {
-        await showDone(context,
-            title: 'Ya puede intentarlo de nuevo',
-            sub: 'Su administrador ya permitió este teléfono. Vuelva a recibir el puesto.',
-            icon: Icons.check_circle_rounded);
-      }
-      if (mounted) Navigator.of(context).pop(false);
-      return;
-    }
-    if (held.isNotEmpty) {
-      await showDone(context,
-          title: 'Aún no se acepta',
-          sub: '${held.first.error ?? ''}\nQuedó guardado en el teléfono y se vuelve a intentar. No lo repita; avise a su supervisor.',
-          color: gRed,
-          icon: Icons.error_rounded);
-      if (mounted) Navigator.of(context).pop(false);
-      return;
-    }
-    if (refused.isNotEmpty) {
-      await showDone(context,
-          title: 'No se aceptó',
-          sub: '${refused.first.error ?? ''}\nAvise a su supervisor y vuelva a intentarlo.',
-          color: gRed,
-          icon: Icons.error_rounded);
-      if (mounted) Navigator.of(context).pop(false);
-      return;
-    }
-    String? sev;
-    if (res is List && res.isNotEmpty) sev = (res.first as Map)['r_severity'] as String?;
-    final sent = res != null;
+    final book = s.store.book, state = book.stateOf(id) ?? NoteState.waiting, end = book.endOf(id);
     final what = _reception ? 'Puesto recibido' : 'Puesto entregado';
-    if (!sent) {
-      await showDone(context,
-          title: '$what (guardado en el teléfono)',
-          sub: 'No hay señal. Se enviará solo cuando vuelva.',
-          color: gAmber,
-          icon: Icons.cloud_off_rounded);
-    } else if (sev == null) {
-      await showDone(context, title: what, sub: 'Todo en orden.');
-    } else {
-      final word = sev == 'red' ? 'roja' : (sev == 'orange' ? 'naranja' : 'amarilla');
-      await showDone(context,
-          title: '$what con novedades',
-          sub: 'Se avisó al supervisor (alerta $word).',
-          color: sev == 'red' ? gRed : gOrange,
-          icon: Icons.report_rounded);
+    switch (state) {
+      case NoteState.refused when end?.reason?.contains('teléfono no registrado') ?? false:
+        // Un solo mensaje: el que explica qué hacer y trae "Pedir registro".
+        if (await ensurePhoneAllowed(context, siteId: s.siteId) && mounted) {
+          await showDone(context,
+              title: 'Ya puede intentarlo de nuevo',
+              sub: 'Su administrador ya permitió este teléfono. Vuelva a recibir el puesto.',
+              icon: Icons.check_circle_rounded);
+        }
+      case NoteState.refused || NoteState.review:
+        await showSent(context, book, n, state, title: what);
+      case NoteState.waiting:
+        await showDone(context, title: '$what (guardado en el teléfono)', sub: waitingWhy, color: gAmber, icon: Icons.cloud_off_rounded);
+      case NoteState.applied:
+        final sev = (end?.result as Map?)?['r_severity'] as String?;
+        if (sev == null) {
+          await showDone(context, title: what, sub: 'Todo en orden.');
+        } else {
+          final word = sev == 'red' ? 'roja' : (sev == 'orange' ? 'naranja' : 'amarilla');
+          await showDone(context,
+              title: '$what con novedades',
+              sub: 'Se avisó al supervisor (alerta $word).',
+              color: sev == 'red' ? gRed : gOrange,
+              icon: Icons.report_rounded);
+        }
     }
-    if (mounted) Navigator.of(context).pop(true);
+    if (mounted) Navigator.of(context).pop(state == NoteState.applied || state == NoteState.waiting);
   }
 
   Widget _statusButtons(String implId) {

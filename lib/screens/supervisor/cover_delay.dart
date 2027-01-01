@@ -2,13 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../notebook/notebook.dart';
 import '../../theme.dart';
 import '../../util/clock.dart';
+import '../guard/readers.dart' show newId;
 import 'cover_cant_arrive.dart';
+import 'cover_notes.dart';
 
 /// "Me atraso": quien va a cubrir dice a qué hora llega y por qué. Lo toca un guarda, un supervisor o un administrador.
 /// Qué pasa con la alerta lo decide el servidor (`cover_delay`): la primera vez lo esperan a la hora nueva; desde la segunda
-/// le suena a quien decide si lo esperan. El aviso sale por la cola de [CoverOutbox].
+/// le suena a quien decide si lo esperan. El aviso se guarda en el cuaderno (`CoverNotes`).
 const coverDelayLabel = 'Me atraso';
 
 /// [guard] = quien va es un guarda: puede llamar a su supervisor.
@@ -90,17 +93,24 @@ Future<bool> askCoverDelay(BuildContext context, Map<String, dynamic> item, {boo
     ),
   );
   if (ok != true) return false;
-  final r = await CoverOutbox.delay(shiftId: '${item['shift_id']}', eta: eta!, note: note.trim());
-  if (!context.mounted) return r.state != CoverNoticeState.refused;
-  switch (r.state) {
-    case CoverNoticeState.sent:
-      await tellCover(context, 'Aviso recibido', r.message ?? 'Su aviso ya estaba registrado.');
-    case CoverNoticeState.waiting:
-      await tellCover(context, 'Guardado, sin señal', coverDelayWaitingHint(until, guard: guard));
-    case CoverNoticeState.refused:
-      await tellCover(context, '${r.kind.label} no se registró', r.message ?? 'El servidor no lo aceptó.');
+  if (!context.mounted) return false;
+  final id = newId(); // si el aviso entra dos veces, el servidor lo cuenta una
+  final said = await CoverNotes.say(context, CoverNotice.delay,
+      {'p_id': id, 'p_shift': '${item['shift_id']}', 'p_eta': eta!.toUtc().toIso8601String(), 'p_note': note.trim()}, id: id);
+  if (said == null) return false;
+  if (context.mounted) {
+    switch (said.state) {
+      case NoteState.applied:
+        await tellCover(context, 'Aviso recibido', said.message ?? 'Su aviso ya estaba registrado.');
+      case NoteState.waiting:
+        await tellCover(context, 'Guardado, sin señal', coverDelayWaitingHint(until, guard: guard));
+      case NoteState.review:
+        await tellCover(context, '${CoverNotice.delay.label} quedó por revisar', said.message ?? 'Avise también por teléfono.');
+      case NoteState.refused:
+        await tellCover(context, '${CoverNotice.delay.label} no se registró', said.message ?? 'El servidor no lo aceptó.');
+    }
   }
-  return r.state != CoverNoticeState.refused;
+  return said.state == NoteState.applied || said.state == NoteState.waiting;
 }
 
 /// El botón "Me atraso", junto a "No puedo llegar". Mientras su aviso espera señal, lo dice en vez del botón; y si lo que
@@ -116,11 +126,11 @@ class CoverDelayButton extends StatelessWidget {
     final shiftId = '${item['shift_id']}';
     // Un servidor anterior a este botón no manda la hora ni el máximo: no hay qué cambiar.
     if (item['deadline'] == null || item['max_minutes'] == null) return const SizedBox.shrink();
-    return ValueListenableBuilder<Set<String>>(
-      valueListenable: CoverOutbox.waiting,
-      builder: (_, __, ___) => CoverOutbox.isWaiting(CoverNotice.cant, shiftId)
+    return ListenableBuilder(
+      listenable: CoverNotes.changes,
+      builder: (_, __) => CoverNotes.waiting(CoverNotice.cant, shiftId) != null
           ? const SizedBox.shrink()
-          : CoverOutbox.isWaiting(CoverNotice.delay, shiftId)
+          : CoverNotes.waiting(CoverNotice.delay, shiftId) != null
               ? Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(coverDelayWaitingHint(DateTime.parse('${item['deadline']}').toLocal(), guard: guard),
