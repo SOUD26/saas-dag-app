@@ -258,7 +258,9 @@ class PanicHelpStatus {
         PanicScreens.of('${c.state}$suffix', PanicEye.asked, name: name ?? who, at: at == null ? '' : timeOf(at));
 
     if (closed || progress?.closed == true) {
-      return of(PanicCase.closed, at: closedAt, suffix: arrivedName != null ? '_llego' : '');
+      // ¿Iba alguien al cerrarse? Solo si quien atiende es quien va al sitio, y la ayuda todavía no había llegado.
+      final going = attendedName != null && (attendedRole == 'supervisor' || attendedRole == 'company_admin');
+      return of(PanicCase.closed, at: closedAt, suffix: arrivedName == null && going ? '' : '_sin_ida');
     }
     final lane = progress?.attendedName ?? '';
     final now = how == PanicCase.open && lane.isNotEmpty ? PanicCase.someone : how;

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:url_launcher/url_launcher.dart';
@@ -1322,17 +1321,6 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             onTap: () async {
               final g = await fixGps(_gps);
               if (mounted) setState(() => _gps = g);
-            },
-          ),
-        // Falta otro permiso del teléfono (avisos, batería): se le dice qué activar (el supervisor lo ve en el tablero).
-        if (duty != null && (_beat?.missing.isNotEmpty ?? false))
-          GuardAlertBanner(
-            level: GuardAlertLevel.orange,
-            icon: Icons.settings_rounded,
-            title: 'Falta activar en el teléfono',
-            sub: 'Falta: ${_beat!.missing.join(', ')}. Toque aquí y active el permiso para que su supervisor sepa que está bien.',
-            onTap: () async {
-              await openAppSettings();
             },
           ),
         // Ya no tiene el puesto (lo cerró la administración, otro guarda lo recibió, lo liberó el sistema): se le dice por qué.

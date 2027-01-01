@@ -2,7 +2,7 @@ import 'dart:async';
 import '../../alerts/alert_card.dart';
 import '../../alerts/alert_return.dart' show alertOver;
 import '../../panic/panic_page.dart' show PanicToneColors;
-import '../../panic/panic_screens.dart' show PanicCase;
+import '../../panic/panic_screens.dart' show PanicCase, PanicScreens;
 import '../../place.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -169,7 +169,18 @@ bool alertNeedsPresence(Map<String, dynamic>? a) =>
 /// Texto corto del estado para las filas de las listas (null si nadie se ha comprometido).
 String? attendSummary(Map<String, dynamic> a) {
   if (a['source'] != 'panic') return AlertTake.of(a)?.line;
-  return panicCase(a)?.line('${a['attend_name'] ?? ''}');
+  final how = panicCase(a);
+  return how == null ? null : panicLine(how, a);
+}
+
+/// La frase del pánico para quien lee. [panic]: la fila de `panic_events`, que es la única que dice quién llegó; sin ella no se nombra.
+String panicLine(PanicCase how, Map<String, dynamic> a, {Map<String, dynamic>? panic}) {
+  final name = how == PanicCase.arrived ? (panic?['help_arrived_name']) : a['attend_name'];
+  final eye = PanicScreens.eyeOf(how,
+      me: supabase.auth.currentUser?.id,
+      attendedBy: a['attend_by'] as String?,
+      arrivedBy: panic?['help_arrived_by'] as String?);
+  return how.line('${name ?? ''}', eye);
 }
 
 /// Cómo va el pánico de esta alerta, según lo que escribe la base. Nulo: nadie lo ha tomado.
@@ -257,8 +268,9 @@ Future<bool> alertArrive(BuildContext context, String alertId) async {
 
 /// Quién lleva la alerta, hasta qué hora y qué toca hacer. Con [onArrive] sale "Llegué al sitio" (quien cubre
 /// la marca con el QR si el sitio lo tiene, y solo desde el teléfono). Con [onWait], "Esperar a…" si a quien mira le toca decidirlo.
-Widget attendCard(Map<String, dynamic>? a, {VoidCallback? onArrive, VoidCallback? onWait, bool busy = false}) {
-  if (a?['source'] == 'panic') return _panicCard(a!, onArrive: onArrive, busy: busy);
+Widget attendCard(Map<String, dynamic>? a,
+    {Map<String, dynamic>? panic, VoidCallback? onArrive, VoidCallback? onWait, bool busy = false}) {
+  if (a?['source'] == 'panic') return _panicCard(a!, panic: panic, onArrive: onArrive, busy: busy);
   final t = AlertTake.of(a);
   if (t == null) return const SizedBox.shrink();
   return takeCard(t, sender: alertCoverSender(a!), shiftId: a['cover_shift'] as String?, siteId: a['site_id'] as String?, onArrive: onArrive, onWait: onWait, busy: busy);
@@ -300,7 +312,7 @@ Widget _arriveButton(VoidCallback onArrive, bool busy) => FilledButton.icon(
     );
 
 /// El pánico: su motor escribe las columnas `attend_*` y tiene sus propios plazos.
-Widget _panicCard(Map<String, dynamic> a, {VoidCallback? onArrive, bool busy = false}) {
+Widget _panicCard(Map<String, dynamic> a, {Map<String, dynamic>? panic, VoidCallback? onArrive, bool busy = false}) {
   final how = panicCase(a);
   if (how == null || alertOver(a)) return const SizedBox.shrink();
   final icon = switch (how) {
@@ -311,7 +323,7 @@ Widget _panicCard(Map<String, dynamic> a, {VoidCallback? onArrive, bool busy = f
     _ => Icons.visibility_rounded,
   };
   final below = how.below(site: a['site_id'] != null);
-  return _box(icon, how.tone.fill, '${how.line('${a['attend_name'] ?? ''}')}.',
+  return _box(icon, how.tone.fill, '${panicLine(how, a, panic: panic)}.',
       lines: [if (below.isNotEmpty) below], actions: [if (onArrive != null && how != PanicCase.arrived) _arriveButton(onArrive, busy)]);
 }
 

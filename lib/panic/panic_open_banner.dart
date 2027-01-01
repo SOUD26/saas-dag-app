@@ -11,7 +11,10 @@ import 'panic_screens.dart';
 /// En qué va lo dice `PanicHelpStatus` (la misma lectura de `panic_events` que ve el guarda), con la frase corta de la tabla.
 /// Se quita sola cuando el pánico se cierra (deja de venir en [rows]).
 class PanicOpenBanner extends StatelessWidget {
-  const PanicOpenBanner({super.key, required this.rows, required this.onOpen});
+  const PanicOpenBanner({super.key, required this.rows, required this.onOpen, this.me});
+
+  /// Quien mira.
+  final String? me;
 
   /// Pánicos abiertos (sin `closed_at`), el más urgente primero: ver [sortForBanner].
   final List<Map<String, dynamic>> rows;
@@ -40,7 +43,9 @@ class PanicOpenBanner extends StatelessWidget {
     final at = DateTime.tryParse('${e['happened_at'] ?? e['created_at']}')?.toLocal();
     final more = rows.length - 1;
     final status = PanicHelpStatus.fromRow(e);
-    final state = status.how.line(status.who);
+    final eye = PanicScreens.eyeOf(status.how,
+        me: me, attendedBy: e['attended_by'] as String?, arrivedBy: e['help_arrived_by'] as String?);
+    final state = status.how.line(status.who, eye);
     final red = PanicTone.red.fill;
     return Material(
       color: red,

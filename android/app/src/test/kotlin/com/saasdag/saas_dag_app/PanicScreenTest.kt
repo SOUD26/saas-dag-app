@@ -348,4 +348,13 @@ class PanicScreenTest : PantallaRoja() {
         assertTrue(closed())
         assertTrue("a nadie se le dijo que va", calls.isEmpty())
     }
+
+    // Diseño avisos-y-botones-de-las-pantallas.md, C9: la frase larga sale una sola vez.
+    @Test
+    fun c9LaFraseLargaDeCallarSaleUnaVez() {
+        suenaLaAlarma(alarma() + ("sender_phone" to "55550000"))
+        val words = read()
+        assertEquals(1, words.count { it == PanicScreens.HUSHES })
+        assertEquals("debajo de LLAMAR", PanicScreens.ALSO_HUSHES, words[words.indexOf("LLAMAR") + 1])
+    }
 }

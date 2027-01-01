@@ -39,8 +39,6 @@ class GuardBeat {
   /// Solo se manda después de que el guarda vio el aviso de qué se envía (ver `_askBeatNotice` en guard_home).
   bool enabled = false;
 
-  /// Qué falta en el teléfono, sin contar la ubicación (tiene su propio aviso). Vacío = todo bien.
-  List<String> missing = const [];
 
   /// Versión del aviso de ubicación que este guarda tiene que ver antes de que se guarde su recorrido. 0 = ninguna.
   int trackNotice = 0;
@@ -106,7 +104,6 @@ class GuardBeat {
     if (_busy || !enabled) return;
     if (!session.reports) {
       _lastAt = null; // al volver a entrar de turno, el primer latido sale enseguida
-      missing = const [];
       return;
     }
     if (!await start()) return;
@@ -155,7 +152,7 @@ class GuardBeat {
   /// ¿El reloj del servicio está corriendo de verdad? Tener la llave no basta.
   Future<bool> _serviceRunning() async => (await NativeAlarm.beatStatus())?['running'] == true;
 
-  /// Lee lo último que el servidor le contestó al servicio: "de turno en otro teléfono" y qué permisos faltan.
+  /// Lee lo último que el servidor le contestó al servicio: "de turno en otro teléfono".
   /// Si el servidor rechazó la llave (vencida), pide otra y se la entrega.
   Future<void> _readService() async {
     final st = await NativeAlarm.beatStatus();
@@ -172,9 +169,6 @@ class GuardBeat {
     try {
       final r = jsonDecode(raw);
       DutyPhone.apply(r);
-      if (r is Map && r['missing'] is List) {
-        missing = [for (final m in r['missing'] as List) if (m != 'ubicación' && m != 'ubicación todo el tiempo') '$m'];
-      }
     } on FormatException catch (e) {
       debugPrint('GuardBeat: respuesta del latido ilegible ($e)');
     }
@@ -249,11 +243,6 @@ class GuardBeat {
     } catch (_) {}
     final batteryOk = await NativeAlarm.batteryOk();
     final level = await NativeAlarm.batteryLevel();
-
-    missing = [
-      if (!notifications) 'los avisos',
-      if (!batteryOk) 'la batería sin límite',
-    ];
 
     return {
       'p_id': newId(),

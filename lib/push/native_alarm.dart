@@ -88,6 +88,11 @@ class NativeAlarm {
     }
   }
 
+  /// La pantalla de notificaciones de esta app; en un Android sin ella, la información de la app.
+  static Future<void> openNotificationSettings() async {
+    if (available) await _ch.invokeMethod('openNotificationSettings');
+  }
+
   static Future<void> openOverlaySettings() async {
     try {
       await _ch.invokeMethod<bool>('openOverlaySettings');

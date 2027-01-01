@@ -178,7 +178,9 @@ void main() {
                     ? SetupView.notice
                     : must || missing.isNotEmpty && !skipped
                         ? SetupView.prepare
-                        : SetupView.ready;
+                        : role == AppRole.guard && missing.contains(SetupItem.xiaomi)
+                            ? SetupView.notice
+                            : SetupView.ready;
             final why = '$role $missing preparado:$prepared saltado:$skipped pedido:$asked';
             expect(s.view, want, reason: why);
             expect(s.registers, !must || guardOn && !missing.contains(SetupItem.notifications), reason: why);

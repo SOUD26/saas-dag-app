@@ -420,6 +420,8 @@ void main() {
       'alert_respond': 'acción',
       'alert_case_open': 'acción',
       'ilegible: .rpc(f': 'acción: por ahí salen cerrar, pasar, reabrir, cambiar el resultado y la consecuencia',
+      'help_arrived_by': 'se escribe junto con attend_state = en_sitio, que la huella sí mira',
+      'help_arrived_name': 'igual que help_arrived_by',
     };
     final sql = _ultimaDefinicion('alert_case_stamp');
     final faltan = <String>{};

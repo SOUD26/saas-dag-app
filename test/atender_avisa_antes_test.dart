@@ -129,7 +129,7 @@ void main() {
     go.complete(true);
     await settle(t);
     expect(hushed, greaterThan(0));
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
     expect(calls('attend_panic'), 1);
     await finish(t);
   });
@@ -194,7 +194,7 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     await settle(t);
     expect(n, 2);
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
     expect(hushed, greaterThan(0));
     await finish(t);
   });
@@ -259,7 +259,7 @@ void main() {
     await t.ensureVisible(button('REINTENTAR'));
     await t.tap(button('REINTENTAR'));
     await settle(t);
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
     expect(hushed, greaterThan(0));
     await finish(t);
   });

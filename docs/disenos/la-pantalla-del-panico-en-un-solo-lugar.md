@@ -57,9 +57,9 @@ El naranja lleva letra oscura para que se distinga del rojo a primera vista y ta
 | Suena, avisando, no se pudo avisar | rojo | PÁNICO | PÁNICO | PÁNICO DE UN COMPAÑERO | lo que diga su envío (`PanicProgress`, como hoy) |
 | Volvió a sonar: quien iba no marcó llegada | rojo | PÁNICO | PÁNICO | PÁNICO DE UN COMPAÑERO | SU PÁNICO VUELVE A SONAR |
 | Alguien iba o lo atendía, y Beto no recibe noticias hace 45 s | rojo | | | | SIN NOTICIAS DESDE LAS 12:07 |
-| Alguien va | naranja | AYUDA EN CAMINO | | AYUDA EN CAMINO | AYUDA EN CAMINO |
+| Alguien va | naranja | USTED VA EN CAMINO | | USTED VA EN CAMINO | AYUDA EN CAMINO |
 | Lo atienden a distancia | naranja | | LO ATIENDE USTED | | YA LO ATIENDEN |
-| La ayuda llegó | naranja | LA AYUDA LLEGÓ | | | LA AYUDA LLEGÓ |
+| La ayuda llegó | naranja | USTED YA LLEGÓ | | | LA AYUDA LLEGÓ |
 | Lo tomó otra persona | azul | LO ATIENDE OTRA PERSONA | LO ATIENDE OTRA PERSONA | LO ATIENDE OTRA PERSONA | |
 | Ya no es suyo y no se sabe por qué | azul | YA LO ATIENDEN O YA SE CERRÓ | igual | | |
 | Cerrado | azul | PÁNICO CERRADO A LAS 12:19 | igual | igual | igual |

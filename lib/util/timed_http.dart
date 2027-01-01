@@ -23,11 +23,11 @@ const kReads = {
   // Pánicos y alarmas
   'panic_off_duty_mine', 'web_listen',
   // Alertas y casos
-  'alert_case_stamp', 'alert_unread', 'alert_rings', 'alert_return_info', 'alert_guard_location', 'alert_guard_name', 'alert_engine_on',
+  'alert_case_stamp', 'case_files', 'alert_unread', 'alert_rings', 'alert_return_info', 'alert_guard_location', 'alert_guard_name', 'alert_engine_on',
   'guard_alert_threads',
   // Tableros
   'supervisor_overview', 'post_states', 'sites_attention', 'site_guard_presence', 'relief_status', 'person_photos', 'supervisors_status', 'phones_list',
-  'monitor_status', 'monitor_relief_state',
+  'monitor_status', 'monitor_relief_state', 'site_inside', 'site_alerts_off',
   // Cubrir y relevo
   'my_cover_active', 'my_cover_pending', 'my_cover_off', 'guard_relief_status', 'guard_return_pending',
 };
