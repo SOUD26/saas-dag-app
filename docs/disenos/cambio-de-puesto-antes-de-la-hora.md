@@ -10,24 +10,33 @@ Nacen del mismo hecho: quien recibió temprano tiene el puesto antes de que su t
 
 **2. Se le ofrece pasarse antes de que pueda (pantalla y aviso).** A las 12:10 el teléfono de Leo ya muestra "Cambiar a Portón", y la base contesta "Juan tiene Portón. Usted puede recibir desde las 12:30 PM". A qué puesto puede entrar y desde cuándo lo decide `private.post_entry`. Otros tres contestan por su cuenta: `move_to` en `public.guard_context` (su propia cuenta de 2 horas, que además ignora el sí del supervisor), el aviso de `public.post_move` (dice la hora del turno, no la de recibir) y la tarjeta del teléfono (no mira ninguna hora).
 
-**En cuántos lugares se decidía:** "lo cambiaron de este puesto", en 1, que contestaba mal; sigue en 1. "A qué puesto puede entrar y desde cuándo", en 4; ahora en 1.
+**En cuántos lugares se decidía:** "lo cambiaron de este puesto", en 1, que contestaba mal; sigue en 1. La pausa de un turno doble, en 2; ahora en 1. "A qué puesto puede entrar y desde cuándo", en 4; ahora en 1.
 
 ## Función dueña de la regla
 
 - Si a este guarda lo cambiaron del puesto que recibió: `private.moved_from_post`
+- Si un turno le sigue a otro como turno doble (hasta 2 horas entre los dos, R16): `private.shift_follows`
 - A qué puesto puede entrar y desde cuándo: `private.post_entry`
 
 ## Cómo decide
 
 ### Si lo cambiaron (`private.moved_from_post`)
 
-Parte del **turno con el que recibió el puesto**, que ya queda escrito en su recepción (`public.post_handovers.shift_id`). Lo cambiaron de ese puesto si se cumplen las tres:
+Contesta a qué turno lo movieron y a qué hora termina ese turno; vacío si nadie lo movió. Así quien pregunta no vuelve a calcular la hora.
 
-1. Ese turno, o el que le sigue sin hueco (turno doble), **se movió de ese puesto después de que lo recibió.** La huella está en `private.shift_was`, que guarda cada versión anterior de un turno con la hora del cambio. Se miran todas las partes del turno (`private.shift_parts`), porque un turno partido deja la huella en la primera.
-2. Ese turno movido es hoy de otro puesto, y no terminó ni está cancelado.
-3. No le queda ningún turno de esos, sin terminar, en el puesto que tiene.
+**De dónde parte.** De la recepción con la que **empezó a tener el puesto sin soltarlo** (`public.post_stays`; es el mismo "desde cuándo" que ya contesta `private.post_people`). Recibir otra vez el puesto que ya tiene no cuenta como empezar de nuevo. El turno de esa recepción ya está escrito en ella (`public.post_handovers.shift_id`). Si no tiene turno escrito, nadie lo movió: no hay turno que mover, y debe entregar.
 
-**Por qué desde el turno con que recibió:** si Juan se quedó en Portón desde ayer sin entregar, y ayer mismo le cambiaron el turno de **hoy**, eso no lo excusa: recibió Portón con el turno de ayer, y ese nadie lo movió. Le falta entregar y la alerta nace (C4).
+**Qué turnos cuentan.** Ese, y los que le siguen en cadena como turno doble, todos los que haya: cada uno empieza hasta 2 horas después de que termina el anterior. Para armar la cadena se mira en qué puesto estaba cada turno **antes** del cambio, que es lo que guarda `private.shift_was`, con todas sus partes (`private.shift_parts`). La pausa de 2 horas la contesta `private.shift_follows`. Hoy está escrita en dos funciones, `private.shift_double` y `private.shift_double_gap`; las dos pasan a preguntarle y queda en un lugar. Cada una sigue mirando su puesto como hoy.
+
+**Lo cambiaron** si se cumplen las tres:
+
+1. Un turno de la cadena **se movió de ese puesto después** de que empezó a tenerlo.
+2. Ese turno sigue siendo **de ese guarda**, hoy es de otro puesto y no está cancelado. Si se lo pasaron a otra persona, no lo excusa.
+3. No le queda ningún turno de la cadena, sin terminar, en el puesto que tiene.
+
+Terminado ese turno, ya no cuenta como cambiado: debe entregar, igual que hoy con el turno partido.
+
+**Por qué desde el turno con que recibió:** si Juan se quedó en Portón desde ayer sin entregar, y ayer mismo le cambiaron el turno de **hoy**, que empieza 12 horas después, eso no lo excusa: recibió Portón con el turno de ayer, y ese nadie lo movió. Le falta entregar y la alerta nace (C4).
 
 **No hace falta contar "2 horas antes":** si ya recibió con ese turno, la puerta ya lo dejó entrar.
 
@@ -52,25 +61,31 @@ La tarjeta usa `PostEntry`, la misma respuesta que ya usa "Recibir puesto". Si p
 | Su teléfono calla | lo conserva hasta 12 horas después de recibir | lo conserva mientras dure su turno; lo sigue "Sin señales" |
 | Se comprueba que salió del sitio | se libera como cualquiera | igual |
 | Otro lo recibe | sale él | igual |
-| Termina su turno | | se libera por las horas del puesto, como hoy |
+| Termina su turno | cuenta hasta las horas del puesto desde que recibió, no hasta su hora | cuenta hasta la hora en que termina su turno, igual que el partido |
 
 ## Qué se borra
 
 - La huella de turno partido y ya empezado dentro de `private.moved_from_post`.
 - La cuenta de las 2 horas y la de "su turno es de otro puesto" dentro de `move_to`, en `public.guard_context`.
+- Las 2 horas de turno doble escritas dentro de `private.shift_double` y de `private.shift_double_gap`.
 - La hora del turno puesta a mano en el aviso de `public.post_move`.
 
 ## Qué más cambia
 
 - `public.guard_context`: solo `move_to`, con un dato más (si fue un cambio).
 - `public.post_move`: solo el texto del aviso.
+- `private.post_people`: a quien cambiaron, la hora en que termina sale de `private.moved_from_post`.
+- `private.submit_handover_do` y `private.post_need`: leen la respuesta nueva; no deciden distinto.
+- `private.shift_double` y `private.shift_double_gap`: preguntan la pausa. Contestan lo mismo que hoy.
 - `lib/screens/guard/guard_ui.dart` (`PostMovedBanner`), `lib/screens/guard/guard_session.dart` y `lib/screens/guard/guard_home.dart`: la tarjeta recibe la respuesta del puesto.
 - `supabase/tests/una_regla_un_dueno.sql`: nadie más lee `private.shift_was` para decir "lo cambiaron", ni calcula desde cuándo se recibe.
 - `docs/guarda-y-rondas.md` y `docs/mapa-de-pantallas.md`.
 
 **No cambia** quién puede cambiar puestos, quién puede recibir ni desde qué hora, qué puede editar el administrador, ni a quién le suena. Deja de nacer una alerta que era falsa; la de verdad sigue.
 
-**Costo:** `private.moved_from_post` corre dentro de `private.post_people`, que usan todos los tableros, pero solo para quien no tiene turno en el puesto que ocupa. Se mide el tablero en la base local antes y después, y el PR trae los números.
+`public.guard_context` pregunta a `private.post_entry` una sola vez por sitio: `move_to` usa la respuesta que ya sale en `entries`.
+
+**Costo:** `private.moved_from_post` corre dentro de `private.post_people`, que usan todos los tableros, pero solo para quien no tiene turno en el puesto que ocupa. Se miden el tablero y `public.guard_context`, que pide cada teléfono, en la base local antes y después, y el PR trae los números.
 
 **App vieja con base nueva:** sigue enseñando el botón temprano y la base le contesta la hora. **App nueva con base vieja:** ya recibe `entries` hoy; sin el dato nuevo, usa el título de hoy.
 
@@ -99,7 +114,7 @@ En la base: `supabase/tests/cambio_antes_de_la_hora.sql`. En pantalla: `test/cam
 | C1 | Leo y Juan recibieron temprano, los intercambian antes de la 1:00 y Leo pasa a Portón: ninguna alerta "Relevo sin entrega" | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C2 | Lo mismo, pasa Juan primero: tampoco. Y los dos terminan en su puesto nuevo | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C3 | Los intercambian con el turno ya empezado: como hoy, sin alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
-| C4 | Juan tiene Portón por el turno de ayer. Mientras lo tiene, le cambian el de hoy de Portón a Garita. No entrega y Leo recibe Portón: **sí** nace "Relevo sin entrega" | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C4 | Juan tiene Portón por el turno de ayer. Mientras lo tiene, le cambian el de hoy, que empieza 12 horas después, de Portón a Garita. No entrega y Leo recibe Portón: **sí** nace "Relevo sin entrega" | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C5 | Lo mismo, pero el turno de hoy siempre fue de Garita, o se corrigió antes de que recibiera: también nace | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C6 | Lo cambian y lo devuelven antes de la 1:00: no hay tarjeta, y si se va sin entregar sí nace la alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C7 | Turno doble sin hueco: le cambian el segundo mientras hace el primero. Hasta que el primero termina no hay tarjeta de cambio; después sí, y sin alerta. Igual si el segundo ya había empezado | `supabase/tests/cambio_antes_de_la_hora.sql` |
@@ -108,13 +123,19 @@ En la base: `supabase/tests/cambio_antes_de_la_hora.sql`. En pantalla: `test/cam
 | C10 | Le cambian el turno de mañana, o no ha recibido nada: el aviso dice el día, la hora y el puesto, y no le pide tocar nada ni quedarse | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C11 | El puesto nuevo está vacío: puede pasarse ya, y el aviso y la tarjeta lo dicen | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C12 | La tarjeta antes de la hora: texto con la hora y ningún botón. Al llegar la hora, sin recargar y sin señal, sale el botón | `test/cambio_antes_de_la_hora_test.dart` |
-| C13 | Cambiado antes de la hora y su teléfono calla: conserva el puesto viejo mientras dura su turno, igual que con el turno partido. Si se comprueba que salió, se libera | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C13 | Cambiado antes de la hora y su teléfono calla: conserva el puesto viejo mientras dura su turno, igual que con el turno partido. Si se comprueba que salió, se libera. En un puesto de 12 horas con turno de 8, los dos terminan de contar a la misma hora: la de su turno | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C14 | "Recibí Portón" de Juan llega tarde, con hora de antes del cambio: cuenta como cambiado, sin alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C15 | El supervisor lo dejó entrar 3 horas antes y después lo cambia: le sale la tarjeta, igual que a los demás | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C16 | Terminó en Garita y le sigue Portón sin que nadie lo cambiara: la tarjeta dice "Ahora le toca Portón", no "Su puesto ahora es" | `supabase/tests/cambio_antes_de_la_hora.sql` y `test/cambio_antes_de_la_hora_test.dart` |
 | C17 | El administrador edita un turno entero que se movió antes de la hora: puede cambiar lo mismo que hoy | `supabase/tests/cambio_antes_de_la_hora.sql` |
 | C18 | El otro tiene el puesto hasta el final: sin botón, y la tarjeta y el aviso le dicen que llame a su supervisor | `supabase/tests/cambio_antes_de_la_hora.sql` y `test/cambio_antes_de_la_hora_test.dart` |
 | C19 | Las pruebas de hoy del cambio de puesto siguen iguales; solo cambia el texto del aviso | `supabase/tests/el_puesto_lo_cambia_quien_manda.sql` |
+| C20 | Turno doble con 1 hora en medio, ya en el segundo turno: lo pasan a Garita y Leo recibe Portón. Sin alerta. Con 2 horas y 1 minuto en medio: sí nace | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C21 | Tres turnos seguidos y le cambian el tercero, ya empezado o por empezar: sin alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C22 | Lo cambian y vuelve a recibir el mismo puesto que ya tenía: sigue contando como cambiado, sin alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C23 | Su recepción no tiene turno escrito: no cuenta como cambiado, y si no entrega sí nace la alerta | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C24 | El turno de Juan se lo pasan a Pedro en otro puesto: no excusa a Juan | `supabase/tests/cambio_antes_de_la_hora.sql` |
+| C25 | `private.shift_double` y `private.shift_double_gap` contestan lo mismo que antes, con 0, 1, 2 horas y 2 horas y 1 minuto | `supabase/tests/cambio_antes_de_la_hora.sql` |
 
 ## Lo que queda fuera, y por qué
 
