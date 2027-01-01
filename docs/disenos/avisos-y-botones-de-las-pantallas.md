@@ -65,8 +65,7 @@ ese `PanicEye`. Nadie más pregunta "¿soy yo?".
 |---|---|---|
 | Ana va | pantalla roja y notificación | `quedo` de `goes`: "USTED VA EN CAMINO" |
 | Compañero que tocó VOY | pantalla roja | `quedo` de `peer`: "USTED VA EN CAMINO" |
-| Ana llegó y es quien atiende | pantalla grande | fila nueva `llego_usted`: "USTED YA LLEGÓ" |
-| Quien atiende, y llegó otra persona | pantalla grande | `llego`: "LA AYUDA LLEGÓ" |
+| Ana llegó y es quien atiende | pantalla grande | `llego` de `goes` cambia de título: "USTED YA LLEGÓ" (esa fila solo la ve quien marcó la llegada: `_takeMine` quita el pánico a los demás) |
 | Ana va | franja, lista, tarjeta | "Usted va en camino" |
 | Ana lo atiende y no consta su rol | franja, lista, tarjeta | "Usted lo atiende" |
 | Marta atiende | franja, lista, tarjeta | "Usted lo atiende a distancia" |
@@ -82,7 +81,8 @@ Las listas leen solo `alerts`, que no lo tiene: dicen "La ayuda ya llegó", sin 
 
 `PanicHelpStatus` contesta "¿iba alguien al cerrarse?": sí solo si hay quien atiende y es supervisor o administración. Si no
 (nadie, monitoreo, rol que no consta, o el pánico volvió a sonar y `panic_help_tick` quitó a quien iba), quien pidió auxilio lee
-la fila nueva `cerrado_nadie`, sin "Ya nadie va hacia usted".
+la misma fila que ya lee cuando la ayuda había llegado, sin "Ya nadie va hacia usted". Esa fila (`cerrado_llego` de `asked`)
+pasa a llamarse `cerrado_sin_ida` y sirve para los dos casos: no se agrega otra.
 
 ### Qué le falta al teléfono
 
@@ -97,7 +97,8 @@ cambian.
 
 ## Qué se borra
 
-- `lib/screens/guard/guard_beat.dart`: `missing` y lo que la llena (`_readService` y `_collect`).
+- `lib/screens/guard/guard_beat.dart`: solo el campo `missing` y los renglones que lo llenan. `_readService` y `_collect` se quedan:
+  también aplican "de turno en otro teléfono", renuevan la llave y arman el latido.
 - `lib/screens/guard/guard_home.dart`: la tarjeta "Falta activar en el teléfono" y su `openAppSettings`.
 - `lib/screens/sites/alert_attend.dart`: nombrar como llegado a quien atiende.
 
