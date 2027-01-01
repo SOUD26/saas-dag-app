@@ -1,7 +1,8 @@
+import '../../notebook/note_ui.dart';
+import '../../notebook/notebook.dart';
 import 'package:flutter/material.dart';
 
 import 'guard_session.dart';
-import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
@@ -79,14 +80,10 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
     final site = s.siteId;
     if (site == null) return;
     setState(() => _busy = true);
-    final now = DateTime.now();
     final id = newId();
-    await s.enqueue(GuardOp(
-      id: id,
-      kind: 'incident',
-      label: test ? 'Pánico de prueba' : 'Informe del guarda',
-      at: now,
-      params: {
+    final n = await saving(
+        context,
+        () => s.note(id: id, kind: 'incident', label: test ? 'Pánico de prueba' : 'Informe del guarda', data: {
         'p_id': id,
         'p_site_id': site,
         'p_panic_id': widget.panicId,
@@ -100,18 +97,17 @@ class _GuardIncidentPageState extends State<GuardIncidentPage> {
                 'police_came': _police,
                 'case_number': _case.text.trim().isEmpty ? null : _case.text.trim(),
               },
-        'p_happened_at': now.toUtc().toIso8601String(),
-      },
-    ));
+      }));
+    if (!mounted) return;
+    if (n == null) return setState(() => _busy = false);
     final p = widget.panicId;
     if (p != null) await s.store.addDoneReport(p);
-    await s.sync();
+    final state = await s.sent(n);
     if (!mounted) return;
-    await showDone(
-      context,
-      title: test ? 'Anotado como prueba' : 'Informe enviado',
-      sub: '${test ? 'Queda en la bitácora.' : 'Su supervisor ya lo tiene.'}${s.pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
-    );
+    final sent = state == NoteState.applied;
+    await showSent(context, s.store.book, n, state,
+        title: test ? 'Anotado como prueba' : sent ? 'Informe enviado' : 'Informe guardado',
+        sub: test ? 'Queda en la bitácora.' : sent ? 'Su supervisor ya lo tiene.' : null);
     if (mounted) Navigator.of(context).pop(true);
   }
 

@@ -22,8 +22,8 @@ Future<String?> keepPhoto(String tempPath, String id) async {
 }
 
 Future<Uint8List?> readPhoto(String path) async {
-  if (!path.startsWith(_prefix)) return null;
   try {
+    if (!path.startsWith(_prefix)) return await XFile(path).readAsBytes(); // recién tomada
     final p = await SharedPreferences.getInstance();
     final s = p.getString(_key(path.substring(_prefix.length)));
     return s == null ? null : base64Decode(s);

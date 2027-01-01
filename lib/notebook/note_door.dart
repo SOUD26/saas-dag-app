@@ -1,0 +1,130 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException, PostgrestException;
+
+import '../auth/session_guard.dart';
+import '../models/profile.dart' show AppRole;
+import '../panic/panic_lane.dart' show PanicLane;
+import '../panic/panic_ticket.dart';
+import '../phone_clock.dart';
+import '../screens/guard/guard_store.dart' show GuardStore;
+import '../screens/guard/phone_gate.dart' show PhoneId;
+import '../supabase.dart';
+import 'note.dart';
+
+/// Lo que contestó la puerta. [wait]: cuántos segundos dijo que se espere, si no había lugar.
+typedef DoorAnswer = ({NoteAnswer answer, String? reason, int? wait, bool told, Object? result});
+
+/// El servidor no reconoció a quien llama. [expired]: el permiso venció y renovándolo puede salir.
+class DoorClosed implements Exception {
+  const DoorClosed({required this.expired});
+  final bool expired;
+}
+
+/// Con qué habla el cartero, separado para poder probarlo sin servidor. Lo que lance aquí, salvo [DoorClosed], es que no hubo respuesta.
+abstract class NoteDoor {
+  const NoteDoor();
+
+  /// ¿Hay con qué mandar lo de [person]? Renueva el permiso si ya venció; lanza si no pudo.
+  Future<bool> ready(String person);
+  Future<void> renew();
+
+  /// La cuenta puede estar desactivada, o la clave cambiada: se averigua donde siempre.
+  Future<void> ask(AppRole? role);
+
+  /// Sube la foto. Vacío: ya está, o no se acepta; en los dos casos la que contesta es [send].
+  Future<DoorAnswer?> photo(Note n, Uint8List bytes);
+  Future<DoorAnswer> send(Note n);
+
+  /// La llave del pánico que pide un "Llegué".
+  Future<void> renewKey(String person);
+
+  /// El último "Se guardó" de la app anterior: desde ahora ese aviso lo cierra la base.
+  Future<void> savedNotice(Map<String, dynamic> params);
+
+  /// ¿Ese pánico sigue sin llegar? Lo dice quien lo lleva.
+  Future<bool> panicWaiting(String person, String panicId);
+}
+
+class SupabaseDoor extends NoteDoor {
+  const SupabaseDoor();
+
+  @override
+  Future<bool> ready(String person) async {
+    final s = supabase.auth.currentSession;
+    if (s == null || s.user.id != person) return false;
+    if (s.isExpired) await renew();
+    return true;
+  }
+
+  @override
+  Future<void> renew() async => supabase.auth.refreshSession();
+
+  @override
+  Future<void> ask(AppRole? role) => SessionGuard.verify(role: role);
+
+  @override
+  Future<DoorAnswer?> photo(Note n, Uint8List bytes) async {
+    final Object? r;
+    try {
+      r = (await supabase.functions.invoke('note-photo',
+              body: {'note': jsonEncode(await _note(n))}, files: [http.MultipartFile.fromBytes('photo', bytes, filename: '${n.id}.jpg')])
+          .timeout(const Duration(seconds: 60)))
+          .data;
+    } on FunctionException catch (e) {
+      final code = e.details is Map ? (e.details as Map)['code'] as String? : null;
+      if (e.status == 401 || _closed(code)) throw DoorClosed(expired: code != '42501');
+      if (code == '22023') return null;
+      rethrow;
+    }
+    final a = r is Map ? NoteAnswer.of(r['answer']) : null;
+    return a == NoteAnswer.again || a == NoteAnswer.wait ? _read(r as Map) : null;
+  }
+
+  @override
+  Future<DoorAnswer> send(Note n) async {
+    final j = await _note(n);
+    try {
+      return _read(await supabase.rpc('note_send', params: {
+        'p_id': j['id'], 'p_kind': j['kind'], 'p_data': j['data'], 'p_said': j['said'], 'p_clock': j['clock'],
+      }).timeout(const Duration(seconds: 20)) as Map);
+    } on PostgrestException catch (e) {
+      if (_closed(e.code)) throw DoorClosed(expired: e.code != '42501');
+      rethrow;
+    }
+  }
+
+  static bool _closed(String? code) => code == '42501' || code == '401' || (code?.startsWith('PGRST3') ?? false);
+
+  static Future<Map<String, dynamic>> _note(Note n) async => {
+        'id': n.id,
+        'kind': n.kind,
+        // Vacía = todavía no tiene llave: la base contesta que espera, y se pide una.
+        'data': n.kind == 'cover_arrive' ? {...n.toSend, 'p_ticket': await PanicTicket.tokenFor(n.person) ?? ''} : n.toSend,
+        'said': n.at.toUtc().toIso8601String(),
+        'clock': await PhoneClock.toSend(n.clock), // con esto la base sabe a qué hora fue aunque el reloj esté mal
+      };
+
+  static DoorAnswer _read(Map<dynamic, dynamic> r) => (
+        answer: NoteAnswer.of(r['answer']) ?? (throw StateError('la puerta contestó ${r['answer']}')),
+        reason: r['reason'] as String?,
+        wait: (r['wait_s'] as num?)?.toInt(),
+        told: r['told'] == true,
+        result: r['result'],
+      );
+
+  @override
+  Future<void> renewKey(String person) async => PanicTicket.refresh(person, phoneKey: await PhoneId.get());
+
+  @override
+  Future<void> savedNotice(Map<String, dynamic> params) => supabase.rpc('report_op_saved', params: params).timeout(const Duration(seconds: 20));
+
+  @override
+  Future<bool> panicWaiting(String person, String panicId) async {
+    if ((await GuardStore.open(person)).panicWaiting(panicId)) return true;
+    final p = await PanicLane.status(panicId, pressedAt: DateTime.now());
+    return p != null && !p.received && !p.refused;
+  }
+}

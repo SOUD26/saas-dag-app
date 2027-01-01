@@ -4,21 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../notebook/note_sender.dart';
+import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import '../guard/entry_backend.dart';
-import '../guard/files.dart';
 import '../guard/guard_store.dart';
 import '../guard/plates.dart' show loadMyCountry;
-import '../guard/readers.dart' show fmtPlate, newId;
+import '../guard/readers.dart' show fmtPlate;
 import 'webcam.dart';
 
-/// Estado de la garita: sitio vinculado, portero de la jornada y cola sin señal.
+/// Estado de la garita: sitio vinculado y portero de la jornada. Lo que anota va al cuaderno.
 /// La garita es un usuario sin perfil: todo pasa por las funciones gate_* del servidor.
 class GateSession extends ChangeNotifier {
-  GateSession._(this.store, this._prefs);
+  GateSession._(this.store, this._prefs) {
+    _answers = store.book.answered.listen((n) {
+      if (n.person == store.person) unawaited(store.followEntry(n).then((_) => notifyListeners()));
+    });
+  }
 
   final GuardStore store;
   final SharedPreferences _prefs;
+  late final StreamSubscription<Note> _answers;
   Timer? _timer;
   bool online = true;
   bool revoked = false;
@@ -49,8 +55,6 @@ class GateSession extends ChangeNotifier {
     return s is Map ? Map<String, dynamic>.from(s) : null;
   }
 
-  int get pending => store.outbox.length;
-
   // Cámara elegida para cada cosa ('' = la del dispositivo)
   String camFor(String purpose) => _prefs.getString('gate_cam_$purpose') ?? '';
   Future<void> setCam(String purpose, String id) => _prefs.setString('gate_cam_$purpose', id);
@@ -62,6 +66,7 @@ class GateSession extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _answers.cancel();
     super.dispose();
   }
 
@@ -69,6 +74,7 @@ class GateSession extends ChangeNotifier {
     try {
       final c = await supabase.rpc('gate_context').timeout(const Duration(seconds: 10));
       online = true;
+      NoteSender.instance.signalBack();
       if (c == null) {
         revoked = true;
       } else {
@@ -80,14 +86,15 @@ class GateSession extends ChangeNotifier {
     } catch (_) {
       online = false;
     }
-    await sync();
     notifyListeners();
   }
 
-  Future<void> sync() async {
-    final r = await store.sync();
-    if (r.online != null) online = r.online!;
+  /// Espera la respuesta de lo que se acaba de tocar, o a saber que por ahora no sale.
+  Future<NoteState> sent(Note n) async {
+    final state = await NoteSender.instance.settled(n.id);
+    if (state == NoteState.waiting && NoteSender.instance.trouble == SendTrouble.noSignal) online = false;
     notifyListeners();
+    return state;
   }
 
   Future<void> _setKeeper(Map<String, dynamic>? s) async {
@@ -135,20 +142,14 @@ class GateSession extends ChangeNotifier {
     }
   }
 
-  Future<void> exit(InsideEntry e, String label) async {
+  /// Vacío: no hay portero de turno. Lanza `NotSaved` si el aparato está lleno.
+  Future<(Note, NoteState)?> exit(InsideEntry e, String label) async {
     final ses = keeper?['id'];
     final id = siteId;
-    if (ses == null || id == null) return;
-    final now = DateTime.now();
-    await store.enqueue(GuardOp(
-      id: newId(),
-      kind: 'gate_exit',
-      label: 'Salida $label',
-      at: now,
-      params: {'p_id': e.id, 'p_session_id': ses, 'p_happened_at': now.toUtc().toIso8601String()},
-    ));
+    if (ses == null || id == null) return null;
+    final n = await store.note(kind: 'gate_exit', label: 'Salida $label', site: id, data: {'p_id': e.id, 'p_session_id': ses});
     await store.removeInside(id, e.id);
-    await sync();
+    return (n, await sent(n));
   }
 }
 
@@ -202,7 +203,7 @@ class GateEntryBackend implements EntryBackend {
   }
 
   @override
-  Future<int> saveEntry({
+  Future<SavedEntry> saveEntry({
     required String id,
     required DateTime at,
     required Map<String, dynamic> data,
@@ -212,39 +213,18 @@ class GateEntryBackend implements EntryBackend {
     final siteId = g.siteId;
     final ses = g.keeper?['id'];
     if (siteId == null || ses == null) throw StateError('sin portero');
-    await g.store.addInside(siteId, inside);
-    await g.store.enqueue(GuardOp(
+    final n = await g.store.note(
       id: id,
       kind: 'gate_entry',
       label: 'Ingreso ${inside.plate != null ? fmtPlate(inside.plate) : (inside.personName ?? '')}',
       at: at,
-      params: {
-        'p_id': id,
-        'p_data': data,
-        'p_session_id': ses,
-        'p_happened_at': at.toUtc().toIso8601String(),
-        '_site': siteId,
-      },
-    ));
-    final companyId = g.companyId;
-    if (photoPath != null && companyId != null) {
-      final kept = await keepPhoto(photoPath, id);
-      if (kept != null) {
-        await g.store.enqueue(GuardOp(
-          id: newId(),
-          kind: 'photo',
-          label: 'Foto del documento',
-          at: at,
-          params: {
-            'entry_id': id,
-            'local_path': kept,
-            'path': '$companyId/$siteId/$id.jpg',
-            'rpc': 'gate_set_entry_photo',
-          },
-        ));
-      }
-    }
-    await g.sync();
-    return g.pending;
+      site: siteId,
+      data: {'p_id': id, 'p_data': data, 'p_session_id': ses},
+      attached: photoPath == null
+          ? null
+          : (kind: 'gate_photo', label: 'Foto del documento', data: {'entry_id': id, 'path': '${g.companyId}/$siteId/$id.jpg'}, photo: photoPath),
+    );
+    await g.store.addInside(siteId, inside);
+    return (note: n, state: await g.sent(n), book: g.store.book);
   }
 }
