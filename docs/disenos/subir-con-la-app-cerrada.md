@@ -47,7 +47,9 @@ Solo teléfono Android. La base ya está lista (`docs/disenos/la-puerta-del-cuad
 
 Al reiniciar, el contador del teléfono vuelve a cero, y la base solo puede comprobar una hora con el último contacto. Hoy lo pone nada más la app del guarda: un "Llegué" de quien va a cubrir, guardado antes de reiniciar, esperaría a su dueño.
 
-Ahora es uno por teléfono, para todos los roles: lo anota `lib/phone_clock.dart` con la hora que el servidor pone en cada respuesta, que pasa por un solo lugar (`TimedClient`), y **lo lleva toda anotación y toda petición de llave**. Las pantallas ya no lo dan.
+Ahora es uno por teléfono, para todos los roles: lo anota `lib/phone_clock.dart` con la hora que el servidor pone en cada respuesta, que pasa por un solo lugar (`TimedClient`), y **lo lleva toda anotación y toda petición de llave**. Las pantallas ya no lo dan. En el disco se escribe como mucho una vez por minuto.
+
+**La medida del reloj cambiado no se toca.** `clock_offset` y `clock_good_at`, con los que la app del guarda nota que alguien movió la hora, siguen en `lib/screens/guard/guard_store.dart` y se renuevan solo cuando esa medida se hace. Si se renovaran con cada respuesta, una hora movida dejaría de notarse.
 
 ### Con qué identidad sale cada una
 
@@ -65,7 +67,7 @@ Vale la primera fila que se cumpla:
 - **Lo que espera a su dueño se ofrece otra vez a la hora,** o cuando alguien entre en el teléfono. Con foto la espera se dobla hasta 12 horas, porque cada intento la sube entera.
 - **Una falla detiene solo lo que sale por ahí.** Si el servidor no contesta, para todo. Si falla la sesión de Juan, para lo que sale con ella; lo de Beto, que sale con su llave, sigue.
 - **"Llegué" necesita además la llave del pánico de su dueño,** que es una por teléfono. Si ya entró otra persona y la reemplazó, espera a su dueño, como hoy. Solo esa.
-- **Un parte de un pánico no sale antes que su pánico.** Con la app cerrada sale solo si el carril del pánico (`PanicLane`) dice que ya llegó. Si no lo sabe, espera a que se abra la app.
+- **Un parte de un pánico no sale antes que su pánico.** Con la app cerrada sale solo si el carril del pánico (`PanicLane`) dice que ya llegó. Mientras ese carril lo lleve, el parte cuenta como algo que puede salir: la tarea sigue puesta y sale solo después del pánico. Si el carril no sabe de ese pánico, espera a que se abra la app.
 - Con la llave la base no devuelve datos. La foto de una llegada no los necesita: ya lleva el sitio y el número de su llegada, y la ruta la arma la base.
 
 ### En qué orden, con varias personas
@@ -122,7 +124,7 @@ Si la app muere entre guardar la foto y guardar su anotación, queda una foto su
 - `lib/screens/guard/guard_home.dart`: su propio aviso al salir con algo sin enviar y la pantalla "Cerrando sesión" que se queda esperando. Pasan a `lib/widgets/sign_out.dart`, y con llave ya no se ofrecen
 - `lib/notebook/note_sender.dart`: que solo mire lo de quien entró
 - `lib/notebook/note_door.dart`: que solo mande con la sesión de su dueño
-- `lib/screens/guard/guard_store.dart`: el último contacto, que pasa a `lib/phone_clock.dart`
+- `lib/screens/guard/guard_store.dart`: solo `serverSeenAt`, que pasa a `lib/phone_clock.dart`
 
 ## Qué más cambia
 
@@ -147,8 +149,9 @@ Si la app muere entre guardar la foto y guardar su anotación, queda una foto su
 | Guarda, aviso fijo del turno | Falta subir | "En turno en Garita. 3 guardados, sin enviar" |
 | Cualquiera, sin turno, sin sonido | Falta subir | "3 registros guardados, sin enviar. Salen solos cuando haya señal." |
 | Cualquiera, sin turno, sin sonido | Falta subir y nada puede salir | "3 registros guardados que todavía no pueden salir. Quien los anotó tiene que abrir la app y entrar con su usuario." |
-| Guarda, supervisor y administrador | Sale con cosas guardadas y con llave | "Hay 3 registros sin enviar. Puede salir: se envían solos con su nombre cuando haya señal, aunque entre otra persona. No apague el teléfono." Botones "Salir" y "Cancelar" |
-| Guarda, supervisor y administrador | Sale con cosas guardadas y sin llave | "Hay 3 registros sin enviar. Este teléfono todavía no puede enviarlos sin usted. Espere la señal con la app abierta, o vuelva a entrar aquí cuando haya." Botones "Esperar la señal" y "Salir igual" |
+| Guarda, supervisor y administrador | Sale con cosas guardadas y todas pueden salir con la llave | "Hay 3 registros sin enviar. Puede salir: se envían solos con su nombre cuando haya señal, aunque entre otra persona. No apague el teléfono." Botones "Salir" y "Cancelar" |
+| Guarda, supervisor y administrador | Sale y unas pueden salir con la llave y otras no | "Hay 3 registros sin enviar. 2 se envían solos cuando haya señal. 1 necesita que usted vuelva a entrar en este teléfono. Lo mejor es esperar la señal con la app abierta." Botones "Esperar la señal" y "Salir igual" |
+| Guarda, supervisor y administrador | Sale con cosas guardadas y ninguna puede salir sin él | "Hay 3 registros sin enviar. Este teléfono todavía no puede enviarlos sin usted. Espere la señal con la app abierta, o vuelva a entrar aquí cuando haya." Botones "Esperar la señal" y "Salir igual" |
 | Quien va a cubrir: guarda enviado, supervisor o administrador | Sale con un "Llegué" sin enviar | "Su llegada todavía no se ha enviado. Si otra persona entra en este teléfono antes de que haya señal, no va a salir hasta que usted vuelva a entrar. Espere la señal, o llame para avisar que llegó." Botones "Esperar la señal" y "Salir igual" |
 | Quien entró después | Hay cosas de otra persona | "Este teléfono tiene 3 registros de otra persona. Se están enviando solos. No tiene que hacer nada." |
 | Quien entró después | Esperan a su dueño | "Este teléfono guarda 3 registros de otra persona que todavía no pueden salir. No los borre ni desinstale la app." |
@@ -161,7 +164,7 @@ Si la app muere entre guardar la foto y guardar su anotación, queda una foto su
 | Garita | Falta subir | "3 guardados, sin enviar. No cierre la app: aquí solo se envían con ella abierta." |
 | Guarda en el navegador | Falta subir | "3 guardados, sin enviar. No cierre esta página: aquí solo se envían con ella abierta." |
 
-Con uno solo, todos van en singular. De lo ajeno, supervisor y administración no leen nada nuevo: lo que queda por revisar ya trae "Lo entregó Juan desde el mismo teléfono".
+Cuáles pueden salir con la llave lo contesta `lib/notebook/note_identity.dart`, la misma que decide el envío: no cuentan las de la versión anterior, las que ya recibieron `espera` ni el parte que espera a que se abra la app. Con uno solo, todos van en singular. De lo ajeno, supervisor y administración no leen nada nuevo: lo que queda por revisar ya trae "Lo entregó Juan desde el mismo teléfono".
 
 ## Casos
 
@@ -205,11 +208,11 @@ Con uno solo, todos van en singular. De lo ajeno, supervisor y administración n
 | C34 | Una foto con la app cerrada: sube con su registro, una vez | `test/note_background_test.dart` y `auditoria/emulador/subir-con-la-app-cerrada.js` |
 | C35 | El supervisor marca "Llegué" con foto en un túnel y cierra la app: suben los dos, solos | `test/note_background_test.dart` |
 | C36 | Igual, y antes de la señal entra otra persona: espera a su dueño, y al salir se lo habían dicho | `test/note_identity_test.dart` y `test/cuaderno_pantalla_test.dart` |
-| C37 | El parte de un pánico que todavía no llega: no sale antes que su pánico, con la app cerrada tampoco | `test/note_background_test.dart` |
+| C37 | El parte de un pánico que todavía no llega: no sale antes que su pánico, con la app cerrada tampoco; cuando el pánico llega, el parte sale solo, sin abrirla | `test/note_background_test.dart` |
 | C38 | Un pánico mientras la de fondo manda: sale en el acto, por su carril | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
 | C39 | La app murió entre guardar la foto y su anotación: la foto suelta se borra, y ninguna con anotación | `test/notebook_test.dart` |
 | C40 | Una falla de la de fondo queda guardada y la reporta la app al abrirse, sin datos de nadie | `test/note_background_test.dart` |
-| C41 | Sale con llave, sin llave y con un "Llegué" pendiente, guarda y supervisor: cada mensaje | `test/cuaderno_pantalla_test.dart` |
+| C41 | Sale con todas, unas o ninguna que puedan salir, y con un "Llegué" pendiente; guarda, supervisor y administrador: cada mensaje, con su cuenta | `test/cuaderno_pantalla_test.dart` |
 | C42 | La garita y el navegador: cerrados no suben, y la pantalla lo había dicho | `test/cuaderno_pantalla_test.dart` |
 | C43 | Con la sesión abierta, cerrada y sin señal más de lo que dura el permiso de entrada: sube con la llave, y al abrir su sesión y su turno siguen vivos | `auditoria/emulador/subir-con-la-app-cerrada.js` |
 | C44 | La base contesta `espera` a la primera de diez: esa espera y las otras nueve salen | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
@@ -222,6 +225,7 @@ Con uno solo, todos van en singular. De lo ajeno, supervisor y administración n
 | C51 | Con turno y la base caída: el servicio respeta la misma espera que la tarea | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
 | C52 | El reloj del teléfono atrasado 3 días: lo de Beto sale por revisar a las 48 horas de verdad, porque lo dice la base | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
 | C53 | Lo que espera lleva foto: se ofrece a la hora, a las 2, a las 4 y hasta cada 12 | `test/note_identity_test.dart` |
+| C54 | Alguien mueve la hora del teléfono y siguen llegando respuestas del servidor: el cambio se nota igual que hoy | `test/clock_test.dart` |
 
 **En el teléfono de verdad, y sin esto no se publica:** en el Xiaomi, con Seguridad Guatemala: C1, C2, C3, C21 y C43. Se anota cuánto tardó cada uno.
 
@@ -229,7 +233,7 @@ Con uno solo, todos van en singular. De lo ajeno, supervisor y administración n
 
 | Regla | Qué cumple | Casos |
 |---|---|---|
-| Base 33 | Sube solo con la app cerrada o tras reiniciar; lo de Beto sube con Juan adentro; siempre se ve qué falta | C1 a C15, C18 a C31, C44 a C53 |
+| Base 33 | Sube solo con la app cerrada o tras reiniciar; lo de Beto sube con Juan adentro; siempre se ve qué falta | C1 a C15, C18 a C31, C44 a C54 |
 | Base 32 | En un teléfono compartido nadie ve lo de otro | C23, C26 |
 | Turnos, R9 | La hora vale si se puede comprobar, también tras reiniciar | C18, C45, C46, C52 |
 | Turnos, P7 | En un puesto vale la hora del toque, no la de llegada | C21, C22 |
