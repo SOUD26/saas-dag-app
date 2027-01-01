@@ -90,7 +90,7 @@ Future<bool> askCantArrive(BuildContext context, {required String shiftId, Strin
       case NoteState.applied:
         await tellCover(context, 'Avisado', 'La alerta volvió a rojo y ya saben que usted no llega. Van a mandar a otra persona.');
       case NoteState.waiting:
-        await tellCover(context, 'Guardado, sin enviar', cantArriveWaitingHint);
+        await tellCover(context, 'Guardado, sin señal', cantArriveWaitingHint);
       case NoteState.review:
         await tellCover(context, '${CoverNotice.cant.label} quedó por revisar', said.message ?? 'Avise también por teléfono.');
       case NoteState.refused:

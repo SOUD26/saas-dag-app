@@ -409,7 +409,7 @@ void main() {
       await settle(t);
       expect(page, findsNothing);
       expect(home(t), same(before));
-      final left = [for (final o in (await GuardStore.open(uid)).outbox) o.kind];
+      final left = [for (final o in (await GuardStore.open(uid)).panics) o.kind];
       expect(FakeSupabase.asked.contains('rpc/trigger_panic') || left.contains('panic'), isTrue, reason: 'pedido: ${FakeSupabase.asked.toSet()} cola: $left');
       await finish(t);
     });

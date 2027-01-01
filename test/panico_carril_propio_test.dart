@@ -10,7 +10,6 @@ import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_arrive_gps.dart';
 import 'package:saas_dag_app/panic/fresh_contacts.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
-import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
 import 'package:saas_dag_app/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -289,19 +288,6 @@ void main() {
     for (final c in [null, '', '402', '404', 'PGRST202', 'PGRST002', '42501', '57014', '40001']) {
       expect(panicRefusedForever(c), isFalse, reason: '$c');
     }
-  });
-
-  group('Cola del guarda (respaldo cuando el teléfono no tiene carril)', () {
-    GuardOp op(String id, String kind) => GuardOp(id: id, kind: kind, params: const {}, label: kind, at: t0);
-
-    test('el pánico sale primero aunque haya registros delante', () {
-      final next = GuardStore.nextToSend([op('a', 'entry'), op('b', 'photo'), op('c', 'panic'), op('d', 'log')]);
-      expect(next.id, 'c');
-    });
-
-    test('sin pánico, sale en orden', () {
-      expect(GuardStore.nextToSend([op('a', 'entry'), op('b', 'log')]).id, 'a');
-    });
   });
 
   group('"Llegué al sitio" dice por qué no hay ubicación', () {

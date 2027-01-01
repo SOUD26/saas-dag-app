@@ -120,7 +120,7 @@ class NoteSender extends ChangeNotifier {
     try {
       if (book.isPending(id)) await Future.any([done.future, _run()]).timeout(const Duration(seconds: 25), onTimeout: () {});
     } finally {
-      await sub.cancel();
+      unawaited(sub.cancel());
     }
     return book.stateOf(id) ?? NoteState.waiting;
   }

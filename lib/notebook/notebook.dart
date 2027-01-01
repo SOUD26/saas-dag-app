@@ -22,7 +22,7 @@ class Notebook extends ChangeNotifier {
   static Future<Notebook>? _open;
 
   /// Siempre el mismo. Si los archivos no se pueden ni abrir, la app abre igual: el aviso sale al querer guardar.
-  static Future<Notebook> open() => _open ??= _load(null);
+  static Future<Notebook> open() => _current == null ? _open ??= _load(null) : Future.value(_current);
 
   /// El que ya está abierto. Vacío: la app todavía está abriendo.
   static Notebook? get current => _current;
@@ -38,7 +38,7 @@ class Notebook extends ChangeNotifier {
   }
 
   @visibleForTesting
-  static Future<Notebook> openForTest(NotebookFiles files) => _open = _load(files);
+  static Future<Notebook> openForTest(NotebookFiles files) => _load(files);
 
   static Future<Notebook> _load(NotebookFiles? files) async {
     try {

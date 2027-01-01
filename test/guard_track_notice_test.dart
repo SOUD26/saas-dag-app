@@ -158,7 +158,7 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  // Van en una sola prueba porque la cola de llegadas (`EntryOutbox`) atiende de una en una, y espera a la de la prueba anterior, que
+  // Van en una sola prueba porque la cola del teléfono atiende de una en una, y espera a la de la prueba anterior, que
   // ya no avanza.
   testWidgets('C540 el aviso de ubicación sale cuando lo pide la base, y solo "Entendido" lo guarda', (t) async {
     for (final caso in casos) {

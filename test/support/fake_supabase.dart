@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/util/timed_http.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -114,6 +115,7 @@ class FakeSupabase {
   /// Cierra la pantalla y deja la prueba sin relojes vivos. Única forma de terminar una prueba que abrió una pantalla.
   static Future<void> closeScreen(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
+    NoteSender.instance.stop();
     _quiet();
     await tester.pump(const Duration(minutes: 2));
   }

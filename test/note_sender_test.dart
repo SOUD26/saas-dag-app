@@ -1,0 +1,360 @@
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/notebook/note_door.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
+import 'package:saas_dag_app/notebook/notebook.dart';
+import 'package:saas_dag_app/screens/guard/guard_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' show ClientException;
+
+import 'support/fake_supabase.dart';
+import 'support/notebook.dart';
+
+/// El cartero (docs/disenos/la-app-sube-por-la-puerta.md): cuándo manda, qué hace con cada respuesta y cuándo insiste.
+void main() {
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    await FakeSupabase.start();
+  });
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    for (final m in [FakeSupabase.answers, FakeSupabase.failures, FakeSupabase.sent]) {
+      m.clear();
+    }
+    FakeSupabase.asked.clear();
+  });
+  final noSignal = ClientException('sin red');
+
+  testWidgets('C1 diez cosas de clases distintas sin señal: al volver suben todas, en orden, una vez y con su hora', (t) async {
+    var up = false;
+    final p = await Phone.on(t, door: FakeDoor((n) => up ? applied : throw noSignal));
+    await p.start();
+    final ten = DateTime(2027, 1, 1, 10);
+    const kinds = ['verification', 'handover', 'entry', 'exit', 'log', 'incident', 'report', 'patrol_scan', 'alert_reply', 'rotate'];
+    for (final (i, k) in kinds.indexed) {
+      await p.add(k, id: '$i', at: ten.add(Duration(minutes: i)), data: {if (k == 'exit') 'p_id': '2'});
+    }
+    await p.wait(1);
+    expect(p.book.pendingOf(beto).length, 10);
+    expect(p.sender.trouble, SendTrouble.noSignal);
+    up = true;
+    p.door.sent.clear();
+    await p.wait(301);
+    expect(p.door.ids, [for (var i = 0; i < 10; i++) '$i']);
+    expect([for (final n in p.door.sent) n.at], [for (var i = 0; i < 10; i++) ten.add(Duration(minutes: i))]);
+    expect(p.book.pendingOf(beto), isEmpty);
+    expect(p.files.notes.keys.where((k) => k.startsWith('n~')), isEmpty);
+    await p.off();
+  });
+
+  group('C7 cada respuesta', () {
+    Future<Phone> two(WidgetTester t, DoorAnswer first) async {
+      final p = await Phone.on(t, door: FakeDoor((n) => n.id == 'a' ? first : applied));
+      await p.start();
+      await p.add('log', id: 'a');
+      await p.add('log', id: 'b');
+      await p.wait(0);
+      return p;
+    }
+
+    testWidgets('aplicada: se borra y no queda renglón', (t) async {
+      final p = await two(t, applied);
+      expect([p.book.pendingOf(beto), p.book.answeredOf(beto)], [isEmpty, isEmpty]);
+      expect(p.book.stateOf('a'), NoteState.applied);
+      await p.off();
+    });
+    for (final (a, state) in [(NoteAnswer.review, NoteState.review), (NoteAnswer.refused, NoteState.refused)]) {
+      testWidgets('${a.db}: deja de insistir, queda el renglón con su motivo y si avisó, y la siguiente sale', (t) async {
+        final p = await two(t, says(a, reason: 'no tiene turnos', told: true));
+        await p.wait(3600);
+        expect(p.door.ids, ['a', 'b']);
+        final n = p.book.answeredOf(beto).single;
+        expect((n.id, n.end!.reason, n.end!.told, p.book.stateOf('a')), ('a', 'no tiene turnos', true, state));
+        await p.off();
+      });
+    }
+    testWidgets('otra_vez con segundos: espera todo ese tiempo, y sigue en orden', (t) async {
+      final p = await two(t, says(NoteAnswer.again, wait: 20));
+      expect(p.door.ids, ['a']);
+      await p.wait(19);
+      expect(p.door.ids, ['a']);
+      p.door.answer = null;
+      await p.wait(2);
+      expect(p.door.ids, ['a', 'a', 'b']);
+      await p.off();
+    });
+    testWidgets('otra_vez sin segundos: falla solo esa, la otra sale, y se dice si ya se avisó', (t) async {
+      final p = await two(t, says(NoteAnswer.again));
+      expect(p.door.ids, ['a', 'b']);
+      expect(p.book.pendingOf(beto).single.failing!.told, isFalse);
+      p.door.answer = (_) => says(NoteAnswer.again, told: true);
+      await p.wait(46);
+      expect(p.door.ids, ['a', 'b', 'a']);
+      expect(p.book.pendingOf(beto).single.failing!.told, isTrue);
+      await p.off();
+    });
+    testWidgets('espera: se queda, la otra sale, y no se dice que falla', (t) async {
+      final p = await two(t, says(NoteAnswer.wait));
+      expect(p.door.ids, ['a', 'b']);
+      expect(p.book.pendingOf(beto).single.failing, isNull);
+      await p.off();
+    });
+  });
+
+  testWidgets('C9 no hay lugar: todo espera los segundos dichos, también lo que se anote mientras', (t) async {
+    final p = await Phone.on(t, door: FakeDoor((n) => says(NoteAnswer.again, wait: 30)));
+    await p.start();
+    await p.add('log', id: 'a');
+    await p.wait(0);
+    await p.add('log', id: 'b');
+    await p.wait(29);
+    expect(p.door.ids, ['a']);
+    await p.off();
+  });
+
+  testWidgets('C10 el servidor no contesta: las esperas crecen, nunca pasan de 5 minutos y vuelven a cero al contestar', (t) async {
+    final at = <Duration>[], start = t.binding.clock.now();
+    final p = await Phone.on(t, door: FakeDoor((n) {
+      at.add(t.binding.clock.now().difference(start));
+      throw StateError('502');
+    }));
+    await p.start();
+    await p.add('log');
+    for (var i = 0; i < 3600; i += 5) {
+      await t.pump(const Duration(seconds: 5));
+    }
+    final gaps = [for (var i = 1; i < at.length; i++) (at[i] - at[i - 1]).inSeconds];
+    expect(gaps[0], inInclusiveRange(22, 50));
+    expect(gaps[1], inInclusiveRange(45, 95));
+    expect(gaps[2], inInclusiveRange(90, 185));
+    expect(gaps.skip(3), everyElement(inInclusiveRange(150, 305)));
+    expect(p.sender.trouble, SendTrouble.noAnswer);
+    p.door.answer = null;
+    await p.wait(301);
+    expect(p.sender.trouble, SendTrouble.none);
+    var tries = 0;
+    p.door.answer = (_) => [tries++, throw StateError('502')].first as DoorAnswer;
+    await p.add('log');
+    await p.wait(50);
+    expect(tries, inInclusiveRange(2, 3), reason: 'vuelve a empezar desde 45 segundos');
+    await p.off();
+  });
+
+  testWidgets('C11 vuelve la señal con 100 teléfonos: ningún segundo junta más de unos pocos envíos', (t) async {
+    final perSecond = <int, int>{};
+    final start = t.binding.clock.now(), phones = <NoteSender>[];
+    for (var i = 0; i < 100; i++) {
+      final book = await Notebook.openForTest(MemoryFiles());
+      var up = false;
+      final s = NoteSender(
+          now: t.binding.clock.now,
+          random: Random(i),
+          door: FakeDoor((n) {
+            if (!up) throw noSignal;
+            final sec = t.binding.clock.now().difference(start).inSeconds;
+            perSecond.update(sec, (n) => n + 1, ifAbsent: () => 1);
+            return applied;
+          }));
+      await s.start(beto);
+      await book.add(person: beto, kind: 'log', label: '', data: const {});
+      await t.pump();
+      up = true;
+      phones.add(s);
+    }
+    for (final s in phones) {
+      s.signalBack();
+    }
+    for (var i = 0; i < 60; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(perSecond.values.fold(0, (a, b) => a + b), 100);
+    expect(perSecond.values.reduce(max), lessThanOrEqualTo(10));
+    for (final s in phones) {
+      s.stop();
+    }
+  });
+
+  testWidgets('C12 con señal y sin nada pendiente, el toque sale en el acto', (t) async {
+    final p = await Phone.on(t);
+    await p.start();
+    await p.add('log', id: 'a');
+    await p.wait(0);
+    expect(p.door.ids, ['a']);
+    await p.off();
+  });
+
+  testWidgets('C13 con el cuaderno lleno y esperando, el pánico sale en el acto', (t) async {
+    await FakeSupabase.signIn();
+    final p = await Phone.on(t, door: FakeDoor((n) => throw noSignal));
+    for (var i = 0; i < 20; i++) {
+      await p.add('log');
+    }
+    await p.start();
+    await p.sender.tryNow();
+    final store = await GuardStore.open(FakeSupabase.uid);
+    await store.enqueuePanic(GuardOp(id: 'sos', kind: 'panic', label: 'Pánico', at: DateTime.now(), params: {'p_client_id': 'sos'}));
+    await t.runAsync(store.syncPanics);
+    expect(FakeSupabase.asked, contains('rpc/trigger_panic'));
+    expect(p.book.pendingOf(beto).length, 20);
+    await p.off();
+  });
+
+  group('C14 la sesión vence con cosas guardadas', () {
+    testWidgets('la renueva y siguen', (t) async {
+      var old = true;
+      final p = await Phone.on(t);
+      p.door.answer = (_) => old ? [old = false, throw const DoorClosed(expired: true)].first as DoorAnswer : applied;
+      await p.start();
+      await p.add('log', id: 'a');
+      await p.add('log', id: 'b');
+      await p.wait(0);
+      expect(p.door.log, ['renovar sesión']);
+      expect(p.door.ids, ['a', 'a', 'b']);
+      expect(p.book.pendingOf(beto), isEmpty);
+      await p.off();
+    });
+    testWidgets('si no puede renovarla, nada se borra y no lo saca', (t) async {
+      final p = await Phone.on(t);
+      p.door
+        ..answer = ((_) => throw const DoorClosed(expired: true))
+        ..renewFails = noSignal;
+      await p.start();
+      await p.add('log');
+      await p.wait(900);
+      expect(p.book.pendingOf(beto).length, 1);
+      expect(p.door.log, isNot(contains('preguntar por la cuenta')));
+      await p.off();
+    });
+  });
+
+  testWidgets('C18 el cambio de puesto falla: la ronda del puesto nuevo no sale, y una novedad sí', (t) async {
+    final p = await Phone.on(t, door: FakeDoor((n) => n.id == 'cambio' ? says(NoteAnswer.again) : applied));
+    await p.start();
+    await p.add('rotate', id: 'cambio', data: {'p_to_post': 'porton'});
+    await p.add('patrol_scan', id: 'ronda', data: {'_post': 'porton'});
+    await p.add('log', id: 'novedad');
+    await p.wait(0);
+    expect(p.door.ids, ['cambio', 'novedad']);
+    p.door.answer = null;
+    await p.wait(46);
+    expect(p.door.ids, ['cambio', 'novedad', 'cambio', 'ronda']);
+    await p.off();
+  });
+
+  testWidgets('C23 "Llegué" con la llave del pánico vencida: la renueva y entra', (t) async {
+    final p = await Phone.on(t);
+    p.door.answer = (_) => p.door.log.contains('renovar llave') ? applied : says(NoteAnswer.wait);
+    await p.start();
+    await p.add('cover_arrive', id: 'a', data: {'p_shift': 't1', 'p_entry': {'qr': 'x'}});
+    NoteState? said;
+    p.sender.settled('a').then((s) => said = s).ignore();
+    await p.wait(0);
+    expect(said, NoteState.applied);
+    expect(p.door.log, ['renovar llave']);
+    expect([for (final n in p.door.sent) n.data['p_entry']], [{'qr': 'x'}, {'qr': 'x'}]);
+    await p.off();
+  });
+
+  testWidgets('C48 "Llegué" sin poder renovar la llave: insiste con las esperas de siempre, sin plazo, y lo dice', (t) async {
+    final p = await Phone.on(t, door: FakeDoor((_) => says(NoteAnswer.wait)));
+    await p.start();
+    await p.add('cover_arrive', id: 'a');
+    await p.wait(0);
+    expect(p.sender.heldAlone('a'), isTrue);
+    for (var i = 0; i < 8; i++) {
+      await p.wait(301);
+    }
+    expect(p.door.ids.length, greaterThanOrEqualTo(16));
+    expect(p.book.isPending('a'), isTrue);
+    expect(p.sender.heldAlone('a'), isTrue);
+    await p.off();
+  });
+
+  testWidgets('C24 "No puedo llegar" y después "Me atraso" del mismo envío: en ese orden aunque el primero falle', (t) async {
+    final p = await Phone.on(t, door: FakeDoor((n) => n.id == 'no' ? says(NoteAnswer.again) : applied));
+    await p.start();
+    await p.add('cover_cant', id: 'no', data: {'p_shift': 't1'});
+    await p.add('cover_delay', id: 'tarde', data: {'p_shift': 't1'});
+    await p.add('cover_delay', id: 'otro', data: {'p_shift': 't2'});
+    await p.wait(0);
+    expect(p.door.ids, ['no', 'otro']);
+    p.door.answer = null;
+    await p.wait(46);
+    expect(p.door.ids, ['no', 'otro', 'no', 'tarde']);
+    await p.off();
+  });
+
+  testWidgets('C26 la garita anota ingreso con foto y salida sin señal: suben con su sesión, en orden', (t) async {
+    var up = false;
+    final p = await Phone.on(t, door: FakeDoor((n) => up ? applied : throw noSignal));
+    // Guardar una foto toca archivos de verdad: no avanza con el reloj de la prueba.
+    await t.runAsync(() => p.add('gate_entry', id: 'ingreso', person: ana, attached: (kind: 'gate_photo', label: 'Foto', data: const {'entry_id': 'ingreso'}, photo: 'dpi')));
+    await p.add('gate_exit', person: ana, data: {'p_id': 'ingreso'});
+    await p.add('log', person: beto);
+    await p.start(ana);
+    await p.wait(46);
+    expect(p.sender.trouble, SendTrouble.noSignal);
+    up = true;
+    p.door.sent.clear();
+    await p.wait(301);
+    expect([for (final n in p.door.sent) (n.kind, n.person, n.after)], [('gate_entry', ana, null), ('gate_photo', ana, 'ingreso'), ('gate_exit', ana, 'ingreso')]);
+    expect(p.door.photos.length, 1);
+    expect(p.files.photos, isEmpty);
+    expect(p.book.pendingOf(beto).length, 1, reason: 'lo de otra persona espera a que ella entre');
+    await p.off();
+  });
+
+  testWidgets('C33 quien llegó y no puede recibir, sin señal: el aviso sale al volver, con su hora', (t) async {
+    var up = false;
+    final p = await Phone.on(t, door: FakeDoor((n) => up ? applied : throw noSignal)), at = DateTime(2027, 1, 1, 5, 50);
+    await p.start();
+    await p.add('no_entry', at: at);
+    await p.wait(1);
+    up = true;
+    await p.wait(301);
+    expect((p.door.sent.last.kind, p.door.sent.last.at), ('no_entry', at));
+    expect(p.book.pendingOf(beto), isEmpty);
+    await p.off();
+  });
+
+  testWidgets('C47 desactivan la cuenta con cosas guardadas: se pregunta donde siempre, nada se borra, y al reactivarla suben', (t) async {
+    final p = await Phone.on(t, door: FakeDoor((_) => throw const DoorClosed(expired: false)));
+    await p.start();
+    await p.add('log', id: 'a');
+    await p.wait(0);
+    expect(p.door.log, ['preguntar por la cuenta']);
+    p.sender.stop(); // lo saca con su mensaje
+    await p.wait(3600);
+    expect(p.door.ids, ['a']);
+    expect(p.book.pendingOf(beto).length, 1);
+    p.door.answer = null;
+    await p.start();
+    await p.wait(46);
+    expect(p.book.pendingOf(beto), isEmpty);
+    await p.off();
+  });
+
+  testWidgets('C65 el parte espera a su pánico y lo demás no; si el pánico se rechazó para siempre, sale sin él', (t) async {
+    final p = await Phone.on(t, door: FakeDoor()..panicStuck = true);
+    await p.start();
+    await p.add('incident', id: 'parte', data: {'p_panic_id': 'sos'});
+    await p.add('log', id: 'novedad');
+    await p.wait(0);
+    expect(p.door.ids, ['novedad']);
+    p.door.panicStuck = false; // llegó, o se rechazó
+    await p.wait(46);
+    expect(p.door.ids, ['novedad', 'parte']);
+    await p.off();
+  });
+
+  testWidgets('Sin sesión no manda nada ni gasta intentos', (t) async {
+    final p = await Phone.on(t, door: FakeDoor()..session = false);
+    await p.start();
+    await p.add('log');
+    await p.wait(300);
+    expect(p.door.sent, isEmpty);
+    expect(p.book.pendingOf(beto).length, 1);
+    await p.off();
+  });
+}

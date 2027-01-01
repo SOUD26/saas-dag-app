@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/screens/sites/alert_cover.dart';
 import 'package:saas_dag_app/screens/sites/relief_card.dart';
 import 'package:saas_dag_app/screens/sites/site_alerts_card.dart';
@@ -9,6 +10,7 @@ import 'package:saas_dag_app/screens/supervisor/cover_cant_arrive.dart';
 import 'package:saas_dag_app/screens/supervisor/shift_cover.dart' show CoverSaveError, SiteCoverButton;
 import 'package:saas_dag_app/theme.dart';
 
+import 'support/notebook.dart';
 import 'support/fake_supabase.dart';
 import 'support/quien_va.dart';
 import 'support/layout_check.dart';
@@ -328,8 +330,8 @@ void main() {
 
   group('"No puedo llegar"', () {
     setUp(() async {
-      CoverOutbox.resetForTest();
       SharedPreferences.setMockInitialValues({});
+      await openApp();
     });
 
     Map<String, dynamic> voy() => {
@@ -340,7 +342,7 @@ void main() {
     for (final app in [true, false]) {
       testWidgets('quien va en camino lo tiene, ${app ? 'en la app' : 'en la web'}, y avisa con el motivo en un toque', (t) async {
         servidor();
-        FakeSupabase.answers['rpc/cover_cant_arrive'] = {'ok': true};
+        final got = serverDoor();
         await pantalla(t, CoverPendingCard(item: voy(), onArrive: () {}, button: app));
         expect(find.text('No puedo llegar'), findsOneWidget);
         expect(narrowTexts(t), isEmpty);
@@ -352,15 +354,14 @@ void main() {
         expect(narrowTexts(t), isEmpty);
         await t.tap(find.text('Avisar que no llego'));
         await hasta(t, find.text('Avisado'));
-        final sent = FakeSupabase.sent['rpc/cover_cant_arrive'] as Map?;
-        expect(sent?['p_shift'], 't9');
-        expect(sent?['p_reason'], 'averia');
-        expect(sent?['p_happened_at'], isNotNull, reason: 'lleva la hora del teléfono');
-        expect((sent?['p_clock'] as Map?)?['sent'], isNotNull, reason: 'y con qué comprobarla si el reloj del teléfono está mal');
+        final sent = got.single, data = sent['p_data'] as Map;
+        expect((sent['p_kind'], data['p_shift'], data['p_reason']), ('cover_cant', 't9', 'averia'));
+        expect(sent['p_said'], isNotNull, reason: 'lleva la hora del teléfono');
+        expect((sent['p_clock'] as Map?)?['sent'], isNotNull, reason: 'y con qué comprobarla si el reloj del teléfono está mal');
         expect(find.text('Avisado'), findsOneWidget);
         await t.tap(find.text('Entendido'));
         await settle(t);
-        expect(CoverOutbox.waiting.value, isEmpty);
+        expect(waitingKinds, isEmpty);
       });
     }
 
@@ -374,10 +375,10 @@ void main() {
       await t.tap(find.text('Avisar que no llego'));
       await settle(t);
       expect(find.byKey(const Key('cant-arrive-error')), findsOneWidget);
-      expect(FakeSupabase.sent['rpc/cover_cant_arrive'], isNull);
+      expect(FakeSupabase.sent['rpc/note_send'], isNull);
       await t.tap(find.text('Sí voy a llegar'));
       await settle(t);
-      expect(FakeSupabase.sent['rpc/cover_cant_arrive'], isNull);
+      expect(FakeSupabase.sent['rpc/note_send'], isNull);
       expect(find.text('No puedo llegar'), findsOneWidget);
     });
 
@@ -394,24 +395,23 @@ void main() {
       expect(find.text('Guardado, sin señal'), findsOneWidget);
       await t.tap(find.text('Entendido'));
       await settle(t);
-      expect(CoverOutbox.waiting.value, {'cant:t9'});
+      expect(waitingKinds, ['cover_cant']);
       expect(find.text('No puedo llegar'), findsNothing, reason: 'no se le pide otra vez: su aviso está guardado');
       expect(find.textContaining('sale solo al volver la señal'), findsOneWidget);
       expect(narrowTexts(t), isEmpty);
 
       // Vuelve la señal.
       FakeSupabase.allDown = null;
-      FakeSupabase.answers['rpc/cover_cant_arrive'] = {'ok': true};
-      final refused = await t.runAsync(CoverOutbox.flush);
+      final got = serverDoor();
+      await t.runAsync(NoteSender.instance.tryNow);
       await settle(t);
-      expect(refused, isEmpty);
-      expect((FakeSupabase.sent['rpc/cover_cant_arrive'] as Map?)?['p_reason'], 'emergencia');
-      expect(CoverOutbox.waiting.value, isEmpty);
+      expect((got.single['p_data'] as Map)['p_reason'], 'emergencia');
+      expect(waitingKinds, isEmpty);
     });
 
     testWidgets('si el servidor no lo acepta, se le dice por qué y no queda esperando', (t) async {
       servidor();
-      FakeSupabase.failures['rpc/cover_cant_arrive'] = {'code': '22023', 'message': 'Usted ya marcó su llegada. Para dejar el puesto use "Me voy".'};
+      serverDoor((_) => {'answer': 'no_aplicada', 'reason': 'Usted ya marcó su llegada. Para dejar el puesto use "Me voy".'});
       await pantalla(t, CoverPendingCard(item: voy(), onArrive: () {}, button: true));
       await t.tap(find.text('No puedo llegar'));
       await settle(t);
@@ -421,7 +421,7 @@ void main() {
       expect(find.textContaining('Usted ya marcó su llegada'), findsOneWidget);
       await t.tap(find.text('Entendido'));
       await settle(t);
-      expect(CoverOutbox.waiting.value, isEmpty);
+      expect(waitingKinds, isEmpty);
     });
   });
 }

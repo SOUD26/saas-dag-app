@@ -103,7 +103,7 @@ Future<bool> askCoverDelay(BuildContext context, Map<String, dynamic> item, {boo
       case NoteState.applied:
         await tellCover(context, 'Aviso recibido', said.message ?? 'Su aviso ya estaba registrado.');
       case NoteState.waiting:
-        await tellCover(context, 'Guardado, sin enviar', coverDelayWaitingHint(until, guard: guard));
+        await tellCover(context, 'Guardado, sin señal', coverDelayWaitingHint(until, guard: guard));
       case NoteState.review:
         await tellCover(context, '${CoverNotice.delay.label} quedó por revisar', said.message ?? 'Avise también por teléfono.');
       case NoteState.refused:

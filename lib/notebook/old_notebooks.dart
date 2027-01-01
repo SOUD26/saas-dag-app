@@ -51,6 +51,14 @@ class OldNotebooks {
     return left;
   }
 
+  static bool _broken(SharedPreferences p, String key) {
+    try {
+      return jsonDecode(p.getString(key) ?? '[]') is! List;
+    } on FormatException {
+      return true;
+    }
+  }
+
   static List<Map<String, dynamic>> _rows(SharedPreferences p, String key) {
     try {
       return [for (final x in jsonDecode(p.getString(key) ?? '[]') as List) Map<String, dynamic>.from(x as Map)];
@@ -83,6 +91,11 @@ class OldNotebooks {
       } catch (_) {
         later.add(r['id']); // sin señal: se intenta la próxima vez
       }
+    }
+    if (_broken(p, key)) {
+      await p.setString('apartado:$key', p.getString(key)!); // no se entiende: se aparta sin borrarlo
+      await p.remove(key);
+      return;
     }
     final rows = _rows(p, key);
     final stay = [for (final r in rows) if (panicKinds.contains(r['kind']) || notice(r) && later.contains(r['id'])) r];
