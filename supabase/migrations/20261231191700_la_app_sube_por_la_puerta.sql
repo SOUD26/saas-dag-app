@@ -51,6 +51,7 @@ as $$
 $$;
 comment on function private.note_kinds is 'Única lista de lo que se puede guardar para después, con quién puede mandar cada cosa.';
 
+-- barrera: quita líneas de private.note_do: si el archivo de la foto llegó se mira una sola vez, al principio y para todas las clases que llevan foto.
 create or replace function private.note_do(p_kind text, p_data jsonb, p_said timestamptz, p_clock jsonb, p_phone_key uuid, p_bucket text, p_path text) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$

@@ -182,6 +182,7 @@ void main() {
           skip: (l) => l.contains('toast(')),
       const {
         'lib/notebook/note_door.dart': (1, 'null = la foto no entra sola: su registro sigue y el servidor contesta por ella'),
+        'lib/notebook/note_sender.dart': (1, 'no se pudo pasar lo viejo: sigue donde estaba, queda reportado como fallo y se intenta en cada envío'),
         'lib/notebook/old_notebooks.dart': (2, 'un cuaderno viejo ilegible, o uno de sus renglones: se aparta sin borrarlo y queda reportado como fallo'),
         'lib/util/ritmo.dart': (1, 'false = no se pudo: antes le pasa el error a quien pinta (failed)'),
         'lib/alerts/case_watch.dart': (1, 'el caso ya se cerró: no hay a quién decirle'),
