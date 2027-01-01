@@ -58,6 +58,12 @@ Uno para toda la app. Manda de una en una y en orden, por `public.note_send`. La
 | La sesión venció | La renueva y sigue. Si no puede, espera: nada se borra y nadie sale por eso |
 | No está autorizado | Le pregunta a `lib/auth/session_guard.dart` si la cuenta sigue viva, como hoy. Si la desactivaron, se cierra con su mensaje de siempre y el cuaderno queda en el teléfono |
 
+**Cada envío dice de quién es.** Lleva siempre el dueño de la anotación (`p_owner` en `public.note_send`, y lo mismo en la foto), no solo la sesión. Si Ana entra en el teléfono mientras sube algo de Beto, lo que alcance a salir con la sesión de Ana no cambia de nombre: la base contesta que espera a su dueño y lo de Beto sigue guardado para cuando él entre. Si lo anotó hace más de 48 horas, queda "por revisar", a nombre de Beto y con quién lo entregó, como ya dice el diseño de la puerta. Lo que le toca a Ana sale con sus propias esperas.
+
+**De quién es el cartero lo decide un solo lugar,** `lib/auth/auth_gate.dart`, y conoce a la garita, que no tiene perfil. Con señal o sin ella, la garita que entra tiene su cartero.
+
+**Si el teléfono está tan lleno que no cabe ni la respuesta,** esa anotación se queda pendiente y se aparta sola; las demás siguen, **también la que iba detrás de ella**: la base ya contestó por la de antes, y dejarla esperando tendría a Beto en un puesto que ya entregó. Su foto sí se borra, porque la base ya la tiene, y eso da espacio. Más tarde se manda otra vez, la base contesta lo mismo y entonces se escribe.
+
 **Se borra solo con una respuesta final de la base.** Si se cortó después de guardar y antes de contestar, la manda otra vez con el mismo identificador y recibe la misma respuesta.
 
 **Ya no avisa el teléfono** que algo no se guardó, ni a los 10 minutos: lo hace la base, desde la parte 2. Suena lo mismo y a los mismos.
@@ -184,7 +190,8 @@ La primera vez que se abre, pasa los cuadernos viejos de **todas** las personas 
 | **Pánico y "fue un error"** | **No pasan.** Se quedan en `lib/screens/guard/guard_store.dart`, que conserva una cola chica solo para esos dos y los manda como hoy. No cuentan como faltantes |
 | Último latido | No pasa. Sigue en su lugar |
 
-- Lo de otra persona queda a su nombre y espera a que ella entre, como hoy.
+- Lo de otra persona queda a su nombre y espera a que ella entre, como hoy. También su último "Se guardó": lo manda ella cuando entre, porque la base solo cierra los avisos de quien llama.
+- **Se pasa renglón por renglón.** El que no se entienda se aparta sin borrarlo y queda reportado como fallo de la app; los demás pasan. Ninguno puede dejar a la app sin cartero.
 - Si el aviso "Todavía no se guarda" ya había sonado, la anotación lo dice y al entrar se cierra solo.
 - **Casi todo lo viejo va sin contador del teléfono:** la base lo trata como a la app anterior, igual que si hubiera subido un día antes.
 - Un teléfono sin actualizar sigue subiendo por las funciones de siempre. No se bloquea a nadie por versión.
@@ -232,6 +239,7 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 - `lib/screens/guard/no_entry_notice.dart`, `lib/screens/guard/guard_checklist.dart`, `lib/screens/guard/guard_home.dart` y `lib/screens/guard/guard_alert_chat.dart`: preguntan al cuaderno qué pasó con lo que se tocó
 - `public.note_send` y `public.note_apply`: preguntan a `private.note_after`
 - `public.note_send`: llama a `private.note_left_post` al recibir una entrega, y dice si avisó
+- `private.note_left_post`: esa entrega empieza de cero. No hereda del cambio el aviso "Todavía no se guarda", así que al entrar no lo cierra: ese aviso es del cambio, que sigue por revisar
 - `private.note_open`: recibe el aviso de un archivo dañado
 - `private.note_inbox`: detrás de cuál va y de qué manera, y el detalle de la respuesta
 - `public.note_send`: lo repetido devuelve también ese detalle
@@ -274,6 +282,8 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | Guarda | Falla del sistema, menos de 10 minutos | "1 registro no se ha podido guardar. Es una falla del sistema, no de su señal. Se sigue intentando solo. Si sigue así 10 minutos, se le avisa a su supervisor." |
 | Guarda | Lo mismo, 10 minutos o más | "1 registro no se ha podido guardar. Es una falla del sistema, no de su señal. Se sigue intentando solo. Su supervisor ya fue avisado." |
 | Todos | El teléfono no tiene espacio | "No se guardó: el teléfono está lleno. Borre fotos o videos y toque otra vez." Lo escrito se queda en la pantalla |
+| Todos | La foto que acaba de tomar no se puede leer | "No se pudo leer la foto. Tómela otra vez." Lo escrito se queda en la pantalla |
+| Todos | La base ya contestó y en el teléfono no cabe la respuesta | "1 registro ya llegó al sistema, pero en este teléfono no cabe la respuesta. Borre fotos o videos. No se ha perdido." |
 | Todos | Todo subió | "Todo enviado" |
 | Garita | Falta subir, no se aceptó, o no hay espacio | Los mismos del guarda, sin nombrar al supervisor: a la garita esos avisos hoy no le suenan a nadie. Donde el guarda lee "Llame a su supervisor", la garita lee "Avise a la administración." |
 | Quien va a cubrir | Sin señal, no contó o no se aceptó | Los de hoy, sin cambio |
@@ -310,7 +320,7 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C23 | "Llegué" con la llave del pánico vencida: la renueva y entra, sin volver a pedir el QR | `test/note_sender_test.dart` |
 | C24 | "No puedo llegar" y después "Me atraso" del mismo envío: en ese orden | `test/note_sender_test.dart` |
 | C25 | Una llegada rechazada: la persona lee por qué, y en la base queda con su hora y su foto | `supabase/tests/puerta_respuestas.sql` |
-| C26 | La garita anota ingreso con foto y salida sin señal: suben con su sesión | `test/note_sender_test.dart` |
+| C26 | La garita anota ingreso con foto y salida sin señal: suben con su sesión. Abriendo la app de verdad, con señal y sin ella, su cartero trabaja | `test/note_sender_test.dart` y `test/cuaderno_pantalla_test.dart` |
 | C27 | Actualiza con los cuatro cuadernos viejos llenos, de dos personas: pasa todo, con dueño, hora y orden | `test/pasar_cuadernos_test.dart` |
 | C28 | La app muere en cada punto de ese paso: nada falta ni se repite | `test/pasar_cuadernos_test.dart` |
 | C29 | Actualiza con un pánico en la cola vieja: sale por su carril | `test/pasar_cuadernos_test.dart` |
@@ -351,6 +361,13 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C64 | Un registro no aceptado que no le avisa a nadie: la respuesta lo dice, y la pantalla pide llamar | `supabase/tests/puerta_respuestas.sql` y `test/cuaderno_pantalla_test.dart` |
 | C65 | El parte y su pánico sin señal: el parte sale después del pánico y queda en su caso; lo demás no espera. Si el pánico se rechazó para siempre, el parte sale | `test/note_sender_test.dart` |
 | C66 | La entrega que arma la base y el aviso de quien llegó, a la vez que cada acción que toma el sitio o un puesto: ningún choque | `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` |
+| C67 | Ana entra mientras sube una foto de Beto, o entre un intento y el siguiente: lo de Beto sigue pendiente a su nombre, no se borra, y sube cuando él entra. Lo de Ana sale | `test/note_sender_test.dart` |
+| C68 | Lo mismo en la base: la sesión de Ana con algo de Beto, con su dueño dicho. Contesta que espera a su dueño y no escribe nada; la foto, igual | `supabase/tests/puerta_respuestas.sql` |
+| C69 | Teléfono lleno y una que queda por revisar: su foto se borra, ella se aparta, la siguiente sale, también la que va detrás de ella (un cambio por revisar y su entrega), y la pantalla lo dice. Si la app se reinicia, se repite y recibe lo mismo. Al haber espacio, queda su renglón | `test/note_sender_test.dart` |
+| C70 | Un renglón viejo que no se entiende, entre otros: se aparta sin borrarlo; pasan los demás y sale lo nuevo. Un elemento que ni siquiera es un registro no borra el resto | `test/pasar_cuadernos_test.dart` |
+| C71 | El "Se guardó" viejo de otra persona no sale con la sesión de quien entró: espera a su dueña | `test/pasar_cuadernos_test.dart` |
+| C72 | El cambio tenía "Todavía no se guarda" y quedó por revisar; se va, y la entrega que arma la base entra: ese aviso sigue abierto | `supabase/tests/puerta_dependencias.sql` |
+| C73 | La foto recién tomada no se puede leer: dice que la tome otra vez, no que el teléfono está lleno | `test/cuaderno_pantalla_test.dart` |
 
 Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 
@@ -358,8 +375,8 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 
 | Regla | Qué cumple | Casos |
 |---|---|---|
-| Base 33 | Un solo cuaderno, todo sube, se ve qué falta y se borra solo con respuesta | C1 a C8, C27, C28, C54 |
-| Base 32 | En un teléfono compartido cada quien ve lo suyo | C27 |
+| Base 33 | Un solo cuaderno, todo sube, se ve qué falta y se borra solo con respuesta | C1 a C8, C27, C28, C54, C69, C70 |
+| Base 32 | En un teléfono compartido cada quien ve lo suyo, y nada sube a nombre de otro | C27, C67, C68, C71 |
 | Base 4 | Quien no puede recibir sabe a quién llamar | C20, C33, C53 |
 | R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25, C46, C58, C63, C64 |
 | R7 | El orden de los movimientos de puesto | C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62 |
@@ -381,7 +398,9 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 - al dejar un registro sin aplicar, lo que iba detrás queda suelto y se puede aplicar. Hoy el teléfono hacía lo mismo al sacar el cambio de su cola;
 - en la lista, lo que va detrás espera a lo de antes, para que nadie aplique en desorden;
 - la pantalla dice "su supervisor ya tiene el aviso" solo cuando la base avisó;
-- el parte espera a su pánico, como hoy.
+- el parte espera a su pánico, como hoy;
+- un renglón viejo que no se entiende al actualizar se aparta sin borrarlo y queda reportado como fallo de la app. Nadie lo lee en su pantalla, igual que hoy;
+- lo de Beto que salga con la sesión de Ana después de 48 horas queda "por revisar" con los dos nombres, como ya dice el diseño de la puerta.
 
 **Cambia cuándo le suena al supervisor. Isaac lo ve antes de fusionar:**
 - si un registro del guarda se daña en el teléfono, al supervisor de ese sitio le sale la naranja "No se guardó" de siempre, con qué era y a qué hora. Hoy, con la cola en un solo texto, se perdería sin que nadie lo supiera.
