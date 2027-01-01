@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show ClientException;
+import 'package:saas_dag_app/auth/auth_gate.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/notebook/note_sender.dart';
+import 'package:saas_dag_app/notebook/note_ui.dart';
 import 'package:saas_dag_app/notebook/notebook.dart';
 import 'package:saas_dag_app/notebook/notebook_card.dart';
 import 'package:saas_dag_app/panic/panic.dart';
@@ -283,4 +286,50 @@ void main() {
       await FakeSupabase.closeScreen(t);
     });
   });
+
+  testWidgets('C69 la pantalla dice que no cabe la respuesta', (t) async {
+    await t.runAsync(() async {
+      serverDoor((_) => const {'answer': 'por_revisar', 'reason': 'sin turno ahí'});
+      files.room = 1;
+      await note('log');
+      await NoteSender.instance.tryNow();
+    });
+    await show(t, Scaffold(body: NotebookCard(store: (await t.runAsync(() => GuardStore.open(me)))!, online: true)));
+    await settle(t);
+    expect(texts(t).join('\n'), contains('1 registro ya llegó al sistema, pero en este teléfono no cabe la respuesta. Borre fotos o videos. No se ha perdido.'));
+    await FakeSupabase.closeScreen(t);
+  });
+
+  testWidgets('C73 la foto que no se puede leer se toma otra vez: no dice que el teléfono está lleno', (t) async {
+    Object? kept = 'algo';
+    await show(t, Builder(builder: (c) => TextButton(onPressed: () async => kept = await saving<Note>(c, () => throw const BadPhoto()), child: const Text('guardar'))));
+    await t.tap(find.text('guardar'));
+    await settle(t);
+    expect(texts(t), contains('No se pudo leer la foto. Tómela otra vez.'));
+    expect(texts(t).join('\n'), isNot(contains('lleno')));
+    await t.tap(find.text('Entendido'));
+    await settle(t);
+    expect(kept, isNull);
+    await FakeSupabase.closeScreen(t);
+  });
+
+  // De último: cambia la sesión de las demás.
+  for (final online in [true, false]) {
+    testWidgets('C26 la garita abre la app ${online ? 'con' : 'sin'} señal: lo que anota sale', (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      NoteSender.instance.stop();
+      FakeSupabase.auth = (_) => FakeSupabase.json(200, FakeSupabase.session(meta: {'kind': 'gate'}));
+      await t.runAsync(FakeSupabase.signIn);
+      if (!online) FakeSupabase.answers['profiles'] = (Uri _) => throw ClientException('sin red');
+      final got = serverDoor();
+      await show(t, const AuthGate(), size: const Size(420, 3000));
+      await settle(t);
+      await note('gate_entry');
+      await t.pump(const Duration(minutes: 2));
+      await settle(t);
+      expect([for (final n in got) (n['p_kind'], n['p_owner'])], [('gate_entry', me)]);
+      await FakeSupabase.closeScreen(t);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 }

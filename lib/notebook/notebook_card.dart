@@ -48,6 +48,11 @@ class NotebookCard extends StatelessWidget {
             'Hay ${_n(sender.stuckOld, 'registro guardado que no puede salir', 'registros guardados que no pueden salir')}: el teléfono está lleno. '
             'Borre fotos o videos. ${sender.stuckOld == 1 ? 'No se ha perdido.' : 'No se han perdido.'}',
             onTap: sender.tryNow),
+      if (book.unwrittenOf(store.person).length case final k when k > 0)
+        _card(gRed, Icons.sd_card_alert_rounded,
+            '${_n(k, 'registro ya llegó', 'registros ya llegaron')} al sistema, pero en este teléfono no cabe la respuesta. '
+            'Borre fotos o videos. ${k == 1 ? 'No se ha perdido.' : 'No se han perdido.'}',
+            onTap: sender.tryNow),
       if (start != null)
         _card(
           gOrange,

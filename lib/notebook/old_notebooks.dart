@@ -16,8 +16,9 @@ class OldNotebooks {
   static final _guard = RegExp(r'^guard1:(gate:)?([0-9a-f-]{36}):(outbox|rejected)$');
   static final _cover = RegExp(r'^(entry_outbox|cant_arrive_outbox)_([0-9a-f-]{36})$');
 
-  /// Cuántas no caben todavía. [savedNotice] sube por última vez un "Se guardó" de la app anterior; lanza si no pudo.
-  static Future<int> bring(Notebook book, {required Future<void> Function(Map<String, dynamic> params) savedNotice}) async {
+  /// Cuántas no caben todavía. [savedNotice] sube por última vez un "Se guardó" de la app anterior; lanza si no pudo. Solo los de [me],
+  /// que es quien entró: la base cierra los avisos de quien llama, y los de otra persona esperan a que ella entre.
+  static Future<int> bring(Notebook book, String me, {required Future<void> Function(Map<String, dynamic> params) savedNotice}) async {
     final p = await SharedPreferences.getInstance();
     final keys = p.getKeys().where((k) => _guard.hasMatch(k) || _cover.hasMatch(k)).toList()..sort();
     final people = {for (final k in keys) (_guard.firstMatch(k) ?? _cover.firstMatch(k))!.group(2)!};
@@ -25,9 +26,9 @@ class OldNotebooks {
     for (final person in people) {
       final queues = [
         for (final k in keys)
-          if (k.contains(person)) (key: k, rows: _rows(p, k)),
+          if (k.contains(person)) (key: k, rows: [for (final x in _list(p, k) ?? const []) _understood(k, x)].nonNulls),
       ];
-      final moving = _inOrder([for (final q in queues) [for (final r in q.rows) ..._read(q.key, r)]]);
+      final moving = _inOrder([for (final q in queues) [for (final r in q.rows) ...r]]);
       try {
         for (final o in moving) {
           await o.into(book, person);
@@ -42,7 +43,7 @@ class OldNotebooks {
         continue;
       }
       for (final q in queues) {
-        await _clear(p, q.key, savedNotice);
+        await _clear(p, q.key, person == me ? savedNotice : null);
       }
       for (final o in moving) {
         if (o.photo != null) await deletePhoto(o.photo!);
@@ -51,20 +52,21 @@ class OldNotebooks {
     return left;
   }
 
-  static bool _broken(SharedPreferences p, String key) {
+  /// Los renglones, como estén. Vacío: ni siquiera es una lista.
+  static List<dynamic>? _list(SharedPreferences p, String key) {
     try {
-      return jsonDecode(p.getString(key) ?? '[]') is! List;
-    } on FormatException {
-      return true;
+      return jsonDecode(p.getString(key) ?? '[]') as List;
+    } catch (_) {
+      return null; // se aparta entero, y ahí se reporta
     }
   }
 
-  static List<Map<String, dynamic>> _rows(SharedPreferences p, String key) {
+  /// Un renglón, leído. Vacío: no se entiende. Cada uno se lee aparte: uno malo no detiene a los demás.
+  static List<_Old>? _understood(String key, Object? x) {
     try {
-      return [for (final x in jsonDecode(p.getString(key) ?? '[]') as List) Map<String, dynamic>.from(x as Map)];
-    } catch (e, st) {
-      ErrorReporter.report(StateError('un cuaderno de la app anterior no se puede leer'), st, area: 'cuaderno');
-      return const [];
+      return _read(key, Map<String, dynamic>.from(x as Map));
+    } catch (_) {
+      return null; // se aparta sin borrarlo, y ahí se reporta
     }
   }
 
@@ -82,23 +84,27 @@ class OldNotebooks {
 
   /// El pánico y su "fue un error" se quedan: los lleva su propia cola. Entre leer y escribir no se espera nada: un pánico que se
   /// apriete mientras tanto no se puede perder.
-  static Future<void> _clear(SharedPreferences p, String key, Future<void> Function(Map<String, dynamic>) savedNotice) async {
-    bool notice(Map<String, dynamic> r) => r['kind'] == 'op_saved' && _guard.hasMatch(key);
+  static Future<void> _clear(SharedPreferences p, String key, Future<void> Function(Map<String, dynamic>)? savedNotice) async {
+    bool notice(Object? r) => r is Map && r['kind'] == 'op_saved' && r['params'] is Map && _guard.hasMatch(key);
+    bool panic(Object? r) => r is Map && panicKinds.contains(r['kind']);
     final later = <Object?>{};
-    for (final r in _rows(p, key).where(notice)) {
+    for (final r in (_list(p, key) ?? const []).where(notice)) {
       try {
-        await savedNotice(Map<String, dynamic>.from(r['params'] as Map));
+        savedNotice == null ? later.add(r['id']) : await savedNotice(Map<String, dynamic>.from(r['params'] as Map));
       } catch (_) {
         later.add(r['id']); // sin señal: se intenta la próxima vez
       }
     }
-    if (_broken(p, key)) {
-      await p.setString('apartado:$key', p.getString(key)!); // no se entiende: se aparta sin borrarlo
-      await p.remove(key);
-      return;
+    final read = _list(p, key);
+    final odd = read == null ? [p.getString(key)] : [for (final r in read) if (!panic(r) && _understood(key, r) == null) r];
+    if (odd.isNotEmpty) {
+      // Si no cabe lo apartado, todo se queda como está.
+      if (!await p.setString('apartado:$key', jsonEncode([...?_list(p, 'apartado:$key'), ...odd]))) return;
+      ErrorReporter.report(StateError('${odd.length} de un cuaderno de la app anterior no se entienden'), StackTrace.current, area: 'cuaderno');
     }
-    final rows = _rows(p, key);
-    final stay = [for (final r in rows) if (panicKinds.contains(r['kind']) || notice(r) && later.contains(r['id'])) r];
+    // Se lee otra vez: de aquí a escribir no se espera nada.
+    final rows = _list(p, key) ?? const [];
+    final stay = [for (final r in rows) if (panic(r) || notice(r) && later.contains(r['id'])) r];
     if (stay.isEmpty) {
       await p.remove(key);
     } else if (stay.length < rows.length) {
@@ -113,8 +119,9 @@ class OldNotebooks {
 
   static List<_Old> _ofGuard(Map<String, dynamic> j, {required bool rejected}) {
     final kind = j['kind'] as String;
-    if (kind == 'op_saved' || panicKinds.contains(kind)) return const [];
+    if (panicKinds.contains(kind)) return const [];
     final params = Map<String, dynamic>.from(j['params'] as Map);
+    if (kind == 'op_saved') return const [];
     final told = j['reported'] == true;
     return [
       _Old(

@@ -11,6 +11,11 @@ class NotSaved implements Exception {
   String toString() => 'no se guardó en el teléfono: $why';
 }
 
+/// La foto recién tomada no se puede leer. No es falta de espacio: hay que tomarla otra vez.
+class BadPhoto extends NotSaved {
+  const BadPhoto([super.why]);
+}
+
 /// Dónde están los archivos del cuaderno. En el teléfono, una carpeta privada que no viaja en la copia de Google; en el navegador, el
 /// almacenamiento de la página. Escribir y guardar una foto lanzan [NotSaved] si no quedó.
 abstract interface class NotebookFiles {

@@ -5,12 +5,16 @@ import 'note_sender.dart';
 import 'notebook.dart';
 
 const notSavedText = 'El teléfono está lleno. Borre fotos o videos y toque otra vez.';
+const badPhotoText = 'No se pudo leer la foto. Tómela otra vez.';
 
-/// Guarda lo que la persona acaba de tocar. Si el teléfono está lleno lo dice y devuelve vacío: la pantalla se queda como está, con lo
-/// escrito.
+/// Guarda lo que la persona acaba de tocar. Si el teléfono está lleno, o la foto no sirve, lo dice y devuelve vacío: la pantalla se
+/// queda como está, con lo escrito.
 Future<T?> saving<T extends Object>(BuildContext context, Future<T> Function() save) async {
   try {
     return await save();
+  } on BadPhoto {
+    if (context.mounted) await tell(context, 'No se guardó', badPhotoText);
+    return null;
   } on NotSaved {
     if (context.mounted) await tell(context, 'No se guardó', notSavedText);
     return null;

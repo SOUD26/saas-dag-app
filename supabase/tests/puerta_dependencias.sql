@@ -174,6 +174,14 @@ begin
     r := puerta.t(r, 'C49 la de Portón sigue su camino y al supervisor le sale la otra, con ' || (array['22023', 'P0001'])[i] || ' (' || e || ')', e = 'por_revisar' and pg_temp.avisos(d, 'No se guardó: Entrega del puesto anterior%') = 1 and pg_temp.avisos(d, 'No se guardó: Cambio de puesto%') = 1);
   end loop;
 
+  -- ── C72: el cambio tenía "Todavía no se guarda" y quedó por revisar; entra la entrega que arma la base ──
+  d := pg_temp.dia(); select array_agg(gen_random_uuid()) into k from generate_series(1, 2); perform pg_temp.manda(d, k[1], 'rotate', pg_temp.mueve((d.c).po, d.porton, k[1]), '30 minutes');
+  perform puerta.como((d.c).g); perform public.report_rejected_op(k[1], (d.c).s, 'rotate', 'Cambio de puesto', 'el servidor no lo ha podido guardar; el teléfono lo sigue intentando', now() - interval '20 minutes', true); execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
+  execute 'update private.note_inbox set told_failing = true, first_failed_at = now() - interval ''20 minutes'' where id = $1' using k[1];
+  e := pg_temp.manda(d, k[2], 'handover', pg_temp.acta(d.porton, 'delivery', k[2], k[1]), '10 minutes');
+  select count(*) into n from public.alerts where company_id = (d.c).co and resolved_at is null and title like 'Todavía no se guarda%';
+  r := puerta.t(r, 'C72 Garita queda entregada y el aviso del cambio sigue abierto (' || e || ', abiertos ' || n || ')', e = 'por_revisar' and pg_temp.entregas(d, (d.c).po) = 1 and n = 1 and pg_temp.fila(k[1]) ->> 'told_failing' = 'true');
+
   -- ── C62: la entrega de Garita falla ──
   foreach e2 in array array['XX000', '55P03', '57014'] loop
     d := pg_temp.dia(); select array_agg(gen_random_uuid()) into k from generate_series(1, 2); perform pg_temp.manda(d, k[1], 'rotate', pg_temp.mueve((d.c).po, d.porton, k[1]), '30 minutes'); n := pg_temp.avisos(d);

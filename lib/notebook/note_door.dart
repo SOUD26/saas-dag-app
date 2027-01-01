@@ -88,7 +88,7 @@ class SupabaseDoor extends NoteDoor {
     final j = await _note(n);
     try {
       return _read(await supabase.rpc('note_send', params: {
-        'p_id': j['id'], 'p_kind': j['kind'], 'p_data': j['data'], 'p_said': j['said'], 'p_clock': j['clock'],
+        'p_id': j['id'], 'p_kind': j['kind'], 'p_data': j['data'], 'p_said': j['said'], 'p_clock': j['clock'], 'p_owner': j['owner'],
       }).timeout(const Duration(seconds: 20)) as Map);
     } on PostgrestException catch (e) {
       if (_closed(e.code)) throw DoorClosed(expired: e.code != '42501');
@@ -101,6 +101,7 @@ class SupabaseDoor extends NoteDoor {
   static Future<Map<String, dynamic>> _note(Note n) async => {
         'id': n.id,
         'kind': n.kind,
+        'owner': n.person, // si otra persona entró mientras salía, la base no se lo pone a ella
         // Vacía = todavía no tiene llave: la base contesta que espera, y se pide una.
         'data': n.kind == 'cover_arrive' ? {...n.toSend, 'p_ticket': await PanicTicket.tokenFor(n.person) ?? ''} : n.toSend,
         'said': n.at.toUtc().toIso8601String(),
@@ -116,7 +117,11 @@ class SupabaseDoor extends NoteDoor {
       );
 
   @override
-  Future<void> renewKey(String person) async => PanicTicket.refresh(person, phoneKey: await PhoneId.get());
+  Future<void> renewKey(String person) async {
+    final key = await PhoneId.get();
+    // La llave sale a nombre de la sesión que haya: con la de otra persona no se pide.
+    if (supabase.auth.currentUser?.id == person) await PanicTicket.refresh(person, phoneKey: key);
+  }
 
   @override
   Future<void> savedNotice(Map<String, dynamic> params) => supabase.rpc('report_op_saved', params: params).timeout(const Duration(seconds: 20));

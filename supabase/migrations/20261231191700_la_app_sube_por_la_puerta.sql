@@ -224,6 +224,8 @@ begin
         if not exists (select 1 from private.post_people(v_from) o where o.guard_id = p_note.person_id and o.reception_id is not null) then return; end if;
         -- Es el cambio, leído como entrega: la anotación en curso sigue siendo él, y de ahí sale la hora.
         n.kind := 'handover';
+        -- Empieza de cero: un "Todavía no se guarda" es del cambio, que sigue por revisar, y no se cierra porque entre esta entrega.
+        n.told_failing := false; n.first_failed_at := null;
         select x.* into r from private.note_run(n, jsonb_build_object('p_client_id', n.body -> 'p_client_id', 'p_post_id', v_from, 'p_kind', 'delivery', 'p_items', n.body -> 'p_from_items',
           'p_shift_id', n.body -> 'p_shift_id', '_label', 'Entrega del puesto anterior'), p_alert => md5(n.id::text || '|left')::uuid) x;
         if r.answer = 'otra_vez' then answer := r.answer; reason := r.reason; end if;

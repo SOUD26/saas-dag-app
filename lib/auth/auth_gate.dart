@@ -134,7 +134,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     });
     NoteSender.instance.stop();
     if (userId == null) return;
-    if (_isGate) unawaited(NoteSender.instance.start(userId));
+    _post(null);
     final saved = await ProfileCache.read(userId);
     if (!mounted || userId != _userId) return;
     if (saved != null) {
@@ -209,9 +209,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
   }
 
-  /// El cartero lleva lo que esta persona guardó en el teléfono. Cliente y condómino no guardan nada. Con la cuenta desactivada no se
-  /// manda y se queda guardado.
+  /// Único lugar que dice de quién es el cartero, que lleva lo que esta persona guardó en el teléfono. La garita no tiene ficha. Cliente y
+  /// condómino no guardan nada. Con la cuenta desactivada no se manda y se queda guardado.
   void _post(Profile? p) {
+    if (_isGate) return unawaited(NoteSender.instance.start(supabase.auth.currentUser!.id));
     const roles = {AppRole.guard, AppRole.supervisor, AppRole.companyAdmin};
     p != null && p.active && roles.contains(p.role) ? unawaited(NoteSender.instance.start(p.id, role: p.role)) : NoteSender.instance.stop();
   }

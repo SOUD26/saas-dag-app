@@ -12,7 +12,7 @@ import 'note.dart';
 import 'notebook_files.dart';
 
 export 'note.dart';
-export 'notebook_files.dart' show NotSaved;
+export 'notebook_files.dart' show BadPhoto, NotSaved;
 
 /// El único cuaderno de este teléfono: todo lo anotado que espera una respuesta final del servidor, en el orden en que se tocó, y lo que
 /// contestó. Una anotación, un archivo. Cada quien ve solo lo suyo. Lo manda `NoteSender`.
@@ -100,7 +100,10 @@ class Notebook extends ChangeNotifier {
   }
 
   /// Lo que falta por subir, en orden.
-  List<Note> pendingOf(String person) => [for (final n in _notes) if (n.end == null && n.person == person) n];
+  List<Note> pendingOf(String person) => [for (final n in _notes) if (isPending(n.id) && n.person == person) n];
+
+  /// El servidor ya contestó, pero en el teléfono no cabe la respuesta. Ya no frena a lo que iba detrás.
+  List<Note> unwrittenOf(String person) => [for (final n in _notes) if (n.end == null && n.person == person && _ends.containsKey(n.id)) n];
 
   /// Lo que el servidor contestó y la persona todavía no lee: lo que quedó por revisar y lo que no se aceptó.
   List<Note> answeredOf(String person) => [for (final n in _notes) if (n.end != null && n.person == person) n];
@@ -108,7 +111,7 @@ class Notebook extends ChangeNotifier {
   /// Una respuesta final acaba de llegar.
   Stream<Note> get answered => _answered.stream;
 
-  bool isPending(String id) => _notes.any((n) => n.id == id && n.end == null);
+  bool isPending(String id) => !_ends.containsKey(id) && _notes.any((n) => n.id == id && n.end == null);
 
   NoteEnd? endOf(String id) => _ends[id];
 
@@ -181,7 +184,19 @@ class Notebook extends ChangeNotifier {
     bool told = false,
     NoteEnd? end,
   }) async {
-    if (_notes.any((n) => n.id == id)) return;
+    if (_notes.any((n) => n.id == id) || !_keeping.add(id)) return;
+    try {
+      await _keep(id, person, kind, label, data, at, site, photo, clock, told, end);
+    } finally {
+      _keeping.remove(id);
+    }
+  }
+
+  /// Las que se están pasando ahora: si entra otra persona a la mitad, la misma no se pasa dos veces.
+  final _keeping = <String>{};
+
+  Future<void> _keep(String id, String person, String kind, String label, Map<String, dynamic> data, DateTime at, Object? site, String? photo,
+      Map<String, dynamic>? clock, bool told, NoteEnd? end) async {
     final has = photo != null && await readPhoto(photo) != null; // si ya no está, la anotación va sola y la base dice qué pasa
     if (has) await _files.putPhoto(id, photo);
     final n = Note(
@@ -262,37 +277,58 @@ class Notebook extends ChangeNotifier {
 
   Future<Uint8List?> photoOf(Note n) => _files.photo(n.id);
 
-  /// Respuesta final. Primero queda escrita y después se borra lo pendiente, con su foto.
-  Future<void> finish(Note n, NoteEnd end) async {
+  /// Respuesta final. Primero queda escrita y después se borra lo pendiente. Su foto se borra antes: ya está en el servidor, y eso da
+  /// espacio. Falso: no cabe la respuesta ([unwrittenOf]); se pide otra vez más tarde.
+  Future<bool> finish(Note n, NoteEnd end) async {
+    final first = !_ends.containsKey(n.id);
     _ends[n.id] = end;
     final done = n.withEnd(end);
-    final shown = done.toTell;
-    if (shown) await _files.write(done.name, jsonEncode(done.toJson()));
-    await _forget(n);
-    if (shown) {
+    await _files.deletePhoto(n.id);
+    final fits = await _write(n, done);
+    if (first) _answered.add(done);
+    notifyListeners();
+    return fits;
+  }
+
+  Future<bool> _write(Note n, Note done) async {
+    final end = done.end!;
+    // Dónde va la foto de una llegada lo contesta la base al recibirla. Va antes: después de borrar la llegada ya nadie lo diría.
+    var fits = true;
+    if (end.result case {'photo_path': final String path}) {
+      for (final p in _notes.where((p) => p.end == null && p.after == n.id && p.kind == 'cover_photo').toList()) {
+        fits = await _rewrite(p, p.withData({...p.data, 'path': path})) && fits;
+      }
+    }
+    if (!fits) return false;
+    try {
+      if (done.toTell) await _files.write(done.name, jsonEncode(done.toJson()));
+      await _forget(n);
+    } on NotSaved {
+      return false;
+    }
+    if (done.toTell) {
       _notes..add(done)..sort((a, b) => a.seq.compareTo(b.seq));
     }
     // Un inicio o una recepción que entró deja atrás a los de la misma clase que antes no entraron.
     if (end.answer == NoteAnswer.applied && (n.kind == 'verification' || n.kind == 'handover')) {
       await _drop((o) => o.person == n.person && o.kind == n.kind && o.data['p_kind'] == n.data['p_kind'] && o.seq < n.seq && o.end != null);
     }
-    // Dónde va la foto de una llegada lo contesta la base al recibirla.
-    if (end.result case {'photo_path': final String path}) {
-      for (final p in _notes.where((p) => p.end == null && p.after == n.id && p.kind == 'cover_photo').toList()) {
-        await _rewrite(p, p.withData({...p.data, 'path': path}));
-      }
-    }
-    _answered.add(done);
-    notifyListeners();
+    return true;
   }
 
-  Future<void> _rewrite(Note old, Note now) async {
-    if (!old.damaged) await _files.write(now.name, jsonEncode(now.toJson()));
+  /// Vale desde ya. Falso: no cupo en los archivos, y al abrir la app otra vez dirá lo de antes.
+  Future<bool> _rewrite(Note old, Note now) async {
     _notes[_notes.indexOf(old)] = now;
+    if (old.damaged) return true;
+    try {
+      await _files.write(now.name, jsonEncode(now.toJson()));
+      return true;
+    } on NotSaved {
+      return false;
+    }
   }
 
   Future<void> _forget(Note n) async {
-    _notes.remove(n);
     // Lo dañado se aparta y no se borra.
     if (n.damaged) {
       await _files.rename(n.name, 'apartado~${n.name}');
@@ -300,6 +336,7 @@ class Notebook extends ChangeNotifier {
       await _files.delete(n.name);
     }
     await _files.deletePhoto(n.id);
+    _notes.remove(n);
   }
 
   /// La base contestó que falla solo esta ([told]: y que ya avisó).

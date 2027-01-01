@@ -43,7 +43,7 @@ void main() {
       };
 
   final notices = <Map<String, dynamic>>[];
-  Future<int> bring(Notebook b) => OldNotebooks.bring(b, savedNotice: (p) async => notices.add(p));
+  Future<int> bring(Notebook b, [String me = beto]) => OldNotebooks.bring(b, me, savedNotice: (p) async => notices.add(p));
   Future<Map<String, Object?>> left() async {
     final p = await SharedPreferences.getInstance();
     return {for (final k in p.getKeys()) k: p.get(k)};
@@ -138,6 +138,36 @@ void main() {
   test('Un cuaderno viejo que no se entiende se aparta sin borrarlo', () async {
     SharedPreferences.setMockInitialValues({'guard1:$beto:outbox': '[{"id":"a me'});
     expect(await bring(await Notebook.openForTest(MemoryFiles())), 0);
-    expect(await left(), {'apartado:guard1:$beto:outbox': '[{"id":"a me'});
+    expect(await left(), {'apartado:guard1:$beto:outbox': jsonEncode(['[{"id":"a me'])});
+  });
+
+  test('C70 un renglón que no se entiende, entre otros: se aparta sin borrarlo y los demás pasan', () async {
+    final bad = {'id': 'mal', 'kind': 'log', 'at': ten.toIso8601String()}, sos = op('sos', 'panic', 1);
+    final key = 'guard1:$beto:outbox', saved = op('aviso', 'op_saved', 3);
+    SharedPreferences.setMockInitialValues({key: jsonEncode([op('uno', 'log', 0), bad, 7, sos, saved, op('dos', 'log', 2)]), 'apartado:$key': jsonEncode(['de antes'])});
+    final book = await Notebook.openForTest(MemoryFiles());
+    notices.clear();
+    expect(await bring(book), 0);
+    expect([for (final n in book.pendingOf(beto)) n.id], ['uno', 'dos']);
+    expect(notices.length, 1);
+    final after = {key: jsonEncode([sos]), 'apartado:$key': jsonEncode(['de antes', bad, 7])};
+    expect(await left(), after, reason: 'el pánico sigue donde lo busca su cuaderno, y lo que no se entiende no se pierde');
+    await bring(book);
+    expect(await left(), after);
+    expect(book.pendingOf(beto).length, 2);
+  });
+
+  test('C71 el "Se guardó" de otra persona espera a que ella entre', () async {
+    final key = 'guard1:$beto:outbox', saved = op('aviso', 'op_saved', 3, params: {'p_id': 'z'});
+    SharedPreferences.setMockInitialValues({key: jsonEncode([op('uno', 'log', 0), saved])});
+    final book = await Notebook.openForTest(MemoryFiles());
+    notices.clear();
+    expect(await bring(book, ana), 0);
+    expect(notices, isEmpty);
+    expect(await left(), {key: jsonEncode([saved])});
+    expect([for (final n in book.pendingOf(beto)) n.id], ['uno'], reason: 'lo demás pasa, a su nombre');
+    await bring(book);
+    expect(notices.single['p_id'], 'z');
+    expect(await left(), isEmpty);
   });
 }

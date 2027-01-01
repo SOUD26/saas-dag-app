@@ -35,8 +35,15 @@ class PageFiles implements NotebookFiles {
 
   @override
   Future<void> rename(String from, String to) async {
-    await write(to, await read(from));
+    // Con el navegador lleno no caben los dos a la vez: se quita uno antes de escribir el otro, y si no cabe se devuelve.
+    final text = await read(from);
     await delete(from);
+    try {
+      await write(to, text);
+    } on NotSaved {
+      await write(from, text);
+      rethrow;
+    }
   }
 
   @override
@@ -45,7 +52,7 @@ class PageFiles implements NotebookFiles {
   @override
   Future<void> putPhoto(String id, String path) async {
     final bytes = await kept.readPhoto(path);
-    if (bytes == null) throw const NotSaved('foto ilegible');
+    if (bytes == null) throw const BadPhoto();
     await _put('$_photo$id', base64Encode(bytes));
   }
 

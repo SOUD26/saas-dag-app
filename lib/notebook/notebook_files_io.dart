@@ -70,7 +70,7 @@ class FolderFiles implements NotebookFiles {
     try {
       bytes = await File(path).readAsBytes();
     } on FileSystemException catch (e) {
-      throw NotSaved(e);
+      throw BadPhoto(e);
     }
     await _whole(_photo(id), bytes);
   }

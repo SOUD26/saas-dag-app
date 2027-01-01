@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,7 @@ import 'package:saas_dag_app/notebook/note_door.dart';
 import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/notebook/notebook.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
+import 'package:saas_dag_app/supabase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' show ClientException;
 
@@ -289,6 +292,125 @@ void main() {
     p.door.answer = null;
     await p.wait(46);
     expect(p.door.ids, ['no', 'otro', 'no', 'tarde']);
+    await p.off();
+  });
+
+  testWidgets('C67 entra otra persona mientras sube una foto: lo de Beto sigue a su nombre, lo de Ana sale, y lo suyo sube cuando él vuelve', (t) async {
+    await t.runAsync(() async {
+      Future<void> enters(String who) async {
+        FakeSupabase.auth = (_) => FakeSupabase.json(200, FakeSupabase.session(uid: who));
+        await FakeSupabase.signIn();
+      }
+
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 100 && !done(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      addTearDown(() => FakeSupabase.auth = null);
+      await enters(beto);
+      final book = await Notebook.openForTest(MemoryFiles()), s = NoteSender(door: const SupabaseDoor());
+      addTearDown(s.stop);
+      var change = true;
+      FakeSupabase.answers['/functions/v1/note-photo'] = (Uri _) async {
+        if (change) {
+          change = false;
+          await enters(ana);
+          s.stop();
+          await s.start(ana);
+          await book.add(person: ana, kind: 'log', id: 'deAna', label: 'x', data: const {});
+        }
+        return {'saved': true};
+      };
+      final withSession = <String>[];
+      final got = serverDoor((n) {
+        withSession.add(supabase.auth.currentUser!.id);
+        return const {'answer': 'aplicada'};
+      });
+      await s.start(beto);
+      await book.add(person: beto, kind: 'patrol_photo', id: 'deBeto', label: 'x', data: const {}, photo: 'f');
+      await until(() => got.isNotEmpty);
+      expect([for (final n in got) (n['p_id'], n['p_owner'])], [('deAna', ana)]);
+      expect(withSession, [ana]);
+      expect([for (final n in book.pendingOf(beto)) n.id], ['deBeto']);
+      s.stop();
+      await enters(beto);
+      await s.start(beto);
+      await s.tryNow();
+      await until(() => got.length > 1);
+      expect([for (final n in got) (n['p_id'], n['p_owner'])], [('deAna', ana), ('deBeto', beto)]);
+      expect(withSession.last, beto);
+      expect(book.pendingOf(beto), isEmpty);
+    });
+  });
+
+  testWidgets('C67 la respuesta de Beto llega con Ana adentro: la final vale, y ninguna le toca a Ana sus esperas', (t) async {
+    for (final a in [applied, says(NoteAnswer.again, wait: 300), says(NoteAnswer.wait)]) {
+      final hold = Completer<DoorAnswer>();
+      final p = await Phone.on(t, door: FakeDoor((n) => n.person == beto ? hold.future : applied));
+      await p.start();
+      await p.add('log', id: 'deBeto');
+      await p.wait(0);
+      await p.add('log', id: 'deAna', person: ana);
+      p.sender.stop();
+      await p.start(ana);
+      hold.complete(a);
+      await p.wait(46);
+      expect(p.door.ids, ['deBeto', 'deAna']);
+      expect(p.book.pendingOf(beto).length, a == applied ? 0 : 1);
+      expect(p.sender.trouble, SendTrouble.none);
+      await p.off();
+    }
+  });
+
+  testWidgets('C69 teléfono lleno y un cambio por revisar: se aparta solo, su foto se borra, y su entrega y lo demás salen', (t) async {
+    final files = MemoryFiles();
+    DoorAnswer says2(Note n) => n.id == 'cambio' ? says(NoteAnswer.review, reason: 'sin turno ahí') : applied;
+    var p = await Phone.on(t, files: files, door: FakeDoor(says2));
+    await t.runAsync(() => p.add('rotate', id: 'cambio', photo: 'f'));
+    expect((await p.add('handover', id: 'entrega')).after, 'cambio');
+    await p.add('log', id: 'novedad');
+    files.room = 0;
+    await p.start();
+    await p.wait(46);
+    expect(p.door.ids.toSet(), {'cambio', 'entrega', 'novedad'});
+    expect(files.photos, isEmpty);
+    expect([for (final n in p.book.unwrittenOf(beto)) n.id], ['cambio']);
+    expect(p.book.pendingOf(beto), isEmpty);
+    expect(p.sender.trouble, SendTrouble.none);
+    expect(p.door.ids.where((i) => i != 'cambio').length, 2, reason: 'una vez cada una');
+    await p.off();
+
+    // La app se cierra y se abre: no quedó escrito, se pregunta otra vez y contesta lo mismo. Ya hay espacio.
+    p = await Phone.on(t, files: files..room = null, door: FakeDoor(says2));
+    expect([for (final n in p.book.pendingOf(beto)) n.id], ['cambio']);
+    await p.start();
+    await p.wait(46);
+    expect(p.door.ids, ['cambio']);
+    expect(p.book.unwrittenOf(beto), isEmpty);
+    expect([for (final n in p.book.answeredOf(beto)) (n.id, n.end!.reason)], [('cambio', 'sin turno ahí')]);
+    await p.off();
+  });
+
+  testWidgets('C69 la llegada que no cabe no pierde la dirección de su foto', (t) async {
+    final files = MemoryFiles();
+    final p = await Phone.on(t, files: files, door: FakeDoor((n) => n.kind == 'cover_arrive' ? says(NoteAnswer.applied, result: {'photo_path': 'c/s/x.jpg'}) : applied));
+    await t.runAsync(() => p.add('cover_arrive', id: 'llegue', attached: (kind: 'cover_photo', label: 'Foto', data: const {}, photo: 'f')));
+    files.room = 0;
+    await p.start();
+    await p.wait(46);
+    expect(p.door.sent.firstWhere((n) => n.kind == 'cover_photo').data['path'], 'c/s/x.jpg');
+    await p.off();
+  });
+
+  testWidgets('C70 con un renglón viejo que no se entiende, la app tiene cartero', (t) async {
+    final ok = {'id': 'bien', 'kind': 'log', 'label': 'x', 'at': '2027-01-01T10:00:00', 'params': {}};
+    final p = await Phone.on(t, old: {'guard1:$beto:outbox': jsonEncode([ok, {'id': 'mal', 'kind': 'log', 'at': '2027-01-01T10:00:00'}])});
+    await p.start();
+    await p.add('log', id: 'nueva');
+    await p.wait(301);
+    expect(p.door.ids, unorderedEquals(['bien', 'nueva']));
     await p.off();
   });
 

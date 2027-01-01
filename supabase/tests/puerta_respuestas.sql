@@ -147,5 +147,14 @@ begin
   j := puerta.manda(k2, null, k, 'log', jsonb_build_object('_damaged', true, '_site', c.s, '_label', 'Novedad'), '5 minutes');
   r := puerta.t(r, 'App C64 si no hay a quién avisarle, la respuesta lo dice (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'no_aplicada' and j ->> 'told' = 'false' and not exists (select 1 from public.alerts where company_id = c.co));
 
+  -- ── C68: entra Ana mientras salía algo de Beto, con su dueño dicho ──
+  c := latido.caso(); k := gen_random_uuid(); k2 := puerta.otro_guarda(c, 'Ana'); k3 := gen_random_uuid();
+  j := puerta.manda(k2, null, k, 'log', puerta.novedad(c, k), '5 minutes', null, c.g);
+  r := puerta.t(r, 'App C68 espera a su dueño y no escribe nada (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'espera' and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k)) = '0' and not exists (select 1 from public.site_log where company_id = c.co and body = puerta.novedad(c, k) ->> 'p_body'));
+  perform puerta.como(k2); execute 'select public.note_photo_open(p_id => $1, p_kind => ''patrol_photo'', p_data => ''{}'', p_said => now(), p_clock => null, p_key => null, p_owner => $2)' into j2 using k3, c.g; execute 'reset role'; perform set_config('request.jwt.claims', '{}', true);
+  r := puerta.t(r, 'App C68 su foto, igual (' || coalesce(j2::text, '') || ')', j2 ->> 'answer' = 'espera' and j2 ->> 'path' is null and puerta.dice(format('select count(*) from private.note_inbox where id = %L', k3)) = '0');
+  j := puerta.manda(c.g, null, k, 'log', puerta.novedad(c, k), '5 minutes', null, c.g);
+  r := puerta.t(r, 'App C68 y al volver él, entra a su nombre (' || coalesce(j::text, '') || ')', j ->> 'answer' = 'aplicada' and puerta.dice(format('select person_id from private.note_inbox where id = %L', k)) = c.g::text);
+
   raise exception E'\nINFORME qué contesta la puerta:%', r;
 end $$;

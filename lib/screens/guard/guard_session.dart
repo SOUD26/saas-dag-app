@@ -599,7 +599,6 @@ class GuardSession extends ChangeNotifier {
     final before = _before.remove(n.id);
     final entered = n.end!.answer == NoteAnswer.applied;
     final later = store.pendingNotes.any((o) => o.seq > n.seq && (o.kind == 'handover' || o.kind == 'rotate'));
-    _ownMove = true;
     if (!later && n.kind == 'rotate') {
       final from = n.data['p_from_post'] as String?, to = n.data['p_to_post'] as String?;
       if (store.dutyPostId == (entered ? from : to)) await store.setDuty(entered ? to : from, keepSince: true);
@@ -610,6 +609,7 @@ class GuardSession extends ChangeNotifier {
       }
     }
     await previous;
+    _ownMove = true; // después de la anterior, que lo apaga al terminar
     await refresh();
     _ownMove = false;
   }
