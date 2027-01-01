@@ -7,7 +7,9 @@ module.exports = async (aud) => {
   const { GEO, uuid, dormir, persona, esperar, paso, guarda, sitio, limpiar, soltarTelefonos, pantalla, resultados, entrar } = require('../pendientes')(aud);
   const { ui } = aud;
   const MEDIR = 60; // segundos que se cuenta
-  const TOPE = 1.5; // veces lo que pide el panel solo
+  // Pedidos de más que puede costar el caso abierto en ese rato. Es una cantidad y no "tantas veces el panel": el caso cuesta lo
+  // mismo aunque el panel pida menos (el PR 326 le quitó 6 por minuto, y con el tope en veces salió en rojo sin pedir nada más).
+  const DE_MAS = 13;
   const ROJA = /VER CASO Y MÁS OPCIONES/;
   const admin = persona('company_admin'), supervisor = persona('supervisor'), monitoreo = persona('monitoreo');
   const ga = guarda(1), gb = guarda(2);
@@ -66,7 +68,7 @@ module.exports = async (aud) => {
       aud.anota(`  - ${rol}, con el panel solo: ${decir(porTipo(panel[rol]))}`);
       aud.anota(`  - ${rol}, con el caso abierto: ${decir(veces)}`);
       if (!veces['rpc/alert_case_stamp']) pasados.push(`${rol} no preguntó por el caso: no lo tenía abierto`);
-      if (b > a * TOPE) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}`);
+      if (b > a + DE_MAS) pasados.push(`${rol} pidió ${b} veces y el panel solo ${a}: más de ${DE_MAS} de diferencia`);
       lineas.push(`${rol} ${b} contra ${a}`);
     }
     if (pasados.length) throw new Error(pasados.join(' · '));
