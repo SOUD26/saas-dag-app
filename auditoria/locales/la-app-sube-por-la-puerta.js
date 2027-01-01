@@ -92,11 +92,17 @@ module.exports = async (aud) => {
     await paso('C35-6 Su supervisor lo lee todo en la bitácora del sitio, y nada dos veces', [sup], async () => {
       await ui.tap(sup, /^Activar sonido/, { timeout: 8000 }).catch(() => {});
       await pantalla(sup, /Inicio/);
-      // Cada sitio trae su "Abrir el sitio", en el orden en que se leen.
-      const t0 = await ui.see(sup, /PRUEBA Sin red/, { timeout: 20000 });
-      const orden = (await supervisor.get('sites?select=name')).map((x) => x.name).sort((x, y) => t0.indexOf(x) - t0.indexOf(y));
-      await ui.sinTooltip(sup);
-      await sup.page.getByRole('button', { name: /^Abrir el sitio$/ }).nth(orden.indexOf(S.nombre)).click(); await dormir(6000);
+      // Cada sitio trae su "Abrir el sitio" y el orden cambia con sus alertas: se abren hasta dar con este.
+      await ui.see(sup, /PRUEBA Sin red/, { timeout: 20000 });
+      const cuantos = await sup.page.getByRole('button', { name: /^Abrir el sitio$/ }).count();
+      let abierto = false;
+      for (let i = 0; i < cuantos && !abierto; i++) {
+        await ui.sinTooltip(sup);
+        await sup.page.getByRole('button', { name: /^Abrir el sitio$/ }).nth(i).click(); await dormir(6000);
+        abierto = (await ui.text(sup)).includes(S.nombre);
+        if (!abierto) await ui.tap(sup, /^Atrás$/, { wait: 3000 });
+      }
+      if (!abierto) throw mal(`no encontró la ficha de ${S.nombre}`, await lee(sup));
       try { await ui.tapText(sup, /^Bitácora/, { wait: 4000, timeout: 6000 }); } catch (_) { await ui.tapText(sup, /^Registros$/, { wait: 3000 }); await ui.tapText(sup, /^Bitácora/, { wait: 4000 }); }
       const t = await ui.see(sup, /Bitácora de novedades/, { timeout: 20000 });
       for (const [, texto] of dicho) if (texto && t.split(texto).length !== 2) throw mal(`"${texto}" se lee ${t.split(texto).length - 1} veces y es 1`, t);
