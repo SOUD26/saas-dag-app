@@ -1,0 +1,231 @@
+# Diseño: subir con la app cerrada y en un teléfono compartido
+
+Tercer paso de la parte 3 de "sin perder información" (regla base 33). Va encima de `docs/disenos/la-app-sube-por-la-puerta.md` y no se publica antes: usa el mismo cuaderno y el mismo cartero. Agrega dos cosas: **con qué identidad** sale lo guardado cuando su dueño no tiene la app abierta, y **quién la despierta**.
+
+Solo teléfono Android. La base ya está lista (`docs/disenos/la-puerta-del-cuaderno.md`): **no hay migración.** El pánico no se toca.
+
+## Causa raíz
+
+**Lo que pasa.** Beto trabaja la noche sin señal, entrega y cierra la app. La señal vuelve a las 7:00 AM y nada sube hasta que él abra la app. Si es el teléfono del puesto, entra Juan, y lo de Beto se queda ahí hasta que Beto vuelva a entrar en ese mismo teléfono.
+
+**Por qué.** Nace en el teléfono, en dos lugares. Lo guardado solo sube con la sesión de su dueño, y el teléfono tiene una sola. Y el cartero arranca cuando alguien entra: si no hay pantalla, no hay cartero.
+
+**Qué más sale de ahí:** al salir, la app le pide a Beto esperar la señal con la app abierta; el supervisor que marcó "Llegué" en un túnel y cerró figura como que no llegó.
+
+| Regla | Hoy se decide en | Queda en |
+|---|---|---|
+| Con qué identidad sale cada anotación | 2: `lib/notebook/note_sender.dart` (solo lo de quien entró) y `lib/notebook/note_door.dart` (solo su sesión) | 1, `lib/notebook/note_identity.dart` |
+| Cuándo se despierta la app cerrada para mandar | En ninguna parte | 1, `NoteJob.kt` |
+| Qué se le dice a quien sale con algo sin enviar | 2: `lib/screens/guard/guard_home.dart` lo dice; `lib/widgets/sign_out.dart`, el del supervisor, no dice nada | 1, `lib/widgets/sign_out.dart` |
+
+**Si la llave vale, y para qué hora, lo decide solo la base** (`private.note_key_owner`). El teléfono no lo adivina.
+
+## Función dueña de la regla
+
+- Con qué identidad se manda cada anotación, y cuándo se pide una llave: `lib/notebook/note_identity.dart`
+- Cuándo se despierta la app cerrada para mandar, y si manda ella o la de fondo: `android/app/src/main/kotlin/com/saasdag/saas_dag_app/NoteJob.kt`
+- Guardar, leer y borrar la llave: `android/app/src/main/kotlin/com/saasdag/saas_dag_app/NoteKeyStore.kt`
+- Qué se le dice a quien sale con algo sin enviar: `lib/widgets/sign_out.dart`
+
+## Cómo decide
+
+### La llave en el teléfono
+
+- **Se pide sola** al entrar, por `public.note_key_issue`, con la hora en que entró y el contador del teléfono de ese momento. Si falla, se pide otra vez en cada envío. Con la app abierta más de 7 días, se pide otra para la misma entrada. Nunca frena la entrada ni pregunta nada.
+- **Se guarda cifrada** con una clave de la memoria segura de Android, que no sale del aparato, en la carpeta que Android nunca copia (`noBackupFilesDir`).
+- **Cada anotación dice en qué entrada se hizo:** así se sabe cuál llave le toca, aunque el reloj esté mal. Las que guardó la versión anterior no lo dicen: usan la última llave de esa persona.
+- **Quien ya estaba adentro al actualizar** la pide al abrir la app. Esa vale desde que se pide, porque la hora vieja de su entrada no se puede comprobar. Lo que había anotado antes sale con su sesión, ahí mismo: si hubo señal para la llave, la hay para eso.
+- Se borra cuando esa persona salió y ya no queda nada suyo por subir, o a los 30 días.
+- **La garita no lleva llave y cerrada no sube nada:** es un aparato fijo, con la app siempre abierta. La pantalla lo dice. El navegador tampoco puede.
+
+### Con qué identidad sale cada una
+
+Vale la primera fila que se cumpla:
+
+| | Situación | Sale con |
+|---|---|---|
+| 1 | La app está encendida y la sesión es de su dueño | Su sesión |
+| 2 | Hay llave de esa entrada, y la base no la hizo esperar en la última hora | La llave, como visitante |
+| 3 | La app está encendida, hay otra persona adentro con un rol que anota, y pasaron 48 horas desde el toque | La sesión de esa persona, diciendo de quién es. La base la deja por revisar |
+| 4 | Nada de lo anterior | Espera a su dueño |
+
+- **Con la app cerrada nunca se usa la sesión,** aunque su dueño no haya salido: renovarla desde dos lados a la vez puede cerrarla en pleno turno.
+- **Si la base contesta `espera` a una llave,** se prueba otra vez a la hora o cuando alguien entre en el teléfono. No gasta datos ni lugar en el freno.
+- **"Llegué" necesita además la llave del pánico de su dueño,** que es una por teléfono. Si ya entró otra persona y la reemplazó, espera a su dueño, como hoy.
+- **Un parte de un pánico no sale antes que su pánico.** Con la app cerrada sale solo si el carril del pánico (`PanicLane`) dice que ya llegó. Si no lo sabe, espera a que se abra la app.
+- Con la llave la base no devuelve datos. La foto de una llegada no los necesita: ya lleva el sitio y el número de su llegada, y la ruta la arma la base.
+
+### En qué orden, con varias personas
+
+El número de orden es del teléfono, no de la persona: **primero sale la entrega de Beto y después la recepción de Juan.** Si lo de Beto tiene que esperar, lo de Juan sale igual. En un puesto vale la hora del toque (contrato de turnos, P7), así que lo de Beto entra bien aunque llegue después.
+
+### Quién la despierta
+
+| Cuándo | Cómo |
+|---|---|
+| Sin turno, y vuelve la señal | Una tarea de Android que espera la red, como `TrackJob.kt` |
+| Con turno | El servicio de turno, en su latido de cada 3 minutos, si hay algo guardado y hay red |
+| Se reinicia el teléfono | La misma tarea, que [sobrevive al reinicio](https://developer.android.com/reference/android/app/job/JobInfo.Builder). Corre desde el primer desbloqueo |
+| Se actualiza la app | `BeatReceiver.kt`, que ya recibe ese aviso |
+
+- **La tarea se pone al guardar, no al cerrar:** si Android mata la app de golpe, nadie avisa que se cierra. No frena el toque: no se espera su respuesta. El servicio de turno, el arranque y abrir la app la reponen si falta.
+- **Cuántos faltan, si algo puede salir y el texto lo dice el cuaderno.** Android guarda esa respuesta y la repite; no cuenta por su lado. Sin nada que pueda salir, no hay tarea.
+- **No salen todos a la vez** cuando vuelve la red de una zona: la tarea espera al azar hasta 45 segundos antes de encender nada.
+- Si la base no contesta, termina y pone la siguiente a los 5, 10, 20, 40 y hasta 60 minutos, con una parte al azar. Trabaja 3 minutos como mucho por vez.
+- **Android decide el momento exacto.** Sin turno y con el teléfono quieto puede tardar horas. No se pierde: espera.
+- **Si alguien fuerza el cierre desde Ajustes,** Android no la despierta hasta que la abran. Al abrirla sube todo.
+
+### Quién manda: un solo cartero, uno a la vez
+
+La tarea enciende la app sin pantalla y corre `lib/notebook/note_sender.dart`, el mismo código. **No se escribe un segundo cartero en el lenguaje de Android.**
+
+- **Entra por su propia puerta,** `lib/notebook/note_background.dart`: no arranca Supabase ni abre la sesión guardada. Usa un cliente nuevo, con la llave pública y sin sesión. Tampoco abre el guardado del guarda ni trae los cuadernos de la versión anterior: eso es de la app abierta.
+- **Recibe de Android el contador del teléfono.** Sin él, la base no podría comprobar ninguna hora y contestaría `espera` a todo.
+
+La pregunta es una sola: **¿la app está encendida?** La contesta `MainActivity.appAlive()`, que ya existe.
+
+| La app | Quién manda |
+|---|---|
+| Encendida: a la vista, detrás, o deslizada con turno (el servicio la mantiene viva) | Ella. La tarea solo le avisa y espera a que termine |
+| Apagada: la cerraron sin turno, Android mató el programa, o se reinició. Da igual si el servicio de turno revivió | La de fondo, con la llave |
+
+- **Al abrirse la app, la de fondo se apaga en el acto,** antes de que la app lea el cuaderno. Todo esto pasa en un solo hilo de Android, así que nunca hay dos encendidas. **No se espera a que termine lo que tenía en la mano:** una foto tarda hasta 60 segundos y el guarda estaría mirando una pantalla quieta. Lo que quedó a medias se manda otra vez, y el identificador evita que entre dos veces.
+- **Un archivo que ya no está no es un registro dañado.** La de fondo puede estar borrando uno ya enviado justo cuando la app lee la carpeta. Ya salió: no se aparta ni se avisa al supervisor.
+- No abre pantallas, no lee el GPS, no suena y no toca turno, latido ni pánico.
+- Sus fallas se guardan en el teléfono y las reporta la app al abrirse: la base no le recibe errores a un visitante.
+
+### Lo que contestó mientras estaba cerrada
+
+Queda en el cuaderno y lo lee **solo su dueño**, la próxima vez que entre en ese teléfono. Lo propio y lo ajeno se cuentan aparte: "3 guardados, sin enviar" son solo los de quien está adentro. Lo de otra persona va en su propio renglón, sin rojo, sin decir qué ni de quién.
+
+### Una foto sin su anotación
+
+Si la app muere entre guardar la foto y guardar su anotación, queda una foto suelta, que puede ser la de un documento. Al abrir el cuaderno se borra la foto que no tiene anotación, antes de que se pueda guardar otra.
+
+## Qué se borra
+
+- `lib/screens/guard/guard_home.dart`: su propio aviso al salir con algo sin enviar y la pantalla "Cerrando sesión" que se queda esperando. Pasan a `lib/widgets/sign_out.dart`, y con llave ya no se ofrecen
+- `lib/notebook/note_sender.dart`: que solo mire lo de quien entró
+- `lib/notebook/note_door.dart`: que solo mande con la sesión de su dueño
+
+## Qué más cambia
+
+- `lib/notebook/note_sender.dart`: arranca al abrir la app, no al entrar alguien, y le pregunta la identidad a su dueña
+- `lib/notebook/note.dart` y `lib/notebook/notebook.dart`: en qué entrada se hizo; el archivo que ya no está; la foto suelta; avisar a Android cuántos faltan
+- `lib/notebook/note_background.dart` (nuevo): la entrada de fondo
+- `lib/phone_clock.dart`: el contador lo da también la de fondo
+- `lib/auth/auth_gate.dart`: pide la llave al entrar
+- `MainActivity.kt`: apaga la de fondo antes de encender la app
+- `DutyService.kt` y `BeatReceiver.kt`: avisan a la tarea
+- `DutyNotice.kt`: el aviso fijo del turno dice cuántos faltan. Sin turno, uno propio, sin sonido, que se quita al terminar
+- `android/app/src/main/AndroidManifest.xml`: la tarea. Ningún permiso nuevo que aceptar
+- `registro-datos-legal`: la llave, y lo de otra persona que queda en un teléfono compartido
+- `docs/guarda-y-rondas.md`, `docs/estabilidad.md` y `docs/mapa-de-pantallas.md`
+
+## Mensajes
+
+| Quién | Cuándo | Texto |
+|---|---|---|
+| Guarda, aviso fijo del turno | Falta subir | "En turno en Garita. 3 guardados, sin enviar" |
+| Cualquiera, sin turno, sin sonido | Falta subir | "3 registros guardados, sin enviar. Salen solos cuando haya señal." |
+| Guarda y supervisor | Sale con cosas guardadas y con llave | "Hay 3 registros sin enviar. Puede salir: se envían solos con su nombre cuando haya señal, aunque entre otra persona. No apague el teléfono." Botones "Salir" y "Cancelar" |
+| Guarda y supervisor | Sale con cosas guardadas y sin llave | "Hay 3 registros sin enviar. Este teléfono todavía no puede enviarlos sin usted. Espere la señal con la app abierta, o vuelva a entrar aquí cuando haya." Botones "Esperar la señal" y "Salir igual" |
+| Supervisor | Sale con un "Llegué" sin enviar | "Su llegada todavía no se ha enviado. Si otra persona entra en este teléfono antes de que haya señal, no va a salir hasta que usted vuelva a entrar. Espere la señal, o llame para avisar que llegó." Botones "Esperar la señal" y "Salir igual" |
+| Quien entró después | Hay cosas de otra persona | "Este teléfono tiene 3 registros de otra persona. Se están enviando solos. No tiene que hacer nada." |
+| Quien entró después | Esperan a su dueño | "Este teléfono guarda 3 registros de otra persona que todavía no pueden salir. No los borre ni desinstale la app." |
+| Quien entró después | Pasaron 48 horas y salen con su sesión | "Este teléfono entregó 3 registros de otra persona. Van a quedar por revisar por su supervisor. No quedan a su nombre." |
+| Su dueño, al volver a entrar | Todo subió | "Lo que anotó el martes ya se envió: 3 registros." |
+| Su dueño, al volver a entrar | Algo quedó por revisar o no se aceptó | Los mismos de `docs/disenos/la-app-sube-por-la-puerta.md`, con su día |
+| Guarda y supervisor | Le cambiaron la clave | "Su contraseña cambió. Entre con la nueva y se envía lo que anotó. Si no la tiene, llame a su supervisor." Al supervisor: "llame a la administración" |
+| Garita | Falta subir | "3 guardados, sin enviar. No cierre la app: aquí solo se envían con ella abierta." |
+| Guarda en el navegador | Falta subir | "3 guardados, sin enviar. No cierre esta página: aquí solo se envían con ella abierta." |
+
+Con uno solo, todos van en singular. Supervisor y administración no leen nada nuevo sobre lo ajeno: lo que queda por revisar ya trae "Lo entregó Juan desde el mismo teléfono".
+
+## Casos
+
+`NoteJobTest.kt` y `NoteKeyStoreTest.kt` van en `android/app/src/test/kotlin/com/saasdag/saas_dag_app/`. El guion del emulador usa el sistema de verdad: cierra, corta la red y reinicia.
+
+| Caso | Qué tiene que pasar | Prueba |
+|---|---|---|
+| C1 | Sin turno, anota sin señal y desliza la app de recientes: al volver la red sube a su nombre y con su hora, sin abrirla | `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C2 | Lo mismo, y se reinicia el teléfono: sube tras el primer desbloqueo | `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C3 | Fuerzan el cierre desde Ajustes: no sube ni se pierde, y al abrir la app sube todo | `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C4 | Con turno y deslizada: la app sigue encendida y manda ella; no se enciende otra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` y `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C5 | Con turno, Android mató el programa y el servicio revivió: manda la de fondo en el latido siguiente | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C6 | Android mata la app justo después del toque: la tarea ya estaba puesta | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C7 | Cuaderno vacío, o nada que pueda salir: no queda ninguna tarea ni aviso | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C8 | La base no contesta: 5, 10, 20, 40 y 60 minutos, y se reinicia cuando contesta | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C9 | Vuelve la red a muchos teléfonos: cada uno espera al azar hasta 45 segundos | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C10 | Se actualiza la app con cosas guardadas: la tarea se repone | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C11 | La app se abre mientras la de fondo manda: se apaga en el acto y abrir no espera | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` y `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C12 | Lo que quedó a medias en ese momento lo repite la app, y entra una sola vez | `test/note_background_test.dart` |
+| C13 | La app lee la carpeta y un archivo ya se borró: no es un dañado y no se avisa a nadie | `test/notebook_test.dart` |
+| C14 | La app se cierra a mitad de un envío: lo repite la de fondo y entra una sola vez | `test/note_background_test.dart` |
+| C15 | Android corta la tarea a la mitad: lo que no tuvo respuesta sigue ahí | `test/note_background_test.dart` |
+| C16 | La app detrás, con el permiso vencido: manda ella, con un solo renuevo | `test/note_identity_test.dart` |
+| C17 | La de fondo no abre, lee ni renueva la sesión guardada, ni toca el guardado del guarda | `test/note_background_test.dart` |
+| C18 | La de fondo manda el contador del teléfono, y la base da por buena la hora | `test/note_background_test.dart` y `supabase/tests/puerta_llave.sql` |
+| C19 | Cada fila de la tabla de identidad, una por una | `test/note_identity_test.dart` |
+| C20 | Nadie adentro y la app abierta en la pantalla de entrar: sale con la llave | `test/note_identity_test.dart` |
+| C21 | Beto entrega sin señal y Juan recibe en el mismo teléfono: primero Beto, y el puesto queda con Juan | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
+| C22 | Lo de Beto espera: lo de Juan sale igual, y cuando entra lo de Beto no le quita el puesto a Juan | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
+| C23 | Juan no puede ver qué anotó Beto ni quién era, y los suyos se cuentan aparte | `test/cuaderno_pantalla_test.dart` |
+| C24 | Le cambian la clave a Beto: la llave se prueba una vez por hora, y al entrar con la nueva sube | `test/note_identity_test.dart` |
+| C25 | Dan de baja a Beto: a las 48 horas lo entrega quien esté adentro, queda por revisar, y antes no se manda | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
+| C26 | Juan entrega lo de Beto a las 48 horas: lee qué pasó y que no queda a su nombre | `test/cuaderno_pantalla_test.dart` |
+| C27 | Nadie más entra en ese teléfono: espera, y no se borra | `test/note_identity_test.dart` |
+| C28 | Entró y la llave falló: se pide sola después, y lo anotado en medio sale con ella | `test/note_identity_test.dart` |
+| C29 | Ya estaba adentro al actualizar: la llave vale desde que se pide, y lo anterior sale con su sesión | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
+| C30 | Una anotación de la versión anterior, sin su entrada: usa la última llave de esa persona | `test/note_identity_test.dart` |
+| C31 | Beto entra dos veces en el día: cada anotación sale con la llave de su entrada | `test/note_identity_test.dart` |
+| C32 | El teléfono pierde la clave segura: la llave no sirve, lo anotado sigue y sube cuando su dueño entra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteKeyStoreTest.kt` |
+| C33 | La llave no aparece en ningún registro, error ni copia de Google, y se borra cuando ya no hace falta | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteKeyStoreTest.kt` |
+| C34 | Una foto con la app cerrada: sube con su registro, una vez | `test/note_background_test.dart` y `auditoria/emulador/subir-con-la-app-cerrada.js` |
+| C35 | El supervisor marca "Llegué" con foto en un túnel y cierra la app: suben los dos, solos | `test/note_background_test.dart` |
+| C36 | Igual, y antes de la señal entra otra persona: espera a su dueño, y al salir se lo habían dicho | `test/note_identity_test.dart` y `test/cuaderno_pantalla_test.dart` |
+| C37 | El parte de un pánico que todavía no llega: no sale antes que su pánico, con la app cerrada tampoco | `test/note_background_test.dart` |
+| C38 | Un pánico mientras la de fondo manda: sale en el acto, por su carril | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C39 | La app murió entre guardar la foto y su anotación: la foto suelta se borra, y ninguna con anotación | `test/notebook_test.dart` |
+| C40 | Una falla de la de fondo queda guardada y la reporta la app al abrirse, sin datos de nadie | `test/note_background_test.dart` |
+| C41 | Sale con llave, sin llave y con un "Llegué" pendiente, guarda y supervisor: cada mensaje | `test/cuaderno_pantalla_test.dart` |
+| C42 | La garita y el navegador: cerrados no suben, y la pantalla lo había dicho | `test/cuaderno_pantalla_test.dart` |
+| C43 | Con la sesión abierta, cerrada y sin señal más de lo que dura el permiso de entrada: sube con la llave, y al abrir su sesión y su turno siguen vivos | `auditoria/emulador/subir-con-la-app-cerrada.js` |
+
+**En el teléfono de verdad, y sin esto no se publica:** en el Xiaomi, con Seguridad Guatemala: C1, C2, C3, C21 y C43. Se anota cuánto tardó cada uno.
+
+## Reglas que toca
+
+| Regla | Qué cumple | Casos |
+|---|---|---|
+| Base 33 | Sube solo con la app cerrada o tras reiniciar; lo de Beto sube con Juan adentro; siempre se ve qué falta | C1 a C15, C19 a C31 |
+| Base 32 | En un teléfono compartido nadie ve lo de otro | C23, C26 |
+| Turnos, P7 | En un puesto vale la hora del toque, no la de llegada | C21, C22 |
+| Turnos, R3 | Un registro dañado avisa al supervisor; uno ya enviado no es un dañado | C13 |
+| Turnos, R4 | Nada de esto frena pánico, entrada ni salida | C37, C38, C41 |
+| Sesión y turno | Un permiso vencido no saca a nadie | C16, C17, C43 |
+
+## Decidido por Claude
+
+**No cambia quién puede hacer algo, a quién le suena ni quién responde:**
+- **lo que espera a su dueño, si nadie entra en ese teléfono, solo se ve en ese teléfono.** El sistema no puede avisar de algo que no le ha llegado. Pasa con la clave cambiada o la baja y el teléfono en un cajón;
+- con la app cerrada siempre sale con la llave, nunca con la sesión;
+- la garita no sube con la app cerrada;
+- una llave que la base puso a esperar se prueba una vez por hora;
+- a quien usa el teléfono se le dice que hay cosas de otra persona, sin nombre ni contenido;
+- el supervisor también lee qué queda sin enviar antes de salir;
+- un aviso sin sonido cuando falta subir y no hay turno;
+- 3 minutos como mucho por vez, y hasta 1 hora entre intentos.
+
+## Lo que queda sin comprobar
+
+**Si Xiaomi deja encender la app sin pantalla, cuánto tarda y cuánta memoria gasta.** Se mide antes de programar, con una app de prueba que solo anota a qué hora despertó, una noche entera. Si no la deja, este diseño cambia y se aprueba otra vez.
+
+| Caso | Cómo se prepara | Qué se espera |
+|---|---|---|
+| Sin turno y deslizada | Cerrar sesión, deslizar, modo avión más de 15 minutos, quitarlo | Despierta sola |
+| Con turno y deslizada | Deslizar y dejarla | La app sigue encendida, o despierta con el servicio |
+| Reiniciado | Reiniciar y desbloquear sin abrir la app | Despierta después del desbloqueo |
+| Forzada a cerrar | "Forzar detención" en Ajustes | No despierta hasta abrirla |
+
+Entrar sin internet va aparte (parte 7): hasta entonces, quien está en un teléfono sin red ya había entrado.
