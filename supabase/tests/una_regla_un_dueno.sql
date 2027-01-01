@@ -130,6 +130,9 @@
 --      Y lo que no entró solo (docs/disenos/aplicar-lo-que-no-entro.md): private.note_site (de qué sitio es), private.note_can (quién lo ve, lo aplica o
 --      lo deja sin aplicar), private.note_run (la única que lo guarda, para la puerta y para "Aplicar"), private.note_fix (qué le toca a quien revisa,
 --      sin decidir la causa) y private.op_alert_done (quita el aviso de algo que al final entró).
+--   R35 "¿Quién respondió primero a una alerta, y a qué hora?" (docs/disenos/la-primera-respuesta-de-un-panico.md; regla base 24): dueña
+--      private.alert_answered. Le avisan solo el mensaje firmado por una persona (private.alert_first_response) y quien atiende un pánico
+--      (public.attend_panic). Los demás la leen.
 -- Para pasar: llame a la dueña. Si de verdad hay que sumar una excepción, se escribe en las listas de abajo, a la vista del revisor.
 -- Se deshace sola (INFORME). Esperado: todo "ok".
 create function pg_temp.t(r text, nombre text, cond boolean) returns text language sql as $f$
@@ -1781,6 +1784,19 @@ begin
   drop function private.zz_recibe(uuid); drop function private.zz_mira_llave(text); drop function private.zz_pide_hora(timestamptz); drop function private.zz_contesta(text); drop function private.zz_en_curso(uuid); drop function private.zz_agrega(text); drop function private.zz_busca(uuid);
   drop function private.zz_guarda(private.note_inbox); drop function private.zz_aplica(private.note_inbox); drop function private.zz_puede(uuid); drop function private.zz_explica(private.note_inbox); drop function private.zz_quita(uuid);
   execute coalesce(w, 'select 1');
+
+  -- R35: escribir la primera respuesta, o avisarle a la dueña, sin que le toque.
+  v := concat_ws('; ', pg_temp.usan('(\mset|,)\s*first_response_\w+\s*=|\mset\s*\([^)]*first_response_|\mnew\.first_response_\w+\s*:?=(?!=)', array['private.alert_answered']),
+                       pg_temp.usan('\malert_answered"?\s*\(', array['private.alert_first_response', 'public.attend_panic']));
+  r := pg_temp.t(r, 'R35 la primera respuesta la escribe solo su dueña, y solo le avisan el mensaje firmado y quien atiende un pánico' || coalesce(' (' || nullif(v, '') || ')', ''), v = '');
+  v := concat_ws('; ', pg_temp.sobran('first_response_at\s*=(?!=)', array['private.alert_answered']), pg_temp.sobran('\malert_answered"?\s*\(', array['private.alert_first_response', 'public.attend_panic']));
+  r := pg_temp.t(r, 'R35 la dueña está y las dos le avisan' || coalesce(' (' || nullif(v, '') || ')', ''), v = '' and to_regproc('private.alert_answered') is not null);
+  create function private.zz_responde_primero(p uuid) returns void language plpgsql as $f$ begin update public.alerts set first_response_at = now() where id = p; end $f$;
+  create function private.zz_avisa_primero(p uuid) returns void language plpgsql as $f$ begin perform private.alert_answered(p, null, null, 'admin', now()); end $f$;
+  v := concat_ws('; ', pg_temp.usan('(\mset|,)\s*first_response_\w+\s*=|\mset\s*\([^)]*first_response_|\mnew\.first_response_\w+\s*:?=(?!=)', array['private.alert_answered']),
+                       pg_temp.usan('\malert_answered"?\s*\(', array['private.alert_first_response', 'public.attend_panic']));
+  r := pg_temp.t(r, 'S35 detecta a quien la escribe o avisa por su cuenta  [' || v || ']', v = 'private.zz_responde_primero; private.zz_avisa_primero');
+  drop function private.zz_responde_primero(uuid); drop function private.zz_avisa_primero(uuid);
 
   raise exception E'\nINFORME:%', r;
 end $$;

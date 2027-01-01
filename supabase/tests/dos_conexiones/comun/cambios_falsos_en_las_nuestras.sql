@@ -38,7 +38,7 @@ begin
   return null;
 end $$;
 
--- falso: OTRA ALERTA DESPUÉS DE NUMERAR private.alert_first_response · la nota en la alerta vieja, escrita como si la contestara una persona
+-- falso: OTRA ALERTA DESPUÉS DE NUMERAR private.alert_answered · la nota en la alerta vieja, escrita como si la contestara una persona
 select pg_temp.cambia('private.hand_cut_note()', '''system'', ''note''', '''staff'', ''note''');
 
 -- falso: private.alert_number_tick · el reloj del número espera a quien tiene la alerta
