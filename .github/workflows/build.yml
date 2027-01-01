@@ -301,7 +301,7 @@ jobs:
 
       - name: Compilar APK
         if: ${{ steps.ya.outputs.paso != 'true' }}
-        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
+        run: flutter build apk --release --split-per-abi --build-number=2090 --dart-define=APP_BUILD=${GITHUB_SHA::7} --dart-define=APP_RUN=${{ github.run_number }} --dart-define=APP_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) 2>&1 | tee ci-logs/04-build-apk.txt
 
       # Lo que las pruebas de Kotlin necesitan de la red se baja ANTES, en sus propios pasos: si la descarga falla, se ve
       # que fue la descarga. Las pruebas corren después sin red (PR 224, 2026-12-24: Maven Central rechazó la descarga y
