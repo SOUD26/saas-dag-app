@@ -24,6 +24,7 @@ Personas de ejemplo: Beto (guarda que pide auxilio), Ana (supervisora que va), C
 - Guardar un punto, y contestar si se sigue mandando: `private.panic_point_store`
 - De quién es un punto, según la llave que trae: `private.panic_point_who`
 - Quién va hacia un pánico, desde cuándo y hasta cuándo: `private.panic_goes`
+- A qué hora fue un punto: `private.note_hour`, la misma de todo lo que manda un teléfono
 - Qué dice un aviso de la base en el teléfono de un guarda con su SOS abierto: `private.panic_hush`
 - Qué dice la notificación fija de ese teléfono: `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicLaneRule.kt`
 - Cada cuánto manda el teléfono, qué sigue y cuándo cierra un tramo: `android/app/src/main/kotlin/com/saasdag/saas_dag_app/PanicTrackRule.kt`
@@ -40,19 +41,31 @@ Personas de ejemplo: Beto (guarda que pide auxilio), Ana (supervisora que va), C
 
 **Quien va, va hasta que alguien llega.** Hoy eso se pierde: a los 10 minutos sin "Llegué", `private.panic_help_tick` borra quién atiende para que vuelva a sonar. Ana, a 20 minutos de camino, desaparecería del mapa a mitad del viaje. Ahora que va queda en su propia fila (`private.panic_track_people`) y que vuelva a sonar no la toca. Tampoco la toca que Carlos tome el caso después: ella sigue en la calle. Cuando una persona llega, todas las que iban dejan de mandar.
 
+**Quien dijo "VOY" y al final no va** sigue en el mapa, con su ubicación, hasta que alguien llegue, se cierre o pasen 12 horas. No hay un botón para arrepentirse y este diseño no lo agrega; en el mapa se ve que no se acerca. Se le muestra a Isaac.
+
 **Quien dijo "VOY" desde la web** no tiene servicio que mande. Sale en la lista de quienes van, "Sin ubicación: respondió desde la web", y nunca un punto inventado.
 
 **Cambio con lo de hoy:** quien pidió auxilio sigue mandando después de "Llegué". La regla 24 dice "mientras el SOS siga abierto", y si le robaron el teléfono es justo cuando sirve.
 
 **Un teléfono con dos seguimientos.** `PanicTrackStore` pasa de uno a una lista. Una sola lectura de GPS por vuelta sirve para todos. El SOS propio va primero: se manda antes, manda en la notificación y, si queda poca batería, es el único. Pedro, que iba hacia Beto y aprieta el suyo, pasa en ese momento a la notificación que no delata.
 
-### El primer punto
+### Cada punto: cuál es y de qué hora
 
-Al apretar, el teléfono manda también la precisión, **cuántos segundos tiene esa lectura** y si es simulada. Van los segundos y no la hora, porque no dependen de que el reloj del teléfono esté bien. La base pone la hora: la del toque menos esos segundos. Sin esos datos (APK viejo) el punto se guarda y no prueba nada.
+Vale igual para el primero, los que van en vivo y los de un tramo. No hay regla aparte para ninguno.
+
+**Cuál es.** Cada lectura del GPS recibe en el teléfono un identificador, una sola vez, al leerse. Va igual en vivo y en el tramo. La base guarda un punto por pánico, persona e identificador: si ya está, no entra otra vez, **aunque la hora calculada difiera en segundos**, y se queda la hora con que entró primero. La misma lectura mandada en dos vueltas lleva el mismo identificador.
+
+**De qué hora es.** Hoy `PanicTrackService.kt` manda la hora que marca el reloj del teléfono, y con el reloj 10 minutos atrasado todos sus puntos nacen viejos. Ahora el teléfono manda **cuántos segundos pasaron desde la lectura**, con el contador del aparato, que no cambia si alguien mueve el reloj. La hora la pone siempre `private.note_hour`, que ya sabe usar ese dato:
+
+- **El primero y los que van en vivo:** los segundos se cuentan al momento de enviar. Un reintento los vuelve a contar.
+- **Los de un tramo:** el tramo lleva la hora en que se cerró y el contador de ese momento, que es lo que el cuaderno ya manda de toda anotación. `private.note_hour` pone la hora del cierre, una vez, y cada punto es esa hora menos sus segundos hasta el cierre.
+- **Si el teléfono se reinició,** el contador empezó de cero: ese tramo se cierra con la hora de su último renglón y lo juzga `private.note_hour` con lo que sabe del reloj. Si no la pudo comprobar, los puntos entran al camino y **no prueban nada**: no cuentan como buenos.
+
+El punto lleva además la precisión y si es simulado. Un APK viejo no manda identificador ni segundos: el identificador se saca de la persona, el pánico y la hora que dijo, y el punto no prueba nada.
 
 ### Dónde quedan
 
-`private.panic_track`: pánico, persona, hora del punto, **hora en que lo recibió la base**, posición, precisión y si es simulada. El mismo punto no entra dos veces.
+`private.panic_track`: pánico, persona, identificador del punto, hora del punto, **hora en que lo recibió la base**, posición, precisión, si es simulada y si su hora se pudo comprobar. El mismo identificador no entra dos veces: lo impide la tabla.
 
 `private.panic_track_people`: una fila por persona y pánico. Dice si pide o va, desde cuándo, **cuándo contestó en vivo por última vez** y si esa vez tenía el GPS encendido. De esa hora, que es de la base, sale "dejó de reportar": un reloj atrasado no lo enciende. Una vuelta con la misma lectura de antes, o sin lectura, no agrega punto pero sí cuenta como que contestó. Lo atrasado agrega puntos y **no** cuenta como que contestó.
 
@@ -73,12 +86,11 @@ Lo vivo va directo y no hace fila. Lo que la base no confirmó se guarda en **tr
 
 Si Android se muere a mitad de un renglón, ese renglón se descarta y los demás valen. Si el seguimiento terminó con un archivo abierto, se cierra en el siguiente arranque.
 
-**Cabe:** medido en la base, 90 puntos pesan 8,686 bytes; el tope del cuaderno es 32,768. Doce horas sin señal son 24 tramos; el tope por persona y día es 1,000 anotaciones.
+**Cabe:** medido en la base, 90 puntos pesan 10,824 bytes con su identificador; el tope del cuaderno es 32,768. Doce horas sin señal son 24 tramos; el tope por persona y día es 1,000 anotaciones.
 
 - **Lo que llega tarde completa el camino y no cambia el presente,** salvo que su punto sea más nuevo que el último que se tenía.
 - **Si el SOS mismo no ha entrado,** la anotación espera a que entre.
 - **Con el caso ya cerrado** entra lo que tiene hora de antes del cierre, y el caso lo dice en un renglón. No suena nada.
-- **La hora** la juzga `private.note_hour` una vez por tramo, y la misma corrección vale para todos sus puntos.
 
 ### Qué se lee en el teléfono de un guarda con su SOS abierto
 
@@ -89,10 +101,10 @@ Todo lo que puede salir, con el SOS ya recibido:
 | Fija del carril (`PanicLaneService.kt`) | "Pánico" / "Pánico recibido a las 3:42 PM. Lo atiende Ana" | "Turno activo en Casa" / "Toque para abrir." Sin turno, "Turno activo" |
 | Fija del seguimiento | no la tenía | no sale otra: usa la del carril |
 | Fija del turno (`DutyNotice.kt`) | "Turno activo en Casa", con lo que le falte al teléfono | igual: dice lo mismo que sin SOS, también "Ubicación apagada. Toque para activarla." |
-| Avisos de la base sobre su pánico: lo atienden, llegaron, le escribieron en el caso | "🚨 Ayuda en camino. Ana va hacia usted…", "✅ La ayuda llegó" | "Turno activo" / "Tiene un aviso nuevo. Toque para abrir." Suena igual que hoy |
+| Todo aviso de la base a ese guarda, sea del pánico o no: lo atienden, llegaron, le escribieron, lo mandan a otro puesto | "🚨 Ayuda en camino. Ana va hacia usted…", "✅ La ayuda llegó" | "Turno activo" / "Tiene un aviso nuevo. Toque para abrir." Suena igual que hoy |
 | Nombre del canal en los ajustes | "Envío del pánico" | "Envío de avisos" |
 
-Los avisos de la base salen hoy de siete funciones. No se corrige cada una: `private.push_enqueue`, por donde pasan todas, pregunta a `private.panic_hush`. Dentro de la app Beto sigue leyendo que Ana va en camino.
+Los avisos de la base salen hoy de siete funciones. No se corrige cada una: `private.push_enqueue`, por donde pasan todas, pregunta a `private.panic_hush`. **Cubre todos los avisos a ese guarda mientras su SOS siga abierto**, no solo los del pánico: así no hay que reconocer cuál es cuál por su texto ni por su clase, y uno nuevo queda cubierto sin tocar nada. Dentro de la app Beto sigue leyendo que Ana va en camino.
 
 **Lo que se pierde, dicho de frente:** con el teléfono bloqueado, Beto ya no lee "Ayuda en camino"; tiene que abrir la app. Es el precio de que tampoco lo lea el ladrón.
 
@@ -124,7 +136,7 @@ Lo mismo y en el mismo lugar que el recorrido del guarda: 90 días (`private.tra
 ## Qué más cambia
 
 - `private.panic_track` y `private.panic_track_people`: tablas nuevas, sin permisos para nadie.
-- `public.panic_lane`, `private.panic_by_ticket`, `public.trigger_panic`, `public.trigger_panic_ticket`, `private.panic_create` y `public.panic_route`: reciben precisión, segundos de la lectura y si es simulada, y el primer punto entra al camino. Con valores de fábrica, para que el APK viejo siga.
+- `public.panic_lane`, `private.panic_by_ticket`, `public.trigger_panic`, `public.trigger_panic_ticket`, `private.panic_create` y `public.panic_route`: reciben el identificador del punto, su precisión, sus segundos y si es simulada, y el primer punto entra al camino por la dueña. Con valores de fábrica, para que el APK viejo siga.
 - `public.attend_panic` y `public.panic_coming`: anotan a quien va. Lo demás de ellas no cambia aquí.
 - `private.push_enqueue`: pregunta a `private.panic_hush`.
 - `private.track_cleanup_tick`: también borra lo vencido de las dos tablas.
@@ -158,7 +170,7 @@ En la base: `supabase/tests/camino_de_un_sos.sql`. En el teléfono: `android/app
 |---|---|---|
 | C1 | Beto, de turno y con sitio, aprieta: sus puntos entran uno tras otro y el primero es donde apretó | `supabase/tests/camino_de_un_sos.sql` |
 | C2 | Lo mismo fuera de turno, y un SOS en ruta de supervisor | `supabase/tests/camino_de_un_sos.sql` |
-| C3 | El primer punto trae precisión y segundos: queda con su hora verdadera. Una lectura recordada de hace 8 minutos no queda como de ahora. Sin esos datos (APK viejo) entra y no prueba nada | `supabase/tests/camino_de_un_sos.sql` |
+| C3 | El primer punto trae precisión y segundos: queda con su hora verdadera, también con el reloj del teléfono 10 minutos atrasado o adelantado. Una lectura recordada de hace 8 minutos no queda como de ahora. Sin esos datos (APK viejo) entra y no prueba nada | `supabase/tests/camino_de_un_sos.sql` |
 | C4 | Entran 50 puntos: `public.panic_events` no cambia ni una vez | `supabase/tests/camino_de_un_sos.sql` |
 | C5 | Ana toca "VOY", desde la app o con la pantalla bloqueada: sus puntos entran. Llega o se cierra: la base contesta "pare" | `supabase/tests/camino_de_un_sos.sql` |
 | C6 | Ana va a 20 minutos. A los 10 vuelve a sonar y Carlos lo toma: Ana sigue yendo y sus puntos siguen entrando | `supabase/tests/camino_de_un_sos.sql` |
@@ -168,8 +180,8 @@ En la base: `supabase/tests/camino_de_un_sos.sql`. En el teléfono: `android/app
 | C10 | Llave de otro pánico, de otra persona o inventada, o la de Ana para escribir puntos de Beto: no entra nada y no se dice por qué | `supabase/tests/camino_de_un_sos.sql` |
 | C11 | Dos minutos sin señal: al volver entran los 6 puntos con su hora, en su lugar del camino, y el de ahora no retrocede | `supabase/tests/camino_de_un_sos.sql` |
 | C12 | 12 horas sin señal: 24 tramos, entran los 2,160 puntos | `supabase/tests/camino_de_un_sos.sql` |
-| C13 | El mismo tramo sube dos veces, o trae un punto que ya había entrado en vivo: un solo punto | `supabase/tests/camino_de_un_sos.sql` |
-| C14 | El reloj del teléfono atrasado 10 minutos y contestando: no "dejó de reportar". Varias vueltas con la misma lectura: tampoco. Solo llega lo atrasado: sí | `supabase/tests/camino_de_un_sos.sql` |
+| C13 | El mismo tramo sube dos veces, o trae un punto que ya había entrado en vivo y cuya respuesta se perdió: un solo punto. Igual con el reloj 10 minutos atrasado, adelantado, o cambiado entre el envío en vivo y el cierre del tramo | `supabase/tests/camino_de_un_sos.sql` |
+| C14 | El reloj del teléfono atrasado 10 minutos y contestando: cada punto queda con su hora verdadera, con menos de un minuto de diferencia, y sirve como punto bueno reciente. Adelantado 10 minutos: igual. No "dejó de reportar". Varias vueltas con la misma lectura: tampoco. Solo llega lo atrasado: sí | `supabase/tests/camino_de_un_sos.sql` |
 | C15 | El caso se cerró y llega lo atrasado: entra lo de antes del cierre, lo de después no | `supabase/tests/camino_de_un_sos.sql` |
 | C16 | El SOS no había entrado: lo atrasado espera y entra después de él | `supabase/tests/camino_de_un_sos.sql` |
 | C17 | Android agrega puntos mientras Flutter recoge y borra: no se pierde ninguno. Flutter nunca ve el archivo abierto | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicTrackRuleTest.kt` y `test/camino_de_un_sos_test.dart` |
@@ -188,6 +200,9 @@ En la base: `supabase/tests/camino_de_un_sos.sql`. En el teléfono: `android/app
 | C30 | Una app vieja manda por la puerta vieja: queda en el mismo camino | `supabase/tests/camino_de_un_sos.sql` |
 | C31 | Una persona de la empresa lee las tablas directo: no puede | `supabase/tests/camino_de_un_sos.sql` |
 | C32 | Sale otra persona y entra otra en el mismo teléfono: el camino sigue siendo de Beto | `test/camino_de_un_sos_test.dart` |
+| C34 | El teléfono se reinicia a mitad de un tramo y su hora no se puede comprobar: los puntos entran al camino y ninguno cuenta como bueno | `supabase/tests/camino_de_un_sos.sql` |
+| C35 | La vuelta en vivo falla y se reintenta 15 segundos después: los segundos se cuentan de nuevo y la hora del punto no se corre | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicTrackRuleTest.kt` |
+| C36 | Con el SOS abierto, un aviso que no es del pánico (lo mandan a otro puesto): en la pantalla bloqueada dice "Tiene un aviso nuevo". Dentro de la app, completo | `supabase/tests/camino_de_un_sos.sql` |
 | C33 | Con 1.3 millones de puntos: guardar uno tarda menos de 20 ms y una vuelta de `public.panic_live`, menos de 50 | `auditoria/locales/camino-de-un-sos.js` |
 
 ## Decidido por Claude
@@ -195,6 +210,7 @@ En la base: `supabase/tests/camino_de_un_sos.sql`. En el teléfono: `android/app
 - Quien pidió auxilio sigue mandando después de "Llegué". No cambia quién puede, a quién le suena ni quién responde.
 - Los compañeros que dijeron "Voy" también se ven en el mapa. No cambia quién puede, a quién le suena ni quién responde.
 - Quien va deja de mandar cuando alguien llega, no cuando otro toma el caso. No cambia quién puede, a quién le suena ni quién responde.
-- En el teléfono bloqueado de Beto los avisos de ayuda dicen "Tiene un aviso nuevo". No cambia quién puede, a quién le suena ni quién responde. Se le muestra a Isaac, porque Beto deja de leerlo sin abrir.
+- Quien dijo "VOY" y no va sigue en el mapa hasta que alguien llegue o se cierre. No cambia quién puede, a quién le suena ni quién responde. Se le muestra a Isaac.
+- En el teléfono bloqueado de Beto, con su SOS abierto, todo aviso dice "Tiene un aviso nuevo". No cambia quién puede, a quién le suena ni quién responde. Se le muestra a Isaac, porque Beto deja de leerlo sin abrir.
 - El camino se guarda 90 días, como el recorrido del guarda. No cambia quién puede, a quién le suena ni quién responde.
 - Con 15 % de batería, una vuelta por minuto. No cambia quién puede, a quién le suena ni quién responde.

@@ -53,8 +53,8 @@ Siempre se dice su hora y su precisión. Además contesta, y las demás funcione
 
 | Dato | Cuándo |
 |---|---|
-| **Parece fuera** | el último punto bueno, de 2 minutos o menos, está afuera aun restándole su error (`private.track_side`) |
-| **Fuera, confirmado** | los dos últimos puntos buenos están afuera, leídos en momentos distintos |
+| **Parece fuera** | todavía sin confirmar: el último punto bueno, de 2 minutos o menos, está afuera aun restándole su error (`private.track_side`) |
+| **Fuera, confirmado** | hubo dos puntos buenos seguidos afuera, leídos en momentos distintos, y desde entonces ningún punto bueno adentro. **No vence:** ni porque el teléfono calle ni por un punto malo |
 | **Dentro** | el último punto bueno está adentro, también con su error |
 | **No se sabe** | todo lo demás, y siempre que no haya sitio o el sitio no tenga coordenadas |
 | **Se está moviendo** | dos puntos buenos seguidos a más de 150 m, y a más de 4 veces su error, del ancla: el punto bueno más viejo de los últimos 5 minutos. No se compara cada punto con el anterior, porque eso da "se mueve" con alguien quieto |
@@ -78,11 +78,14 @@ Mide de quien llega al punto de `private.panic_where`. El margen es el de hoy pa
 | Beto, al sonar | Compañeros | Supervisor, monitoreo, administración |
 |---|---|---|
 | Dentro, o no se sabe | Sí, como hoy | Como hoy (regla 12) |
-| Parece fuera | No por ahora | Como hoy (regla 12) |
+| Parece fuera, sin confirmar | No por ahora | Como hoy (regla 12) |
+| Fuera, confirmado | No, aunque su teléfono calle, hasta que un punto **bueno** lo ponga adentro | Como hoy (regla 12) |
 
-Basta con que **parezca** fuera: esperar otro punto, 20 segundos, sería hacer sonar y después callar.
+**Confirmado fuera, callar no lo regresa.** Si se llevan a Beto y apagan su teléfono, a Pedro no le suena al minuto ni cuando el pánico vuelve a sonar a los 10: dejaría su puesto por alguien que está a 5 km (regla base 24). Un punto malo tampoco lo cambia.
 
-**Ante la duda, suena.** Si a Pedro no le sonó y el pánico sigue sin atender, cada punto nuevo de Beto lo vuelve a mirar: en cuanto deja de parecer fuera, a los compañeros les suena en ese momento, una vez, por `private.panic_ring`. Un salto del GPS al apretar cuesta 20 segundos, no el aviso. Lo mismo si pasa un minuto sin ningún punto nuevo: lo mira el reloj del pánico (`private.panic_finish_tick`), porque un punto de afuera que nadie confirma es una duda. Que a los compañeros no les sonó queda anotado en la fila de Beto en `private.panic_track_people`.
+Para no hacer sonar basta con que **parezca** fuera: esperar otro punto, 20 segundos, sería hacer sonar y después callar.
+
+**Ante la duda, suena. Duda es solo un punto afuera sin confirmar.** Si a Pedro no le sonó y el pánico sigue sin atender, cada punto nuevo de Beto lo vuelve a mirar: en cuanto un punto bueno lo pone adentro, a los compañeros les suena en ese momento, una vez, por `private.panic_ring`. Un salto del GPS al apretar cuesta 20 segundos, no el aviso. Lo mismo si pasa un minuto sin que otro punto bueno lo confirme: lo mira el reloj del pánico (`private.panic_finish_tick`). Ese minuto no cuenta cuando ya está confirmado. Que a los compañeros no les sonó queda anotado en la fila de Beto en `private.panic_track_people`.
 
 Si Ana ya lo atendió, a los compañeros no les suena, igual que hoy. Si el pánico vuelve a sonar, se mira otra vez. Al que ya dijo "Voy" no se le quita nada.
 
@@ -194,9 +197,11 @@ En la base: `supabase/tests/panico_de_la_persona.sql`. En pantalla: `test/panico
 | C17 | Sitio sin coordenadas: nunca dice fuera, y "Llegué" se mide igual contra Beto | `supabase/tests/panico_de_la_persona.sql` |
 | C18 | Beto aprieta fuera del sitio, con precisión y lectura reciente: a Pedro no le suena. A Ana y a Carlos al instante, a Julia a los 2 minutos | `supabase/tests/panico_de_la_persona.sql` |
 | C19 | El primer punto sale afuera por un salto y el segundo, adentro: a Pedro le suena en ese momento, una vez. Ya atendido: no | `supabase/tests/panico_de_la_persona.sql` |
-| C20 | El primer punto sale afuera y no llega ninguno más en un minuto: a Pedro le suena | `supabase/tests/panico_de_la_persona.sql` |
+| C20 | El primer punto sale afuera y en un minuto no llega otro bueno, o solo llegan malos: a Pedro le suena | `supabase/tests/panico_de_la_persona.sql` |
 | C21 | Beto aprieta adentro, sin GPS, o con precisión mala: a Pedro le suena como hoy | `supabase/tests/panico_de_la_persona.sql` |
 | C22 | Apretó adentro, Pedro dijo "Voy" y Beto sale: Pedro sigue viendo el mapa. Si vuelve a sonar, a los demás compañeros no | `supabase/tests/panico_de_la_persona.sql` |
+| C41 | Fuera, confirmado, a 5 km, y el teléfono se apaga: a Pedro no le suena al minuto, ni a los 2, ni cuando vuelve a sonar a los 10. A Ana y a Carlos sí les vuelve a sonar | `supabase/tests/panico_de_la_persona.sql` |
+| C42 | Fuera, confirmado, y después un punto malo (precisión de 400 m), adentro o afuera: sigue fuera y a Pedro no le suena. Un punto bueno adentro, sin atender todavía: a Pedro le suena, una vez | `supabase/tests/panico_de_la_persona.sql` |
 | C23 | Ana entra al margen: la base contesta "cerca" en cada vuelta y no marca llegada. Con posición mala de Ana, no lo dice | `supabase/tests/panico_de_la_persona.sql` |
 | C24 | Su teléfono pregunta una vez y otra a los 3 minutos; sale y vuelve: pregunta de nuevo. Se pierde la primera respuesta: pregunta con la segunda | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/PanicTrackRuleTest.kt` |
 | C25 | A los 10 minutos vuelve a sonar: Ana sigue en el mapa y le sigue preguntando | `supabase/tests/panico_de_la_persona.sql` |
@@ -224,7 +229,7 @@ En la base: `supabase/tests/panico_de_la_persona.sql`. En pantalla: `test/panico
 
 ## Decidido por Claude
 
-- Basta que un punto bueno parezca afuera para que no les suene a los compañeros, y les suena en cuanto hay duda. Para "No se acerque solo" se piden dos. Cambia a quién le suena: se le muestra a Isaac.
+- Basta que un punto bueno parezca afuera para que no les suene a los compañeros. Si en un minuto nadie lo confirma, les suena. Confirmado fuera, no les suena más, aunque el teléfono calle. Para "No se acerque solo" se piden dos. Cambia a quién le suena: se le muestra a Isaac.
 - Los compañeros que dicen "Voy" ven en el mapa a Beto y a quienes van. Cambia quién ve: se le muestra a Isaac.
 - "Sin su teléfono" solo vale a 1 km o menos del camino de Beto. Cambia quién puede: se le muestra a Isaac.
 - Si no se sabe dónde está, a los compañeros les suena. No cambia a quién le suena: es lo de hoy.
