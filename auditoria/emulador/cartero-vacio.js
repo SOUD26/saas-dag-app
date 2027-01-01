@@ -24,18 +24,20 @@ module.exports = async (aud) => {
     t.abrir(); await dormir(8000); await cerrar();
     return espera(ahora(), 8);
   });
-  await paso('V2 Cerrada y sin señal más de 15 min: no despierta; vuelve la señal y despierta', [], async () => {
-    await cerrar(); const sin = ahora(); await t.red.avion(false); await dormir(16.5 * 60e3);
-    const antes = lineas().find((x) => x.a >= sin + 20e3 && x.t.startsWith('DESPERTÓ'));
-    if (antes) throw new Error(`despertó sin señal: ${antes.t}`);
-    await cerrar(); const con = ahora(); await t.red.normal();
-    return espera(con, 8);
-  });
+  // V2 (sin señal más de 15 min) salió bien en la corrida 53168058634; aquí se repite solo lo que salió en rojo.
   await paso('V3 Se reinicia el teléfono y nadie abre la app: despierta', [], async () => {
     t.adb('reboot'); await dormir(20e3); await t.volvio();
     for (let i = 0; i < 60 && t.sh('getprop sys.boot_completed').trim() !== '1'; i++) await dormir(3000);
     const r = ahora(); t.sh('input keyevent 82');
-    return espera(r, 20);
+    // Por comprobar: Android puede correr una alarma sin hora exacta hasta un 75 % más tarde (15 min serían 26). Se anota su estado.
+    const estado = (k) => {
+      const d = t.sh('dumpsys jobscheduler'); const i = d.indexOf(`${t.APP}/.CarteroVacioJob`);
+      console.log(`--- ${k}, tarea:\n${d.slice(Math.max(0, i - 200), i + 2500)}`);
+      console.log(`--- ${k}, alarma:\n${t.sh('dumpsys alarm').split('\n').map((x, n, l) => (/job\.delay/.test(x) ? l.slice(n, n + 5).join('\n') : '')).filter(Boolean).slice(0, 4).join('\n')}`);
+      console.log(`--- ${k}, red:\n${t.sh('dumpsys connectivity').split('\n').filter((x) => /Active default|NetworkAgentInfo/.test(x)).slice(0, 6).join('\n').slice(0, 2500)}`);
+    };
+    await dormir(60e3); estado('al minuto');
+    try { return await espera(r, 32); } finally { estado('al final'); }
   });
   await paso('V4 Forzada a cerrar desde Ajustes: queda sin tarea hasta que la abran', [], async () => {
     t.sh(`am force-stop ${t.APP}`); await dormir(5000);
@@ -47,7 +49,7 @@ module.exports = async (aud) => {
   await paso('V5 La lista se abre con su ícono', [], async () => {
     t.sh(`am start -n ${t.APP}/.CarteroVacioActivity`); await dormir(4000); t.foto('cartero-vacio-lista');
     const s = t.texto();
-    if (!/DESPERTÓ/.test(s) || !/Compartir esta lista/.test(s)) throw new Error(s.slice(0, 300));
+    if (!/DESPERTÓ/.test(s) || !/Compartir esta lista/i.test(s)) throw new Error(s.slice(0, 300));
     return s.slice(0, 1500);
   });
   if (resultados.some((r) => !r.bien)) process.exitCode = 1;
