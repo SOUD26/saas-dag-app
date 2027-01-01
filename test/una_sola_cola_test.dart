@@ -23,7 +23,7 @@ void main() {
   final kinds = {for (final m in RegExp(r"^\s+\('(\w+)',\s+'(?:guarda|cubrir)'", multiLine: true).allMatches(current('private.note_kinds'))) m[1]!};
   // Lo que cada clase llama en la base.
   final calls = <String, String>{
-    for (final m in RegExp(r"when ((?:'\w+'(?:, )?)+) then(.*?)(?=\n  when |\n  end case)", dotAll: true).allMatches(current('private.note_do')))
+    for (final m in RegExp(r"when ((?:'\w+'(?:, )?)+) then(.*?)(?=\n +(?:when |else\n|end case))", dotAll: true).allMatches(current('private.note_do')))
       if (RegExp(r'public\.(\w+)\(').firstMatch(m[2]!) case final f?) f[1]!: m[1]!,
   };
 
