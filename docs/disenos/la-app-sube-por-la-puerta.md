@@ -29,6 +29,7 @@ El pánico, "Voy", "fue un error" y el latido no se tocan: van por su carril (pa
 - Qué se puede guardar para después: `private.note_kinds`
 - Si un cambio de puesto llega tarde y ya hubo otro movimiento: `public.rotate_post`
 - Entregar el puesto que el sistema le tenía a quien se cambió y se fue: `private.note_left_post`
+- Qué le dice la lista a quien revisa algo que va detrás de otro: `private.note_fix`, que se lo pregunta a `private.note_after`
 
 ## Cómo decide
 
@@ -83,7 +84,19 @@ Cada anotación dice detrás de cuál va y de qué manera. **`private.note_after
 - **El teléfono no la manda mientras la de antes no tenga respuesta final.** Eso ahorra viajes; no es la regla. Si llega igual, la base contesta `espera`.
 - Por eso recibir con el inicio rechazado sigue como hoy: lo dice R13, y con el inicio estricto apagado entra.
 - **Nada que Beto haya hecho queda `no_aplicada` por arrastre.** Solo una foto o una ubicación, que sin su registro no dicen nada.
-- Al aplicar, lo que va detrás de algo por revisar contesta que primero va lo otro.
+
+**La tabla dice qué pasa al llegar. En la lista "Registros por revisar" hay dos momentos más,** y los contesta la misma función:
+
+| Manera | Tocan "Aplicar" y la de antes sigue por revisar | La de antes se dejó sin aplicar |
+|---|---|---|
+| **Cuelga de ella** | No sale sola en la lista: entra con ella | Se queda con ella. Si la administración la aplica después, entra con ella |
+| **Necesita que haya entrado** | Primero la otra | **Queda suelta:** la contesta su función, igual que detrás de una `no_aplicada` |
+| **Solo guarda el orden** | Primero la otra | **Queda suelta:** lo mismo |
+
+- **Por qué el orden sí frena al aplicar y no al llegar.** Al llegar, el orden ya lo puso Beto. Al aplicar lo pone un dedo: si Sahir toca el segundo cambio antes que el primero, el primero ya no podría entrar nunca.
+- **Siempre hay salida.** Si la de antes no puede entrar, la administración la deja sin aplicar y lo que iba detrás se puede aplicar. Soltarlo no lo aplica solo: alguien toca "Aplicar" y su función contesta. La ronda cuenta donde `private.patrol_round_for` diga, con el puesto que el sistema le tenía a esa hora, o queda anotada fuera de una ronda.
+- Si llega después de que la dejaron sin aplicar, es lo mismo: su función.
+- Si después la administración sí aplica la que había dejado, lo que ya entró se queda como entró.
 - Novedades, visitas, fotos pedidas y el aviso de que llegó no van detrás de nada.
 
 ### Un cambio de puesto que se quedó atrás
@@ -92,7 +105,7 @@ R7: si un cambio no entró y después hubo otro movimiento, ya no se mete. Hoy l
 
 | Garita, después de la hora del cambio | El cambio a Portón |
 |---|---|
-| Beto siguió en ella y la entregó o la cambió más tarde | **No entra:** dice que estuvo en Garita hasta esa hora. "Beto siguió en Garita hasta las 6:00 PM. Ese cambio no puede entrar." |
+| Estuvo a nombre de Beto hasta más tarde: la entregó, o recibió otro puesto | **No entra,** y dice hasta qué hora: "Garita estuvo a nombre de Beto hasta las 6:00 PM. Ese cambio no puede entrar." No dice que Beto estuvo ahí: sus rondas pueden decir otra cosa |
 | Sigue a su nombre | Entra, como hoy: entrega Garita y recibe Portón |
 | Se la recibió otro | Entra, como hoy: solo recibe Portón |
 | La entregó la base por este mismo cambio (abajo) | Entra: solo recibe Portón, a la hora del cambio |
@@ -105,10 +118,19 @@ Beto pasa de Garita a Portón sin turno en Portón, y al final entrega Portón. 
 
 Hoy lo arma el teléfono con lo que tenía en su cola, que ya no va a estar. **Pasa a la base,** que guarda completo el cambio por revisar:
 
-- **Cuándo:** al llegar la entrega de Portón, entre o no, si el cambio que va antes quedó `por_revisar` y Garita sigue a nombre de Beto.
+- **Cuándo:** al llegar una entrega, entre o no, si en la cadena de cambios por revisar que va antes hay uno que salió de un puesto que la base todavía le tiene a Beto.
+- **Cuál:** recorre hacia atrás "detrás de cuál va", mientras sean cambios por revisar, se hayan dejado sin aplicar o no, y toma ese. Con Garita a Portón y Portón a Bodega, los dos por revisar, encuentra el primero aunque la entrega sea de Bodega. Si el puesto es el mismo que está entregando, o ninguno coincide, no hace nada.
 - **Con qué:** la revisión que hizo al salir de Garita y la hora de ese cambio. Las dos están en el renglón guardado.
-- **Cómo:** `private.note_left_post` llama a `public.record_handover`, como cualquier entrega. Su identificador sale del cambio, así que no se repite. Mientras corre, la anotación en curso es la del cambio y no la de Portón: si no, `private.note_read` le pondría la hora equivocada.
-- **Si la base no la acepta,** no detiene la entrega de Portón: al supervisor le sale "No se guardó: entrega del puesto anterior", que ya existe. Nunca queda callado.
+- **Cómo:** `private.note_left_post` toma juntos los candados de los dos puestos con `private.post_move_lock`, como ya hace un cambio, y llama a `public.record_handover`, como cualquier entrega. Va **antes** que la entrega que llegó. Usa el identificador del cambio, el mismo que usaría `public.rotate_post` para entregar Garita, así que no se repite y el cambio la reconoce al aplicarse. Mientras corre, la anotación en curso es la del cambio y no la de Portón: si no, `private.note_read` le pondría la hora equivocada.
+- **Qué hace con lo que contesta la base** lo dice `private.note_verdict`, como con todo:
+
+| La entrega de Garita | La entrega que llegó |
+|---|---|
+| Entró | Sigue su camino |
+| No la acepta | Sigue su camino, y al supervisor le sale "No se guardó: entrega del puesto anterior", que ya existe. Nunca queda callado |
+| Falla solo ella, o no le dieron el candado | Contesta `otra_vez` y **todavía no se intenta**. El teléfono repite las dos. A los 10 minutos sale "Todavía no se guarda", como con cualquiera |
+| La base no está | Falla la llamada entera, no queda nada escrito y el teléfono la repite |
+
 - **Portón no se pierde.** El cambio, sus rondas y su entrega siguen en la lista, en su orden. Cuando administración corrige la causa y tocan "Aplicar", entran con su hora: Beto queda de 2:00 PM a 6:00 PM en Portón, y libre al final.
 - **Si se corta a la mitad,** con el cambio adentro y la entrega todavía en la lista, Beto saldría en un puesto que ya dejó. La pantalla repite sola, y si no puede lo dice con esas palabras. Mientras tanto valen las alertas de siempre.
 
@@ -116,7 +138,12 @@ Si el cambio se rechazó en el momento y con señal, el teléfono ya volvió a G
 
 ### Mientras su inicio está por revisar
 
-Beto sigue pudiendo lo mismo que hoy con un inicio retenido: SOS, novedades, visitas y volver a tocar "Iniciar turno". Todo se guarda y entra detrás o queda por revisar. No puede hacer rondas ni entregar, porque no tiene un puesto a su nombre, y la pantalla se lo dice.
+Beto sigue pudiendo lo mismo que hoy con un inicio retenido: SOS, novedades, visitas y volver a tocar "Iniciar turno". Todo se guarda y entra detrás o queda por revisar.
+
+**Si puede hacer rondas y entregar lo dice el puesto, no el inicio.** La pantalla le pregunta a `lib/screens/guard/guard_session.dart` si tiene un puesto a su nombre, como hoy:
+
+- **No tiene puesto:** no puede, y la pantalla le dice por qué.
+- **Sí lo tiene,** porque con el inicio estricto apagado la recepción entra aunque el inicio no (R13): hace rondas, entrega y se cambia como siempre. Arriba sigue el renglón de su inicio por revisar.
 
 **Cuando Sahir lo aplica, el teléfono se entera solo:** en la siguiente lectura el servidor dice qué puesto tiene, y queda "En turno" desde su hora verdadera sin volver a iniciar. Hoy ahí saldría "su turno se recuperó y pudo perderse algo": con el inicio por revisar guardado en el teléfono dice lo que de verdad pasó.
 
@@ -164,7 +191,26 @@ La primera vez que se abre, pasa los cuadernos viejos de **todas** las personas 
 
 ### Un archivo que se daña
 
-El nombre del archivo ya dice qué era, a qué hora y su identificador, así que eso no se pierde aunque adentro no se lea. Se aparta sin borrarlo, y el cartero manda ese renglón diciendo que se dañó. La base contesta `no_aplicada` y le sale al supervisor la naranja "No se guardó" de siempre. El guarda lo lee y puede anotarlo otra vez.
+El nombre del archivo ya dice qué era, de quién, de qué sitio, a qué hora y su identificador, así que eso no se pierde aunque adentro no se lea. Se aparta sin borrarlo, y el cartero manda ese renglón diciendo que se dañó. La base contesta `no_aplicada` y guarda ese renglón. El sitio sale del nombre y no se adivina: así el aviso llega al supervisor de ese sitio y no a otro.
+
+**A quién le avisa lo dice `private.note_kinds`, como con cualquier registro no aceptado:**
+
+| Qué se dañó | Suena | Qué puede hacer la persona |
+|---|---|---|
+| Un registro del guarda que hoy avisa si no se acepta: inicio, relevo, cambio, visita, novedad, parte, ronda, fotos, respuestas | "No se guardó", naranja, al supervisor | Anotarlo otra vez |
+| La ubicación de un registro, o la foto de una llegada | Nada | Nada: el registro va aparte |
+| El aviso de que llegó y no puede recibir | Nada | Llamar |
+| Lo de la garita | Nada | Avisar a la administración y anotarlo otra vez |
+| "Llegué", "No puedo llegar", "Me atraso" | Nada | Tocarlo otra vez. Es lo más urgente: se le dice con una ventana, no con un renglón |
+| Cerrar la tarjeta "Ya no vaya" | Nada | La tarjeta vuelve a salir y la cierra otra vez |
+
+### Cuándo dice "su supervisor ya tiene el aviso"
+
+Hoy lo dice siempre que algo no se acepta, y no siempre es cierto: lo de la garita no le suena a nadie, y un "no está asignado" dicho en el momento tampoco. **Lo dice solo si la base contestó que avisó.** `private.note_run` es quien avisa y quien lo contesta; la respuesta de `public.note_send` lo lleva y el cuaderno lo guarda con ese renglón. Si no avisó, la pantalla dice a quién llamar.
+
+### El parte de un incidente y su pánico
+
+Hoy, si los dos están en la cola, el parte espera al pánico. Al quedar en colas distintas podría subir antes, y `public.submit_incident_report` lo guardaría sin su pánico. **El cartero no manda el parte mientras ese pánico siga sin llegar.** Se lo pregunta a quien lo lleva: `lib/panic/panic_lane.dart`, o la cola chica de `lib/screens/guard/guard_store.dart`. Lo demás sigue saliendo. Si el pánico se rechazó para siempre, el parte sale sin él, como hoy. El pánico nunca espera al parte.
 
 ### Qué se agrega al botón "Aplicar"
 
@@ -179,10 +225,13 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 
 ## Qué más cambia
 
-- `private.note_kinds` y `private.note_do`: dos clases nuevas, el aviso de quien llegó y no puede recibir (`no_entry`, por `public.guard_no_entry`) y cerrar la tarjeta "Ya no vaya". Que no entren no le avisa a nadie, como hoy
+- `private.note_kinds` y `private.note_do`: dos clases nuevas, `no_entry` (quien llegó y no puede recibir, por `public.guard_no_entry`) y `cover_off_close` (cerrar la tarjeta "Ya no vaya", por `public.my_cover_off_close`). Que no entren no le avisa a nadie, como hoy
+- `private.note_fix`: lo que va detrás de otro, y lo que quedó suelto
+- `private.note_run`: contesta si avisó
+- `private.note_cleanup`: el detalle guardado de la respuesta se borra a los 90 días, con lo anotado
 - `lib/screens/guard/no_entry_notice.dart`, `lib/screens/guard/guard_checklist.dart`, `lib/screens/guard/guard_home.dart` y `lib/screens/guard/guard_alert_chat.dart`: preguntan al cuaderno qué pasó con lo que se tocó
 - `public.note_send` y `public.note_apply`: preguntan a `private.note_after`
-- `public.note_send`: llama a `private.note_left_post` al recibir una entrega
+- `public.note_send`: llama a `private.note_left_post` al recibir una entrega, y dice si avisó
 - `private.note_open`: recibe el aviso de un archivo dañado
 - `private.note_inbox`: detrás de cuál va y de qué manera, y el detalle de la respuesta
 - `public.note_send`: lo repetido devuelve también ese detalle
@@ -190,6 +239,7 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 - `public.notes_to_review` y `public.notes_review_count`: no cuentan lo que cuelga de otro
 - `lib/screens/guard/guard_session.dart`, `lib/screens/supervisor/cover_arrive.dart`, `lib/screens/supervisor/cover_delay.dart` y `lib/screens/supervisor/cover_off_card.dart`: guardan en el cuaderno
 - `lib/screens/guard/files_io.dart`: la carpeta de las fotos
+- `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh`: cruza también el aviso de quien llegó y la entrega que arma la base
 - Contrato de turnos, R7: dice que lo decide `public.rotate_post` y qué pasa con un cambio que se aplica después. Se corrige con el código. **Este PR cuenta como el de turnos:** no se programa mientras haya otro de turnos abierto
 - `supabase/tests/una_regla_un_dueno.sql`: nadie más decide qué pasa con lo que va detrás, ni entrega el puesto que quedó atrás
 - `test/una_sola_cola_test.dart`: ningún archivo fuera de `lib/notebook/` llama directo a una función que tenga clase en `private.note_kinds`, ni guarda una cola propia, ni tiene uno de los tres relojes de envío. La única excepción es la cola chica del pánico
@@ -202,16 +252,25 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | Guarda | Falta subir, con señal | "Enviando 3 guardados." |
 | Guarda | El sistema no contesta | "3 guardados, sin enviar. El sistema no contesta. Se vuelve a intentar solo." Botón "Intentar ahora" |
 | Guarda | Su inicio quedó por revisar | "Su inicio de las 6:00 AM ya está guardado en el sistema, pero no cuenta todavía: no tiene turnos asignados en Casa. Llame a su supervisor para que lo revise." Botones "Llamar" y "Entendido" |
-| Guarda | Toca una ronda o entregar con el inicio por revisar | "Todavía no tiene un puesto a su nombre. Puede anotar novedades y visitas, y su SOS funciona. Llame a su supervisor." |
+| Guarda | Toca una ronda o entregar sin un puesto a su nombre y con el inicio por revisar | "Todavía no tiene un puesto a su nombre. Puede anotar novedades y visitas, y su SOS funciona. Llame a su supervisor." |
 | Guarda | Le aplicaron el inicio | "Ya quedó en turno en Garita desde las 6:00 AM. No tiene que iniciar otra vez." |
-| Guarda | Un archivo dañado | "Un registro se dañó en este teléfono y no se pudo enviar: Novedad, 10:15 AM. Su supervisor ya tiene el aviso. Si lo recuerda, anótelo otra vez." |
+| Guarda | Un archivo dañado, todavía sin señal | "Un registro se dañó en este teléfono: Novedad, 10:15 AM. Si lo recuerda, anótelo otra vez. Se le avisa a su supervisor cuando haya señal." |
+| Guarda | Lo mismo, y la base avisó | "Un registro se dañó en este teléfono y no se pudo enviar: Novedad, 10:15 AM. Su supervisor ya tiene el aviso. Si lo recuerda, anótelo otra vez." |
+| Guarda | Lo mismo, y la base no avisó | El mismo, con "Llame a su supervisor para contarle." en lugar de "Su supervisor ya tiene el aviso." |
+| Guarda | Se dañó solo la ubicación | "Se dañó la ubicación de un registro: Visita, 10:15 AM. La visita se envía aparte. No tiene que hacer nada." |
+| Guarda | Se dañó el aviso de que llegó | "No se pudo avisar que usted llegó a las 5:50 AM: se dañó en este teléfono. Llame a su supervisor y dígale que ya está en el sitio." Botón "Llamar" |
+| Quien va a cubrir | Se dañó su "Llegué" | Ventana: "Su llegada de las 5:40 AM no quedó guardada: se dañó en este teléfono. Si sigue en el sitio, toque «Llegué» otra vez. Si no, llame a quien lo mandó." Botones "Llegué" y "Llamar" |
+| Quien va a cubrir | Se dañó su "No puedo llegar" o "Me atraso" | Ventana: "No quedó guardado que no puede llegar: se dañó en este teléfono. Quien lo mandó todavía lo espera. Tóquelo otra vez o llámelo." Con "Me atraso", dice "que se atrasa" |
+| Quien va a cubrir | Se dañó la foto de su llegada | "Se dañó la foto de su llegada. Su llegada se envía aparte. No tiene que hacer nada." |
+| Garita | Un archivo dañado | "Un registro se dañó en este aparato y no se pudo enviar: Ingreso, 10:15 AM. Anótelo otra vez y avise a la administración." |
 | Todos | No se pudo pasar lo viejo al actualizar | "Hay 3 registros guardados que no pueden salir: el teléfono está lleno. Borre fotos o videos. No se han perdido." |
-| Supervisor y administración | Aplican un cambio que se quedó atrás | "Beto siguió en Garita hasta las 6:00 PM. Ese cambio no puede entrar. Si es correcto, la administración lo deja sin aplicar." |
-| Supervisor y administración | Una ronda detrás de ese cambio | "Es una ronda de Portón, y su cambio a ese puesto no entró. Primero resuelva el cambio de las 2:00 PM." |
+| Supervisor y administración | Aplican un cambio que se quedó atrás | "Garita estuvo a nombre de Beto hasta las 6:00 PM. Ese cambio no puede entrar. Lo que anotó después en Portón se puede aplicar cuando la administración deje sin aplicar este cambio." A la administración: "…cuando usted deje sin aplicar este cambio." |
+| Supervisor y administración | Una ronda detrás de ese cambio | "Es una ronda de Portón, y su cambio a ese puesto no ha entrado. Primero resuelva el cambio de las 2:00 PM: aplíquelo o, si no puede entrar, la administración lo deja sin aplicar." |
+| Supervisor y administración | Lo mismo, cuando ese cambio ya se dejó sin aplicar | "Su cambio a Portón de las 2:00 PM se dejó sin aplicar. Al aplicar esta ronda, cuenta en el puesto que el sistema le tenía a esa hora, o queda anotada sin contar." |
 | Supervisor y administración | Se cortó antes de aplicar la entrega | "Falta aplicar su entrega de Portón. Hasta entonces Beto sale en ese puesto, aunque ya se fue. Toque Aplicar otra vez." |
 | Supervisor y administración | Aplican algo antes de lo que va primero | "Primero aplique su ingreso de las 10:00 AM." |
 | Guarda | Otros quedaron por revisar | "2 registros ya están en el sistema y los va a revisar su supervisor. Toque para ver cuáles." |
-| Guarda | No se aceptó | "1 registro no se aceptó. Toque para ver cuál y por qué. Su supervisor ya tiene el aviso." |
+| Guarda | No se aceptó | "1 registro no se aceptó. Toque para ver cuál y por qué." Y después, "Su supervisor ya tiene el aviso." si la base avisó, o "Llame a su supervisor." si no |
 | Guarda | Falla del sistema, menos de 10 minutos | "1 registro no se ha podido guardar. Es una falla del sistema, no de su señal. Se sigue intentando solo. Si sigue así 10 minutos, se le avisa a su supervisor." |
 | Guarda | Lo mismo, 10 minutos o más | "1 registro no se ha podido guardar. Es una falla del sistema, no de su señal. Se sigue intentando solo. Su supervisor ya fue avisado." |
 | Todos | El teléfono no tiene espacio | "No se guardó: el teléfono está lleno. Borre fotos o videos y toque otra vez." Lo escrito se queda en la pantalla |
@@ -274,12 +333,24 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C52 | Lo mismo, con Ana en Portón desde las 6:00 PM: entra lo de Beto y Ana no pierde nada | `supabase/tests/puerta_dependencias.sql` |
 | C41 | Un cambio que llega tarde cuando Garita ya se la recibió otro: entra, como hoy | `supabase/tests/puerta_dependencias.sql` |
 | C42 | Sahir aplica el inicio y la recepción con Beto en el puesto: su teléfono queda en turno solo, con la hora verdadera y sin el aviso de "pudo perderse" | `test/guarda_movimientos_test.dart` |
-| C43 | Con el inicio por revisar: SOS, novedad y visita se pueden; ronda y entrega dicen por qué no | `test/cuaderno_pantalla_test.dart` |
+| C43 | Con el inicio por revisar y sin puesto: SOS, novedad y visita se pueden; ronda y entrega dicen por qué no | `test/cuaderno_pantalla_test.dart` |
 | C44 | Actualiza con el teléfono lleno: la app abre, el SOS sale, lo viejo sigue ahí y lo dice. Al liberar espacio, pasa y sube | `test/pasar_cuadernos_test.dart` |
 | C45 | Actualiza con una de cada clase de la tabla: cada una va a donde dice | `test/pasar_cuadernos_test.dart` |
-| C46 | Un archivo dañado: el guarda lo lee y al supervisor le sale "No se guardó" con la clase y la hora | `supabase/tests/puerta_respuestas.sql` |
+| C46 | Un archivo dañado de un guarda con dos sitios: al supervisor de ese sitio, y a nadie más, le sale "No se guardó" con la clase y la hora | `supabase/tests/puerta_respuestas.sql` |
 | C47 | Desactivan la cuenta con cosas en el cuaderno: sale con su mensaje de hoy, nada se borra, y al reactivarla suben | `test/note_sender_test.dart` |
 | C48 | "Llegué" sin poder renovar la llave: insiste con las esperas de siempre, sin plazo, y lo dice | `test/note_sender_test.dart` |
+| C55 | Con el inicio por revisar y la recepción adentro (estricto apagado): ronda, entrega y cambio se pueden | `test/cuaderno_pantalla_test.dart` |
+| C56 | El cambio a Portón por revisar, Beto vuelve a Garita y la entrega; la administración deja el cambio sin aplicar: sus rondas de Portón se pueden aplicar y las contesta su función | `supabase/tests/puerta_dependencias.sql` |
+| C57 | Lo mismo, y en vez de entregar se va de Portón a Bodega y ese cambio sí entra: el primero ya no entra, dice hasta qué hora Garita estuvo a su nombre, y dejarlo sin aplicar suelta sus rondas | `supabase/tests/puerta_dependencias.sql` |
+| C58 | La salida de una visita que se dejó sin aplicar: la contesta su función. Su foto no sale suelta y entra si después aplican la visita | `supabase/tests/puerta_dependencias.sql` |
+| C59 | Una ronda que llega cuando su cambio ya se dejó sin aplicar: la contesta su función, no queda detrás | `supabase/tests/puerta_dependencias.sql` |
+| C60 | Dos cambios por revisar y tocan "Aplicar" en el segundo: dice que primero va el primero. Al dejar ese sin aplicar, el segundo se puede aplicar | `supabase/tests/puerta_dependencias.sql` |
+| C61 | Garita a Portón y Portón a Bodega, los dos por revisar, y entrega Bodega: la base entrega Garita, una sola vez. Después se aplican los tres en orden y Beto queda libre | `supabase/tests/puerta_dependencias.sql` |
+| C62 | La entrega de Garita falla o no le dan el candado: la de Portón contesta que se repita y no queda nada a medias. Al repetir, entran las dos una sola vez | `supabase/tests/puerta_dependencias.sql` |
+| C63 | Un archivo dañado de cada clase de la tabla: suena solo lo que la tabla dice, y la pantalla no dice que avisó cuando no avisó | `supabase/tests/puerta_respuestas.sql` y `test/cuaderno_pantalla_test.dart` |
+| C64 | Un registro no aceptado que no le avisa a nadie: la respuesta lo dice, y la pantalla pide llamar | `supabase/tests/puerta_respuestas.sql` y `test/cuaderno_pantalla_test.dart` |
+| C65 | El parte y su pánico sin señal: el parte sale después del pánico y queda en su caso; lo demás no espera. Si el pánico se rechazó para siempre, el parte sale | `test/note_sender_test.dart` |
+| C66 | La entrega que arma la base y el aviso de quien llegó, a la vez que cada acción que toma el sitio o un puesto: ningún choque | `supabase/tests/dos_conexiones/orden_de_candados_por_parejas.sh` |
 
 Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 
@@ -290,9 +361,9 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 | Base 33 | Un solo cuaderno, todo sube, se ve qué falta y se borra solo con respuesta | C1 a C8, C27, C28, C54 |
 | Base 32 | En un teléfono compartido cada quien ve lo suyo | C27 |
 | Base 4 | Quien no puede recibir sabe a quién llamar | C20, C33, C53 |
-| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25 |
-| R7 | El orden de los movimientos de puesto | C17 a C20, C39 a C41, C50 a C52 |
-| R13 | Recibir exige haber iniciado solo si la empresa lo pide | C36 |
+| R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25, C46, C58, C63, C64 |
+| R7 | El orden de los movimientos de puesto | C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62 |
+| R13 | Recibir exige haber iniciado solo si la empresa lo pide | C36, C55 |
 | R12 | Sin asignación no entra: queda en la lista | C15, C42, C43 |
 | R17 | Una llegada que ya no cuenta no cuenta | C25 |
 
@@ -306,7 +377,14 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 - el teléfono se queda un renglón de lo que quedó por revisar hasta que el guarda toque "Entendido" o le apliquen el inicio;
 - la entrega del puesto que quedó atrás la arma la base y no el teléfono. Pasa lo mismo que hoy;
 - la base guarda el detalle de su respuesta con la anotación, para que repetir conteste lo mismo;
-- los datos no van cifrados aparte, por lo que ya dice el diseño de la puerta: si se pierde la clave, se pierde lo anotado.
+- los datos no van cifrados aparte, por lo que ya dice el diseño de la puerta: si se pierde la clave, se pierde lo anotado;
+- al dejar un registro sin aplicar, lo que iba detrás queda suelto y se puede aplicar. Hoy el teléfono hacía lo mismo al sacar el cambio de su cola;
+- en la lista, lo que va detrás espera a lo de antes, para que nadie aplique en desorden;
+- la pantalla dice "su supervisor ya tiene el aviso" solo cuando la base avisó;
+- el parte espera a su pánico, como hoy.
+
+**Cambia cuándo le suena al supervisor. Isaac lo ve antes de fusionar:**
+- si un registro del guarda se daña en el teléfono, al supervisor de ese sitio le sale la naranja "No se guardó" de siempre, con qué era y a qué hora. Hoy, con la cola en un solo texto, se perdería sin que nadie lo supiera.
 
 ## Lo que queda sin comprobar
 
