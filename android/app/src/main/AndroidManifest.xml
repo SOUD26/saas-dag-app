@@ -78,6 +78,16 @@
         <!-- Manda lo que faltó del recorrido después de entregar el puesto. No lee la ubicación. -->
         <service android:name=".TrackJob" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".CarteroVacioJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <activity android:name=".CarteroVacioActivity" android:exported="true" android:label="Cartero de prueba"
+            android:taskAffinity="com.saasdag.cartero" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
         <!-- Carril propio del pánico: lo envía (con reintento y SMS de respaldo) aunque la app se cierre. -->
         <service android:name=".PanicLaneService" android:exported="false"
             android:foregroundServiceType="specialUse">

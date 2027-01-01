@@ -60,6 +60,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        CarteroVacio.note(this, "— se cerró la pantalla de la app (turno activo: ${DutyService.wanted})")
         keepEngineWhileSosPending()
         if (current === this) current = null
         super.onDestroy()
@@ -82,6 +83,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         current = this
+        CarteroVacio.note(this, "— abrieron la app")
+        CarteroVacio.schedule(this, 60_000L, onlyIfMissing = true)
         PanicAlarm.ensureChannels(this)
         AlertSound.ensureChannels(this)
         // Si Android cerró la app mientras timbraba una roja, aquí vuelve el volumen de la persona.
@@ -118,6 +121,10 @@ class MainActivity : FlutterActivity() {
             super.configureFlutterEngine(flutterEngine)
             registered = flutterEngine
             PanicNotice.appShows(null) // la app empieza de nuevo y todavía no dibuja nada
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CarteroVacio.CHANNEL).setMethodCallHandler { call, result ->
+            CarteroVacio.note(this, "GUARDÓ ${call.arguments}")
+            result.success(true)
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saasdag/alarm").setMethodCallHandler { call, result ->
             when (call.method) {

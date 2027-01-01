@@ -8,6 +8,7 @@ import '../errors/error_reporter.dart';
 import '../phone_clock.dart';
 import '../screens/guard/files.dart' show deletePhoto, readPhoto;
 import '../screens/guard/readers.dart' show newId;
+import 'cartero_vacio.dart' show medirGuardado;
 import 'note.dart';
 import 'notebook_files.dart';
 
@@ -138,6 +139,7 @@ class Notebook extends ChangeNotifier {
     Attached? attached,
     DateTime? goodAt,
   }) async {
+    final watch = Stopwatch()..start();
     final when = at ?? DateTime.now(), seq = ++_seq, after = _after(person, kind, data);
     if (attached != null) _seq++;
     final clock = await PhoneClock.stamp(goodAt: goodAt);
@@ -164,6 +166,7 @@ class Notebook extends ChangeNotifier {
       rethrow;
     }
     await _saved([for (final x in all) x.note]);
+    medirGuardado('$kind${all.any((x) => x.photo != null) ? ' con foto' : ''}', watch.elapsedMilliseconds);
     for (final x in all) {
       if (x.photo case final p?) await deletePhoto(p);
     }

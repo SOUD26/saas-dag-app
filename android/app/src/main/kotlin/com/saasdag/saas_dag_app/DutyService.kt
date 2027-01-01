@@ -187,6 +187,7 @@ class DutyService : Service() {
         holdWake()
         armWatchdog(this)
         BeatStore.tickNow(this)
+        CarteroVacio.fromDuty(applicationContext)
         val r = BeatSender.beat(this)
         // El servidor confirmó que este teléfono ya no tiene turno (lo cerraron desde otro lado con la app cerrada),
         // o el turno quedó abandonado: el servicio se apaga solo. Fuera del turno no se lee ni se manda la ubicación.

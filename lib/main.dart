@@ -14,6 +14,8 @@ import 'theme.dart';
 import 'util/timed_http.dart';
 import 'widgets/top_layer.dart';
 
+export 'notebook/cartero_vacio.dart' show carteroVacio;
+
 Future<void> main() async {
   // Todo fallo que se escape (de Flutter, de la plataforma o de una tarea sin atender) se anota en nuestra base.
   await runZonedGuarded(() async {
