@@ -39,7 +39,6 @@ class GuardBeat {
   /// Solo se manda después de que el guarda vio el aviso de qué se envía (ver `_askBeatNotice` en guard_home).
   bool enabled = false;
 
-
   /// Versión del aviso de ubicación que este guarda tiene que ver antes de que se guarde su recorrido. 0 = ninguna.
   int trackNotice = 0;
 

@@ -27,7 +27,7 @@ const kReads = {
   'guard_alert_threads',
   // Tableros
   'supervisor_overview', 'post_states', 'sites_attention', 'site_guard_presence', 'relief_status', 'person_photos', 'supervisors_status', 'phones_list',
-  'monitor_status', 'monitor_relief_state', 'site_inside', 'site_alerts_off',
+  'monitor_status', 'monitor_relief_state', 'site_inside', 'site_alerts_off', 'note_doubts',
   // Cubrir y relevo
   'my_cover_active', 'my_cover_pending', 'my_cover_off', 'guard_relief_status', 'guard_return_pending',
 };

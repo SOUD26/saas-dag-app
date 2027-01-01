@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,29 +10,31 @@ import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_open_banner.dart';
 import 'package:saas_dag_app/panic/panic_screens.dart';
-import 'package:saas_dag_app/push/native_alarm.dart';
 import 'package:saas_dag_app/push/phone_setup.dart';
-import 'package:saas_dag_app/push/push.dart' show SetupStrip;
+import 'package:saas_dag_app/push/push.dart' show PushGate, SetupStrip;
 import 'package:saas_dag_app/screens/sites/alert_attend.dart';
 import 'package:saas_dag_app/screens/sites/alert_history.dart';
 import 'package:saas_dag_app/screens/sites/case_rings.dart';
 import 'package:saas_dag_app/screens/sites/site_detail.dart';
 import 'package:saas_dag_app/screens/sites/site_parts.dart';
 import 'package:saas_dag_app/theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
+import 'support/load_fail.dart' show healthy, person, settle;
 import 'support/panel_server.dart';
 
 /// Diseño: docs/disenos/avisos-y-botones-de-las-pantallas.md. Los números son los de sus casos.
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    await FakeSupabase.start();
+    await FakeSupabase.start(timed: true); // con el mismo aviso de "esto no está en kReads" que la app
     await FakeSupabase.signIn();
   });
 
   setUp(() {
     FakeSupabase.answers.clear();
+    FakeSupabase.failures.clear();
     FakeSupabase.asked.clear();
   });
 
@@ -115,7 +118,7 @@ void main() {
   });
 
   testWidgets('C2 y C3: la ficha abierta pide tablero y bitácora con un cambio, y nada al cerrarse', (t) async {
-    final server = PanelServer()..install();
+    PanelServer().install();
     t.view.physicalSize = const Size(1280, 4000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -137,7 +140,59 @@ void main() {
     changed();
     await wait(t, const Duration(minutes: 2));
     expect(FakeSupabase.asked, isEmpty);
-    expect(server, isNotNull);
+  });
+
+  /// La ficha del sitio abierta, con lo que conteste [PanelServer] más [extra].
+  Future<void> openSite(WidgetTester t, [Map<String, Object?> extra = const {}]) async {
+    PanelServer().install();
+    FakeSupabase.answers.addAll(extra);
+    t.view.physicalSize = const Size(1280, 4000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await open(t, const Scaffold(body: SiteDetailPage(siteId: 's1', asAdmin: true)));
+    await wait(t, const Duration(seconds: 10));
+  }
+
+  testWidgets('C2: a la vuelta del minuto la ficha abierta pide datos y tablero, sin visitas ni bitácora', (t) async {
+    AlertLive.instance.start();
+    await openSite(t);
+    FakeSupabase.asked.clear();
+    await wait(t, const Duration(minutes: 1, seconds: 10));
+    expect(asked('sites'), greaterThan(0));
+    expect(asked('rpc/supervisor_overview'), greaterThan(0));
+    expect(asked('rpc/site_inside'), 0);
+    expect(asked('site_log'), 0);
+    await t.pumpWidget(const SizedBox());
+    AlertLive.instance.stop();
+    await wait(t, const Duration(minutes: 2));
+  });
+
+  testWidgets('C2: lo que falló en la ficha no se vuelve a pedir con cada aviso', (t) async {
+    FakeSupabase.failures['rpc/site_alerts_off'] = Exception('lenta');
+    await openSite(t);
+    final off = asked('rpc/site_alerts_off');
+    expect(off, greaterThan(0));
+    changed();
+    await wait(t, const Duration(seconds: 10));
+    expect(asked('rpc/site_alerts_off'), off);
+    await t.pumpWidget(const SizedBox());
+    await wait(t, const Duration(minutes: 2));
+  });
+
+  testWidgets('C2: con una anotación sin señal, la bitácora se sigue pidiendo y pregunta por su hora', (t) async {
+    await openSite(t, {
+      'site_log': [
+        {'id': 'n1', 'category': 'novedad', 'body': 'Portón abierto', 'happened_at': '2027-01-01T10:00:00Z', 'offline': true, 'author_name': 'Beto'},
+      ],
+      'rpc/note_doubts': <Object>[],
+    });
+    final doubts = asked('rpc/note_doubts');
+    expect(doubts, greaterThan(0));
+    changed();
+    await wait(t, const Duration(seconds: 10));
+    expect(asked('rpc/note_doubts'), doubts + 1);
+    await t.pumpWidget(const SizedBox());
+    await wait(t, const Duration(minutes: 2));
   });
 
   const me = FakeSupabase.uid;
@@ -217,24 +272,48 @@ void main() {
   testWidgets('C8: los botones de la franja de permisos se leen', (t) async {
     await t.pumpWidget(MaterialApp(theme: buildTheme(), home: Scaffold(body: SetupStrip(text: 'Falta', onFix: () {}, onCall: () {}))));
     final label = find.text('LLAMAR A MI SUPERVISOR');
-    final ink = t.renderObject<RenderBox>(label);
-    expect(ink, isNotNull);
     final color = DefaultTextStyle.of(t.element(label)).style.color!;
     final background = t.widget<Material>(find.ancestor(of: label, matching: find.byType(Material)).first).color!;
     final (a, b) = (light(color), light(background));
     expect((max(a, b) + .05) / (min(a, b) + .05), greaterThanOrEqualTo(4.5));
   });
 
-  test('C10: "ARREGLAR" los avisos abre las notificaciones de la app', () async {
-    final calls = <String>[];
-    const channel = MethodChannel('saasdag/alarm');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
-      calls.add(c.method);
+  testWidgets('C10: "ARREGLAR" los avisos abre las notificaciones de la app; otro permiso, los ajustes de la app', (t) async {
+    const alarm = MethodChannel('saasdag/alarm'), permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final opened = <String>[];
+    var lost = 17; // el código del permiso que falta: 17 avisos, 16 batería
+    messenger.setMockMethodCallHandler(alarm, (c) async {
+      if (c.method == 'openNotificationSettings') opened.add('avisos');
+      return switch (c.method) { 'manufacturer' => 'samsung', 'canFullScreen' || 'canOverlay' => true, _ => null };
+    });
+    messenger.setMockMethodCallHandler(permissions, (c) async {
+      if (c.method == 'checkPermissionStatus') return c.arguments == lost ? 0 : 1;
+      if (c.method == 'requestPermissions') return {for (final p in c.arguments as List) p: p == lost ? 0 : 1};
+      if (c.method == 'openAppSettings') opened.add('app');
       return true;
     });
-    await NativeAlarm.openNotificationSettings();
-    expect(File('lib/push/push.dart').readAsStringSync(),
-        contains('p == Permission.notification ? await NativeAlarm.openNotificationSettings() : await openAppSettings();'));
+    SharedPreferences.setMockInitialValues({});
+    FakeSupabase.answers.addAll(healthy());
+    final guard = person(AppRole.guard);
+    await PreparedMark.set(await SharedPreferences.getInstance(), guard.id);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+
+    for (final (code, want) in [(17, 'avisos'), (16, 'app')]) {
+      lost = code;
+      opened.clear();
+      await t.pumpWidget(MaterialApp(theme: buildTheme(), home: PushGate(key: ValueKey(code), profile: guard, child: const Scaffold())));
+      await settle(t);
+      await t.tap(find.text('ARREGLAR'));
+      await settle(t);
+      expect(opened, [want]);
+    }
+
+    await t.pumpWidget(const SizedBox());
+    await wait(t, const Duration(minutes: 2));
+    debugDefaultTargetPlatformOverride = null;
+    messenger.setMockMethodCallHandler(alarm, null);
+    messenger.setMockMethodCallHandler(permissions, null);
   });
 
   test('C11: qué le falta al teléfono lo contesta un solo lugar', () {

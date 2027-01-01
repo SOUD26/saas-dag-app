@@ -93,7 +93,8 @@ class _SiteDetailPageState extends State<SiteDetailPage> with LivePage<SiteDetai
 
   @override
   bool liveMark(LiveWhy why) {
-    _marks.mark({...sitePartsOfLive(why), ..._marks.pending});
+    // Lo que falló no se repite con cada aviso: vuelve en la vuelta del minuto (`Marks`, igual que el panel).
+    _marks.mark({...sitePartsOfLive(why), if (why == LiveWhy.minute) ..._marks.pending});
     return true;
   }
 
