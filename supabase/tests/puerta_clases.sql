@@ -1,7 +1,7 @@
 -- Lo que se guarda para después (private.note_kinds, docs/disenos/la-puerta-del-cuaderno.md): casos C1 y C30. Que nada cambie para el
 -- guarda ni la garita es también el C30 de docs/disenos/aplicar-lo-que-no-entro.md. Cada clase entra primero por su función de
 -- siempre, como la llama hoy el teléfono, se deshace, y entra otra vez por la puerta: tiene que quedar lo mismo en todas las tablas de la empresa.
--- Y un teléfono sin actualizar sigue igual que hoy: el C31 de docs/disenos/la-app-sube-por-la-puerta.md.
+-- Y un teléfono sin actualizar sigue igual que hoy: el C31 de docs/disenos/la-app-sube-por-la-puerta.md, y el C83.
 -- Todo pasa en una transacción y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
@@ -145,6 +145,13 @@ begin
   r := puerta.t(r, 'C1 la lista de la base tiene estas clases y ninguna más', puerta.dice('select string_agg(kind, '','' order by kind) from private.note_kinds()') = (select string_agg(v, ',' order by v) from unnest(vistas) v));
   r := puerta.t(r, 'C1 y private.note_do las tiene escritas todas', puerta.dice('select string_agg(k.kind, '','') from private.note_kinds() k where pg_get_functiondef(''private.note_do''::regproc) !~ (''when [^\n]*'''''' || k.kind || '''''''')') is null
     and puerta.dice('select 1') = '1' and puerta.dice('select count(*) from private.note_kinds()') = '29');
+  -- C83 (docs/disenos/la-app-sube-por-la-puerta.md): detrás de un registro, en la misma llamada, solo entra lo que private.note_kinds dice que cuelga.
+  e := null;
+  for q in select nk.kind, nk.behind = 'cuelga' as cuelga from private.note_kinds() nk loop
+    begin perform private.note_do(q.kind, '{}', now(), null, null, null, null, p_hangs => true); e2 := 'entra'; exception when others then e2 := sqlerrm; end;
+    if (e2 = 'esa clase no cuelga de otra') = coalesce(q.cuelga, false) then e := concat_ws(', ', e, q.kind || ': ' || e2); end if;
+  end loop;
+  r := puerta.t(r, 'C83 en la misma llamada que su registro solo entra lo que le cuelga' || coalesce(' (' || e || ')', ''), e is null);
   k := gen_random_uuid(); c := latido.caso();
   j := puerta.manda(c.g, null, k, 'panic', '{}', '0');
   r := puerta.t(r, 'C1 una clase que no está (también el pánico): no aplicada', j ->> 'answer' = 'no_aplicada');

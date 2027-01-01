@@ -52,7 +52,8 @@ $$;
 comment on function private.note_kinds is 'Única lista de lo que se puede guardar para después, con quién puede mandar cada cosa.';
 
 -- barrera: quita líneas de private.note_do: si el archivo de la foto llegó se mira una sola vez, al principio y para todas las clases que llevan foto.
-create or replace function private.note_do(p_kind text, p_data jsonb, p_said timestamptz, p_clock jsonb, p_phone_key uuid, p_bucket text, p_path text) returns jsonb
+drop function private.note_do(text, jsonb, timestamptz, jsonb, uuid, text, text);
+create function private.note_do(p_kind text, p_data jsonb, p_said timestamptz, p_clock jsonb, p_phone_key uuid, p_bucket text, p_path text, p_hangs boolean default false) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -67,55 +68,62 @@ begin
       else 'la foto no llegó al sistema y ya no está en el teléfono' end using errcode = 'FOTO1';
   end if;
   case p_kind
-  when 'verification' then
-    select to_jsonb(r) into v_out from public.record_verification((d ->> 'p_client_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_device_id')::uuid, d ->> 'p_kind', d ->> 'p_method',
-      (d ->> 'p_face_score')::real, (d ->> 'p_matched_guard_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, d ->> 'p_fallback_reason', d ->> 'p_photo_path',
-      p_said, v_phone, (d ->> 'p_accuracy_m')::real, nullif(d -> 'p_entry', 'null'), p_clock) r;
-  when 'handover' then
-    select to_jsonb(r) into v_out from public.record_handover((d ->> 'p_client_id')::uuid, (d ->> 'p_post_id')::uuid, d ->> 'p_kind', nullif(d -> 'p_items', 'null'), d ->> 'p_note',
-      (d ->> 'p_device_id')::uuid, (d ->> 'p_shift_id')::uuid, coalesce((d ->> 'p_orders_seen')::boolean, false), (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, v_phone, p_clock) r;
-  when 'rotate' then
-    v_out := public.rotate_post((d ->> 'p_client_id')::uuid, (d ->> 'p_from_post')::uuid, nullif(d -> 'p_from_items', 'null'), (d ->> 'p_to_post')::uuid, nullif(d -> 'p_to_items', 'null'),
-      coalesce((d ->> 'p_orders_seen')::boolean, false), (d ->> 'p_shift_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, p_clock);
-  when 'entry' then
-    v_out := to_jsonb(public.register_entry((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_post_id')::uuid, d -> 'p_data', p_said, (d ->> 'p_device_id')::uuid));
-  when 'exit' then perform public.register_exit((d ->> 'p_id')::uuid, p_said, (d ->> 'p_device_id')::uuid);
-  when 'log' then
-    v_out := to_jsonb(public.add_log_entry((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_post_id')::uuid, d ->> 'p_category', d ->> 'p_body', p_said, (d ->> 'p_device_id')::uuid));
-  when 'incident' then
-    v_out := to_jsonb(public.submit_incident_report((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_panic_id')::uuid, d -> 'p_data', p_said));
+  -- Lo que cuelga de otro registro (private.note_kinds): ninguna de éstas toma un puesto, un turno ni a la persona.
   when 'evidence' then
     v_out := to_jsonb(public.record_location_evidence((d ->> 'p_id')::uuid, d ->> 'p_kind', (d ->> 'p_ref_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8,
       (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean, p_said));
-  when 'patrol_scan' then
-    v_out := public.patrol_scan((d ->> 'p_id')::uuid, d ->> 'p_code', (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, (d ->> 'p_device_id')::uuid, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean);
-  when 'report_cannot' then v_out := public.photo_cannot_leave((d ->> 'p_task')::uuid, d ->> 'p_note', p_said);
-  when 'alert_reply' then v_out := public.alert_reply((d ->> 'p_alert_id')::uuid, d ->> 'p_body', (d ->> 'p_id')::uuid);
-  when 'fault_reply' then perform public.fault_reply((d ->> 'p_alert_id')::uuid, d ->> 'p_body', (d ->> 'p_id')::uuid);
-  when 'return_answer' then v_out := public.guard_return_answer((d ->> 'p_alert')::uuid, d ->> 'p_reason', d ->> 'p_note', p_said);
-  when 'consequence_answer' then perform public.case_consequence_answer((d ->> 'p_alert_id')::uuid, d ->> 'p_action', d ->> 'p_comment', (d ->> 'p_id')::uuid);
-  when 'clock_jump' then v_out := to_jsonb(public.report_clock_jump((d ->> 'p_id')::uuid, (d ->> 'p_since')::timestamptz, (d ->> 'p_offset_s')::int));
-  when 'gate_entry' then v_out := to_jsonb(public.gate_register_entry((d ->> 'p_id')::uuid, d -> 'p_data', (d ->> 'p_session_id')::uuid, p_said));
-  when 'gate_exit' then perform public.gate_register_exit((d ->> 'p_id')::uuid, (d ->> 'p_session_id')::uuid, p_said);
   when 'photo' then perform public.set_entry_photo((d ->> 'entry_id')::uuid, p_path);
   when 'gate_photo' then perform public.gate_set_entry_photo((d ->> 'entry_id')::uuid, p_path);
   when 'log_photo' then perform public.set_log_photo((d ->> 'p_log_id')::uuid, p_path);
   when 'verif_photo', 'cover_photo' then null;  -- su ruta ya quedó escrita con el inicio o la llegada: solo faltaba que el archivo esté
-  when 'report' then
-    v_out := public.photo_submit((d ->> 'p_task')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, d ->> 'p_issue', p_said, (d ->> 'p_device_id')::uuid);
-  when 'patrol_photo' then
-    v_out := public.patrol_photo((d ->> 'p_id')::uuid, (d ->> 'p_point')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, (d ->> 'p_device_id')::uuid, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean);
-  when 'cover_arrive' then
-    v_out := public.shift_cover_arrive((d ->> 'p_shift')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean, coalesce(d ->> 'p_ticket', ''),
-      nullif(d -> 'p_entry', 'null') || jsonb_build_object('at', p_said), p_clock);
-  when 'no_entry' then
-    v_out := public.guard_no_entry((d ->> 'p_client_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, (d ->> 'p_accuracy_m')::real, p_said, p_clock, nullif(d -> 'p_entry', 'null'));
-  when 'cover_off_close' then perform public.my_cover_off_close((d ->> 'p_event')::uuid);
-  when 'cover_cant' then v_out := public.cover_cant_arrive((d ->> 'p_shift')::uuid, d ->> 'p_reason', d ->> 'p_note', p_said, p_clock);
-  when 'cover_delay' then v_out := public.cover_delay((d ->> 'p_id')::uuid, (d ->> 'p_shift')::uuid, (d ->> 'p_eta')::timestamptz, d ->> 'p_note', p_said, p_clock);
+  else
+    -- p_hangs: entra en la misma llamada que su registro, con los candados de él ya tomados. Por eso ahí no se acepta nada más.
+    if p_hangs then raise exception 'esa clase no cuelga de otra' using errcode = '22023'; end if;
+    case p_kind
+    when 'verification' then
+      select to_jsonb(r) into v_out from public.record_verification((d ->> 'p_client_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_device_id')::uuid, d ->> 'p_kind', d ->> 'p_method',
+        (d ->> 'p_face_score')::real, (d ->> 'p_matched_guard_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, d ->> 'p_fallback_reason', d ->> 'p_photo_path',
+        p_said, v_phone, (d ->> 'p_accuracy_m')::real, nullif(d -> 'p_entry', 'null'), p_clock) r;
+    when 'handover' then
+      select to_jsonb(r) into v_out from public.record_handover((d ->> 'p_client_id')::uuid, (d ->> 'p_post_id')::uuid, d ->> 'p_kind', nullif(d -> 'p_items', 'null'), d ->> 'p_note',
+        (d ->> 'p_device_id')::uuid, (d ->> 'p_shift_id')::uuid, coalesce((d ->> 'p_orders_seen')::boolean, false), (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, v_phone, p_clock) r;
+    when 'rotate' then
+      v_out := public.rotate_post((d ->> 'p_client_id')::uuid, (d ->> 'p_from_post')::uuid, nullif(d -> 'p_from_items', 'null'), (d ->> 'p_to_post')::uuid, nullif(d -> 'p_to_items', 'null'),
+        coalesce((d ->> 'p_orders_seen')::boolean, false), (d ->> 'p_shift_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, p_clock);
+    when 'entry' then
+      v_out := to_jsonb(public.register_entry((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_post_id')::uuid, d -> 'p_data', p_said, (d ->> 'p_device_id')::uuid));
+    when 'exit' then perform public.register_exit((d ->> 'p_id')::uuid, p_said, (d ->> 'p_device_id')::uuid);
+    when 'log' then
+      v_out := to_jsonb(public.add_log_entry((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_post_id')::uuid, d ->> 'p_category', d ->> 'p_body', p_said, (d ->> 'p_device_id')::uuid));
+    when 'incident' then
+      v_out := to_jsonb(public.submit_incident_report((d ->> 'p_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_panic_id')::uuid, d -> 'p_data', p_said));
+    when 'patrol_scan' then
+      v_out := public.patrol_scan((d ->> 'p_id')::uuid, d ->> 'p_code', (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, (d ->> 'p_device_id')::uuid, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean);
+    when 'report_cannot' then v_out := public.photo_cannot_leave((d ->> 'p_task')::uuid, d ->> 'p_note', p_said);
+    when 'alert_reply' then v_out := public.alert_reply((d ->> 'p_alert_id')::uuid, d ->> 'p_body', (d ->> 'p_id')::uuid);
+    when 'fault_reply' then perform public.fault_reply((d ->> 'p_alert_id')::uuid, d ->> 'p_body', (d ->> 'p_id')::uuid);
+    when 'return_answer' then v_out := public.guard_return_answer((d ->> 'p_alert')::uuid, d ->> 'p_reason', d ->> 'p_note', p_said);
+    when 'consequence_answer' then perform public.case_consequence_answer((d ->> 'p_alert_id')::uuid, d ->> 'p_action', d ->> 'p_comment', (d ->> 'p_id')::uuid);
+    when 'clock_jump' then v_out := to_jsonb(public.report_clock_jump((d ->> 'p_id')::uuid, (d ->> 'p_since')::timestamptz, (d ->> 'p_offset_s')::int));
+    when 'gate_entry' then v_out := to_jsonb(public.gate_register_entry((d ->> 'p_id')::uuid, d -> 'p_data', (d ->> 'p_session_id')::uuid, p_said));
+    when 'gate_exit' then perform public.gate_register_exit((d ->> 'p_id')::uuid, (d ->> 'p_session_id')::uuid, p_said);
+    when 'report' then
+      v_out := public.photo_submit((d ->> 'p_task')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, d ->> 'p_issue', p_said, (d ->> 'p_device_id')::uuid);
+    when 'patrol_photo' then
+      v_out := public.patrol_photo((d ->> 'p_id')::uuid, (d ->> 'p_point')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, p_said, (d ->> 'p_device_id')::uuid, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean);
+    when 'cover_arrive' then
+      v_out := public.shift_cover_arrive((d ->> 'p_shift')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, (d ->> 'p_accuracy_m')::real, (d ->> 'p_is_mocked')::boolean, coalesce(d ->> 'p_ticket', ''),
+        nullif(d -> 'p_entry', 'null') || jsonb_build_object('at', p_said), p_clock);
+    when 'no_entry' then
+      v_out := public.guard_no_entry((d ->> 'p_client_id')::uuid, (d ->> 'p_site_id')::uuid, (d ->> 'p_lat')::float8, (d ->> 'p_lng')::float8, (d ->> 'p_accuracy_m')::real, p_said, p_clock, nullif(d -> 'p_entry', 'null'));
+    when 'cover_off_close' then perform public.my_cover_off_close((d ->> 'p_event')::uuid);
+    when 'cover_cant' then v_out := public.cover_cant_arrive((d ->> 'p_shift')::uuid, d ->> 'p_reason', d ->> 'p_note', p_said, p_clock);
+    when 'cover_delay' then v_out := public.cover_delay((d ->> 'p_id')::uuid, (d ->> 'p_shift')::uuid, (d ->> 'p_eta')::timestamptz, d ->> 'p_note', p_said, p_clock);
+    end case;
   end case;
   return v_out;
 end $$;
+comment on function private.note_do is 'Llama a la función de siempre de cada clase de private.note_kinds. No decide nada.';
 
 create or replace function private.note_verdict(p_group text, p_code text, p_result jsonb default null, p_now boolean default false, p_door text default null,
   out answer text, out rings boolean)
@@ -166,7 +174,7 @@ end $$;
 comment on function private.note_after is 'Única que dice qué pasa con una anotación que va detrás de otra: le toca, espera o corre la misma suerte.';
 
 drop function private.note_run(private.note_inbox, jsonb, text, text, boolean);
-create function private.note_run(p_note private.note_inbox, p_data jsonb, p_door text default null, p_why text default null, p_send boolean default true, p_alert uuid default null,
+create function private.note_run(p_note private.note_inbox, p_kind text, p_data jsonb, p_door text default null, p_why text default null, p_send boolean default true, p_alert uuid default null, p_hangs boolean default false,
   out answer text, out reason text, out code text, out result jsonb, out failed_at timestamptz, out told boolean, out rang boolean)
 language plpgsql security definer set search_path = ''
 as $$
@@ -176,7 +184,7 @@ declare
   t record;
   v record;
 begin
-  select k.* into t from private.note_kinds() k where k.kind = p_note.kind;
+  select k.* into t from private.note_kinds() k where k.kind = p_kind;
   rang := false; reason := p_why; failed_at := p_note.first_failed_at; told := p_note.told_failing;
   -- Entra como esa persona, solo mientras dura: así valen las reglas y los disparadores de siempre.
   if v_as_owner then
@@ -185,7 +193,7 @@ begin
   if p_door is null then
     perform set_config('saas.note', p_note.id::text, true);
     begin
-      result := private.note_do(p_note.kind, p_data, p_note.said_at, p_note.clock, p_note.phone_key, p_note.photo_bucket, p_note.photo_path);
+      result := private.note_do(p_kind, p_data, p_note.said_at, p_note.clock, p_note.phone_key, p_note.photo_bucket, p_note.photo_path, p_hangs);
     exception when others then
       get stacked diagnostics code = returned_sqlstate, reason = message_text;
       if (select x.answer from private.note_verdict(t.grp, code) x) is null then raise; end if;
@@ -209,7 +217,7 @@ begin
     -- p_alert: algo que la base hizo por esa persona. Si no entra se avisa siempre, con su propio identificador: el de la anotación ya puede tener su aviso.
     elsif v.rings or p_alert is not null and answer in ('no_aplicada', 'por_revisar') or p_alert is null and answer = 'otra_vez' and not told and now() >= failed_at + interval '10 minutes' then
       begin
-        rang := public.report_rejected_op(coalesce(p_alert, p_note.id), p_note.site_id, p_note.kind, p_data ->> '_label',
+        rang := public.report_rejected_op(coalesce(p_alert, p_note.id), p_note.site_id, p_kind, p_data ->> '_label',
           case when answer = 'otra_vez' then 'el servidor no lo ha podido guardar; el teléfono lo sigue intentando' else reason end, p_note.said_at, answer = 'otra_vez') is not null;
       exception when insufficient_privilege or invalid_parameter_value then
         null;  -- ya no está en ese sitio: no hay a quién avisarle, como hoy
@@ -221,8 +229,8 @@ begin
 end $$;
 comment on function private.note_run is 'Única que guarda una anotación a nombre de su dueño, con su hora y por las mismas reglas, y que avisa si no entró. La usan la puerta (public.note_send), "Aplicar" (public.note_apply) y private.note_left_post.';
 
-create function private.note_left_post(p_note private.note_inbox, p_data jsonb, out answer text, out reason text)
-language plpgsql security definer set search_path = ''
+create function private.note_left_from(p_note private.note_inbox, p_data jsonb) returns private.note_inbox
+language plpgsql stable security definer set search_path = ''
 as $$
 declare
   v_mine uuid := private.try_uuid(p_data ->> 'p_post_id');
@@ -230,40 +238,57 @@ declare
   v_next uuid := p_note.after_id;
   v_seen uuid[] := '{}';
   n private.note_inbox%rowtype;
-  r record;
-  v_code text;
 begin
-  -- Entrega un puesto (se va) y antes hubo cambios que siguen por revisar: el sistema todavía le tiene aquél de donde salió alguno (R7). Ése también se entrega,
-  -- con la revisión y la hora de ese cambio. Vacío: no había nada que entregar, o ya se hizo. 'otra_vez': falló, y la entrega que llegó espera con ésta.
-  if p_note.kind <> 'handover' or p_data ->> 'p_kind' is distinct from 'delivery' then return; end if;
+  -- Entrega un puesto (se va) y antes hubo cambios que siguen por revisar: el sistema todavía le tiene aquél de donde salió alguno (R7). Cuál es ese cambio.
+  -- Solo mira: no toma nada. Vacío: no hay nada que entregar, o ya se hizo.
+  if p_note.kind <> 'handover' or p_data ->> 'p_kind' is distinct from 'delivery' then return null; end if;
   loop
     exit when v_next is null or v_next = any (v_seen);
     v_seen := v_seen || v_next;
     select x.* into n from private.note_inbox x where x.id = v_next and x.person_id = p_note.person_id and x.kind = 'rotate' and x.answer = 'por_revisar';
     exit when not found;
     v_from := private.try_uuid(n.body ->> 'p_from_post');
-    if v_from is distinct from v_mine and exists (select 1 from private.post_people(v_from) o where o.guard_id = p_note.person_id and o.reception_id is not null) then
-      begin
-        perform private.post_move_lock(p_note.person_id, array[v_from, v_mine]);
-        -- Ya con el candado en la mano: pudo entregarlo mientras tanto.
-        if not exists (select 1 from private.post_people(v_from) o where o.guard_id = p_note.person_id and o.reception_id is not null) then return; end if;
-        -- Es el cambio, leído como entrega: la anotación en curso sigue siendo él, y de ahí sale la hora.
-        n.kind := 'handover';
-        -- Empieza de cero: un "Todavía no se guarda" es del cambio, que sigue por revisar, y no se cierra porque entre esta entrega.
-        n.told_failing := false; n.first_failed_at := null;
-        select x.* into r from private.note_run(n, jsonb_build_object('p_client_id', n.body -> 'p_client_id', 'p_post_id', v_from, 'p_kind', 'delivery', 'p_items', n.body -> 'p_from_items',
-          'p_shift_id', n.body -> 'p_shift_id', '_label', 'Entrega del puesto anterior'), p_alert => md5(n.id::text || '|left')::uuid) x;
-        if r.answer = 'otra_vez' then answer := r.answer; reason := r.reason; end if;
-      exception when others then
-        get stacked diagnostics v_code = returned_sqlstate, reason = message_text;
-        answer := (select v.answer from private.note_verdict('guarda', v_code) v);
-        if answer is null then raise; end if;
-        answer := 'otra_vez';
-      end;
-      return;
-    end if;
+    if v_from is distinct from v_mine and exists (select 1 from private.post_people(v_from) o where o.guard_id = p_note.person_id and o.reception_id is not null) then return n; end if;
     v_next := n.after_id;
   end loop;
+  return null;
+end $$;
+comment on function private.note_left_from is 'Única que dice si el sistema todavía le tiene a alguien el puesto de donde salió, y por cuál cambio. Solo mira; lo entrega private.note_left_post.';
+
+create function private.note_left_post(p_note private.note_inbox, p_data jsonb, p_move private.note_inbox,
+  out answer text, out reason text, out code text, out result jsonb, out failed_at timestamptz, out told boolean, out rang boolean)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_from uuid := private.try_uuid(p_move.body ->> 'p_from_post');
+  m private.note_inbox%rowtype := p_move;
+  r record;
+  v_code text;
+  v_why text;
+begin
+  -- Las dos entregas de quien se fue: primero la del puesto de donde salió, con la revisión y la hora de ese cambio, y después la que llegó. Los dos puestos se
+  -- toman juntos y antes de tocar nada, como en un cambio (public.rotate_post). Si la primera falla, la que llegó no se intenta y el teléfono repite.
+  begin
+    perform private.post_move_lock(p_note.person_id, array[v_from, private.try_uuid(p_data ->> 'p_post_id')]);
+    -- Ya con el candado en la mano: pudo entregarlo mientras tanto.
+    if exists (select 1 from private.post_people(v_from) o where o.guard_id = p_note.person_id and o.reception_id is not null) then
+      -- Es el cambio, guardado como entrega: la anotación en curso sigue siendo él, y de ahí sale la hora.
+      -- Empieza de cero: un "Todavía no se guarda" es del cambio, que sigue por revisar, y no se cierra porque entre esta entrega.
+      m.told_failing := false; m.first_failed_at := null;
+      select x.* into r from private.note_run(m, 'handover', jsonb_build_object('p_client_id', m.body -> 'p_client_id', 'p_post_id', v_from, 'p_kind', 'delivery', 'p_items', m.body -> 'p_from_items',
+        'p_shift_id', m.body -> 'p_shift_id', '_label', 'Entrega del puesto anterior'), p_alert => md5(m.id::text || '|left')::uuid) x;
+      if r.answer = 'otra_vez' then
+        select x.* into answer, reason, code, result, failed_at, told, rang from private.note_run(p_note, 'handover', p_data, 'otra_vez', r.reason) x;
+        return;
+      end if;
+    end if;
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate, v_why = message_text;
+    if (select v.answer from private.note_verdict('guarda', v_code) v) is null then raise; end if;
+    select x.* into answer, reason, code, result, failed_at, told, rang from private.note_run(p_note, 'handover', p_data, 'otra_vez', v_why) x;
+    return;
+  end;
+  select x.* into answer, reason, code, result, failed_at, told, rang from private.note_run(p_note, 'handover', p_data) x;
 end $$;
 comment on function private.note_left_post is 'Única que entrega el puesto que el sistema le tenía a quien se cambió, no le entró el cambio y se fue.';
 
@@ -370,7 +395,7 @@ declare
   o record;
   r record;
   d record;
-  q record;
+  v_left private.note_inbox%rowtype;
   v_mine boolean;
 begin
   select * into o from private.note_open(p_id, p_kind, p_data, p_said, p_clock, p_key, p_owner);
@@ -383,11 +408,13 @@ begin
   -- 7 y 8. Entra a nombre de su dueño, con la respuesta y los avisos de siempre.
   -- Antes, si le toca: lo que va detrás de otra lo dice private.note_after, y el puesto que quedó atrás se entrega primero.
   if o.answer is null or o.answer = 'por_revisar' then select * into d from private.note_after(o.note); else select null::text as answer, null::text as reason into d; end if;
-  if d.answer is null and o.answer is null then select * into q from private.note_left_post(o.note, p_data); else select null::text as answer, null::text as reason into q; end if;
+  if d.answer is null and o.answer is null then v_left := private.note_left_from(o.note, p_data); end if;
   if d.answer is not null then
     select d.answer as answer, d.reason as reason, 'after'::text as code, null::jsonb as result, (o.note).first_failed_at as failed_at, (o.note).told_failing as told, false as rang into r;
+  elsif v_left.id is not null then
+    select * into r from private.note_left_post(o.note, p_data, v_left);
   else
-    select * into r from private.note_run(o.note, p_data, coalesce(o.answer, q.answer), coalesce(o.reason, q.reason));
+    select * into r from private.note_run(o.note, (o.note).kind, p_data, o.answer, o.reason);
   end if;
   update private.note_inbox n
      set answer = r.answer, reason = left(r.reason, 500), code = r.code, tries = n.tries + 1, first_failed_at = r.failed_at, told_failing = r.told, rang = r.rang, result = case when r.answer = 'aplicada' then r.result end,
@@ -512,7 +539,7 @@ begin
   if d.answer is not null then return jsonb_build_object('answer', 'por_revisar', 'message', (select concat_ws(' ', f.why, f.fix) from private.note_fix(n, c.applies, c.leaves) f)); end if;
   -- Si no hay lugar no se hace fila: el renglón queda como estaba y la pantalla lo repite.
   if not private.note_turn(n.company_id) then return jsonb_build_object('answer', 'otra_vez', 'wait_s', 5); end if;
-  select * into r from private.note_run(n, n.body, p_send => false);
+  select * into r from private.note_run(n, n.kind, n.body, p_send => false);
   if r.answer = 'otra_vez' then return jsonb_build_object('answer', 'otra_vez', 'wait_s', 5); end if;
   if r.answer <> 'aplicada' then
     update private.note_inbox x set reason = left(r.reason, 500), code = r.code, tries = x.tries + 1 where x.id = p_id returning x.* into n;
@@ -546,9 +573,9 @@ begin
          body = x.body #- '{p_data,doc_number}'
    where x.id = p_id;
   -- Con ella entra lo que le cuelga: sus fotos y su ubicación. La que no entre se queda por revisar y, ya sin nada delante, sale sola en la lista.
-  for h in select x.* from private.note_inbox x join private.note_kinds() k on k.kind = x.kind and k.behind = 'cuelga'
-            where x.after_id = n.id and x.person_id = n.person_id and x.answer = 'por_revisar' order by x.said_at, x.id for update of x loop
-    select * into r from private.note_run(h, h.body, p_send => false);
+  for h in select x.* from private.note_inbox x where x.after_id = n.id and x.person_id = n.person_id and x.answer = 'por_revisar'
+            and x.kind in (select k.kind from private.note_kinds() k where k.behind = 'cuelga') order by x.said_at, x.id for update loop
+    select * into r from private.note_run(h, h.kind, h.body, p_send => false, p_hangs => true);
     update private.note_inbox x set answer = case when r.answer = 'aplicada' then 'aplicada' else 'por_revisar' end, reason = case when r.answer <> 'aplicada' then left(r.reason, 500) end, code = case when r.answer <> 'aplicada' then r.code end,
            tries = x.tries + 1, resolved_by = case when r.answer = 'aplicada' then v_uid end, resolved_role = case when r.answer = 'aplicada' then private.acting_role(n.site_id) end, resolved_at = case when r.answer = 'aplicada' then now() end
      where x.id = h.id;
@@ -697,5 +724,6 @@ begin
     'delivered', v_delivered);
 end $function$;
 
-revoke all on function private.note_kinds(), private.note_after(private.note_inbox, boolean), private.note_run(private.note_inbox, jsonb, text, text, boolean, uuid), private.note_left_post(private.note_inbox, jsonb) from public, anon, authenticated;
+revoke all on function private.note_kinds(), private.note_after(private.note_inbox, boolean), private.note_do(text, jsonb, timestamptz, jsonb, uuid, text, text, boolean), private.note_run(private.note_inbox, text, jsonb, text, text, boolean, uuid, boolean),
+  private.note_left_from(private.note_inbox, jsonb), private.note_left_post(private.note_inbox, jsonb, private.note_inbox) from public, anon, authenticated;
 set local check_function_bodies = on;

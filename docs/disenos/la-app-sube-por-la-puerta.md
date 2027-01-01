@@ -151,7 +151,7 @@ Hoy lo arma el teléfono con lo que tenía en su cola, que ya no va a estar. **P
 - **Cuándo:** al llegar una entrega, entre o no, si en la cadena de cambios por revisar que va antes hay uno que salió de un puesto que la base todavía le tiene a Beto.
 - **Cuál:** recorre hacia atrás "detrás de cuál va", mientras sean cambios por revisar, se hayan dejado sin aplicar o no, y toma ese. Con Garita a Portón y Portón a Bodega, los dos por revisar, encuentra el primero aunque la entrega sea de Bodega. Si el puesto es el mismo que está entregando, o ninguno coincide, no hace nada.
 - **Con qué:** la revisión que hizo al salir de Garita y la hora de ese cambio. Las dos están en el renglón guardado.
-- **Cómo:** `private.note_left_post` toma juntos los candados de los dos puestos con `private.post_move_lock`, como ya hace un cambio, y llama a `public.record_handover`, como cualquier entrega. Va **antes** que la entrega que llegó. Usa el identificador del cambio, el mismo que usaría `public.rotate_post` para entregar Garita, así que no se repite y el cambio la reconoce al aplicarse. Mientras corre, la anotación en curso es la del cambio y no la de Portón: si no, `private.note_read` le pondría la hora equivocada.
+- **Cómo:** `private.note_left_from` mira, sin tomar nada, si el sistema todavía le tiene ese puesto y por cuál cambio. Si es así, `private.note_left_post` hace las dos entregas: toma juntos los candados de los dos puestos con `private.post_move_lock`, como ya hace un cambio, y llama a `public.record_handover`, como cualquier entrega. Va **antes** que la entrega que llegó. Usa el identificador del cambio, el mismo que usaría `public.rotate_post` para entregar Garita, así que no se repite y el cambio la reconoce al aplicarse. Mientras corre, la anotación en curso es la del cambio y no la de Portón: si no, `private.note_read` le pondría la hora equivocada.
 - **Qué hace con lo que contesta la base** lo dice `private.note_verdict`, como con todo:
 
 | La entrega de Garita | La entrega que llegó |
@@ -264,7 +264,9 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 - `private.note_cleanup`: el detalle guardado de la respuesta se borra a los 90 días, con lo anotado
 - `lib/screens/guard/no_entry_notice.dart`, `lib/screens/guard/guard_checklist.dart`, `lib/screens/guard/guard_home.dart` y `lib/screens/guard/guard_alert_chat.dart`: preguntan al cuaderno qué pasó con lo que se tocó
 - `public.note_send` y `public.note_apply`: preguntan a `private.note_after`
-- `public.note_send`: llama a `private.note_left_post` al recibir una entrega, y dice si avisó
+- `public.note_send`: al recibir una entrega pregunta a `private.note_left_from`; si hay un puesto que quedó atrás, las dos entregas las hace `private.note_left_post`. Y dice si avisó
+- **Orden de los candados.** Una llamada que hace dos cosas (las dos entregas, o un registro y lo que le cuelga al aplicarlo) toma todo lo que va a necesitar antes de tocar nada. Por eso `private.note_run` recibe qué clase corre, y `private.note_do`, si va detrás de otra en la misma llamada: ahí solo acepta lo que cuelga, que no toma ni a la persona, ni un puesto, ni un turno
+- `supabase/tests/dos_conexiones/orden_de_candados.sh`: la lectura entiende un `case` con su dato fijo igual que un `if`. Antes suponía que corrían todas las ramas
 - `private.note_left_post`: esa entrega empieza de cero. No hereda del cambio el aviso "Todavía no se guarda", así que al entrar no lo cierra: ese aviso es del cambio, que sigue por revisar
 - `private.note_open`: recibe el aviso de un archivo dañado
 - `private.note_inbox`: detrás de cuál va y de qué manera, y el detalle de la respuesta
@@ -408,6 +410,8 @@ La ubicación de un registro y las fotos que le cuelgan no se cuentan como regis
 | C79 | Entra otra persona mientras se pasa un cuaderno viejo: cada anotación queda una sola vez | `test/pasar_cuadernos_test.dart` |
 | C80 | Dos movimientos de puesto seguidos contestan casi a la vez: el guarda no lee que otro le cambió el puesto | `test/guarda_movimientos_test.dart` |
 | C81 | Tocan "Aplicar" en algo cuya foto ya no está: no entra, dice por qué y qué hacer | `supabase/tests/puerta_dependencias.sql` |
+| C82 | Cada llamada toma sus candados en el orden único, también la que entrega dos puestos y la que aplica un registro con lo que le cuelga. La lectura nota un `case` que los toma al revés | `supabase/tests/dos_conexiones/orden_de_candados.sh` |
+| C83 | Detrás de un registro, en la misma llamada, se pide una clase que no cuelga: se rechaza. Las que cuelgan, todas pasan | `supabase/tests/puerta_clases.sql` |
 
 Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemala, apagándolo con cosas guardadas.
 
@@ -419,7 +423,7 @@ Antes de decir "hecho": lo mismo en un teléfono de verdad en Seguridad Guatemal
 | Base 32 | En un teléfono compartido cada quien ve lo suyo, y nada sube a nombre de otro | C27, C67, C68, C71 |
 | Base 4 | Quien no puede recibir sabe a quién llamar | C20, C33, C53 |
 | R3 | Lo rechazado nunca desaparece sin que alguien lo pueda ver | C15, C16, C25, C46, C58, C63, C64, C76, C81 |
-| R7 | El orden de los movimientos de puesto | C80, C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62 |
+| R7 | El orden de los movimientos de puesto | C80, C17 a C20, C39 a C41, C50 a C52, C56, C57, C59 a C62, C82 |
 | R13 | Recibir exige haber iniciado solo si la empresa lo pide | C36, C55 |
 | R12 | Sin asignación no entra: queda en la lista | C15, C42, C43 |
 | R17 | Una llegada que ya no cuenta no cuenta | C25 |

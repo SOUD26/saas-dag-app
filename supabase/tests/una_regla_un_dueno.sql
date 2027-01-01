@@ -1756,7 +1756,7 @@ begin
   v := pg_temp.puerta_sobra();
   r := pg_temp.t(r, 'R29 C25 la puerta: cada tabla y cada pregunta, solo quien le toca' || coalesce(' (' || v || ')', ''), v is null);
   select string_agg(x, ', ') into v from unnest(array['note_key_owner', 'note_verdict', 'note_turn', 'note_photo_path', 'note_kinds', 'note_read', 'note_key_close', 'note_open', 'note_do', 'note_send', 'note_photo_open', 'note_current', 'note_said', 'note_photo_used', 'op_retry_alert',
-    'note_site', 'note_can', 'note_run', 'note_fix', 'op_alert_done', 'note_apply', 'note_leave', 'note_after', 'note_left_post']) x
+    'note_site', 'note_can', 'note_run', 'note_fix', 'op_alert_done', 'note_apply', 'note_leave', 'note_after', 'note_left_from', 'note_left_post']) x
    where (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.proname = x) <> 1;
   r := pg_temp.t(r, 'R29 C25 de una anotación no puede haber dos avisos abiertos: la base lo impide', exists (select 1 from pg_index i where i.indrelid = 'public.alerts'::regclass and i.indisunique and i.indpred is null and pg_get_indexdef(i.indexrelid) ~ '\(source, source_id\)$'));
   r := pg_temp.t(r, 'R29 C25 las dueñas están, cada una una sola vez' || coalesce(' (' || v || ')', ''), v is null);
@@ -1776,7 +1776,7 @@ begin
   create function private.zz_agrega(p text) returns text language plpgsql as $f$ begin return private.note_said(p, null, now(), now(), true, true); end $f$;
   create function private.zz_busca(p uuid) returns uuid language plpgsql as $f$ begin return (select a.id from public.alerts a where a.source_id = private.op_retry_key(p)); end $f$;
   create function private.zz_guarda(p private.note_inbox) returns jsonb language plpgsql as $f$ begin return private.note_do(p.kind, p.body, p.said_at, p.clock, p.phone_key, null, null); end $f$;
-  create function private.zz_aplica(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_run(p, p.body) x); end $f$;
+  create function private.zz_aplica(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_run(p, p.kind, p.body) x); end $f$;
   create function private.zz_detras(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_after(p) x); end $f$;
   create function private.zz_atras(p private.note_inbox) returns text language plpgsql as $f$ begin return (select x.answer from private.note_left_post(p, p.body) x); end $f$;
   create function private.zz_puede(p uuid) returns boolean language plpgsql as $f$ begin return (select c.applies from private.note_can(p, null, 'log', null, false) c); end $f$;

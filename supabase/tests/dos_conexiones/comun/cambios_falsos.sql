@@ -180,6 +180,13 @@ create function public.zz48(p uuid, s uuid) returns void language plpgsql securi
 -- falso: zz49 · puestos de uno en uno
 create function public.zz49(p uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $x$ declare r record; begin for r in select id from public.site_posts where site_id = s loop perform private.posts_lock(array[r.id]); end loop; end $x$;
 
+-- falso: zz72 · el dato del case elige dos ramas en orden contrario
+create function private.zz72_b(k text, a uuid, g uuid) returns void language plpgsql as $x$ begin case k when 'persona', 'nadie' then perform private.post_person_lock(g); when 'puesto' then perform private.posts_lock(array[a]); else null; end case; end $x$;
+create function public.zz72(a uuid, g uuid) returns void language plpgsql as $x$ begin perform private.zz72_b('puesto', a, g); perform private.zz72_b('persona', a, g); end $x$;
+
+-- bien: bien03 · lo mismo en su orden: el dato dice que cada rama corre una sola vez, primero la persona
+create function public.bien03(a uuid, g uuid) returns void language plpgsql as $x$ begin perform private.zz72_b('persona', a, g); perform private.zz72_b('puesto', a, g); end $x$;
+
 -- falso: zz50 · fila del sitio al final
 create function public.zz50(p uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $x$ begin perform private.cover_lock(s); update public.sites set name = name where id = s; end $x$;
 
