@@ -134,7 +134,8 @@ class PanicAlarmActivity : Activity(), PanicAnswerRun.Screen {
                 and()
                 finish()
             }
-            say(buttons, PanicScreens.HUSHES, if (wide) 13f else 15f, top = 4)
+            // El texto completo va una sola vez: debajo de "SOLO CALLAR".
+            say(buttons, if (label == PanicScreens.HUSH) PanicScreens.HUSHES else PanicScreens.ALSO_HUSHES, if (wide) 13f else 15f, top = 4)
         }
 
         val short = row.title.length < 10

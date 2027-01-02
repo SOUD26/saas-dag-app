@@ -1,3 +1,6 @@
+import '../../alerts/alert_live.dart';
+import '../../alerts/live_page.dart';
+import '../../util/ritmo.dart';
 import '../../util/orden.dart';
 import '../../widgets/phone.dart';
 import 'dart:async';
@@ -84,7 +87,20 @@ class SiteDetailPage extends StatefulWidget {
   State<SiteDetailPage> createState() => _SiteDetailPageState();
 }
 
-class _SiteDetailPageState extends State<SiteDetailPage> {
+class _SiteDetailPageState extends State<SiteDetailPage> with LivePage<SiteDetailPage> {
+  @override
+  Duration get liveGap => Every.notices;
+
+  @override
+  bool liveMark(LiveWhy why) {
+    // Lo que falló no se repite con cada aviso: vuelve en la vuelta del minuto (`Marks`, igual que el panel).
+    _marks.mark({...sitePartsOfLive(why), if (why == LiveWhy.minute) ..._marks.pending});
+    return true;
+  }
+
+  @override
+  Future<bool> liveLoad() => _marks.bring(_loads.load);
+
   SiteFull? _s;
   List<ImplType> _types = [];
   final LoadState _state = LoadState();

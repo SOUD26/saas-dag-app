@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestClientOptions;
 
 import '../auth/session_renewal.dart';
+import '../phone_clock.dart';
 import 'saves.dart';
 
 /// La librería repetiría sola, hasta 3 veces más, cada lectura de una tabla que falla o se pasa de tiempo: con la base lenta, cuatro
@@ -23,11 +24,11 @@ const kReads = {
   // Pánicos y alarmas
   'panic_off_duty_mine', 'web_listen',
   // Alertas y casos
-  'alert_case_stamp', 'alert_unread', 'alert_rings', 'alert_return_info', 'alert_guard_location', 'alert_guard_name', 'alert_engine_on',
+  'alert_case_stamp', 'case_files', 'alert_unread', 'alert_rings', 'alert_return_info', 'alert_guard_location', 'alert_guard_name', 'alert_engine_on',
   'guard_alert_threads',
   // Tableros
   'supervisor_overview', 'post_states', 'sites_attention', 'site_guard_presence', 'relief_status', 'person_photos', 'supervisors_status', 'phones_list',
-  'monitor_status', 'monitor_relief_state',
+  'monitor_status', 'monitor_relief_state', 'site_inside', 'site_alerts_off', 'note_doubts',
   // Cubrir y relevo
   'my_cover_active', 'my_cover_pending', 'my_cover_off', 'guard_relief_status', 'guard_return_pending',
 };
@@ -87,7 +88,7 @@ class ReadScope {
 /// No toca la entrada con clave, las fotos ni las funciones de servidor.
 ///
 /// Por aquí pasan todos los envíos, así que también es quien le dice a `saves.dart` qué se guardó, cuando ya hay respuesta o se sabe
-/// que no la habrá.
+/// que no la habrá, y a `PhoneClock` qué hora es en el servidor.
 class TimedClient extends http.BaseClient {
   TimedClient({http.Client? inner, this.limit = kReadWait}) : _inner = inner ?? http.Client();
 
@@ -101,8 +102,10 @@ class TimedClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     var saved = true; // sin respuesta: pudo quedar hecho
+    final left = PhoneClock.mark(); // no se espera: aquí también salen los envíos del pánico
     try {
       final r = await _send(request);
+      unawaited(PhoneClock.heard(r.headers['date'], left));
       saved = maybeSaved(r.statusCode);
       return r;
     } finally {

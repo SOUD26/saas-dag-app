@@ -126,7 +126,7 @@ class SupabaseDoor extends NoteDoor {
         // Vacía = todavía no tiene llave: la base contesta que espera, y se pide una.
         'data': n.kind == 'cover_arrive' ? {...n.toSend, 'p_ticket': await PanicTicket.tokenFor(n.person) ?? ''} : n.toSend,
         'said': n.at.toUtc().toIso8601String(),
-        'clock': await PhoneClock.toSend(n.clock), // con esto la base sabe a qué hora fue aunque el reloj esté mal
+        'clock': await _server(() => PhoneClock.toSend(n.clock)), // con esto la base sabe a qué hora fue aunque el reloj esté mal o el envío tarde
       };
 
   static DoorAnswer _read(Map<dynamic, dynamic> r) => (

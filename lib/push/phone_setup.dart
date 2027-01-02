@@ -19,7 +19,7 @@ enum SetupItem {
   dnd(''),
   sms(''),
   alwaysLocation(''),
-  xiaomi('');
+  xiaomi('Falta «Otros permisos» de Xiaomi: la pantalla roja puede no abrirse.');
 
   const SetupItem(this.lost);
 
@@ -88,13 +88,15 @@ class PhoneSetup {
     if (asked) return SetupView.prepare;
     if (!requiredDone) return _carriesOn ? SetupView.notice : SetupView.prepare;
     if (missing.isNotEmpty && !skipped) return SetupView.prepare;
+    // "Otros permisos" no impide entrar, pero sin él la pantalla roja puede no abrirse: al guarda se le dice siempre.
+    if (role == AppRole.guard && missing.contains(SetupItem.xiaomi)) return SetupView.notice;
     return SetupView.ready;
   }
 
   /// De qué habla la franja del guarda. null = no hay franja.
   SetupItem? get warns {
     if (view != SetupView.notice) return null;
-    for (final i in blocking) {
+    for (final i in [...blocking, if (missing.contains(SetupItem.xiaomi)) SetupItem.xiaomi]) {
       if (i.lost.isNotEmpty) return i;
     }
     return null;

@@ -43,6 +43,38 @@ AS $function$
   select p is not null and p < now() - interval '5 minutes'
 $function$;
 
+-- private.note_hour antes de comparar con la hora del servidor al enviar (docs/disenos/la-hora-de-un-envio-demorado.md, C95).
+create function pg_temp.antes_note_hour(p_said timestamptz, p_clock jsonb default null, p_floor timestamptz default null, p_now timestamptz default now(),
+  out at timestamptz, out decides_at timestamptz, out sure boolean, out said timestamptz, out late boolean)
+language sql stable set search_path = ''
+as $$
+  -- Solo calcula. p_clock es lo que el teléfono sabe de su reloj: age_s, cuántos segundos contó desde el toque; sent, qué hora marcaba al
+  -- enviar; good_at, su último contacto con el servidor. p_floor: antes de esa hora no pudo ser.
+  -- El número de fila es el de la tabla del diseño.
+  select case when f.n in (2, 5, 6, 7) then least(f.t, p_now) else p_now end,
+         case when f.n in (2, 5, 6) then least(f.t, p_now) else p_now end,
+         f.n not in (4, 7, 8),
+         least(coalesce(f.t, p_now), p_now),
+         -- Una hora vieja sin comprobar nunca pasa por reciente.
+         f.n in (7, 8) or (f.n in (2, 5, 6) and f.t < p_now - interval '5 minutes')
+    from (select c.t,
+                 case when p_said is null then 1
+                      when c.age >= 0 then 2
+                      when c.t > p_now + interval '5 minutes' then 4
+                      when c.t > p_now then 3
+                      when c.since is not null and c.t >= c.since - interval '1 minute' then 5
+                      when c.since is null and c.t >= p_now - interval '2 hours' - interval '1 minute' then 6
+                      when c.t >= p_now - interval '48 hours' then 7
+                      else 8 end as n
+            from (select a.age,
+                         greatest((p_clock ->> 'good_at')::timestamptz, p_floor) as since,
+                         case when a.age >= 0 and abs(extract(epoch from p_now - p_said) - a.age) >= 60 then p_now - make_interval(secs => a.age)
+                              when a.age < 0 and abs(extract(epoch from p_now - (p_clock ->> 'sent')::timestamptz)) >= 60
+                                then p_said + (p_now - (p_clock ->> 'sent')::timestamptz)
+                              else p_said end as t
+                    from (select coalesce((p_clock ->> 'age_s')::double precision, -1) as age) a) c) f
+$$;
+
 -- Todas las combinaciones. Los minutos son hacia atrás; negativos, adelantado.
 create temp table caso as
 with dicho as (select m, now() - make_interval(secs => m * 60) as said
@@ -78,6 +110,9 @@ declare
 begin
   select count(*) into n from lado;
   r := pg_temp.t(r, 'C2 combinaciones comparadas (' || n || ')', n > 1500);
+  r := pg_temp.t(r, 'C95 sin la hora del servidor al enviar, todo da lo mismo que antes', not exists (
+    select 1 from lado l cross join lateral pg_temp.antes_note_hour(l.said, l.clock, l.piso) h
+     where (l.at, l.decides_at, l.sure, l.h_said, l.late) is distinct from (h.at, h.decides_at, h.sure, h.said, h.late)));
   -- 1. Contra la regla de los turnos.
   select string_agg(l.m || ' min, ' || l.reloj, '; ') into v from lado l
    where l.sure is distinct from l.a_sure and not (l.sure and l.corregida > now() and l.corregida <= now() + interval '5 minutes');

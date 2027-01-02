@@ -724,6 +724,40 @@ begin
     'delivered', v_delivered);
 end $function$;
 
+-- ───────────────────────── La hora de un envío que tarda (docs/disenos/la-hora-de-un-envio-demorado.md) ─────────────────────────
+-- barrera: quita líneas de private.note_hour: compara el reloj del teléfono con la hora del servidor al enviar y ya no con la llegada
+create or replace function private.note_hour(p_said timestamptz, p_clock jsonb default null, p_floor timestamptz default null, p_now timestamptz default now(),
+  out at timestamptz, out decides_at timestamptz, out sure boolean, out said timestamptz, out late boolean)
+language sql stable set search_path = ''
+as $$
+  -- Solo calcula. p_clock es lo que el teléfono sabe de su reloj: age_s, cuántos segundos contó desde el toque; sent, qué hora marcaba al
+  -- enviar; server, qué hora era entonces en el servidor; good_at, su último contacto con el servidor. p_floor: antes de esa hora no pudo ser.
+  -- El reloj del teléfono se compara con server y no con la llegada: un envío que tarda no es un reloj malo. Las apps que no lo mandan, con la llegada.
+  -- El número de fila es el de la tabla del diseño.
+  select case when f.n in (2, 5, 6, 7) then least(f.t, p_now) else p_now end,
+         case when f.n in (2, 5, 6) then least(f.t, p_now) else p_now end,
+         f.n not in (4, 7, 8),
+         least(coalesce(f.t, p_now), p_now),
+         -- Una hora vieja sin comprobar nunca pasa por reciente.
+         f.n in (7, 8) or (f.n in (2, 5, 6) and f.t < p_now - interval '5 minutes')
+    from (select c.t,
+                 case when p_said is null then 1
+                      when c.age >= 0 then 2
+                      when c.t > p_now + interval '5 minutes' then 4
+                      when c.t > p_now then 3
+                      when c.since is not null and c.t >= c.since - interval '1 minute' then 5
+                      when c.since is null and c.t >= p_now - interval '2 hours' - interval '1 minute' then 6
+                      when c.t >= p_now - interval '48 hours' then 7
+                      else 8 end as n
+            from (select a.age,
+                         greatest((p_clock ->> 'good_at')::timestamptz, p_floor) as since,
+                         case when a.age >= 0 and abs(extract(epoch from a.sent_at - p_said) - a.age) >= 60 then a.sent_at - make_interval(secs => a.age)
+                              when a.age < 0 and abs(extract(epoch from a.sent_at - (p_clock ->> 'sent')::timestamptz)) >= 60
+                                then p_said + (a.sent_at - (p_clock ->> 'sent')::timestamptz)
+                              else p_said end as t
+                    from (select coalesce((p_clock ->> 'age_s')::double precision, -1) as age, least(coalesce((p_clock ->> 'server')::timestamptz, p_now), p_now) as sent_at) a) c) f
+$$;
+
 revoke all on function private.note_kinds(), private.note_after(private.note_inbox, boolean), private.note_do(text, jsonb, timestamptz, jsonb, uuid, text, text, boolean), private.note_run(private.note_inbox, text, jsonb, text, text, boolean, uuid, boolean),
   private.note_left_from(private.note_inbox, jsonb), private.note_left_post(private.note_inbox, jsonb, private.note_inbox) from public, anon, authenticated;
 set local check_function_bodies = on;

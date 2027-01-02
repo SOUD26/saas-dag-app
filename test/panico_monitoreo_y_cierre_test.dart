@@ -120,7 +120,7 @@ void main() {
     await t.ensureVisible(find.text('OCULTAR'));
     await t.tap(find.text('OCULTAR'));
     await t.pump();
-    expect(find.text('AYUDA EN CAMINO · MARCAR LLEGADA'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO · MARCAR LLEGADA'), findsOneWidget);
     server(panic(attended: true, closed: true));
     await nextRead(t);
     expect(find.textContaining('MARCAR LLEGADA'), findsNothing);

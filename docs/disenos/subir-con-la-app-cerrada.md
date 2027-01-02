@@ -17,7 +17,7 @@ Solo teléfono Android. La base ya está lista (`docs/disenos/la-puerta-del-cuad
 | Con qué identidad sale cada anotación | 2: `lib/notebook/note_sender.dart` (solo lo de quien entró) y `lib/notebook/note_door.dart` (solo su sesión) | 1, `lib/notebook/note_identity.dart` |
 | Cuándo se despierta la app cerrada para mandar | En ninguna parte | 1, `NoteJob.kt` |
 | Si la app está encendida | 2: `MainActivity.appAlive()`, y el apagado al terminar el turno, que la da por cerrada 1.5 segundos antes | 1, `MainActivity.appAlive()` |
-| Cuál fue el último contacto con el servidor | 1, pero solo del guarda: `lib/screens/guard/guard_store.dart`. Quien va a cubrir guarda sin él | 1 para todos, `lib/phone_clock.dart` |
+| Cuál fue el último contacto con el servidor | 1, pero solo del guarda: `lib/screens/guard/guard_store.dart`. Quien va a cubrir guarda sin él | 1 para todos, `lib/phone_clock.dart`: la anotación que ya usa para `server` |
 | Qué se le dice a quien sale con algo sin enviar | 2: `lib/screens/guard/guard_home.dart` lo dice; `lib/widgets/sign_out.dart`, el del supervisor, no dice nada | 1, `lib/widgets/sign_out.dart` |
 
 **Si la llave vale, y para qué hora, lo decide solo la base** (`private.note_key_owner`). **Desde cuándo otra persona puede entregar lo ajeno (48 horas), también** (`private.note_open`). El teléfono no repite ninguna de las dos.
@@ -47,7 +47,13 @@ Solo teléfono Android. La base ya está lista (`docs/disenos/la-puerta-del-cuad
 
 Al reiniciar, el contador del teléfono vuelve a cero, y la base solo puede comprobar una hora con el último contacto. Hoy lo pone nada más la app del guarda: un "Llegué" de quien va a cubrir, guardado antes de reiniciar, esperaría a su dueño.
 
-Ahora es uno por teléfono, para todos los roles: lo anota `lib/phone_clock.dart` con la hora que el servidor pone en cada respuesta, que pasa por un solo lugar (`TimedClient`), y **lo lleva toda anotación y toda petición de llave**. Las pantallas ya no lo dan. En el disco se escribe como mucho una vez por minuto.
+Ahora es uno por teléfono, para todos los roles, y **sale de la anotación que ya existe**: la de `lib/phone_clock.dart` (`docs/disenos/la-hora-de-un-envio-demorado.md`), un solo par con la hora del servidor, lo que marcaba el contador y de qué encendido era. No se crea otra, y cuándo se renueva y qué respuesta vale lo sigue diciendo ese diseño.
+
+- **El último contacto es la hora del servidor de ese par, y lo lleva toda anotación y toda petición de llave.** Las pantallas ya no lo dan.
+- **Este diseño agrega una cosa: el par se guarda en el disco** cada vez que se renueva, o sea una vez por minuto como mucho, y se lee al arrancar la app o la de fondo.
+- **Para decir qué hora es ahora en el servidor** (`server`, al enviar) solo sirve si el teléfono no se reinició desde entonces. Un par de otro encendido vale como no tener ninguno: se pregunta la hora antes de mandar, como ya hace la app recién abierta.
+- **Como último contacto sirve también después de reiniciar:** dice que a esa hora se habló con el servidor, no qué hora es.
+- **La de fondo usa el mismo reloj y el mismo cliente de red,** así que todo lo que manda lleva `server`, sin cálculo aparte.
 
 **La medida del reloj cambiado no se toca.** `clock_offset` y `clock_good_at`, con los que la app del guarda nota que alguien movió la hora, siguen en `lib/screens/guard/guard_store.dart` y se renuevan solo cuando esa medida se hace. Si se renovaran con cada respuesta, una hora movida dejaría de notarse.
 
@@ -87,8 +93,8 @@ El número de orden es del teléfono, no de la persona: **primero sale la entreg
 - **Cuántos faltan, si algo puede salir y el texto lo dice el cuaderno.** Android guarda esa respuesta y la repite; no cuenta por su lado.
 - **Sin nada que pueda salir no hay tarea, pero el aviso se queda** mientras falte algo, y cambia: dice que no puede salir y qué hacer. Tras reiniciar, `BeatReceiver.kt` lo vuelve a poner.
 - **No salen todos a la vez** cuando vuelve la red de una zona: la tarea espera al azar hasta 45 segundos antes de encender nada.
-- **Trabaja 3 minutos como mucho por vez.** Si se acaban y la base sí contestaba, sigue al minuto, las veces que haga falta. Si la base no contestó, la siguiente va a los 5, 10, 20, 40 y hasta 60 minutos, con una parte al azar. Si pidió esperar unos segundos, se respeta.
-- **Hay una sola próxima hora.** La guarda `NoteJob.kt` y la respetan la tarea y el servicio de turno: con turno no se insiste cada 3 minutos a una base caída.
+- **Trabaja 3 minutos como mucho por vez.** Si se acaban y la base sí contestaba, sigue al minuto, las veces que haga falta. Si la base no contestó, la siguiente va a los 5, 10, 20, 40 y hasta 60 minutos, con una parte al azar. **Son mínimos:** Android puede correr la tarea hasta un 75 % más tarde de lo pedido (15 minutos salieron a los 26 en el teléfono simulado, tras reiniciar). Si pidió esperar unos segundos, se respeta.
+- **Hay una sola próxima hora.** La guarda `NoteJob.kt` y la respetan la tarea y el servicio de turno: con turno no se insiste cada 3 minutos a una base caída. La siguiente se pide cuando la tarea ya terminó: pedirla desde adentro la corta.
 - **Android decide el momento exacto.** Sin turno y con el teléfono quieto puede tardar horas. No se pierde: espera.
 - **Si alguien fuerza el cierre desde Ajustes,** Android no la despierta hasta que la abran. Al abrirla sube todo.
 
@@ -124,15 +130,14 @@ Si la app muere entre guardar la foto y guardar su anotación, queda una foto su
 - `lib/screens/guard/guard_home.dart`: su propio aviso al salir con algo sin enviar y la pantalla "Cerrando sesión" que se queda esperando. Pasan a `lib/widgets/sign_out.dart`, y con llave ya no se ofrecen
 - `lib/notebook/note_sender.dart`: que solo mire lo de quien entró
 - `lib/notebook/note_door.dart`: que solo mande con la sesión de su dueño
-- `lib/screens/guard/guard_store.dart`: solo `serverSeenAt`, que pasa a `lib/phone_clock.dart`
+- `lib/screens/guard/guard_store.dart`: solo `serverSeenAt`; lo reemplaza la anotación de `lib/phone_clock.dart`
 
 ## Qué más cambia
 
 - `lib/notebook/note_sender.dart`: arranca al abrir la app, no al entrar alguien, y le pregunta la identidad a su dueña
 - `lib/notebook/note.dart` y `lib/notebook/notebook.dart`: en qué entrada se hizo; el archivo que ya no está; la foto suelta; avisar a Android cuántos faltan
 - `lib/notebook/note_background.dart` (nuevo): la entrada de fondo
-- `lib/phone_clock.dart`: guarda el último contacto, y el contador lo da también la de fondo
-- `lib/main.dart`: el cliente de red (`TimedClient`) le pasa la hora de cada respuesta
+- `lib/phone_clock.dart`: la anotación se guarda en el disco y se lee al arrancar; de ella sale el último contacto; el contador lo da también la de fondo
 - `lib/auth/auth_gate.dart`: pide la llave al entrar
 - `MainActivity.kt`: apaga la de fondo antes de encender la app, y no la da por cerrada antes de tiempo
 - `DutyService.kt` y `BeatReceiver.kt`: avisan a la tarea
@@ -226,6 +231,7 @@ Cuáles pueden salir con la llave lo contesta `lib/notebook/note_identity.dart`,
 | C52 | El reloj del teléfono atrasado 3 días: lo de Beto sale por revisar a las 48 horas de verdad, porque lo dice la base | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
 | C53 | Lo que espera lleva foto: se ofrece a la hora, a las 2, a las 4 y hasta cada 12 | `test/note_identity_test.dart` |
 | C54 | Alguien mueve la hora del teléfono y siguen llegando respuestas del servidor: el cambio se nota igual que hoy | `test/clock_test.dart` |
+| C55 | La de fondo nace y lee el par del disco: sin reiniciar, no pregunta la hora y lo que manda lleva `server`; si es de otro encendido, pregunta antes de mandar, y el último contacto de lo ya guardado no cambia | `test/phone_clock_test.dart` y `test/note_background_test.dart` |
 
 **En el teléfono de verdad, y sin esto no se publica:** en el Xiaomi, con Seguridad Guatemala: C1, C2, C3, C21 y C43. Se anota cuánto tardó cada uno.
 
@@ -233,9 +239,9 @@ Cuáles pueden salir con la llave lo contesta `lib/notebook/note_identity.dart`,
 
 | Regla | Qué cumple | Casos |
 |---|---|---|
-| Base 33 | Sube solo con la app cerrada o tras reiniciar; lo de Beto sube con Juan adentro; siempre se ve qué falta | C1 a C15, C18 a C31, C44 a C54 |
+| Base 33 | Sube solo con la app cerrada o tras reiniciar; lo de Beto sube con Juan adentro; siempre se ve qué falta | C1 a C15, C18 a C31, C44 a C55 |
 | Base 32 | En un teléfono compartido nadie ve lo de otro | C23, C26 |
-| Turnos, R9 | La hora vale si se puede comprobar, también tras reiniciar | C18, C45, C46, C52 |
+| Turnos, R9 | La hora vale si se puede comprobar, también tras reiniciar | C18, C45, C46, C52, C55 |
 | Turnos, P7 | En un puesto vale la hora del toque, no la de llegada | C21, C22 |
 | Turnos, R3 | Un registro dañado avisa al supervisor; uno ya enviado no es un dañado | C13 |
 | Turnos, R4 | Nada de esto frena pánico, entrada ni salida | C37, C38, C41 |
