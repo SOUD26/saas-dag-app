@@ -14,6 +14,7 @@ import 'package:saas_dag_app/auth/session_guard.dart';
 import 'package:saas_dag_app/auth/session_renewal.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/modules.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/panic/panic.dart';
 import 'package:saas_dag_app/panic/panic_answer.dart';
 import 'package:saas_dag_app/panic/panic_lane.dart';
@@ -34,6 +35,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show healthy, person, settle, show, texts;
+import 'support/notebook.dart' show openApp;
 
 /// Una falla del servidor no borra la sesión (docs/disenos/una-falla-no-borra-lo-que-ya-habia.md).
 /// Los primeros casos usan la librería de sesiones real con un servidor de mentira y el reloj de verdad: es ella la que borra.
@@ -279,7 +281,9 @@ void main() {
 
   group('En la app', () {
     setUpAll(() => FakeSupabase.start(timed: true));
-    setUp(() {
+    setUp(() async {
+      await openApp();
+      NoteSender.instance.stop();
       quietPhone();
       SharedPreferences.setMockInitialValues({});
       SessionGuard.ended.value = null;
@@ -438,7 +442,7 @@ void main() {
       unawaited(PanicContext.guardSend!('sos', const Place(), progress));
       expect(await until(t, () => progress.value.received), lessThanOrEqualTo(soon));
       expect(times('trigger_panic'), 1);
-      expect((await GuardStore.open(FakeSupabase.uid)).outbox.where((o) => o.kind == 'panic'), isEmpty, reason: 'no pasó por la cola');
+      expect((await GuardStore.open(FakeSupabase.uid)).panics, isEmpty, reason: 'no pasó por la cola');
       await FakeSupabase.closeScreen(t);
       debugDefaultTargetPlatformOverride = null;
     });

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 import 'support/load_fail.dart' show person, settle, show, texts;
+import 'support/notebook.dart';
 
 /// Quien se fue sin entregar lee que su turno sigue abierto y qué hacer (docs/disenos/ningun-reloj-saca-del-puesto.md, C20; regla base 27).
 /// Cuándo suelta el turno el teléfono lo dice la base; la app solo le hace caso.
@@ -20,6 +21,7 @@ void main() {
 
   setUpAll(() async {
     await FakeSupabase.start();
+    await freshNotebook();
     await FakeSupabase.signIn();
     messenger.setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/geolocator'),

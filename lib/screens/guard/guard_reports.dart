@@ -6,14 +6,13 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import '../../notebook/note_ui.dart';
+import '../../notebook/notebook.dart';
 import '../../push/notice_router.dart';
 import '../../supabase.dart';
-import 'files.dart';
 import 'guard_progress.dart';
 import 'guard_session.dart';
-import 'guard_store.dart';
 import 'guard_ui.dart';
-import 'readers.dart' show newId;
 
 /// Avisos de "reporte de punto con foto" en la pantalla de inicio del guarda.
 /// Pregunta al servidor cada minuto (él sortea el momento); suena una vez cuando llega uno nuevo,
@@ -321,43 +320,32 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
       return;
     }
     if (x == null || !mounted) return;
-    final takenAt = DateTime.now().toUtc();
+    final takenAt = DateTime.now();
     setState(() => _busy = true);
     try {
       final pos = await _where();
       if (!mounted) return;
       final answer = await _askIssue(point, request: t['kind'] == 'request');
       if (answer == null || !mounted) return;
-      final kept = await keepPhoto(x.path, 'reporte_$id');
-      if (kept == null) {
-        if (mounted) {
-          await showDone(context, title: 'No se pudo guardar la foto', sub: 'Tómela otra vez.', color: gRed, icon: Icons.error_rounded);
-        }
-        return;
-      }
       final s = widget.session;
-      await s.enqueue(GuardOp(
-        id: newId(),
-        kind: 'report',
-        label: 'Foto · $point',
-        at: DateTime.now(),
-        params: {
-          'local_path': kept,
+      final n = await saving(
+        context,
+        () => s.note(kind: 'report', label: 'Foto · $point', at: takenAt, photo: x!.path, data: {
           'path': t['path'],
           'p_task': id,
           'p_lat': pos.lat,
           'p_lng': pos.lng,
           'p_issue': answer.issue,
-          'p_happened_at': takenAt.toIso8601String(),
-        },
-      ));
+        }),
+      );
+      if (n == null || !mounted) return;
       setState(() => _done.add(id));
       GuardProgress.markDone(id);
       GuardProgress.setPending(_tasks.where((x) => !_done.contains(x['id'])).length);
-      unawaited(s.sync());
+      final state = await s.sent(n);
       if (mounted) {
-        await showDone(context,
-            title: 'Foto enviada',
+        await showSent(context, s.store.book, n, state,
+            title: state == NoteState.applied ? 'Foto enviada' : 'Foto guardada',
             sub: answer.issue == null ? point : '$point · con novedad',
             color: answer.issue == null ? gGreen : gOrange);
       }
@@ -489,23 +477,16 @@ class _PhotoTasksPanelState extends State<PhotoTasksPanel> with WidgetsBindingOb
     if (reason == null || !mounted) return;
     final id = t['id'] as String;
     final s = widget.session;
-    await s.enqueue(GuardOp(
-      id: newId(),
-      kind: 'report_cannot',
-      label: 'No pudo salir · ${t['point'] ?? ''}',
-      at: DateTime.now(),
-      params: {
-        'p_task': id,
-        'p_note': reason,
-        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
-      },
-    ));
+    final n = await saving(
+        context, () => s.note(kind: 'report_cannot', label: 'No pudo salir · ${t['point'] ?? ''}', data: {'p_task': id, 'p_note': reason}));
+    if (n == null || !mounted) return;
     setState(() => _done.add(id));
-    unawaited(s.sync());
-    if (mounted) {
-      await showDone(context,
-          title: 'Enviado', sub: 'Quien pidió la foto ya recibe su razón. Si pregunta algo, le llega a su aviso.');
-    }
+    final state = await s.sent(n);
+    if (!mounted) return;
+    final sent = state == NoteState.applied;
+    await showSent(context, s.store.book, n, state,
+        title: sent ? 'Enviado' : 'Guardado',
+        sub: sent ? 'Quien pidió la foto ya recibe su razón. Si pregunta algo, le llega a su aviso.' : 'Al enviarse, quien pidió la foto recibe su razón.');
   }
 
   @override

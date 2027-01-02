@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/screens/supervisor/cover_notes.dart';
+import 'package:saas_dag_app/notebook/note.dart';
 import 'package:saas_dag_app/screens/guard/stay_on_post.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_active.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart';
@@ -98,7 +100,7 @@ void main() {
   testWidgets('Llegada no aceptada: dice por qué y qué hacer, y cabe en pantalla', (t) async {
     const msg = 'La llegada no se marcó: su teléfono no logra ubicarlo y este sitio exige GPS. Encienda la ubicación, salga a cielo '
         'abierto y toque otra vez. Si ya está en el puesto y sigue fallando, llame a la administración.';
-    await checkLayout(t, () => Builder(builder: (c) => TextButton(onPressed: () => coverNotArrived(c, msg), child: const Text('Probar'))),
+    await checkLayout(t, () => Builder(builder: (c) => TextButton(onPressed: () => CoverNotes.arrivalNotCounted(c, NoteAnswer.refused, msg), child: const Text('Probar'))),
         label: 'Probar', afterPump: (t) async {
       await t.tap(find.text('Probar'));
       await t.pumpAndSettle();

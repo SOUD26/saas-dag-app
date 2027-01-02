@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../screens/guard/files.dart';
 import '../screens/guard/guard_ui.dart';
 import '../screens/guard/patrol_code.dart' show patrolHash;
 import '../widgets/qr_scan_page.dart';
@@ -51,7 +50,7 @@ Future<EntryProof?> askEntry(BuildContext context, {required String siteId, requ
           no: 'Volver a escanear',
           color: gNavy);
       if (!photo || !context.mounted) continue;
-      final proof = await _entryPhoto(context, id);
+      final proof = await _entryPhoto(context);
       if (proof != null) return proof;
       continue;
     }
@@ -73,13 +72,12 @@ Future<EntryProof?> askEntry(BuildContext context, {required String siteId, requ
 }
 
 /// null = canceló la foto.
-Future<EntryProof?> _entryPhoto(BuildContext context, String id) async {
+Future<EntryProof?> _entryPhoto(BuildContext context) async {
   final at = DateTime.now();
   try {
     final x = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 1280, imageQuality: 60);
     if (x == null) return null;
-    final kept = await keepPhoto(x.path, 'entrada_$id');
-    if (kept != null) return EntryProof(photo: kept, at: at);
+    return EntryProof(photo: x.path, at: at);
   } on Exception catch (e) {
     debugPrint('Foto de la entrada: la cámara falló ($e)');
   }

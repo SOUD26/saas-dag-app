@@ -1,5 +1,5 @@
 -- Qué hace hoy el teléfono con cada código de la base (docs/disenos/la-puerta-del-cuaderno.md, C7). Una sola lista de ejemplos: puerta_respuestas.sql la compara
--- con private.note_verdict y test/respuestas_de_hoy_test.dart, con el código del teléfono. grupo, código, lo que pasa ("falla": falla la llamada entera).
+-- con private.note_verdict. grupo, código, lo que pasa ("falla": falla la llamada entera).
 create temp table respuestas (grupo text, codigo text, pasa text);
 insert into respuestas values
   ('guarda', '42501', 'espera'),

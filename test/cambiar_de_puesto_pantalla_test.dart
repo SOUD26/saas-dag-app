@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/models/profile.dart';
 import 'package:saas_dag_app/screens/guard/guard_checklist.dart';
 import 'package:saas_dag_app/screens/guard/guard_home.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/notebook.dart';
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show person, settle, show;
 
 /// Lo que lee el guarda en Inicio mientras su "Cambiar de puesto" no está confirmado. Regla (contrato de turnos, R2): nada en la
 /// pantalla dice "En su puesto" ni "En turno" si el servidor no lo confirma, y el puesto que "le tiene su empresa" lo dice él.
 void main() {
-  const bug = {'code': '55000', 'message': 'x'};
+  const bug = {'answer': 'otra_vez'};
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
 
   setUpAll(() async {
@@ -63,15 +65,17 @@ void main() {
         'post_id': 'p1', 'post': 'Garita', 'site_id': 's1', 'at': DateTime.now().toUtc().toIso8601String(), 'reason': 'displaced', 'by': 'Beto',
       };
     }
-    if (fail != null) FakeSupabase.failures['rpc/rotate_post'] = fail;
+    await tester.runAsync(openApp);
+    if (fail != null) serverDoor((_) => fail);
     final store = await GuardStore.open(person(AppRole.guard).id);
     await store.setContext(context('p1'));
     await store.markContextFresh(DateTime.now());
     await store.setDuty('p2', since: DateTime.now().subtract(const Duration(hours: 2)));
     if (fail != null) {
-      await store.enqueue(GuardOp(
-          id: 'm', kind: 'rotate', label: 'Cambio de puesto', at: DateTime.now(),
-          params: {'p_client_id': 'm', 'p_from_post': 'p1', 'p_to_post': 'p2'}));
+      await tester.runAsync(() async {
+        await store.note(id: 'm', kind: 'rotate', label: 'Cambio de puesto', site: 's1', data: {'p_client_id': 'm', 'p_from_post': 'p1', 'p_to_post': 'p2'});
+        await NoteSender.instance.tryNow();
+      });
     }
     await show(tester, GuardHome(profile: person(AppRole.guard)), size: const Size(400, 3000));
     if (find.text('Entendido').evaluate().isNotEmpty) {
@@ -90,7 +94,7 @@ void main() {
     final text = await home(tester, fail: bug, has: 'p1');
     expect(text, contains('Cambio de puesto sin confirmar · para su empresa sigue en Garita'));
     expect(text, contains('Su turno termina '));
-    expect(text, contains('No es la señal'));
+    expect(text, contains('Es una falla del sistema, no de su señal.'));
     expect(text, isNot(contains('En su puesto')));
     expect(find.byIcon(Icons.verified_user_rounded), findsNothing);
   });
@@ -103,11 +107,11 @@ void main() {
   });
 
   testWidgets('el cambio queda retenido y Garita ya la recibió otro: queda sin puesto', (tester) async {
-    final text = await home(tester, fail: const {'code': '42501', 'message': 'no'});
+    final text = await home(tester, fail: const {'answer': 'por_revisar', 'reason': 'no tiene turnos asignados en Portón', 'told': true});
     expect(text, isNot(contains('Casa · Garita')));
     expect(text, isNot(contains('En su puesto')));
     expect(text, contains('Sin iniciar'));
-    expect(text, contains('1 registro retenido'));
+    expect(text, contains('1 registro ya está en el sistema y lo va a revisar su supervisor'));
   });
 
   // C20 (regla base 3): el guarda no escoge a qué puesto se pasa.

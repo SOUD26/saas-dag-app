@@ -1,6 +1,7 @@
 -- Lo que se guarda para después (private.note_kinds, docs/disenos/la-puerta-del-cuaderno.md): casos C1 y C30. Que nada cambie para el
 -- guarda ni la garita es también el C30 de docs/disenos/aplicar-lo-que-no-entro.md. Cada clase entra primero por su función de
 -- siempre, como la llama hoy el teléfono, se deshace, y entra otra vez por la puerta: tiene que quedar lo mismo en todas las tablas de la empresa.
+-- Y un teléfono sin actualizar sigue igual que hoy: el C31 de docs/disenos/la-app-sube-por-la-puerta.md, y el C83.
 -- Todo pasa en una transacción y se deshace al final. Esperado: todo "ok".
 \ir replica/con_telefono.sql
 \ir dos_conexiones/comun/latido.sql
@@ -17,6 +18,9 @@ begin
       into v using p_co;
     if v is not null then res := res || E'\n' || q.relname || E'\n' || v; end if;
   end loop;
+  -- "Ya no vaya" cerrado: su tabla no dice la empresa.
+  select string_agg(s.site_id || ' ' || (e.off_closed_at is not null), E'\n') into v from public.shift_cover_eta e join public.shift_events s on s.id = e.event_id where s.company_id = p_co;
+  res := res || coalesce(E'\nshift_cover_eta\n' || v, '');
   for x in select distinct m[1] from regexp_matches(res, '(\d{4}-\d\d-\d\dT[0-9:.]+\+00:00)', 'g') m loop
     if x::timestamptz >= now() and x::timestamptz < now() + interval '5 minutes' then res := replace(res, x, 'AHORA'); end if;
   end loop;
@@ -44,7 +48,7 @@ begin
       ('incident', 'submit_incident_report'), ('evidence', 'record_location_evidence'), ('patrol_scan', 'patrol_scan'), ('report_cannot', 'photo_cannot_leave'), ('alert_reply', 'alert_reply'),
       ('fault_reply', 'fault_reply'), ('return_answer', 'guard_return_answer'), ('consequence_answer', 'case_consequence_answer'), ('clock_jump', 'report_clock_jump'),
       ('gate_entry', 'gate_register_entry'), ('gate_exit', 'gate_register_exit'), ('photo', 'set_entry_photo'), ('gate_photo', 'gate_set_entry_photo'), ('log_photo', 'set_log_photo'), ('verif_photo', null),
-      ('report', 'photo_submit'), ('patrol_photo', 'patrol_photo'), ('cover_arrive', 'shift_cover_arrive'), ('cover_cant', 'cover_cant_arrive'), ('cover_delay', 'cover_delay'), ('cover_photo', null)) v(kind, fn) loop
+      ('report', 'photo_submit'), ('patrol_photo', 'patrol_photo'), ('cover_arrive', 'shift_cover_arrive'), ('cover_cant', 'cover_cant_arrive'), ('cover_delay', 'cover_delay'), ('cover_photo', null), ('no_entry', 'guard_no_entry'), ('cover_off_close', 'my_cover_off_close')) v(kind, fn) loop
     c := latido.caso(); u := c.g; k := gen_random_uuid(); pt := gen_random_uuid(); tk := gen_random_uuid(); fn := q.fn; b := null; hace := '1 hour'; ph := null;
     perform puerta.modulos(c.co); update public.sites set visitor_control = true where id = c.s;
     insert into public.photo_points (id, company_id, site_id, name) values (pt, c.co, c.s, 'Bodega');
@@ -90,9 +94,12 @@ begin
       d := case q.kind when 'gate_exit' then jsonb_build_object('p_id', k, 'p_session_id', gs) else jsonb_build_object('entry_id', k) end; b := 'visitor_docs';
     when 'verif_photo' then b := 'incident_photos'; d := jsonb_build_object('p_verification_id', k);
     when 'cover_photo' then b := 'incident_photos'; d := '{}';
+    when 'no_entry' then u := puerta.otro_guarda(c, 'Eva'); hace := '5 minutes';
+      d := jsonb_build_object('p_client_id', k, 'p_site_id', c.s, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10);
     else
       h := latido.va_en_camino(c); u := h.g; hace := '5 minutes';
       d := case q.kind when 'cover_arrive' then jsonb_build_object('p_shift', c.sh, 'p_lat', 14.6, 'p_lng', -90.5, 'p_accuracy_m', 10, 'p_is_mocked', false, 'p_ticket', h.tk, 'p_entry', jsonb_build_object('id', k, 'at', now() - hace))
+                       when 'cover_off_close' then jsonb_build_object('p_event', (select id from public.shift_events where shift_id = c.sh and event = 'covered'))
                        when 'cover_cant' then jsonb_build_object('p_shift', c.sh, 'p_reason', 'averia', 'p_note', 'Se quedó el carro')
                        else jsonb_build_object('p_id', k, 'p_shift', c.sh, 'p_eta', now() + interval '25 minutes', 'p_note', 'Tráfico') end;
     end case;
@@ -137,7 +144,14 @@ begin
 
   r := puerta.t(r, 'C1 la lista de la base tiene estas clases y ninguna más', puerta.dice('select string_agg(kind, '','' order by kind) from private.note_kinds()') = (select string_agg(v, ',' order by v) from unnest(vistas) v));
   r := puerta.t(r, 'C1 y private.note_do las tiene escritas todas', puerta.dice('select string_agg(k.kind, '','') from private.note_kinds() k where pg_get_functiondef(''private.note_do''::regproc) !~ (''when [^\n]*'''''' || k.kind || '''''''')') is null
-    and puerta.dice('select 1') = '1' and puerta.dice('select count(*) from private.note_kinds()') = '27');
+    and puerta.dice('select 1') = '1' and puerta.dice('select count(*) from private.note_kinds()') = '29');
+  -- C83 (docs/disenos/la-app-sube-por-la-puerta.md): detrás de un registro, en la misma llamada, solo entra lo que private.note_kinds dice que cuelga.
+  e := null;
+  for q in select nk.kind, nk.behind = 'cuelga' as cuelga from private.note_kinds() nk loop
+    begin perform private.note_do(q.kind, '{}', now(), null, null, null, null, p_hangs => true); e2 := 'entra'; exception when others then e2 := sqlerrm; end;
+    if (e2 = 'esa clase no cuelga de otra') = coalesce(q.cuelga, false) then e := concat_ws(', ', e, q.kind || ': ' || e2); end if;
+  end loop;
+  r := puerta.t(r, 'C83 en la misma llamada que su registro solo entra lo que le cuelga' || coalesce(' (' || e || ')', ''), e is null);
   k := gen_random_uuid(); c := latido.caso();
   j := puerta.manda(c.g, null, k, 'panic', '{}', '0');
   r := puerta.t(r, 'C1 una clase que no está (también el pánico): no aplicada', j ->> 'answer' = 'no_aplicada');

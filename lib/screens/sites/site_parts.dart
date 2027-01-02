@@ -41,7 +41,7 @@ const kSiteSaves = <String, Set<SitePart>>{
   'shift_clock_review': _duty,
   'shift_cover': _duty,
   'site_cover_open': _duty,
-  'shift_cover_arrive': _duty,
+  'note_send': _duty,
   'alert_arrive': _duty,
   'relief_decide': _duty,
   'duty_close_by_admin': _duty,

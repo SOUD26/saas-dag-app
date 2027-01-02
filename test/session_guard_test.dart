@@ -15,6 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show settle, show;
+import 'support/notebook.dart';
 
 // Cambio de clave: la app solo cierra la sesión si el servidor dice que ya no existe, nunca por falta de señal ni por una falla suya.
 void main() {
@@ -47,7 +48,10 @@ void main() {
         .defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('saasdag/alarm'), (_) async => null);
 
-    setUpAll(() => FakeSupabase.start(timed: true));
+    setUpAll(() async {
+    await FakeSupabase.start(timed: true);
+    await freshNotebook();
+  });
 
     /// [user] contesta "¿sigue viva mi sesión?" y [renew] la renovación; null = bien.
     http.Response? Function()? user, renew;
@@ -132,7 +136,7 @@ void main() {
           await FakeSupabase.signIn();
           await onDuty();
           store = await GuardStore.open(uid);
-          await store.enqueue(GuardOp(id: 'sos', kind: 'panic', label: 'Pánico', at: DateTime.now(), params: {'p_id': 'sos', 'p_site_id': 's1'}));
+          await store.enqueuePanic(GuardOp(id: 'sos', kind: 'panic', label: 'Pánico', at: DateTime.now(), params: {'p_id': 'sos', 'p_site_id': 's1'}));
           // Lo que hace la puerta de la app con el aviso de la librería, que no siempre sabe el rol.
           final byLibrary = supabase.auth.onAuthStateChange.listen((d) {
             if (d.signOutReason == SignOutReason.sessionExpired) unawaited(SessionGuard.closed(uid: uid, role: AppRole.guard));
@@ -155,7 +159,7 @@ void main() {
         await show(t, const LoginScreen(), size: const Size(420, 2400));
         await settle(t);
         expect(posted.map((p) => p['p_id']), ['sos']);
-        expect(store.outbox, isEmpty);
+        expect(store.panics, isEmpty);
         await FakeSupabase.closeScreen(t);
       });
     }

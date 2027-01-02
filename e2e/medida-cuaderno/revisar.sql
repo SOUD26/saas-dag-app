@@ -9,6 +9,8 @@ select json_build_object(
   'registros', (select count(*) from private.note_inbox n join public.site_log l on l.id = n.id and l.author_id = n.person_id where n.company_id = :'empresa')
              + (select count(*) from private.note_inbox n join public.access_entries e on e.id = n.id where n.company_id = :'empresa')
              + (select count(*) from private.note_inbox n join public.location_evidence v on v.id = n.id where n.company_id = :'empresa'),
+  -- La foto pesada: el archivo está entero y la visita lo tiene.
+  'foto_kb', (select max((o.metadata ->> 'size')::bigint) / 1024 from public.access_entries e join storage.objects o on o.bucket_id = 'visitor_docs' and o.name = e.doc_photo_path where e.company_id = :'empresa'),
   'panicos', (select count(*) from public.panic_events where company_id = :'empresa'),
   'voy', (select count(*) from public.panic_responders where company_id = :'empresa'),
   'latidos', (select count(*) from public.guard_beats b join public.profiles p on p.id = b.guard_id where p.company_id = :'empresa'),

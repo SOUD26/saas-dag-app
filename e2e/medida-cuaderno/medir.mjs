@@ -4,24 +4,24 @@
 // ningún latido; no se pierde ni se repite ninguna anotación; y todo sube en menos de 30 minutos.
 // Uso: node medir.mjs CASO.json RESULTADO.json   (entorno: API_URL, ANON_KEY, CLAVE, NOTAS, CADA, MINUTOS). Lo lanza correr.sh, que prepara y cierra.
 import { readFileSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 const { API_URL, ANON_KEY, CLAVE } = process.env;
 const NOTAS = +(process.env.NOTAS || 200), CADA = +(process.env.CADA || 5) * 1000, TOPE = +(process.env.MINUTOS || 30) * 60_000, PANICOS_MINIMO = 20, MINIMO = +(process.env.MINIMO || 65) * 1000;
-const { telefonos } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const { empresa, telefonos } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const inicio = Date.now(), hace = () => Date.now() - inicio;
 const fallos = {};
 const anota = (que, motivo) => { const k = `${que}: ${motivo}`; fallos[k] = (fallos[k] || 0) + 1; };
 
-async function pide(ruta, cuerpo, sesion) {
+async function pide(ruta, cuerpo, sesion, tope = 20_000) {
   const t0 = performance.now();
   try {
-    const r = await fetch(API_URL + ruta, { method: "POST", body: JSON.stringify(cuerpo), signal: AbortSignal.timeout(20_000),
-      headers: { apikey: ANON_KEY, "Content-Type": "application/json", ...(sesion || ANON_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${sesion || ANON_KEY}` } : {}) } });
+    const r = await fetch(API_URL + ruta, { method: "POST", body: cuerpo instanceof FormData ? cuerpo : JSON.stringify(cuerpo), signal: AbortSignal.timeout(tope),
+      headers: { apikey: ANON_KEY, ...(cuerpo instanceof FormData ? {} : { "Content-Type": "application/json" }), ...(sesion || ANON_KEY.startsWith("eyJ") ? { Authorization: `Bearer ${sesion || ANON_KEY}` } : {}) } });
     const texto = await r.text();
     let dato = null; try { dato = JSON.parse(texto); } catch { /* una página de error no es JSON */ }
     return { ok: r.ok, dato, ms: performance.now() - t0, motivo: r.ok ? "" : `${r.status} ${dato?.code || ""} ${String(dato?.message || "").slice(0, 80)}`.trim() };
-  } catch (e) { return { ok: false, dato: null, ms: performance.now() - t0, motivo: e.name === "TimeoutError" ? "sin respuesta en 20 s" : `sin conexión (${e.cause?.code || e.name})` }; }
+  } catch (e) { return { ok: false, dato: null, ms: performance.now() - t0, motivo: e.name === "TimeoutError" ? `sin respuesta en ${tope / 1000} s` : `sin conexión (${e.cause?.code || e.name})` }; }
 }
 const rpc = (f, cuerpo, sesion) => pide(`/rest/v1/rpc/${f}`, cuerpo, sesion);
 
@@ -99,5 +99,22 @@ await Promise.all(telefonos.map(sube));
 const tardo = Math.round(hace() / 1000);
 if (hace() < MINIMO) await espera(MINIMO - hace()); // que cada teléfono alcance a latir
 fin = true; await Promise.all([pidiendo, ...latiendo]); clearInterval(sigue);
+// La foto más pesada que su cajón acepta (visitor_docs, 3 MB), como la manda la app: primero el archivo por note-photo y después la anotación
+// (docs/disenos/la-app-sube-por-la-puerta.md). Con todo lo demás terminado, para que nada se mezcle.
+const FOTO = 3 * 1024 * 1024;
+async function fotoPesada(t) {
+  const visita = randomUUID(), id = randomUUID(), said = new Date().toISOString(), clock = { age_s: 0 };
+  const data = { entry_id: visita, path: `${empresa}/${t.sitio}/${visita}.jpg`, _after: visita };
+  const nota = (p_id, p_kind, p_data) => rpc("note_send", { p_id, p_kind, p_data, p_said: said, p_clock: clock, p_key: t.llave });
+  const ingreso = await nota(visita, "entry", { p_id: visita, p_site_id: t.sitio, p_post_id: t.garita, p_data: { kind: "pedestrian", person_name: "Visita" } });
+  const f = new FormData();
+  f.set("note", JSON.stringify({ id, kind: "photo", data, said, clock, key: t.llave }));
+  f.set("photo", new Blob([randomBytes(FOTO)], { type: "image/jpeg" }), `${id}.jpg`);
+  const subida = await pide("/functions/v1/note-photo", f, null, 60_000); // lo mismo que espera la app
+  if (subida.dato?.saved !== true) anota("foto pesada", subida.motivo || JSON.stringify(subida.dato).slice(0, 80));
+  const puesta = await nota(id, "photo", data);
+  return { kb: FOTO / 1024, ms: Math.round(subida.ms), guardada: subida.dato?.saved === true, respuestas: [ingreso, puesta].map((r) => r.dato?.answer ?? r.motivo) };
+}
+const foto = await fotoPesada(telefonos[0]);
 const mide = (v) => { const o = [...v].sort((a, b) => a - b); return { veces: o.length, medio: Math.round(o[Math.ceil(o.length * 0.5) - 1]), p95: Math.round(o[Math.ceil(o.length * 0.95) - 1]), peor: Math.round(o.at(-1)) }; };
-writeFileSync(process.argv[3], JSON.stringify({ telefonos: telefonos.length, notas: NOTAS, total: telefonos.length * NOTAS, subidas, tardo, reintentos, repetidasAProposito, latidos, latidosMal, panico: mide(panicos), voy: mide(voy), fallos }));
+writeFileSync(process.argv[3], JSON.stringify({ telefonos: telefonos.length, notas: NOTAS, total: telefonos.length * NOTAS, subidas, tardo, reintentos, repetidasAProposito, latidos, latidosMal, panico: mide(panicos), voy: mide(voy), foto, fallos }));

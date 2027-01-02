@@ -12,6 +12,7 @@
 #   se acepta es el de private.clock_lap, con esas palabras exactas. Sus cambios malos son zz80 a zz82 y "private.clock_lap sentencia desconocida".
 # C34 de docs/disenos/la-puerta-del-cuaderno.md: la puerta del cuaderno (public.note_send) se lee como una más, y el espía la mide en la sección 8 de
 #   comun/espia_puertas.sh. Sus cambios malos son los de note_turn (el freno que espera) y note_key_issue (otra que pide sus lugares).
+# C82 de docs/disenos/la-app-sube-por-la-puerta.md: un case con su dato fijo se lee como un if y corre solo su rama. Cambio malo zz72, cambio correcto bien03.
 # Uso: orden_de_candados.sh <url de la base de pruebas>. No escribe en ella: trabaja en copias que borra al terminar.
 #   SOLO_LEER=1  solo la lectura de C126 sobre la base, sin copias (medio minuto)
 set -u
@@ -36,7 +37,7 @@ revisa() {  # archivo de cambios, informe
   t "C126 $n cambios malos ($1) salen en rojo con su nombre$verdes" "$([ "$n" -gt 5 ] && [ -z "$verdes" ] && echo 1)"
 }
 revisa cambios_falsos.sql "$TMP/f1"; revisa cambios_falsos_en_las_nuestras.sql "$TMP/f2"
-t "C126 un cambio correcto no sale en rojo" "$(grep -q 'bien02' "$TMP/f1.rojo" || echo 1)"
+t "C126 los cambios correctos no salen en rojo" "$(grep -qE 'bien0[23]' "$TMP/f1.rojo" || echo 1)"
 
 # ── El espía ──
 copia candados_espia "$COMUN/montaje.sql" "$COMUN/espia.sql"; E="$COPIA"

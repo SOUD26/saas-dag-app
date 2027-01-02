@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show person, settle, show;
+import 'support/notebook.dart';
 
 /// C540: antes de guardar por dónde camina, el guarda ve el aviso y toca "Entendido". Que sin eso no se guarde nada lo cuidan
 /// `TrackLaneServiceTest.kt` (el teléfono) y `ubicacion_real.sql` (la base, y lo que lee su supervisor).
@@ -25,6 +26,7 @@ void main() {
 
   setUpAll(() async {
     await FakeSupabase.start();
+    await freshNotebook();
     await FakeSupabase.signIn();
     messenger.setMockMethodCallHandler(
         const MethodChannel('flutter.baseflow.com/geolocator'),
@@ -158,7 +160,7 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
-  // Van en una sola prueba porque la cola de llegadas (`EntryOutbox`) atiende de una en una, y espera a la de la prueba anterior, que
+  // Van en una sola prueba porque la cola del teléfono atiende de una en una, y espera a la de la prueba anterior, que
   // ya no avanza.
   testWidgets('C540 el aviso de ubicación sale cuando lo pide la base, y solo "Entendido" lo guarda', (t) async {
     for (final caso in casos) {

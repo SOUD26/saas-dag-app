@@ -85,6 +85,7 @@ void main() {
       matches(RegExp(r"^.*'[^'\n]*([Nn]o se pud(o|ieron) (cargar|actualizar|leer|consultar)|\bno cargó)[^'\n]*'.*$", multiLine: true),
           skip: (l) => l.contains('toast(') || l.contains('debugPrint(') || l.startsWith('//')),
       const {
+        'lib/notebook/note_ui.dart': (1, 'la foto que acaba de tomar no sirve: es del teléfono, no una carga'),
         'lib/panic/panic_arrive_gps.dart': (1, 'es el GPS del teléfono, no una carga'),
         'lib/screens/supervisor/site_board.dart': (1, 'motivo del nivel "Sin actualizar" en la tarjeta del sitio'),
         'lib/screens/admin/sites_view.dart': (1, 'motivo del nivel "Sin actualizar" en la tarjeta del sitio'),
@@ -180,6 +181,9 @@ void main() {
           // Con toast ya se le dijo a la persona en el momento.
           skip: (l) => l.contains('toast(')),
       const {
+        'lib/notebook/note_door.dart': (1, 'null = la foto no entra sola: su registro sigue y el servidor contesta por ella'),
+        'lib/notebook/note_sender.dart': (1, 'no se pudo pasar lo viejo: sigue donde estaba, queda reportado como fallo y se intenta en cada envío'),
+        'lib/notebook/old_notebooks.dart': (2, 'un cuaderno viejo ilegible, o uno de sus renglones: se aparta sin borrarlo y queda reportado como fallo'),
         'lib/util/ritmo.dart': (1, 'false = no se pudo: antes le pasa el error a quien pinta (failed)'),
         'lib/alerts/case_watch.dart': (1, 'el caso ya se cerró: no hay a quién decirle'),
         'lib/alerts/web_alarm_web.dart': (1, 'notificación del navegador: queda reportado como fallo'),

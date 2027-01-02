@@ -1,3 +1,4 @@
+-- C91 a C94 y C96 son de docs/disenos/la-hora-de-un-envio-demorado.md.
 -- A qué hora pasó algo que llega tarde lo decide una sola función, private.note_hour (docs/disenos/la-hora-del-toque.md): casos C1, C3 a C14,
 -- C18, C20 y C22. Lo que no puede cambiar está en hora_del_toque_igual_que_antes.sql; el orden de las listas, en hora_del_toque_listas.sql.
 -- Aquí el reloj no avanza (todo pasa en una transacción): las horas se comparan exactas. Se deshace al final. Esperado: todo "ok".
@@ -33,6 +34,10 @@ begin
   return v;
 exception when undefined_function then return null;
 end $f$;
+-- La hora que se escribe, en segundos hacia atrás, y si es segura.
+create function pg_temp.seg(p timestamptz) returns text language sql as $f$ select round(extract(epoch from now() - p))::text $f$;
+create function pg_temp.hora_de(p_said timestamptz, p_clock jsonb) returns text language sql as $f$
+  select pg_temp.seg(h.at) || case when h.sure and h.at = h.decides_at then ' segura' else ' sin_comprobar' end from private.note_hour(p_said, p_clock) h $f$;
 -- Las constancias de una referencia: cuántas, y si dicen esa hora.
 create function pg_temp.constancias(p_ref uuid, p_said timestamptz default null) returns int language sql as $f$
   select pg_temp.n(format('select count(*)::int from private.note_receipts where ref_id = %L and arrived_at = now() and (%L::timestamptz is null or said_at = %L)', p_ref, p_said, p_said)) $f$;
@@ -72,7 +77,7 @@ do $$
 declare
   c latido.caso; h latido.caso; r text := ''; j jsonb; e text; v public.shift_verifications;
   k uuid; k2 uuid; k3 uuid; k4 uuid; k5 uuid; pt uuid; al uuid; otra uuid; adm uuid; cli uuid; sup2 uuid; u uuid; n int; m int;
-  h10 constant timestamptz := now() - interval '10 hours'; ano constant timestamptz := now() - interval '1 year'; x latido.caso; q text;
+  h10 constant timestamptz := now() - interval '10 hours'; ano constant timestamptz := now() - interval '1 year'; x latido.caso; q text; x3 record; toque timestamptz;
 begin
   -- ── C1: lo de hace 10 horas, solo con la hora del teléfono (así manda el APK de hoy) ──
   c := latido.caso(); adm := pg_temp.persona(c.co, 'company_admin', 'Josselyn'); update public.sites set visitor_control = true where id = c.s;
@@ -331,6 +336,38 @@ begin
   r := pg_temp.t(r, 'C22 una vieja no pisa a la nueva', j ->> 'stored' = 'false' and (select pos_lat = 14.61 from public.panic_events where id = k));
   j := private.panic_position_set(k2, 14.63, -90.5, 10, now() + interval '1 hour');
   r := pg_temp.t(r, 'C22 y una adelantada entra con la hora de ahora', j ->> 'stored' = 'true' and (select pos_at = now() and pos_lat = 14.63 from public.panic_events where id = k2));
+
+  -- ── C91 a C96: el envío que tarda (docs/disenos/la-hora-de-un-envio-demorado.md) ──
+  -- Cada caso arma lo que manda un teléfono: cuándo tocó de verdad, cuánto esperó para enviar, cuánto tardó el viaje y cuánto está corrido su reloj.
+  for x3 in select * from (values
+      ('C91 la nota del Redmi: sale en el acto y entra a los 61 s', 0, 61, 0, true), ('C91 ... igual si entra a los 20 minutos', 0, 1200, 0, true),
+      ('C92 lo mismo sin contador', 0, 61, 0, false), ('C92 ... a los 20 minutos', 0, 1200, 0, false),
+      ('C93 reloj 3 h adelantado, espera 10 min y el envío tarda 5', 600, 300, 10800, true), ('C93 ... sin contador', 600, 300, 10800, false),
+      ('C93 reloj 3 h atrasado', 600, 300, -10800, true), ('C93 ... sin contador', 600, 300, -10800, false),
+      ('C93 reloj 2 min atrasado', 600, 300, -120, true), ('C93 ... sin contador', 600, 300, -120, false)) q(nombre, espera, viaje, corrido, contador) loop
+    toque := now() - make_interval(secs => x3.espera + x3.viaje);
+    e := pg_temp.hora_de(toque + make_interval(secs => x3.corrido), jsonb_strip_nulls(jsonb_build_object('sent', now() - make_interval(secs => x3.viaje) + make_interval(secs => x3.corrido),
+      'server', now() - make_interval(secs => x3.viaje), 'age_s', case when x3.contador then x3.espera end, 'good_at', toque - interval '3 minutes')));
+    r := pg_temp.t(r, x3.nombre || ' (' || coalesce(e, 'nada') || ')', e = pg_temp.seg(toque) || ' segura');
+  end loop;
+  e := '';
+  foreach q in array array['1 minute', '1 year'] loop
+    e := e || pg_temp.hora_de(now() - interval '10 minutes', jsonb_build_object('sent', now(), 'server', now() + q::interval, 'age_s', 600)) || ', '
+           || pg_temp.hora_de(now() - interval '10 minutes', jsonb_build_object('sent', now(), 'server', now() + q::interval, 'good_at', now() - interval '20 minutes')) || ', ';
+  end loop;
+  r := pg_temp.t(r, 'C94 una hora del servidor más tarde que la llegada vale como la llegada (' || e || ')', e = repeat('600 segura, ', 4));
+  c := latido.caso(); k := gen_random_uuid(); toque := now() - interval '61 seconds';
+  j := jsonb_build_object('sent', toque, 'server', toque, 'age_s', 0, 'good_at', toque - interval '3 minutes');
+  perform pg_temp.como(c.g);
+  e := public.note_send(k, 'log', jsonb_build_object('p_id', k, 'p_site_id', c.s, 'p_post_id', c.po, 'p_category', 'novedad', 'p_body', 'Escrita sin internet'), toque, j) ->> 'answer';
+  execute 'reset role';
+  r := pg_temp.t(r, 'C96 una novedad que tarda 61 s entra por la puerta con su hora (' || e || ')', e = 'aplicada' and (select happened_at = toque from public.site_log where id = k));
+  perform pg_temp.como(c.g);
+  e := public.note_send(k, 'log', jsonb_build_object('p_id', k, 'p_site_id', c.s, 'p_post_id', c.po, 'p_category', 'novedad', 'p_body', 'Escrita sin internet'), toque,
+    jsonb_build_object('sent', now(), 'server', now(), 'age_s', 61)) ->> 'answer';
+  execute 'reset role';
+  r := pg_temp.t(r, 'C96 ... y repetida no cambia ni se duplica (' || e || ')', e = 'aplicada' and (select count(*) = 1 and bool_and(happened_at = toque) from public.site_log where id = k)
+    and pg_temp.constancias(k) = 0);
 
   raise exception E'\nINFORME la hora del toque:%', r;
 end $$;

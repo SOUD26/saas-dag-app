@@ -11,11 +11,8 @@ import 'package:saas_dag_app/screens/sites/site_parts.dart';
 /// Lo que se guarda y el panel no muestra: motivo → nombres. Todo lo que envía `lib/` está en [kSaves], aquí, o es de solo lectura.
 const _notShown = <String, Set<String>>{
   'Lo manda el teléfono del guarda por su cola: al panel de otra persona le llega por el aviso en vivo o la vuelta de minuto': {
-    'add_log_entry', 'alert_reply', 'case_consequence_answer', 'fault_reply', 'gate_register_entry', 'gate_register_exit', 'guard_beat', 'guard_no_entry',
-    'guard_clock_check', 'guard_phone_claim', 'guard_return_answer', 'patrol_guard_state', 'patrol_missed_seen', 'patrol_photo', 'patrol_scan',
-    'photo_cannot_leave', 'photo_guard_tasks', 'photo_postpone', 'photo_submit', 'record_handover', 'record_location_evidence',
-    'record_verification', 'register_entry', 'register_exit', 'report_clock_jump', 'report_op_saved', 'report_rejected_op', 'rotate_post',
-    'set_entry_photo', 'set_log_photo', 'submit_incident_report', 'ocr-reader',
+    'guard_beat', 'guard_clock_check', 'guard_phone_claim', 'note-photo', 'ocr-reader', 'patrol_guard_state', 'patrol_missed_seen', 'patrol_photo',
+    'patrol_scan', 'photo_guard_tasks', 'photo_postpone', 'record_location_evidence', 'report_op_saved', 'report_rejected_op',
   },
   'Solo sale de la lista de registros por revisar, que se vuelve a pedir ahí mismo': {'note_leave'},
   'El pánico va por su propio camino, y su alerta llega con el aviso en vivo': {
@@ -23,7 +20,7 @@ const _notShown = <String, Set<String>>{
     'panic_ticket_issue', 'trigger_panic',
   },
   'Dice que alguien vio, leyó, llamó o sigue ahí: no cambia ninguna lista ni ninguna cuenta': {
-    'accept_terms', 'alert_contact_guard', 'alert_mark_read', 'alert_mark_seen', 'mark_notice_read', 'monitor_beat', 'my_cover_off_close',
+    'accept_terms', 'alert_contact_guard', 'alert_mark_read', 'alert_mark_seen', 'mark_notice_read', 'monitor_beat',
     'novelty_mark_seen', 'relief_ack', 'supervisor_beat', 'web_heard', 'web_listen',
   },
   'Es del teléfono o de la página de quien lo envía': {
@@ -61,7 +58,6 @@ const _oneOfThem = <String, (List<String>, String)>{
     ['alert_respond', 'alertArrive', 'showCoverWait', 'coverFromAlert'],
     'uno por cada botón de la hoja',
   ),
-  'screens/supervisor/cover_cant_arrive.dart _send': (['cover_cant_arrive', 'cover_delay'], 'según el aviso que toca mandar'),
   'screens/supervisor/shift_cover.dart showCoverDialog': (['site_cover_open', 'shift_cover'], 'con turno cargado o sin él'),
   'screens/supervisor/shift_cover.dart showSiteCoverPicker': (
     ['showCoverDialog', 'showCoverDialog', '_askIfOnWay', '_askIfOnWay'],

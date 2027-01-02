@@ -37,6 +37,7 @@ void main() {
     note('n3', 'log', min: 120, data: {'text': 'La puerta del parqueo quedó abierta y no cierra'}, load: false),
     note('n4', 'handover', min: 340, data: {'kind': 'delivery', 'post': 'Garita'}, load: false),
   ];
+  final three = [...four.take(3), note('n4', 'log', min: 340, load: false)]; // sin la entrega: nadie queda en un puesto que ya dejó
   /// El servidor: contesta lo que diga [says] por id, y la lista ya no trae lo que entró.
   final entered = <String>[];
   List<Map<String, dynamic>> server(List<Map<String, dynamic>> all) {
@@ -149,18 +150,51 @@ void main() {
     await FakeSupabase.closeScreen(t);
   });
 
+  /// Sin conexión repite sola, de 5 en 5 segundos y hasta 3 veces.
+  Future<void> threeMore(WidgetTester t) async {
+    for (var i = 0; i < 3; i++) {
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
+    }
+  }
+
+  testWidgets('C51 (la-app-sube-por-la-puerta.md) se corta con el cambio adentro y sin su entrega: repite, y si no puede dice en qué puesto sale todavía', (t) async {
+    final moved = [
+      note('m1', 'rotate', min: 480, data: {'post': 'Portón'}),
+      note('m2', 'patrol_scan', min: 500),
+      note('m3', 'handover', min: 720, data: {'kind': 'delivery', 'post': 'Portón'}),
+    ];
+    for (final back in [true, false]) {
+      server(moved);
+      var bad = back ? 1 : 99;
+      FakeSupabase.answers['rpc/note_apply'] =
+          applies((id, _) => id == 'm3' && bad-- > 0 ? throw http.ClientException('sin internet') : {'answer': 'aplicada'});
+      await show(t, NotesReviewPage(key: UniqueKey()), size: const Size(360, 2600));
+      await apply(t, 'Aplicar los 3');
+      await threeMore(t);
+      expect(entered, ['m1', 'm2', if (back) 'm3']);
+      expect(
+          texts(t),
+          contains(back
+              ? 'Listo. Los 3 registros de Beto ya están guardados.'
+              : 'Se cortó la conexión. Falta aplicar su entrega de Portón. Hasta entonces Beto sale en ese puesto, aunque ya se fue. Toque Aplicar otra vez.'));
+    }
+    await FakeSupabase.closeScreen(t);
+  });
+
   testWidgets('C32 se corta la conexión a la mitad: dice cuántos entraron y los demás siguen', (t) async {
-    server(four);
+    server(three);
     FakeSupabase.answers['rpc/note_apply'] = applies((id, _) => id == 'n3' ? throw http.ClientException('sin internet') : {'answer': 'aplicada'});
     await open(t);
     await apply(t, 'Aplicar los 4');
+    await threeMore(t);
     expect(entered, ['n1', 'n2']);
     expect(texts(t), containsAll(['Se cortó la conexión. Entraron 2; los demás siguen en la lista. Toque Aplicar otra vez.', 'Aplicar los 2']));
     await FakeSupabase.closeScreen(t);
   });
 
   testWidgets('C36 sin lugar repite sola hasta 3 veces, y después lo dice', (t) async {
-    server(four);
+    server(three);
     var asked = 0;
     FakeSupabase.answers['rpc/note_apply'] = applies((id, _) {
       if (id != 'n3') return {'answer': 'aplicada'};

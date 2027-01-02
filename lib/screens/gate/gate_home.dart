@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../notebook/note_ui.dart';
+import '../../notebook/notebook.dart';
+import '../../notebook/notebook_card.dart';
 import '../../supabase.dart';
 import '../guard/guard_entry.dart';
 import '../guard/guard_store.dart';
@@ -115,13 +118,7 @@ class _GateHomeState extends State<GateHome> {
             child: Text('Sin señal: lo que registre se enviará solo.', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           )
         : null;
-    final pending = g.pending > 0
-        ? GuardCard(
-            child: Text('${g.pending} ${g.pending == 1 ? 'registro' : 'registros'} por enviar'
-                '${g.store.held.isEmpty ? '' : ' (${g.store.held.length} aún no se aceptan: avise al administrador)'}',
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: gAmber)),
-          )
-        : null;
+    final saved = NotebookCard(store: g.store, online: g.online, gate: true);
 
     if (keeper == null) {
       final ks = g.keepers;
@@ -144,7 +141,7 @@ class _GateHomeState extends State<GateHome> {
               color: gBlue,
               onTap: () => _pickKeeper(k),
             ),
-          if (pending != null) pending,
+          saved,
         ],
       );
     }
@@ -165,7 +162,7 @@ class _GateHomeState extends State<GateHome> {
           color: gNavy,
           onTap: _inside,
         ),
-        if (pending != null) pending,
+        saved,
         const SizedBox(height: 12),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(minimumSize: const Size(0, 60)),
@@ -295,11 +292,17 @@ class _GateInsidePageState extends State<_GateInsidePage> {
   Future<void> _exit(InsideEntry e) async {
     final ok = await askYesNo(context, '¿Salió ${_title(e)}?', yes: 'Sí, salió', no: 'No', color: gNavy);
     if (!ok || !mounted) return;
-    await widget.g.exit(e, _title(e));
+    final now = DateTime.now();
+    final r = await saving(context, () async => (await widget.g.exit(e, _title(e)),));
+    if (!mounted || r == null) return;
+    if (r.$1 == null) {
+      return showDone(context, title: 'No hay portero de turno', sub: 'Toque su nombre en el inicio, ponga su PIN y marque la salida otra vez.', color: gOrange, icon: Icons.info_rounded);
+    }
+    final (note, state) = r.$1!;
     setState(() => _list.removeWhere((x) => x.id == e.id));
-    if (!mounted) return;
+    if (state == NoteState.refused || state == NoteState.review) return showSent(context, widget.g.store.book, note, state, title: '', gate: true);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('Salida guardada ${hhmm(DateTime.now())} · ${_title(e)}', style: const TextStyle(fontSize: 18)),
+      content: Text('Salida guardada ${hhmm(now)} · ${_title(e)}', style: const TextStyle(fontSize: 18)),
       backgroundColor: gGreen,
     ));
   }

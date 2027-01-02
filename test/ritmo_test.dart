@@ -1059,6 +1059,7 @@ void main() {
     'lib/screens/guard/guard_relief.dart': (1, 'segundo PR: 60 s'),
     'lib/screens/guard/guard_alert_chat.dart': (1, 'segundo PR: 30 s'),
     'lib/screens/guard/que_paso.dart': (1, 'segundo PR: 45 s'),
+    'lib/notebook/note_sender.dart': (1, 'el cartero del cuaderno: la hora del próximo intento'),
     'lib/screens/guard/guard_home.dart': (2, 'cola del guarda, 45 s, con su propio orden; espera corta: 15 min tras el pánico'),
     'lib/screens/gate/gate_session.dart': (1, 'garita, 30 s: envía su cola en la misma vuelta'),
     'lib/auth/auth_gate.dart': (2, 'sesión, 5 min; ficha guardada, 30 s'),

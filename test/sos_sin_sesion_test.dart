@@ -22,6 +22,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/load_fail.dart' show healthy, person, settle, show, texts;
+import 'support/notebook.dart';
 
 /// Lo que ve y puede hacer quien perdió la sesión sin cerrarla (docs/disenos/una-falla-no-borra-lo-que-ya-habia.md).
 void main() {
@@ -35,7 +36,10 @@ void main() {
   late FutureOr<http.Response> Function() server;
   final network = PanicTicket.post;
 
-  setUpAll(() => FakeSupabase.start(timed: true));
+  setUpAll(() async {
+    await FakeSupabase.start(timed: true);
+    await freshNotebook();
+  });
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SessionGuard.entered();
@@ -184,7 +188,7 @@ void main() {
     expect(all(t), contains('PÁNICO RECIBIDO'));
     await t.pump(const Duration(minutes: 1));
     expect(posted, hasLength(1));
-    expect(store.outbox.where((o) => o.kind == 'panic'), isEmpty);
+    expect(store.panics, isEmpty);
     await finish(t);
   });
 
@@ -196,7 +200,7 @@ void main() {
     await toCalls(t);
     expect(all(t), contains('Todavía no llega al sistema: se sigue intentando solo.'));
     expect(all(t), contains('si se cierra, deja de intentarse.'));
-    expect(store.outbox.where((o) => o.kind == 'panic'), hasLength(1), reason: 'guardado: si se cierra la app no se pierde');
+    expect(store.panics, hasLength(1), reason: 'guardado: si se cierra la app no se pierde');
     server = () => http.Response('"ok"', 200);
     await t.pump(PanicWithoutSession.every);
     await settle(t);
@@ -220,7 +224,7 @@ void main() {
     expect(all(t), contains('110'));
     expect(all(t), contains('Sahir'), reason: 'su supervisor');
     expect(all(t), isNot(contains('ENVIANDO')));
-    expect(store.outbox.where((o) => o.kind == 'panic'), hasLength(1), reason: 'al entrar con su usuario sale');
+    expect(store.panics, hasLength(1), reason: 'al entrar con su usuario sale');
     await finish(t);
   });
 
@@ -253,7 +257,7 @@ void main() {
     await settle(t);
     expect(all(t), contains('PÁNICO RECIBIDO'));
     expect(posted, isEmpty);
-    expect(store.outbox.where((o) => o.kind == 'panic'), isEmpty);
+    expect(store.panics, isEmpty);
     await finish(t);
   });
 
@@ -337,7 +341,7 @@ void main() {
   testWidgets('C28: la pantalla de entrar ya estaba abierta: al llegar el aviso muestra el mensaje y manda lo pendiente', (t) async {
     platform(TargetPlatform.linux);
     final store = await phoneOf();
-    await store.enqueue(GuardOp(id: 'viejo', kind: 'panic', label: 'Pánico', at: DateTime.now(), params: {'p_id': 'viejo', 'p_site_id': 's1'}));
+    await store.enqueuePanic(GuardOp(id: 'viejo', kind: 'panic', label: 'Pánico', at: DateTime.now(), params: {'p_id': 'viejo', 'p_site_id': 's1'}));
     await login(t);
     expect(all(t), isNot(contains('Su sesión se cerró')));
     expect(posted, isEmpty);
@@ -346,7 +350,7 @@ void main() {
     expect(find.text(withDuty), findsOneWidget);
     expect(sos, findsOneWidget);
     expect(posted.map((p) => p['p_id']), ['viejo']);
-    expect(store.outbox, isEmpty);
+    expect(store.panics, isEmpty);
     await finish(t);
   });
 

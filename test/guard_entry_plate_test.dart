@@ -30,14 +30,14 @@ class _Fake implements EntryBackend {
   @override
   Future<XFile?> capture(BuildContext context, String purpose, {int quality = 85, double maxWidth = 1600}) async => null;
   @override
-  Future<int> saveEntry({
+  Future<SavedEntry> saveEntry({
     required String id,
     required DateTime at,
     required Map<String, dynamic> data,
     required InsideEntry inside,
     String? photoPath,
   }) async =>
-      0;
+      throw UnimplementedError();
 }
 
 void main() {

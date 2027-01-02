@@ -1,14 +1,18 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:saas_dag_app/screens/supervisor/cover_notes.dart';
+import 'package:saas_dag_app/notebook/notebook.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_arrive.dart' show CoverPendingCard;
 import 'package:saas_dag_app/screens/supervisor/cover_cant_arrive.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_delay.dart';
 import 'package:saas_dag_app/screens/supervisor/cover_off_card.dart';
 import 'package:saas_dag_app/theme.dart';
 
+import 'support/notebook.dart';
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 
@@ -23,22 +27,15 @@ void main() {
   });
 
   /// Lo que llegó al servidor, en el orden en que llegó.
-  final llego = <String>[];
+  var got = <Map<String, dynamic>>[];
+  List<Object?> llego() => [for (final n in got) n['p_kind']];
 
-  setUp(() {
-    CoverOutbox.resetForTest();
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    llego.clear();
-    FakeSupabase.answers.addAll({
-      'rpc/cover_delay': {'ok': true, 'answer': 'callada', 'message': 'Listo: ahora lo esperan a las 2:40.'},
-      'rpc/cover_cant_arrive': {'ok': true},
-    });
-    for (final f in ['cover_delay', 'cover_cant_arrive', 'my_cover_off_close']) {
-      FakeSupabase.failures['rpc/$f'] = (Object? _) {
-        llego.add(f);
-        return null;
-      };
-    }
+    await openApp();
+    got = serverDoor((n) => n['p_kind'] == 'cover_delay'
+        ? {'answer': 'aplicada', 'result': {'ok': true, 'answer': 'callada', 'message': 'Listo: ahora lo esperan a las 2:40.'}}
+        : null);
   });
   tearDown(() {
     FakeSupabase.answers.clear();
@@ -118,18 +115,18 @@ void main() {
         await t.tap(find.byType(ChoiceChip).first);
         await toca(t, 'Avisar');
         expect(find.text('Diga por qué se atrasa (mínimo 3 letras).'), findsOneWidget);
-        expect(llego, isEmpty);
+        expect(got, isEmpty);
         await t.enterText(find.byType(TextField), 'Hay tráfico');
         await t.tap(find.text('Avisar'));
         await hasta(t, find.text('Listo: ahora lo esperan a las 2:40.'));
-        final s = FakeSupabase.sent['rpc/cover_delay'] as Map;
+        final s = got.single['p_data'] as Map;
         expect(s['p_shift'], 't9');
         expect(s['p_note'], 'Hay tráfico');
         expect(DateTime.parse('${s['p_eta']}').isAfter(limite), isTrue);
-        expect(s['p_id'], isNotNull, reason: 'el id nace en el teléfono: repetido, vale una vez');
-        expect(s['p_happened_at'], isNotNull);
+        expect(s['p_id'], got.single['p_id'], reason: 'el id nace en el teléfono: repetido, vale una vez');
+        expect(got.single['p_said'], isNotNull);
         await toca(t, 'Entendido');
-        expect(CoverOutbox.waiting.value, isEmpty);
+        expect(waitingKinds, isEmpty);
       });
     }
 
@@ -159,39 +156,18 @@ void main() {
       await t.tap(find.text('Avisar que no llego'));
       await hasta(t, find.text('Guardado, sin señal'));
       await toca(t, 'Entendido');
-      expect(CoverOutbox.waiting.value, {'delay:t9', 'cant:t9'});
+      expect(waitingKinds, ['cover_delay', 'cover_cant']);
       expect(find.textContaining('Lo siguen esperando'), findsNothing, reason: 'vale lo último que dijo');
 
       FakeSupabase.allDown = null;
-      final dicho = await t.runAsync(CoverOutbox.flush);
-      expect(llego, ['cover_delay', 'cover_cant_arrive']);
-      expect(dicho!.single.message, 'Listo: ahora lo esperan a las 2:40.', reason: 'lo que contestó el servidor se le dice');
-      expect(CoverOutbox.waiting.value, isEmpty);
-    });
-
-    testWidgets('si el primero no sale, el segundo no se le adelanta', (t) async {
-      FakeSupabase.allDown = {'code': '', 'message': 'sin red'};
-      await t.runAsync(() async {
-        await CoverOutbox.delay(shiftId: 't9', eta: limite.add(const Duration(minutes: 9)), note: 'Hay tráfico');
-        FakeSupabase.allDown = null;
-        FakeSupabase.failures['rpc/cover_delay'] = {'code': '', 'message': 'sin red'};
-        final r = await CoverOutbox.cantArrive(shiftId: 't9', reason: 'averia');
-        expect(r.state, CoverNoticeState.waiting);
-        await CoverOutbox.flush();
-      });
-      expect(llego, isEmpty);
-      expect(CoverOutbox.waiting.value, {'delay:t9', 'cant:t9'});
-    });
-
-    testWidgets('un "No puedo llegar" que guardó la versión anterior, sin decir qué es, sale igual', (t) async {
-      SharedPreferences.setMockInitialValues({
-        'cant_arrive_outbox_${FakeSupabase.uid}': jsonEncode([
-          {'shift_id': 't9', 'reason': 'emergencia', 'note': null, 'at': DateTime.now().toUtc().toIso8601String(), 'clock': null},
-        ]),
-      });
-      await t.runAsync(CoverOutbox.flush);
-      expect(llego, ['cover_cant_arrive']);
-      expect((FakeSupabase.sent['rpc/cover_cant_arrive'] as Map)['p_reason'], 'emergencia');
+      await t.runAsync(NoteSender.instance.tryNow);
+      expect(llego(), ['cover_delay', 'cover_cant']);
+      expect(waitingKinds, isEmpty);
+      unawaited(CoverNotes.tellAll(t.element(find.byType(CoverPendingCard))));
+      await settle(t);
+      expect(find.text('Listo: ahora lo esperan a las 2:40.'), findsOneWidget, reason: 'lo que contestó el servidor se le dice');
+      await toca(t, 'Entendido');
+      expect(Notebook.current!.answeredOf(FakeSupabase.uid), isEmpty);
     });
   });
 
@@ -238,9 +214,10 @@ void main() {
       await pantalla(t, const CoverOffCard());
       expect(find.text(texto), findsNothing);
       FakeSupabase.allDown = null;
-      await t.runAsync(CoverOutbox.flush);
-      expect(llego, ['my_cover_off_close']);
-      expect((FakeSupabase.sent['rpc/my_cover_off_close'] as Map)['p_event'], 'e1');
+      await t.runAsync(() => NoteSender.instance.start(FakeSupabase.uid)); // vuelve a abrir la app
+      await t.runAsync(NoteSender.instance.tryNow);
+      expect(llego(), ['cover_off_close']);
+      expect((got.single['p_data'] as Map)['p_event'], 'e1');
       await FakeSupabase.closeScreen(t);
     });
 

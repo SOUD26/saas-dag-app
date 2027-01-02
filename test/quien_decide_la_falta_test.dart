@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 import 'support/load_fail.dart' as lf;
+import 'support/notebook.dart';
 
 /// C25 de docs/disenos/quien-decide-la-falta.md (regla base 36): la falta la decide solo la administración. Quién decide, si está por
 /// decidir y qué reportó cada persona lo dice la base (`alert_card.fault`); aquí, qué ve y qué manda cada rol con eso.
@@ -44,6 +45,7 @@ void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await FakeSupabase.start();
+    await freshNotebook();
     await FakeSupabase.signIn();
   });
 

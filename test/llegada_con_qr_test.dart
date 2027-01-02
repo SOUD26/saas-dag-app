@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:saas_dag_app/entry_qr/entry_outbox.dart';
+import 'package:http/http.dart' show ClientException;
+import 'package:saas_dag_app/screens/supervisor/cover_notes.dart';
+import 'package:saas_dag_app/notebook/notebook.dart';
+import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/entry_qr/entry_qr.dart';
 import 'package:saas_dag_app/entry_qr/entry_scan.dart';
 import 'package:saas_dag_app/models/profile.dart';
@@ -17,6 +20,7 @@ import 'package:saas_dag_app/screens/supervisor/shift_cover.dart' show showClock
 import 'package:saas_dag_app/widgets/qr_scan_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/notebook.dart';
 import 'support/fake_supabase.dart';
 import 'support/layout_check.dart';
 import 'support/load_fail.dart' show person, settle, show;
@@ -59,7 +63,7 @@ void main() {
     FakeSupabase.sent.clear();
     FakeSupabase.answers['rpc/my_entry_qr'] = {'s1': hash};
     await EntryQr.load();
-    EntryOutbox.waiting.value = const {};
+    await openApp();
   });
 
   group('El QR', () {
@@ -106,60 +110,20 @@ void main() {
   });
 
   group('Llegada guardada en el teléfono', () {
-    Future<EntryResult> add() => EntryOutbox.add(id: 'e1', shiftId: 't1', place: Place.none, entry: {'id': 'e1', 'code': code});
-    Future<List> saved() async => jsonDecode((await SharedPreferences.getInstance()).getString('entry_outbox_${FakeSupabase.uid}') ?? '[]') as List;
-
-    test('con señal sale y no queda nada', () async {
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true};
-      expect((await add()).state, EntryState.sent);
-      expect(await saved(), isEmpty);
-      expect((FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_entry'], {'id': 'e1', 'code': code});
-    });
-    test('sin señal espera, lo dice, y sale sola después con los mismos datos', () async {
-      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
-      expect((await add()).state, EntryState.waiting);
-      expect(EntryOutbox.waiting.value, {'t1'});
-      expect(await EntryOutbox.flush(), isEmpty);
-      expect(await saved(), hasLength(1));
-      FakeSupabase.failures.clear();
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true, 'already': true};
-      expect(await EntryOutbox.flush(), isEmpty);
-      expect(EntryOutbox.waiting.value, isEmpty);
-      expect(await saved(), isEmpty);
-      expect((FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_entry'], {'id': 'e1', 'code': code});
-    });
-    test('sin llave del teléfono todavía: espera, no se pierde', () async {
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': false, 'need_key': true, 'message': 'x'};
-      expect((await add()).state, EntryState.waiting);
-      expect(await saved(), hasLength(1));
-    });
-    test('si el servidor dice que no, se le dice a la persona y no se repite para siempre', () async {
-      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
-      await add();
-      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': '42501', 'message': 'Usted no está cubriendo este turno.'};
-      final r = (await EntryOutbox.flush()).single;
-      expect((r.state, r.message), (EntryState.refused, 'Usted no está cubriendo este turno.'));
-      expect(await saved(), isEmpty);
-    });
-    test('si al llegar el aviso ya cubría otro, se registra y se le dice', () async {
-      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
-      await add();
-      FakeSupabase.failures.clear();
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true, 'late': true, 'message': 'Su llegada quedó registrada, pero ya cubría Otro.'};
-      final r = (await EntryOutbox.flush()).single;
-      expect((r.state, r.message), (EntryState.late, 'Su llegada quedó registrada, pero ya cubría Otro.'));
-      expect(await saved(), isEmpty);
-    });
     test('manda cuánto pasó desde el toque aunque hayan movido el reloj, y no lo inventa si el teléfono se reinició', () async {
       for (final (boot, age) in [(7, 1800), (8, null)]) {
-        FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+        await openApp();
+        serverDoor((_) => throw ClientException('sin red'));
         phoneUpClock({'up_ms': 1000000, 'boot': 7});
-        await add();
-        FakeSupabase.failures.clear();
-        FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true};
+        await Notebook.current!.add(person: FakeSupabase.uid, kind: 'cover_arrive', label: 'Llegada', data: {'p_shift': 't1', 'p_entry': {'id': 'e1', 'code': code}});
+        await NoteSender.instance.tryNow();
+        expect(waitingKinds, ['cover_arrive']);
+        final got = serverDoor();
         phoneUpClock({'up_ms': 2800000, 'boot': boot});
-        await EntryOutbox.flush();
-        final clock = (FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_clock'] as Map;
+        await NoteSender.instance.tryNow();
+        expect(waitingKinds, isEmpty);
+        expect((got.single['p_data'] as Map)['p_entry'], {'id': 'e1', 'code': code});
+        final clock = got.single['p_clock'] as Map;
         expect(clock['age_s'], age);
         expect(DateTime.now().difference(DateTime.parse('${clock['sent']}')).inSeconds.abs(), lessThan(30));
       }
@@ -241,7 +205,8 @@ void main() {
       expect(find.textContaining('desde la app del teléfono'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
     });
-    EntryOutbox.waiting.value = {'t1'};
+    serverDoor((_) => throw ClientException('sin red'));
+    await t.runAsync(() => Notebook.current!.add(person: FakeSupabase.uid, kind: 'cover_arrive', label: 'Llegada', data: {'p_shift': 't1'}));
     await checkLayout(t, () => CoverPendingCard(item: onWay('s1'), onArrive: () {}, button: true), label: 'Esperando señal', afterPump: (t) async {
       expect(find.textContaining('se envía sola'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
@@ -360,39 +325,36 @@ void main() {
     testWidgets('"Iniciar turno" abre la cámara, y lo escaneado llega al servidor con su hora', (t) async {
       await openHome(t);
       expect(find.textContaining('para iniciar turno se escanea el QR'), findsOneWidget);
-      FakeSupabase.answers['rpc/record_verification'] = [{'r_id': 'v1', 'r_within': true, 'r_flagged': false, 'r_reason': null}];
+      final got = serverDoor();
       await tapText(t, 'Iniciar turno');
       expect(find.byType(QrScanPage), findsOneWidget);
-      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      expect(got, isEmpty);
       phoneUpClock({'up_ms': 5000, 'boot': 3});
       Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
       await settle(t);
-      final sent = FakeSupabase.sent['rpc/record_verification']! as Map;
-      expect((sent['p_entry'] as Map)['code'], code);
-      expect(sent['p_photo_path'], isNull);
+      final sent = got.firstWhere((n) => n['p_kind'] == 'verification'), data = sent['p_data'] as Map;
+      expect((data['p_entry'] as Map)['code'], code);
+      expect(data['p_photo_path'], isNull);
       final clock = sent['p_clock'] as Map;
       expect(clock['age_s'], 0);
       expect(DateTime.parse('${clock['good_at']}').difference(DateTime.now()).inSeconds.abs(), lessThan(60)); // la hora del servidor al abrir
-      expect(sent.keys.where((k) => '$k'.startsWith('_')), isEmpty);
       await FakeSupabase.closeScreen(t);
     });
     testWidgets('sin señal: el inicio escaneado queda en la cola del teléfono con la hora del escaneo', (t) async {
       await openHome(t);
-      FakeSupabase.failures['rpc/record_verification'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+      serverDoor((_) => throw ClientException('sin red'));
       await tapText(t, 'Iniciar turno');
       Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
       await settle(t);
-      final prefs = await SharedPreferences.getInstance();
-      final queue = prefs.getKeys().where((k) => k.contains('outbox')).map((k) => '${prefs.get(k)}').join();
+      final queue = [for (final n in Notebook.current!.pendingOf(FakeSupabase.uid)) jsonEncode(n.data)].join();
       expect(queue, contains(code));
-      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
       await FakeSupabase.closeScreen(t);
     });
     testWidgets('"Sigo en el puesto" sin ubicación y con la cámara dañada: no manda nada y dice qué hacer', (t) async {
       await openHome(t, stay: true);
       await tapText(t, 'Sigo en el puesto');
       expect(find.text('No se pudo abrir la cámara'), findsOneWidget);
-      expect(FakeSupabase.sent['rpc/record_verification'], isNull);
+      expect(FakeSupabase.sent['rpc/note_send'], isNull);
       expect(find.byType(QrScanPage), findsNothing);
       await FakeSupabase.closeScreen(t);
     });
@@ -403,17 +365,18 @@ void main() {
         return CoverArriveAction(
             shiftId: 't1', siteId: 's1', builder: (label, _) => FilledButton(onPressed: () => coverArrive(c, 't1', siteId: 's1'), child: Text(label)));
       })), size: const Size(400, 900));
-      FakeSupabase.failures['rpc/shift_cover_arrive'] = {'code': 'PGRST000', 'message': 'sin conexión'};
+      serverDoor((_) => throw ClientException('sin red'));
       await tapText(t, entryScanLabel);
       expect(find.byType(QrScanPage), findsOneWidget);
       Navigator.of(t.element(find.byType(QrScanPage))).pop(entryPayload(code));
       await settle(t);
       expect(find.text(coverWaitingHint), findsWidgets);
-      FakeSupabase.failures.clear();
-      FakeSupabase.answers['rpc/shift_cover_arrive'] = {'ok': true, 'late': true, 'message': 'Quedó registrada, pero ya cubría Otro.'};
-      final done = flushCoverArrivals(ctx);
+      final got = serverDoor((_) => {'answer': 'aplicada', 'result': {'ok': true, 'late': true, 'message': 'Quedó registrada, pero ya cubría Otro.'}});
+      await t.runAsync(NoteSender.instance.tryNow);
+      final done = CoverNotes.tellAll(ctx);
       await settle(t);
-      expect((FakeSupabase.sent['rpc/shift_cover_arrive']! as Map)['p_entry']['code'], code);
+      expect((got.single['p_data'] as Map)['p_entry']['code'], code);
+      expect(find.text('Quedó registrada, pero ya cubría Otro.'), findsOneWidget);
       expect(find.text('Su llegada no cuenta como cobertura'), findsOneWidget);
       await t.tap(find.text('Entendido'));
       await settle(t);

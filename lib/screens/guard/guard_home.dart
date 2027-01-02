@@ -11,6 +11,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_version.dart';
 import '../../entry_qr/entry_qr.dart';
 import '../../entry_qr/entry_scan.dart';
+import '../../notebook/note_sender.dart';
+import '../../notebook/note_ui.dart';
+import '../../notebook/notebook.dart';
+import '../../notebook/notebook_card.dart';
 import '../../panic/guard_panic.dart';
 import '../../panic/panic_ticket.dart';
 import '../../models/profile.dart';
@@ -19,7 +23,6 @@ import '../../errors/error_reporter.dart';
 import '../../panic/panic.dart';
 import '../../panic/panic_lane.dart';
 import '../../panic/panic_voy.dart';
-import '../../phone_clock.dart';
 import '../../place.dart';
 import '../../push/native_alarm.dart' show NativeAlarm;
 import '../../push/notice_router.dart';
@@ -49,7 +52,6 @@ import 'guard_store.dart';
 import '../../gps_status.dart';
 import 'guard_beat.dart';
 import 'track_notice.dart';
-import 'files.dart' show keepPhoto;
 import 'guard_ui.dart';
 import 'my_entry.dart';
 import 'no_entry_notice.dart';
@@ -62,7 +64,8 @@ import 'readers.dart' show newId;
 import '../supervisor/cover_cant_arrive.dart' show CantArriveButton;
 import '../supervisor/cover_delay.dart' show CoverDelayButton;
 import '../supervisor/cover_off_card.dart' show CoverOffCard;
-import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor, flushCoverArrivals;
+import '../supervisor/cover_arrive.dart' show CoverArriveAction, coverArrive, coverButtonHere, coverHintFor;
+import '../supervisor/cover_notes.dart';
 
 /// Pantalla del guarda. Funciona sin señal: lo que hace se guarda en el teléfono y se envía solo.
 class GuardHome extends StatefulWidget {
@@ -170,7 +173,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       // 15 s contados desde que se presionó, no desde que falló el primer intento.
       final wait = const Duration(seconds: 15) - DateTime.now().difference(start);
       if (!wait.isNegative) await Future<void>.delayed(wait);
-      if (!s.store.outbox.any((o) => o.id == id)) queued = false; // ya salió: se espera la atención
+      if (!s.store.panicWaiting(id)) queued = false; // ya salió: se espera la atención
     }
     if (!queued) {
       while (DateTime.now().difference(start) < const Duration(minutes: 2)) {
@@ -205,7 +208,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (!started) return;
     if (!queued) await PanicLane.markSent(id);
     await PanicLane.followSms(id, start,
-        onSms: (p) => progress.value = progress.value.withSmsOf(p), received: () => progress.value.received || !s.store.outbox.any((o) => o.id == id));
+        onSms: (p) => progress.value = progress.value.withSmsOf(p), received: () => progress.value.received || !s.store.panicWaiting(id));
   }
 
   /// Pánico del guarda. Sale por el carril propio del teléfono (`fireGuardPanic`).
@@ -268,7 +271,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     try {
       await PanicLane.recover(
         widget.profile.id,
-        handled: (id) => _panicFollow.containsKey(id) || s.store.outbox.any((o) => o.id == id),
+        handled: (id) => _panicFollow.containsKey(id) || s.store.panicWaiting(id),
         send: (params, at) => _sendPanicBySession(s, params['p_id'] as String, params, const Place(),
             ValueNotifier(PanicProgress(pressedAt: at)), backup: false), // el SMS ya lo llevó el carril
       );
@@ -308,8 +311,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   Future<void> _queuePanic(GuardSession s, String id, Map<String, dynamic> params, Place pos, ValueNotifier<PanicProgress> progress,
       {required bool backup}) async {
     final start = progress.value.pressedAt;
-    await s.enqueue(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: start, params: params));
-    unawaited(s.sync());
+    await s.store.enqueuePanic(GuardOp(id: id, kind: 'panic', label: 'Pánico', at: start, params: params));
+    unawaited(s.store.syncPanics());
     if (backup) unawaited(_panicBackup(id, true, pos, start, progress));
   }
 
@@ -325,8 +328,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     } catch (_) {
       // Sin señal, o el pánico todavía no está en el servidor: la nota queda en la cola y se reintenta.
     }
-    await s.enqueue(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
-    unawaited(s.sync());
+    await s.store.enqueuePanic(GuardOp(id: newId(), kind: 'panic_cancel', label: 'Pánico: fue un error', at: DateTime.now(), params: {'p_id': id}));
+    unawaited(s.store.syncPanics());
   }
 
   final Set<String> _cancelledPanics = {};
@@ -418,7 +421,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     try {
       _gpsWatch = Geolocator.getServiceStatusStream().listen((_) => _refreshGps(), onError: (_) {});
     } catch (_) {}
-    // La vuelta de 45 s no espera a ningún aviso: también manda lo que quedó en la cola.
+    // La vuelta de 45 s no espera a ningún aviso. Lo anotado no sale por aquí: lo manda el cartero (`NoteSender`).
     _timer = Timer.periodic(const Duration(seconds: 45), (_) => _tick());
     unawaited(_openCaseNotice());
     await _askBeatNotice();
@@ -530,9 +533,15 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     if (last == null || s.coverOnWay != null || DateTime.now().difference(last).inMinutes >= 10) {
       await s.refresh();
     } else {
-      await s.sync();
+      await s.store.syncPanics();
     }
-    if (mounted) await flushCoverArrivals(context);
+    if (mounted) {
+      final cov = s.coverOnWay;
+      await CoverNotes.tellAll(context,
+          phone: _supervisorPhone,
+          onCall: _call,
+          onArrive: cov == null || !coverButtonHere ? null : () => coverArrive(context, '${cov['shift_id']}', siteId: cov['site_id'] as String?).then((_) => s.refresh()));
+    }
     _freshContacts();
     await _beat?.tick();
     unawaited(_askTrackNotice());
@@ -657,12 +666,12 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
   /// Selfie en el puesto: solo cámara (frontal), comprimida. Se guarda en el teléfono hasta que se pueda enviar.
   /// Cancelar la foto detiene todo. Si la cámara falla y la foto era [optional] (hay GPS), se sigue sin ella: una cámara
   /// dañada nunca bloquea el turno.
-  Future<({bool go, String? path})> _takeSelfie(String id, {bool optional = false}) async {
+  Future<({bool go, String? path})> _takeSelfie({bool optional = false}) async {
     try {
       final x = await ImagePicker().pickImage(
           source: ImageSource.camera, maxWidth: 1280, imageQuality: 60, preferredCameraDevice: CameraDevice.front);
       if (x == null) return (go: false, path: null);
-      return (go: true, path: await keepPhoto(x.path, 'inicio_$id'));
+      return (go: true, path: x.path);
     } on Exception {
       if (optional) return (go: true, path: null);
       if (mounted) {
@@ -684,7 +693,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
     if (withSelfie || stay) {
       if (companyId == null) return false;
-      final shot = await _takeSelfie(id, optional: !withSelfie);
+      final shot = await _takeSelfie(optional: !withSelfie);
       if (!shot.go || !mounted) return false;
       selfie = shot.path;
     }
@@ -728,80 +737,88 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       // Estricto: sin posición, o con una precisión peor que 100 m, se trata como "sin GPS" y va por la selfie.
       if (selfie == null) {
         if (companyId == null) return false;
-        final shot = await _takeSelfie(id);
+        final shot = await _takeSelfie();
         if (!shot.go || !mounted) return false;
         selfie = shot.path;
       }
       pos = Place.none;
     }
-    await s.enqueue(GuardOp(
-      id: id,
-      kind: 'verification',
-      label: stay ? 'Sigo en el puesto' : 'Inicio de turno',
-      at: DateTime.now(),
-      params: {
-        'p_client_id': id,
-        'p_site_id': siteId,
-        'p_device_id': null,
-        'p_kind': 'shift_start',
-        'p_method': 'password_fallback',
-        'p_face_score': null,
-        'p_matched_guard_id': null,
-        'p_lat': pos.lat,
-        'p_lng': pos.lng,
-        'p_accuracy_m': pos.accuracyM,
-        'p_fallback_reason': 'reconocimiento facial no instalado',
-        'p_photo_path': selfie == null ? null : '$companyId/$siteId/$id.jpg',
-        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
-        'p_phone_key': await PhoneId.get(),
-        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
-        if (entry != null) 'p_entry': entry,
-      },
-    ));
-    if (selfie != null) {
-      // Va después del inicio (la cola envía en orden): sube la foto a la ruta que el servidor ya anotó.
-      await s.enqueue(GuardOp(
-        id: newId(),
-        kind: 'verif_photo',
-        label: stay ? 'Foto de "Sigo en el puesto"' : (proof != null ? 'Foto de la entrada' : 'Selfie de inicio de turno'),
-        at: DateTime.now(),
-        params: {
-          'local_path': selfie,
-          'path': '$companyId/$siteId/$id.jpg',
-          'p_verification_id': id,
-        },
-      ));
-    }
-    await s.sync();
+    final phoneKey = await PhoneId.get();
     if (!mounted) return false;
-    // Si el servidor lo rechazó NO se sigue como si nada: se le dice al guarda y ya quedó avisado su supervisor.
-    final refusedOp = [...s.store.rejected, ...s.store.held].where((o) => o.id == id).toList();
-    if (refusedOp.isNotEmpty) {
-      final why = refusedOp.first.error ?? '';
-      if (why.contains('teléfono no registrado')) {
+    final path = '$companyId/$siteId/$id.jpg', photo = selfie;
+    final n = await saving(
+      context,
+      () => s.note(
+        id: id,
+        kind: 'verification',
+        label: stay ? 'Sigo en el puesto' : 'Inicio de turno',
+        site: siteId,
+        data: {
+          'p_client_id': id,
+          'p_site_id': siteId,
+          'p_device_id': null,
+          'p_kind': 'shift_start',
+          'p_method': 'password_fallback',
+          'p_face_score': null,
+          'p_matched_guard_id': null,
+          'p_lat': pos.lat,
+          'p_lng': pos.lng,
+          'p_accuracy_m': pos.accuracyM,
+          'p_fallback_reason': 'reconocimiento facial no instalado',
+          'p_photo_path': photo == null ? null : path,
+          'p_phone_key': phoneKey,
+          if (entry != null) 'p_entry': entry,
+        },
+        attached: photo == null
+            ? null
+            : (
+                kind: 'verif_photo',
+                label: stay ? 'Foto de "Sigo en el puesto"' : (proof != null ? 'Foto de la entrada' : 'Selfie de inicio de turno'),
+                data: {'p_verification_id': id, 'path': path},
+                photo: photo
+              ),
+      ),
+    );
+    if (n == null || !mounted) return false;
+    final state = await s.sent(n);
+    if (!mounted) return false;
+    final end = s.store.book.endOf(id);
+    switch (state) {
+      case NoteState.applied:
+        // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
+        // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
+        await s.store.markVerified(siteId);
+      case NoteState.waiting:
+        break;
+      case NoteState.review:
+        final call = await tell(
+            context,
+            'Su inicio quedó por revisar',
+            'Ya está guardado en el sistema con su hora, pero no cuenta todavía. ${reasonOf(end)} Llame a su supervisor para que lo revise.'
+                '${s.strictStart || stay ? '' : ' Puede seguir y recibir su puesto.'}',
+            actions: [if (_supervisorPhone != null) 'Llamar']);
+        if (call != null) await _call(_supervisorPhone!);
+        if (!mounted || s.strictStart || stay) return false;
+      case NoteState.refused when reasonOf(end).contains('teléfono no registrado'):
         await showDone(context,
             title: 'Este teléfono no puede iniciar turno aquí',
-            sub: 'Este sitio solo acepta teléfonos registrados. Su administrador ya fue avisado. '
-                'Pida el registro de este teléfono. El botón de pánico sigue funcionando.',
+            sub: 'Este sitio solo acepta teléfonos registrados. Pida el registro de este teléfono. '
+                '${whoKnows(end)} El botón de pánico sigue funcionando.',
             color: gRed,
             icon: Icons.phonelink_lock_rounded);
         if (mounted) await ensurePhoneAllowed(context, siteId: siteId);
         return false;
-      }
-      final fix = why.contains('fuera del perímetro') ? '' : ' Para iniciar, escanee el QR de la entrada de este sitio.';
-      await showDone(context,
-          title: 'El inicio de turno no se aceptó',
-          sub: s.strictStart
-              ? '$why\nSu supervisor ya fue avisado. ${byQr ? fix.trim() : 'Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'}'
-              : '$why\nSu supervisor ya fue avisado.${byQr ? fix : (stay ? '' : ' Puede seguir y recibir su puesto.')}',
-          color: gOrange,
-          icon: Icons.error_rounded);
-      if (!mounted) return false;
-      if (s.strictStart || stay || byQr) return false;
-    } else if (s.store.results[id] != null) {
-      // Solo lo que el servidor YA aceptó evita repetir la llegada durante 2 horas. Lo que quedó esperando señal
-      // no cuenta: si después el servidor lo rechaza (teléfono no registrado), no debe abrir un hueco de 2 h.
-      await s.store.markVerified(siteId);
+      case NoteState.refused:
+        final why = reasonOf(end);
+        final fix = why.contains('fuera del perímetro') ? '' : ' Para iniciar, escanee el QR de la entrada de este sitio.';
+        await showDone(context,
+            title: 'El inicio de turno no se aceptó',
+            sub: s.strictStart
+                ? '$why\n${whoKnows(end)} ${byQr ? fix.trim() : 'Para iniciar debe estar en el puesto con la ubicación activa (o con selfie si no hay GPS).'}'
+                : '$why\n${whoKnows(end)}${byQr ? fix : (stay ? '' : ' Puede seguir y recibir su puesto.')}',
+            color: gOrange,
+            icon: Icons.error_rounded);
+        if (!mounted || s.strictStart || stay || byQr) return false;
     }
     return true;
   }
@@ -821,7 +838,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       _changed();
       await showDone(context,
           title: 'Listo, sigue en el puesto',
-          sub: s.online ? 'Quedó registrado su segundo turno.' : 'No hay señal: se envía solo cuando vuelva.');
+          sub: s.store.book.stateOf(s.lastStart?.id ?? '') == NoteState.applied ? 'Quedó registrado su segundo turno.' : waitingWhy);
     } finally {
       if (mounted) setState(() => _stayBusy = false);
     }
@@ -1005,46 +1022,41 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
     if (take is! List || !mounted) return;
     final id = newId();
-    await s.rotate(GuardOp(
-      id: id,
-      kind: 'rotate',
-      label: 'Cambio de puesto · ${from['name']} → ${to['name']}',
-      at: DateTime.now(),
-      params: {
-        'p_client_id': id,
-        'p_from_post': from['id'],
-        'p_from_items': give,
-        'p_to_post': to['id'],
-        'p_to_items': take,
-        'p_orders_seen': ordersSeen,
-        'p_shift_id': s.shift?['id'],
-        'p_lat': null,
-        'p_lng': null,
-        'p_happened_at': DateTime.now().toUtc().toIso8601String(),
-        '_clock': await PhoneClock.stamp(goodAt: s.store.serverSeenAt),
-      },
-    ));
-    if (!mounted) return;
+    final state = await saving(
+      context,
+      () => s.rotate(
+        label: 'Cambio de puesto · ${from['name']} → ${to['name']}',
+        data: {
+          'p_client_id': id,
+          'p_from_post': from['id'],
+          'p_from_items': give,
+          'p_to_post': to['id'],
+          'p_to_items': take,
+          'p_orders_seen': ordersSeen,
+          'p_shift_id': s.shift?['id'],
+          'p_lat': null,
+          'p_lng': null,
+        },
+      ),
+    );
+    if (!mounted || state == null) return;
     _changed();
-    final stuck = s.store.rejected.any((o) => o.id == id) || s.store.held.any((o) => o.id == id);
-    final res = s.store.results[id];
+    final end = s.store.book.endOf(id), res = end?.result;
     final sev = res is Map
         ? ((res['reception'] as Map?)?['severity'] ?? (res['delivery'] as Map?)?['severity']) as String?
         : null;
-    if (stuck) {
+    if (state == NoteState.refused || state == NoteState.review) {
       await showDone(context,
-          title: 'No se aceptó el cambio',
-          sub: s.dutyPost == null
-              ? 'Ya no tiene ${from['name']} y tampoco tiene ${to['name']}. Avise a su supervisor.'
-              : 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${s.dutyPost!['name']}. Avise a su supervisor.',
+          title: state == NoteState.review ? 'El cambio quedó por revisar' : 'No se aceptó el cambio',
+          sub: '${reasonOf(end)} '
+              '${s.dutyPost == null ? 'Ya no tiene ${from['name']} y tampoco tiene ${to['name']}.' : 'Todavía no tiene ${to['name']}: su puesto sigue siendo ${s.dutyPost!['name']}.'} '
+              '${whoKnows(end)}'.trim(),
           color: gRed,
           icon: Icons.error_rounded);
-    } else if (res == null) {
+    } else if (state == NoteState.waiting) {
       await showDone(context,
           title: 'Cambio guardado en el teléfono',
-          sub: '${s.online ? 'El servidor no lo pudo guardar todavía' : 'No hay señal'}. '
-              '${s.unconfirmedMove == null ? '' : '${s.unconfirmedMove!.text}. '}'
-              'Se envía solo; en Inicio verá cuándo queda confirmado.',
+          sub: '$waitingWhy ${s.unconfirmedMove == null ? '' : '${s.unconfirmedMove!.text}. '}En Inicio verá cuándo queda confirmado.',
           color: gAmber,
           icon: Icons.cloud_off_rounded);
     } else if (sev != null) {
@@ -1080,9 +1092,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       MaterialPageRoute(builder: (_) => GuardChecklistPage(session: s, post: post, kind: 'delivery')),
     );
     if (ok != true || !mounted) return;
-    await s.store.setDuty(null);
     _changed();
-    if (!mounted) return;
     final close = await askYesNo(context, '¿Terminó su turno?',
         sub: 'Cierre sesión para que el siguiente guarda entre con su usuario.',
         yes: 'Sí, cerrar sesión',
@@ -1099,7 +1109,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       if (deliver) await _deliver();
       return;
     }
-    await s.sync();
+    await Future.wait([NoteSender.instance.tryNow(), s.store.syncPanics()]);
     if (!mounted) return;
     if (s.pending == 0) {
       // Confirmar antes de salir (#M27): un toque sin querer no debe cerrar la sesión.
@@ -1119,6 +1129,8 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
       await _signOut();
     }
   }
+
+  String? get _supervisorPhone => switch (_s?.supervisors.firstOrNull?['phone']) { final String p when p.isNotEmpty => p, _ => null };
 
   Future<void> _call(String phone) async {
     try {
@@ -1203,7 +1215,7 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
           GuardTitle('Esperando señal…',
               sub: 'Faltan ${s.pending} registros por enviar. Deje la app abierta: cuando haya señal se envían y se cierra la sesión sola.'),
           const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(color: gNavy))),
-          GuardButton(icon: Icons.sync_rounded, label: 'Intentar ahora', color: gNavy, onTap: _tick),
+          GuardButton(icon: Icons.sync_rounded, label: 'Intentar ahora', color: gNavy, onTap: () => NoteSender.instance.tryNow().then((_) => _tick())),
           GuardButton(icon: Icons.logout_rounded, label: 'Salir igual', color: gSoft, onTap: _signOut),
         ],
       );
@@ -1273,7 +1285,10 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
             ],
           ),
         ),
-        _syncCard(s),
+        if (s.startLost) _startLostCard,
+        NotebookCard(store: s.store, online: s.online, known: s.onlineKnown, onCall: _supervisorPhone == null ? null : () => _call(_supervisorPhone!)),
+        if (duty == null && s.startInReview != null) ..._withoutPost(s),
+        if (duty != null && s.store.startApplied != null) _startAppliedCard(s),
         if (duty != null && s.store.recoveredAt != null) _recoveredCard(s),
         CoverOffCard(tick: s.store.contextAt, supervisorPhone: phone, onCall: _call, padding: const EdgeInsets.only(bottom: 14)),
         if (coverWaiting)
@@ -1359,39 +1374,11 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
         if (duty != null) ShiftProgressBar(
             reports: [for (final r in s.pendingReports) '${r['panic_id']}'],
             docs: s.docs.length,
-            unsent: s.pending + s.heldCount + s.rejectedCount),
+            unsent: s.pending + s.unread),
         if (duty != null) ReliefBanner(siteId: site['site_id'] as String),
         if (duty != null && AppModules.on('fotos')) PhotoTasksPanel(session: s, siteId: site['site_id'] as String),
         if (duty != null && AppModules.on('rondas')) PatrolPanel(session: s, siteId: site['site_id'] as String),
-        if (duty != null && s.visitorControl)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: GuardGoButton(
-                    label: 'Ingreso',
-                    icon: Icons.arrow_forward_rounded,
-                    onTap: () async {
-                      await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => GuardEntryPage(session: s)));
-                      _changed();
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: GuardGoButton(
-                    label: 'Salida',
-                    icon: Icons.arrow_back_rounded,
-                    onTap: () async {
-                      await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => GuardInsidePage(session: s)));
-                      _changed();
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
+        if (duty != null && s.visitorControl) _visits(s),
         GuardListCard(rows: [
           GuardRow(icon: Icons.edit_note_rounded, label: 'Novedad', sub: 'Anotar en la bitácora', onTap: () => setState(() => _tab = 2)),
           if (duty != null && orders.isNotEmpty)
@@ -1506,188 +1493,58 @@ class _GuardHomeState extends State<GuardHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _syncCard(GuardSession s) {
-    final pending = s.pending;
-    final bad = s.rejectedCount;
-    final held = s.heldCount;
-    if (s.startLost) {
-      return GuardCard(
-        color: const Color(0xFFFDECEA),
-        border: gRed,
-        child: const Text(
-            'Su inicio de turno no quedó registrado en el servidor. Vuelva a recibir su puesto. '
-            'Mientras tanto no está contado como de turno.',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
-      );
-    }
-    if (held > 0) {
-      return GuardCard(
-        color: const Color(0xFFFDECEA),
-        border: gRed,
-        child: InkWell(
-          onTap: _showHeld,
-          child: Text(
-              '${held == 1 ? '1 registro retenido' : '$held registros retenidos'}: no se aceptan todavía. '
-              'Quedan guardados y se vuelven a intentar. Toque aquí y avise a su supervisor.',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
-        ),
-      );
-    }
-    if (bad > 0) {
-      return GuardCard(
-        color: const Color(0xFFFDECEA),
-        border: gRed,
-        child: InkWell(
-          onTap: _showRejected,
-          child: Text('${bad == 1 ? '1 registro no se aceptó' : '$bad registros no se aceptaron'}. Toque aquí para ver cuál. Su supervisor ya recibe el aviso.',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
-        ),
-      );
-    }
-    final failing = s.store.failing;
-    if (failing.isNotEmpty) {
-      final told = failing.every((o) => o.reported);
-      return GuardCard(
-        color: told ? const Color(0xFFFDECEA) : const Color(0xFFFFF4E5),
-        border: told ? gRed : gAmber,
-        child: InkWell(
-          onTap: () => s.sync(),
-          child: Row(
-            children: [
-              Icon(Icons.sync_problem_rounded, color: told ? gRed : gAmber, size: 30),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '${failing.length == 1 ? '1 registro no se ha podido guardar: ${failing.first.label}' : '${failing.length} registros no se han podido guardar'}. '
-                  'No es la señal, es una falla del sistema. Se sigue intentando solo. '
-                  '${told ? 'Su supervisor ya fue avisado.' : 'Si sigue así 10 minutos, se le avisa a su supervisor.'}',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: told ? gRed : gAmber),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (pending > 0) {
-      return GuardCard(
-        color: const Color(0xFFFFF4E5),
-        border: gAmber,
-        child: InkWell(
-          onTap: () => s.sync(),
-          child: Row(
-            children: [
-              const Icon(Icons.cloud_off_rounded, color: gAmber, size: 30),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  pending == 1 ? '1 registro por enviar. Se envía solo cuando haya señal.' : '$pending registros por enviar. Se envían solos cuando haya señal.',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gAmber),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+  static const _startLostCard = GuardCard(
+    color: Color(0xFFFDECEA),
+    border: gRed,
+    child: Text(
+        'Su inicio de turno no quedó registrado en el servidor. Vuelva a recibir su puesto. '
+        'Mientras tanto no está contado como de turno.',
+        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gRed)),
+  );
+
+  /// Le aplicaron el inicio que había quedado por revisar.
+  Widget _startAppliedCard(GuardSession s) {
+    final (:post, :since) = s.store.startApplied!;
     return GuardCard(
       color: const Color(0xFFE8F5E9),
       border: gGreen,
-      child: Row(
-        children: [
-          Icon(!s.onlineKnown ? Icons.cloud_sync_rounded : (s.online ? Icons.cloud_done_rounded : Icons.cloud_off_rounded), color: gGreen, size: 30),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(!s.onlineKnown ? 'Revisando la conexión…' : (s.online ? 'Todo enviado' : 'Sin señal · nada pendiente'),
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: gGreen)),
-          ),
-        ],
+      child: InkWell(
+        onTap: () => s.store.setStartApplied(null, since).then((_) => _changed()),
+        child: Text('Ya quedó en turno en $post desde las ${hhmm(since)}. No tiene que iniciar otra vez. Toque aquí para quitar este aviso.',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: gGreen)),
       ),
     );
   }
 
-  /// Retenidos: no hay botón para borrarlos; salen solos cuando el servidor los acepte.
-  Future<void> _showHeld() async {
-    final s = _s;
-    if (s == null) return;
-    final list = s.store.held;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => guardFrame(
-        ctx,
-        AlertDialog(
-          title: const Text('Retenidos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final o in list)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text('${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}', style: const TextStyle(fontSize: 17)),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                s.sync();
-              },
-              child: const Text('Reintentar ahora', style: TextStyle(fontSize: 17)),
-            ),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar', style: TextStyle(fontSize: 17))),
-          ],
-        ),
-      ),
-    );
+  /// Con el inicio por revisar y sin puesto: las visitas y las novedades se pueden; la ronda y la entrega dicen por qué no.
+  List<Widget> _withoutPost(GuardSession s) {
+    void why() => unawaited(showDone(context,
+        title: 'Todavía no tiene un puesto a su nombre',
+        sub: 'Puede anotar novedades y visitas, y su SOS funciona. Llame a su supervisor.',
+        color: gOrange,
+        icon: Icons.info_rounded));
+    return [
+      if (s.visitorControl) _visits(s),
+      GuardListCard(rows: [
+        if (AppModules.on('rondas')) GuardRow(icon: Icons.route_rounded, label: 'Hacer la ronda', onTap: why),
+        GuardRow(icon: Icons.swap_vert_rounded, label: 'Entregar puesto', onTap: why),
+      ]),
+    ];
   }
 
-  Future<void> _showRejected() async {
-    final s = _s;
-    if (s == null) return;
-    final list = s.store.rejected;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => guardFrame(
-        ctx,
-        AlertDialog(
-          title: const Text('No se aceptaron', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final o in list)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                        '${dayHhmm(o.at)} · ${o.label}\n${o.error ?? ''}\n'
-                        '${o.reported ? 'Ya quedó avisado a su supervisor y a su administrador.' : 'Avisando a su supervisor (necesita señal)…'}',
-                        style: const TextStyle(fontSize: 17)),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            // Nunca se borra en silencio: solo se quita de esta pantalla lo que ya quedó guardado y avisado en el servidor.
-            TextButton(
-              onPressed: list.every((o) => o.reported)
-                  ? () async {
-                      await s.store.clearReported();
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _changed();
-                    }
-                  : null,
-              child: Text(list.every((o) => o.reported) ? 'Ya está avisado, quitar de mi pantalla' : 'Se podrá quitar cuando se avise',
-                  style: const TextStyle(fontSize: 17)),
-            ),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar', style: TextStyle(fontSize: 17))),
-          ],
-        ),
-      ),
+  Widget _visits(GuardSession s) {
+    Future<void> open(Widget page) async {
+      await Navigator.of(context).push<Object?>(MaterialPageRoute(builder: (_) => page));
+      _changed();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(children: [
+        Expanded(child: GuardGoButton(label: 'Ingreso', icon: Icons.arrow_forward_rounded, onTap: () => open(GuardEntryPage(session: s)))),
+        const SizedBox(width: 12),
+        Expanded(child: GuardGoButton(label: 'Salida', icon: Icons.arrow_back_rounded, onTap: () => open(GuardInsidePage(session: s)))),
+      ]),
     );
   }
 

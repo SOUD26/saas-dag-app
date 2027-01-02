@@ -5,6 +5,7 @@ import 'package:saas_dag_app/vista/solo_mirar.dart';
 
 /// Qué puede salir de la vista de prueba y hacia dónde (docs/disenos/vista-de-prueba.md, punto 2).
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized(); // `TimedClient` lee el contador del teléfono en cada consulta
   final salio = <String>[];
   late SoloMirar cliente;
   setUp(() {
