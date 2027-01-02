@@ -1,0 +1,55 @@
+name: recorridos
+
+# Los recorridos de fallas ya corregidas de turnos, alertas y pánico, en cada pull request y solo los del tema tocado.
+# Qué recorridos: ci/recorridos.txt. Qué tema toca un cambio: ci/recorridos-temas.sh. Cada recorrido con base local nueva:
+# nunca toca staging ni la real. Sin condiciones `if`: si no toca el tema lo decide ci/recorridos-correr.sh y lo dice.
+# Los cuatro son obligatorios en la regla de la rama (ci/chequeos-obligatorios.txt).
+on:
+  pull_request:
+    branches: [app-login]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recorridos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recorrido:
+    strategy:
+      fail-fast: false
+      matrix:
+        grupo: [turnos, cubrir, alertas, panico]
+    name: recorridos ${{ matrix.grupo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: ghcr.io
+      E2E_BASE: http://localhost:8080/
+      JWT_EXP: '3600'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ./.github/actions/flutter
+      - name: Instalar Playwright y dependencias
+        run: |
+          cd e2e && npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Correr los recorridos del grupo
+        run: bash ci/recorridos-correr.sh "${{ matrix.grupo }}"
+      - name: Capturas e informe
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorridos-${{ matrix.grupo }}
+          path: auditoria/salida
+          retention-days: 7
+          if-no-files-found: ignore

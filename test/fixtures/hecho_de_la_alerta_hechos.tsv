@@ -1,0 +1,90 @@
+procedencia	título	hecho	pide cubrir	pide cubrir sin sitio	aprueba teléfono
+panic	PÁNICO	panic	false	false	false
+relief	Puesto sin guarda	puesto_sin_guarda	true	false	false
+late_start	Puesto sin guarda	puesto_sin_guarda	true	false	false
+relief	El puesto sigue sin guarda (30 min)	puesto_sigue_sin_guarda	true	false	false
+late_start	El puesto sigue sin guarda (30 min)	puesto_sigue_sin_guarda	true	false	false
+relief	El relevo no llegó (30 min): Ana sigue en el puesto	relevo_sigue_sin_llegar	true	false	false
+late_start	El relevo no llegó (30 min): Ana sigue en el puesto	relevo_sigue_sin_llegar	true	false	false
+relief	El relevo no llegó (1 hora sin decisión)	relevo_sin_decision	false	false	false
+late_start	El relevo no llegó (1 hora sin decisión)	relevo_sin_decision	true	false	false
+relief	El relevo no llegó	relevo_no_llego	false	false	false
+late_start	El relevo no llegó	relevo_no_llego	true	false	false
+relief	El guarda no ha iniciado su turno	no_inicio_turno	false	false	false
+late_start	El guarda no ha iniciado su turno	no_inicio_turno	true	false	false
+relief	No entregó el puesto	puesto_no_entregado	false	false	false
+late_start	No entregó el puesto	puesto_no_entregado	true	false	false
+relief	Falta un guarda en el puesto	puesto_incompleto	false	false	false
+late_start	Falta un guarda en el puesto	puesto_incompleto	true	false	false
+handover	Arma sin licencia vigente de prueba	arma_sin_licencia	false	false	false
+handover	El relevo no cuadra de prueba	relevo_no_cuadra	false	false	false
+handover	Relevo sin entrega de prueba	relevo_sin_entrega	false	false	false
+handover	Entrega con novedades de prueba	entrega_con_novedades	false	false	false
+handover	Inventario con novedades de prueba	inventario_con_novedades	false	false	false
+handover	Recepción con novedades de prueba	recepcion_con_novedades	false	false	false
+presence	Sin señales del guarda	sin_senales	false	false	false
+presence	Guarda fuera del puesto	fuera_del_puesto	false	false	false
+presence	Guarda sin ubicación	sin_ubicacion	false	false	false
+photo	Foto pedida de prueba	foto_pedida	false	false	false
+photo	El guarda no pudo tomar la foto de prueba	foto_no_tomada	false	false	false
+photo	Solicitud de foto sin respuesta de prueba	foto_sin_respuesta	false	false	false
+photo	Solicitud de foto no atendida	foto_no_atendida	false	false	false
+photo	Reporte con foto no enviado	foto_no_enviada	false	false	false
+photo	No pudo salir a tomar la foto	foto_no_pudo_salir	false	false	false
+photo	Foto tomada fuera del sitio	foto_fuera_del_sitio	false	false	false
+photo_gap	Sitio sin reporte con foto	sitio_sin_foto	false	false	false
+photo_gap	Sitio sin reporte con foto (el doble del máximo)	sitio_sin_foto	false	false	false
+verification	Inicio de turno fuera del perímetro de prueba	inicio_fuera_del_sitio	false	false	false
+verification	Inicio de turno sin ubicación ( de prueba	inicio_sin_ubicacion	false	false	false
+verification	Inicio de turno de prueba	verificacion_inicio	false	false	false
+verification	Re-verificación de prueba	verificacion_de_nuevo	false	false	false
+round	Ronda no hecha de prueba	ronda_no_hecha	false	false	false
+round	Ronda incompleta de prueba	ronda_incompleta	false	false	false
+round	Rondas no hechas de prueba	rondas_no_hechas	false	false	false
+round	Dos rondas seguidas sin hacer de prueba	rondas_seguidas	false	false	false
+round	Rondas seguidas sin hacer de prueba	rondas_seguidas	false	false	false
+round	Ronda escaneada fuera del sitio	ronda_fuera_del_sitio	false	false	false
+round	Escaneo de ronda con hora por revisar	ronda_hora_por_revisar	false	false	false
+round	Ronda escaneada con ubicación falsa	ronda_ubicacion_falsa	false	false	false
+round	Escaneo de ronda con ubicación imprecisa	ronda_ubicacion_imprecisa	false	false	false
+round	Escaneo de ronda sin ubicación	ronda_sin_ubicacion	false	false	false
+curfew	Trabajador dentro después del cierre	trabajador_tras_el_cierre	false	false	false
+overstay	No ha salido a su hora	no_salio_a_su_hora	false	false	false
+works	Permiso de obra por aprobar	permiso_obra	false	false	false
+other	Dijo que cubría y no ha llegado	quien_cubria_no_llego	false	false	false
+other	Guarda en otro teléfono	otro_telefono	false	false	false
+other	Guarda siguió el turno en otro teléfono	siguio_en_otro_telefono	false	false	false
+other	Teléfono del guarda se reinició	telefono_se_reinicio	false	false	false
+other	Sin señales · teléfono	app_dormida	false	false	false
+other	Teléfono sin permiso «No molestar»	telefono_no_molestar	false	false	false
+other	Registro no aceptado de prueba	registro_no_aceptado	false	false	true
+other	Teléfono no registrado: de prueba	telefono_no_registrado	false	false	true
+other	No se guardó: de prueba	registro_no_guardado	false	false	true
+other	Todavía no se guarda: de prueba	registro_reintentando	false	false	false
+other	Incidente reportado de prueba	incidente	false	false	false
+other	Parte del incidente de prueba	incidente	false	false	false
+other	Informe del guarda de prueba	informe_del_guarda	false	false	false
+other	Novedad convertida en incidente	novedad_a_incidente	false	false	false
+other	Supervisor sin actividad de prueba	supervisor_sin_actividad	false	false	false
+other	Sin monitoreo	sin_monitoreo	false	false	false
+other	Sitio sin números de emergencia	sitio_sin_emergencia	false	false	false
+other	Puesto sin turno programado	puesto_sin_turno	false	false	false
+other	Ubicación imprecisa	ubicacion_imprecisa	false	false	false
+other	Ubicación falsa detectada	ubicacion_falsa	false	false	false
+other	Ingreso sin teléfono (excepción)	ingreso_con_excepcion	false	false	false
+other	La llegada no cuadra	llegada_no_cuadra	false	false	false
+other	Llegó sin leer el QR	llego_sin_qr	false	false	false
+other	Justificaciones repetidas	justificaciones_repetidas	false	false	false
+presence	Un título viejo que ya nadie escribe	vieja_presencia	false	false	false
+relief	Un título viejo que ya nadie escribe	viejo_relevo	false	false	false
+late_start	Un título viejo que ya nadie escribe	viejo_inicio	true	false	false
+handover	Un título viejo que ya nadie escribe	vieja_entrega	false	false	false
+photo	Un título viejo que ya nadie escribe	vieja_foto	false	false	false
+verification	Un título viejo que ya nadie escribe	vieja_verificacion	false	false	false
+works	Un título viejo que ya nadie escribe	vieja_obra	false	false	false
+round	Un título viejo que ya nadie escribe	otro	false	false	false
+other	Un título viejo que ya nadie escribe	otro	false	false	false
+photo_gap	Un título viejo que ya nadie escribe	otro	false	false	false
+overstay	Un título viejo que ya nadie escribe	otro	false	false	false
+curfew	Un título viejo que ya nadie escribe	otro	false	false	false
+document	Un título viejo que ya nadie escribe	otro	false	false	false

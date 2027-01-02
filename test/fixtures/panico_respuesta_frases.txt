@@ -1,0 +1,147 @@
+# El acuerdo entre la pantalla del teléfono (PanicAnswer.kt) y la app y la web (lib/panic/panic_answer.dart): cómo se lee
+# cada respuesta del servidor y qué queda a la vista. Las dos pruebas leen este archivo: si una cambia y la otra no, falla.
+# Lo que se lee en cada estado no está aquí: sale de lib/panic/panic_screens.dart.
+# Diseños: docs/disenos/atender-avisa-antes-de-callar.md y docs/disenos/la-pantalla-roja-dice-la-verdad.md.
+#
+# respuesta|código HTTP|cuerpo|cómo se lee
+respuesta|200|{"result":"registrado","sender_name":"Beto","goes":true}|quedo
+respuesta|200|{"result":"otro","attended_name":"Carlos"}|otro
+respuesta|200|{"result":"cerrado"}|cerrado
+respuesta|401|{"code":"42501","message":"no autorizado"}|rechazo
+respuesta|403|{"code":"42501","message":"permission denied for table alerts"}|rechazo
+respuesta|500|{"code":"57014","message":"canceling statement due to statement timeout"}|fallo
+respuesta|500|{"code":"40P01","message":"deadlock detected"}|fallo
+respuesta|503|{"code":"PGRST002","message":"Could not query the database"}|fallo
+respuesta|502|<html>Bad Gateway</html>|sin_respuesta
+respuesta|504||sin_respuesta
+respuesta|500|{"message":"An invalid response was received from the upstream server"}|sin_respuesta
+respuesta|200|<html>Inicie sesión en la red Wi-Fi</html>|sin_respuesta
+#
+# queda|lo que tenía ("nada": sin contestar)|quién|qué pasó (suena, callo, otro, cerro)|qué queda a la vista
+# de_cero: empieza otra vez. sigue: lo que había. se_quita. otro: dice quién lo tiene ahora. cerrado: dice que se cerró.
+queda|nada|va|suena|de_cero
+queda|nada|va|callo|se_quita
+queda|nada|va|otro|se_quita
+queda|nada|va|cerro|cerrado
+queda|nada|atiende|suena|de_cero
+queda|nada|atiende|callo|se_quita
+queda|nada|atiende|otro|se_quita
+queda|nada|atiende|cerro|cerrado
+queda|nada|companero|suena|de_cero
+queda|nada|companero|callo|se_quita
+queda|nada|companero|otro|se_quita
+queda|nada|companero|cerro|cerrado
+queda|avisando|va|suena|sigue
+queda|avisando|va|callo|sigue
+queda|avisando|va|otro|sigue
+queda|avisando|va|cerro|cerrado
+queda|avisando|atiende|suena|sigue
+queda|avisando|atiende|callo|sigue
+queda|avisando|atiende|otro|sigue
+queda|avisando|atiende|cerro|cerrado
+queda|avisando|companero|suena|sigue
+queda|avisando|companero|callo|sigue
+queda|avisando|companero|otro|sigue
+queda|avisando|companero|cerro|cerrado
+queda|quedo|va|suena|de_cero
+queda|quedo|va|callo|sigue
+queda|quedo|va|otro|otro
+queda|quedo|va|cerro|cerrado
+queda|quedo|atiende|suena|de_cero
+queda|quedo|atiende|callo|sigue
+queda|quedo|atiende|otro|otro
+queda|quedo|atiende|cerro|cerrado
+queda|quedo|companero|suena|de_cero
+queda|quedo|companero|callo|sigue
+queda|quedo|companero|otro|sigue
+queda|quedo|companero|cerro|cerrado
+queda|otro|va|suena|de_cero
+queda|otro|va|callo|sigue
+queda|otro|va|otro|otro
+queda|otro|va|cerro|cerrado
+queda|otro|atiende|suena|de_cero
+queda|otro|atiende|callo|sigue
+queda|otro|atiende|otro|otro
+queda|otro|atiende|cerro|cerrado
+queda|otro|companero|suena|de_cero
+queda|otro|companero|callo|sigue
+queda|otro|companero|otro|otro
+queda|otro|companero|cerro|cerrado
+queda|fallo|va|suena|de_cero
+queda|fallo|va|callo|se_quita
+queda|fallo|va|otro|se_quita
+queda|fallo|va|cerro|cerrado
+queda|fallo|atiende|suena|de_cero
+queda|fallo|atiende|callo|se_quita
+queda|fallo|atiende|otro|se_quita
+queda|fallo|atiende|cerro|cerrado
+queda|fallo|companero|suena|de_cero
+queda|fallo|companero|callo|se_quita
+queda|fallo|companero|otro|se_quita
+queda|fallo|companero|cerro|cerrado
+queda|sin_respuesta|va|suena|de_cero
+queda|sin_respuesta|va|callo|se_quita
+queda|sin_respuesta|va|otro|se_quita
+queda|sin_respuesta|va|cerro|cerrado
+queda|sin_respuesta|atiende|suena|de_cero
+queda|sin_respuesta|atiende|callo|se_quita
+queda|sin_respuesta|atiende|otro|se_quita
+queda|sin_respuesta|atiende|cerro|cerrado
+queda|sin_respuesta|companero|suena|de_cero
+queda|sin_respuesta|companero|callo|se_quita
+queda|sin_respuesta|companero|otro|se_quita
+queda|sin_respuesta|companero|cerro|cerrado
+queda|sin_internet|va|suena|de_cero
+queda|sin_internet|va|callo|se_quita
+queda|sin_internet|va|otro|se_quita
+queda|sin_internet|va|cerro|cerrado
+queda|sin_internet|atiende|suena|de_cero
+queda|sin_internet|atiende|callo|se_quita
+queda|sin_internet|atiende|otro|se_quita
+queda|sin_internet|atiende|cerro|cerrado
+queda|sin_internet|companero|suena|de_cero
+queda|sin_internet|companero|callo|se_quita
+queda|sin_internet|companero|otro|se_quita
+queda|sin_internet|companero|cerro|cerrado
+queda|rechazo|va|suena|de_cero
+queda|rechazo|va|callo|se_quita
+queda|rechazo|va|otro|se_quita
+queda|rechazo|va|cerro|cerrado
+queda|rechazo|atiende|suena|de_cero
+queda|rechazo|atiende|callo|se_quita
+queda|rechazo|atiende|otro|se_quita
+queda|rechazo|atiende|cerro|cerrado
+queda|rechazo|companero|suena|de_cero
+queda|rechazo|companero|callo|se_quita
+queda|rechazo|companero|otro|se_quita
+queda|rechazo|companero|cerro|cerrado
+queda|sin_llave|va|suena|de_cero
+queda|sin_llave|va|callo|se_quita
+queda|sin_llave|va|otro|se_quita
+queda|sin_llave|va|cerro|cerrado
+queda|sin_llave|atiende|suena|de_cero
+queda|sin_llave|atiende|callo|se_quita
+queda|sin_llave|atiende|otro|se_quita
+queda|sin_llave|atiende|cerro|cerrado
+queda|sin_llave|companero|suena|de_cero
+queda|sin_llave|companero|callo|se_quita
+queda|sin_llave|companero|otro|se_quita
+queda|sin_llave|companero|cerro|cerrado
+queda|cerrado|va|suena|de_cero
+queda|cerrado|va|callo|sigue
+queda|cerrado|va|otro|sigue
+queda|cerrado|va|cerro|sigue
+queda|cerrado|atiende|suena|de_cero
+queda|cerrado|atiende|callo|sigue
+queda|cerrado|atiende|otro|sigue
+queda|cerrado|atiende|cerro|sigue
+queda|cerrado|companero|suena|de_cero
+queda|cerrado|companero|callo|sigue
+queda|cerrado|companero|otro|sigue
+queda|cerrado|companero|cerro|sigue
+queda|prueba|va|suena|de_cero
+queda|prueba|va|callo|sigue
+queda|prueba|atiende|suena|de_cero
+queda|prueba|atiende|callo|sigue
+queda|prueba|companero|suena|de_cero
+queda|prueba|companero|callo|sigue

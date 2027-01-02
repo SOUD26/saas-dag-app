@@ -1,0 +1,36 @@
+# Ayuda compartida: desde la pantalla de inicio del guarda, inicia el turno y recibe el puesto.
+# Sigue las pantallas que aparezcan (consignas, recibir el puesto, avisos) hasta que el inicio diga "En turno".
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _negar-sms.yaml
+- tapOn: "Iniciar turno"
+- repeat:
+    while:
+      notVisible: "(?s).*En turno.*"
+    times: 20
+    commands:
+      - runFlow: _negar-sms.yaml
+      - runFlow:
+          when:
+            visible: "Entendido, las cumpliré"
+          commands:
+            - tapOn: "Entendido, las cumpliré"
+      - runFlow:
+          when:
+            visible: "Recibir el puesto"
+          commands:
+            - takeScreenshot: maestro-out/shot-recepcion
+            - tapOn: "Recibir el puesto"
+      - runFlow:
+          when:
+            visible: "Aceptar"
+          commands:
+            - tapOn: "Aceptar"
+# Al terminar, el turno DEBE estar confirmado por el servidor y en el sitio correcto. Sin esto, si el repeat se agotaba
+# (p. ej. el guarda quedó en "PRUEBA Sitio B", que no tiene puestos) el flujo salía "aprobado" sin haber iniciado nada
+# (2026-12-18, corrida del PR 144: parecía un "guarda fantasma" y no lo era).
+- extendedWaitUntil:
+    visible: "(?s).*En turno.*"
+    timeout: 30000
+- assertNotVisible: "Pendiente.*"
+- assertVisible: "(?s).*PRUEBA Sitio A.*"

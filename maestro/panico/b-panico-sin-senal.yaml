@@ -1,0 +1,22 @@
+# Flujo 3, parte B: SIN señal (la corrida apagó wifi y datos del emulador) el guarda aprieta SOS dos segundos.
+# Desde el PR 4 del plan de arreglos el pánico sale por su carril propio (PanicLaneService): la pantalla dice
+# "ENVIANDO PÁNICO…" y NUNCA "recibido" ni "enviado" mientras no haya señal. Este flujo está apagado por defecto
+# (ver correr.sh) y no se ha corrido con el carril nuevo: el pánico se prueba en el teléfono real.
+appId: com.saasdag.saas_dag_app
+---
+# La app sigue abierta con la misma sesión del guarda de la parte A (no se relanza).
+- longPressOn:
+    point: "14%,89%"
+- extendedWaitUntil:
+    visible: "(?s).*ENVIANDO PÁNICO.*"
+    timeout: 20000
+- assertNotVisible: "(?s).*PÁNICO RECIBIDO.*"
+- assertNotVisible: "(?s).*MENSAJE ENVIADO.*"
+- takeScreenshot: maestro-out/03-panico-enviando-sin-senal
+# La cuenta regresiva del aviso termina sola (no se toca "FUE UN ERROR") y queda la pantalla de emergencia,
+# que sigue sin decir que se recibió.
+- extendedWaitUntil:
+    notVisible: "FUE UN ERROR"
+    timeout: 60000
+- assertNotVisible: "(?s).*PÁNICO RECIBIDO.*"
+- takeScreenshot: maestro-out/03-panico-sigue-intentando

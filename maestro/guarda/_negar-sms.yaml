@@ -1,0 +1,8 @@
+# Si Android pregunta por el permiso de SMS (solo cuando el flujo lo negó), se responde "No permitir".
+appId: com.saasdag.saas_dag_app
+---
+- runFlow:
+    when:
+      visible: "(?i).*send and view SMS.*"
+    commands:
+      - tapOn: "(?i)don.t allow"

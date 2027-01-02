@@ -1,0 +1,24 @@
+name: cache-android-simulado
+
+# Guarda en la caché de app-login el Android simulado de las pruebas de Kotlin. Un PR solo puede leer la caché de su rama
+# y la de la rama base: sin esto, cada PR nuevo lo bajaría otra vez. Es un flujo aparte a propósito: no forma parte de la
+# publicación (build.yml) y, si falla, no frena nada; los PR lo bajan ellos mismos.
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-login]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-android-simulado
+  cancel-in-progress: true
+
+jobs:
+  guardar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android-simulado

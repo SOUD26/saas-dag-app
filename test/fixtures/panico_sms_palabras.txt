@@ -1,0 +1,162 @@
+0 0 0 0 0|
+0 0 0 0 1|1 sin saber si salió
+0 0 0 0 2|2 sin saber si salió
+0 0 0 1 0|no ha salido, falta 1
+0 0 0 1 1|falta 1, 1 sin saber si salió
+0 0 0 1 2|falta 1, 2 sin saber si salió
+0 0 0 2 0|no ha salido, faltan 2
+0 0 0 2 1|faltan 2, 1 sin saber si salió
+0 0 0 2 2|faltan 2, 2 sin saber si salió
+0 0 1 0 0|1 saliendo
+0 0 1 0 1|1 saliendo, 1 sin saber si salió
+0 0 1 0 2|1 saliendo, 2 sin saber si salió
+0 0 1 1 0|falta 1, 1 saliendo
+0 0 1 1 1|falta 1, 1 saliendo, 1 sin saber si salió
+0 0 1 1 2|falta 1, 1 saliendo, 2 sin saber si salió
+0 0 1 2 0|faltan 2, 1 saliendo
+0 0 1 2 1|faltan 2, 1 saliendo, 1 sin saber si salió
+0 0 1 2 2|faltan 2, 1 saliendo, 2 sin saber si salió
+0 0 2 0 0|2 saliendo
+0 0 2 0 1|2 saliendo, 1 sin saber si salió
+0 0 2 0 2|2 saliendo, 2 sin saber si salió
+0 0 2 1 0|falta 1, 2 saliendo
+0 0 2 1 1|falta 1, 2 saliendo, 1 sin saber si salió
+0 0 2 1 2|falta 1, 2 saliendo, 2 sin saber si salió
+0 0 2 2 0|faltan 2, 2 saliendo
+0 0 2 2 1|faltan 2, 2 saliendo, 1 sin saber si salió
+0 0 2 2 2|faltan 2, 2 saliendo, 2 sin saber si salió
+0 1 0 0 0|enviado a 1, confirmado a 0
+0 1 0 0 1|enviado a 1, confirmado a 0, 1 sin saber si salió
+0 1 0 0 2|enviado a 1, confirmado a 0, 2 sin saber si salió
+0 1 0 1 0|enviado a 1, confirmado a 0, falta 1
+0 1 0 1 1|enviado a 1, confirmado a 0, falta 1, 1 sin saber si salió
+0 1 0 1 2|enviado a 1, confirmado a 0, falta 1, 2 sin saber si salió
+0 1 0 2 0|enviado a 1, confirmado a 0, faltan 2
+0 1 0 2 1|enviado a 1, confirmado a 0, faltan 2, 1 sin saber si salió
+0 1 0 2 2|enviado a 1, confirmado a 0, faltan 2, 2 sin saber si salió
+0 1 1 0 0|enviado a 1, confirmado a 0, 1 saliendo
+0 1 1 0 1|enviado a 1, confirmado a 0, 1 saliendo, 1 sin saber si salió
+0 1 1 0 2|enviado a 1, confirmado a 0, 1 saliendo, 2 sin saber si salió
+0 1 1 1 0|enviado a 1, confirmado a 0, falta 1, 1 saliendo
+0 1 1 1 1|enviado a 1, confirmado a 0, falta 1, 1 saliendo, 1 sin saber si salió
+0 1 1 1 2|enviado a 1, confirmado a 0, falta 1, 1 saliendo, 2 sin saber si salió
+0 1 1 2 0|enviado a 1, confirmado a 0, faltan 2, 1 saliendo
+0 1 1 2 1|enviado a 1, confirmado a 0, faltan 2, 1 saliendo, 1 sin saber si salió
+0 1 1 2 2|enviado a 1, confirmado a 0, faltan 2, 1 saliendo, 2 sin saber si salió
+0 1 2 0 0|enviado a 1, confirmado a 0, 2 saliendo
+0 1 2 0 1|enviado a 1, confirmado a 0, 2 saliendo, 1 sin saber si salió
+0 1 2 0 2|enviado a 1, confirmado a 0, 2 saliendo, 2 sin saber si salió
+0 1 2 1 0|enviado a 1, confirmado a 0, falta 1, 2 saliendo
+0 1 2 1 1|enviado a 1, confirmado a 0, falta 1, 2 saliendo, 1 sin saber si salió
+0 1 2 1 2|enviado a 1, confirmado a 0, falta 1, 2 saliendo, 2 sin saber si salió
+0 1 2 2 0|enviado a 1, confirmado a 0, faltan 2, 2 saliendo
+0 1 2 2 1|enviado a 1, confirmado a 0, faltan 2, 2 saliendo, 1 sin saber si salió
+0 1 2 2 2|enviado a 1, confirmado a 0, faltan 2, 2 saliendo, 2 sin saber si salió
+1 1 0 0 0|enviado a 1, confirmado a 1
+1 1 0 0 1|enviado a 1, confirmado a 1, 1 sin saber si salió
+1 1 0 0 2|enviado a 1, confirmado a 1, 2 sin saber si salió
+1 1 0 1 0|enviado a 1, confirmado a 1, falta 1
+1 1 0 1 1|enviado a 1, confirmado a 1, falta 1, 1 sin saber si salió
+1 1 0 1 2|enviado a 1, confirmado a 1, falta 1, 2 sin saber si salió
+1 1 0 2 0|enviado a 1, confirmado a 1, faltan 2
+1 1 0 2 1|enviado a 1, confirmado a 1, faltan 2, 1 sin saber si salió
+1 1 0 2 2|enviado a 1, confirmado a 1, faltan 2, 2 sin saber si salió
+1 1 1 0 0|enviado a 1, confirmado a 1, 1 saliendo
+1 1 1 0 1|enviado a 1, confirmado a 1, 1 saliendo, 1 sin saber si salió
+1 1 1 0 2|enviado a 1, confirmado a 1, 1 saliendo, 2 sin saber si salió
+1 1 1 1 0|enviado a 1, confirmado a 1, falta 1, 1 saliendo
+1 1 1 1 1|enviado a 1, confirmado a 1, falta 1, 1 saliendo, 1 sin saber si salió
+1 1 1 1 2|enviado a 1, confirmado a 1, falta 1, 1 saliendo, 2 sin saber si salió
+1 1 1 2 0|enviado a 1, confirmado a 1, faltan 2, 1 saliendo
+1 1 1 2 1|enviado a 1, confirmado a 1, faltan 2, 1 saliendo, 1 sin saber si salió
+1 1 1 2 2|enviado a 1, confirmado a 1, faltan 2, 1 saliendo, 2 sin saber si salió
+1 1 2 0 0|enviado a 1, confirmado a 1, 2 saliendo
+1 1 2 0 1|enviado a 1, confirmado a 1, 2 saliendo, 1 sin saber si salió
+1 1 2 0 2|enviado a 1, confirmado a 1, 2 saliendo, 2 sin saber si salió
+1 1 2 1 0|enviado a 1, confirmado a 1, falta 1, 2 saliendo
+1 1 2 1 1|enviado a 1, confirmado a 1, falta 1, 2 saliendo, 1 sin saber si salió
+1 1 2 1 2|enviado a 1, confirmado a 1, falta 1, 2 saliendo, 2 sin saber si salió
+1 1 2 2 0|enviado a 1, confirmado a 1, faltan 2, 2 saliendo
+1 1 2 2 1|enviado a 1, confirmado a 1, faltan 2, 2 saliendo, 1 sin saber si salió
+1 1 2 2 2|enviado a 1, confirmado a 1, faltan 2, 2 saliendo, 2 sin saber si salió
+0 2 0 0 0|enviado a 2, confirmado a 0
+0 2 0 0 1|enviado a 2, confirmado a 0, 1 sin saber si salió
+0 2 0 0 2|enviado a 2, confirmado a 0, 2 sin saber si salió
+0 2 0 1 0|enviado a 2, confirmado a 0, falta 1
+0 2 0 1 1|enviado a 2, confirmado a 0, falta 1, 1 sin saber si salió
+0 2 0 1 2|enviado a 2, confirmado a 0, falta 1, 2 sin saber si salió
+0 2 0 2 0|enviado a 2, confirmado a 0, faltan 2
+0 2 0 2 1|enviado a 2, confirmado a 0, faltan 2, 1 sin saber si salió
+0 2 0 2 2|enviado a 2, confirmado a 0, faltan 2, 2 sin saber si salió
+0 2 1 0 0|enviado a 2, confirmado a 0, 1 saliendo
+0 2 1 0 1|enviado a 2, confirmado a 0, 1 saliendo, 1 sin saber si salió
+0 2 1 0 2|enviado a 2, confirmado a 0, 1 saliendo, 2 sin saber si salió
+0 2 1 1 0|enviado a 2, confirmado a 0, falta 1, 1 saliendo
+0 2 1 1 1|enviado a 2, confirmado a 0, falta 1, 1 saliendo, 1 sin saber si salió
+0 2 1 1 2|enviado a 2, confirmado a 0, falta 1, 1 saliendo, 2 sin saber si salió
+0 2 1 2 0|enviado a 2, confirmado a 0, faltan 2, 1 saliendo
+0 2 1 2 1|enviado a 2, confirmado a 0, faltan 2, 1 saliendo, 1 sin saber si salió
+0 2 1 2 2|enviado a 2, confirmado a 0, faltan 2, 1 saliendo, 2 sin saber si salió
+0 2 2 0 0|enviado a 2, confirmado a 0, 2 saliendo
+0 2 2 0 1|enviado a 2, confirmado a 0, 2 saliendo, 1 sin saber si salió
+0 2 2 0 2|enviado a 2, confirmado a 0, 2 saliendo, 2 sin saber si salió
+0 2 2 1 0|enviado a 2, confirmado a 0, falta 1, 2 saliendo
+0 2 2 1 1|enviado a 2, confirmado a 0, falta 1, 2 saliendo, 1 sin saber si salió
+0 2 2 1 2|enviado a 2, confirmado a 0, falta 1, 2 saliendo, 2 sin saber si salió
+0 2 2 2 0|enviado a 2, confirmado a 0, faltan 2, 2 saliendo
+0 2 2 2 1|enviado a 2, confirmado a 0, faltan 2, 2 saliendo, 1 sin saber si salió
+0 2 2 2 2|enviado a 2, confirmado a 0, faltan 2, 2 saliendo, 2 sin saber si salió
+1 2 0 0 0|enviado a 2, confirmado a 1
+1 2 0 0 1|enviado a 2, confirmado a 1, 1 sin saber si salió
+1 2 0 0 2|enviado a 2, confirmado a 1, 2 sin saber si salió
+1 2 0 1 0|enviado a 2, confirmado a 1, falta 1
+1 2 0 1 1|enviado a 2, confirmado a 1, falta 1, 1 sin saber si salió
+1 2 0 1 2|enviado a 2, confirmado a 1, falta 1, 2 sin saber si salió
+1 2 0 2 0|enviado a 2, confirmado a 1, faltan 2
+1 2 0 2 1|enviado a 2, confirmado a 1, faltan 2, 1 sin saber si salió
+1 2 0 2 2|enviado a 2, confirmado a 1, faltan 2, 2 sin saber si salió
+1 2 1 0 0|enviado a 2, confirmado a 1, 1 saliendo
+1 2 1 0 1|enviado a 2, confirmado a 1, 1 saliendo, 1 sin saber si salió
+1 2 1 0 2|enviado a 2, confirmado a 1, 1 saliendo, 2 sin saber si salió
+1 2 1 1 0|enviado a 2, confirmado a 1, falta 1, 1 saliendo
+1 2 1 1 1|enviado a 2, confirmado a 1, falta 1, 1 saliendo, 1 sin saber si salió
+1 2 1 1 2|enviado a 2, confirmado a 1, falta 1, 1 saliendo, 2 sin saber si salió
+1 2 1 2 0|enviado a 2, confirmado a 1, faltan 2, 1 saliendo
+1 2 1 2 1|enviado a 2, confirmado a 1, faltan 2, 1 saliendo, 1 sin saber si salió
+1 2 1 2 2|enviado a 2, confirmado a 1, faltan 2, 1 saliendo, 2 sin saber si salió
+1 2 2 0 0|enviado a 2, confirmado a 1, 2 saliendo
+1 2 2 0 1|enviado a 2, confirmado a 1, 2 saliendo, 1 sin saber si salió
+1 2 2 0 2|enviado a 2, confirmado a 1, 2 saliendo, 2 sin saber si salió
+1 2 2 1 0|enviado a 2, confirmado a 1, falta 1, 2 saliendo
+1 2 2 1 1|enviado a 2, confirmado a 1, falta 1, 2 saliendo, 1 sin saber si salió
+1 2 2 1 2|enviado a 2, confirmado a 1, falta 1, 2 saliendo, 2 sin saber si salió
+1 2 2 2 0|enviado a 2, confirmado a 1, faltan 2, 2 saliendo
+1 2 2 2 1|enviado a 2, confirmado a 1, faltan 2, 2 saliendo, 1 sin saber si salió
+1 2 2 2 2|enviado a 2, confirmado a 1, faltan 2, 2 saliendo, 2 sin saber si salió
+2 2 0 0 0|enviado a 2, confirmado a 2
+2 2 0 0 1|enviado a 2, confirmado a 2, 1 sin saber si salió
+2 2 0 0 2|enviado a 2, confirmado a 2, 2 sin saber si salió
+2 2 0 1 0|enviado a 2, confirmado a 2, falta 1
+2 2 0 1 1|enviado a 2, confirmado a 2, falta 1, 1 sin saber si salió
+2 2 0 1 2|enviado a 2, confirmado a 2, falta 1, 2 sin saber si salió
+2 2 0 2 0|enviado a 2, confirmado a 2, faltan 2
+2 2 0 2 1|enviado a 2, confirmado a 2, faltan 2, 1 sin saber si salió
+2 2 0 2 2|enviado a 2, confirmado a 2, faltan 2, 2 sin saber si salió
+2 2 1 0 0|enviado a 2, confirmado a 2, 1 saliendo
+2 2 1 0 1|enviado a 2, confirmado a 2, 1 saliendo, 1 sin saber si salió
+2 2 1 0 2|enviado a 2, confirmado a 2, 1 saliendo, 2 sin saber si salió
+2 2 1 1 0|enviado a 2, confirmado a 2, falta 1, 1 saliendo
+2 2 1 1 1|enviado a 2, confirmado a 2, falta 1, 1 saliendo, 1 sin saber si salió
+2 2 1 1 2|enviado a 2, confirmado a 2, falta 1, 1 saliendo, 2 sin saber si salió
+2 2 1 2 0|enviado a 2, confirmado a 2, faltan 2, 1 saliendo
+2 2 1 2 1|enviado a 2, confirmado a 2, faltan 2, 1 saliendo, 1 sin saber si salió
+2 2 1 2 2|enviado a 2, confirmado a 2, faltan 2, 1 saliendo, 2 sin saber si salió
+2 2 2 0 0|enviado a 2, confirmado a 2, 2 saliendo
+2 2 2 0 1|enviado a 2, confirmado a 2, 2 saliendo, 1 sin saber si salió
+2 2 2 0 2|enviado a 2, confirmado a 2, 2 saliendo, 2 sin saber si salió
+2 2 2 1 0|enviado a 2, confirmado a 2, falta 1, 2 saliendo
+2 2 2 1 1|enviado a 2, confirmado a 2, falta 1, 2 saliendo, 1 sin saber si salió
+2 2 2 1 2|enviado a 2, confirmado a 2, falta 1, 2 saliendo, 2 sin saber si salió
+2 2 2 2 0|enviado a 2, confirmado a 2, faltan 2, 2 saliendo
+2 2 2 2 1|enviado a 2, confirmado a 2, faltan 2, 2 saliendo, 1 sin saber si salió
+2 2 2 2 2|enviado a 2, confirmado a 2, faltan 2, 2 saliendo, 2 sin saber si salió

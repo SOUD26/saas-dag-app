@@ -1,0 +1,24 @@
+# Flujo 7, parte C: la administración cerró el turno desde la web con la app cerrada. Al abrirla dice qué pasó y no dice
+# que el turno no quedó registrado. Después recibe el puesto otra vez y el aviso desaparece.
+appId: com.saasdag.saas_dag_app
+---
+- launchApp:
+    stopApp: false
+# El segundo modo avión todavía no tiene respuesta: esa pregunta sale primero y tapa el inicio.
+- extendedWaitUntil:
+    visible: "(?s).*(¿Qué pasó|La administración cerró su turno).*"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "(?s).*¿Qué pasó.*"
+    commands:
+      - tapOn: "(?s).*No había señal.*"
+- extendedWaitUntil:
+    visible: "(?s).*La administración cerró su turno.*"
+    timeout: 90000
+- assertVisible: "(?s).*Garita principal.*"
+- assertNotVisible: "(?s).*no quedó registrado.*"
+- takeScreenshot: maestro-out/07c-administracion-cerro
+- runFlow: ../guarda/_iniciar-turno.yaml
+- assertNotVisible: "(?s).*La administración cerró su turno.*"
+- takeScreenshot: maestro-out/07c-recibio-otra-vez

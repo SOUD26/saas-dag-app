@@ -1,0 +1,8 @@
+# Flujo 1: el guarda entra con código de empresa, usuario y contraseña y ve su pantalla de inicio.
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _entrar.yaml
+- extendedWaitUntil:
+    visible: "Iniciar turno"
+    timeout: 90000
+- takeScreenshot: 01-login-inicio-guarda

@@ -1,0 +1,15 @@
+# Flujo 6: el teléfono pierde sus datos a mitad del turno (como la "app doble" de Xiaomi o reinstalar).
+# Al volver a entrar, el turno se recupera del servidor, dice "En turno" y avisa que lo anotado sin señal pudo perderse.
+appId: com.saasdag.saas_dag_app
+---
+- runFlow: _entrar.yaml
+- runFlow: _iniciar-turno.yaml
+# _entrar abre la app desde cero (borra los datos del teléfono) y vuelve a entrar con el mismo guarda.
+- runFlow: _entrar.yaml
+- extendedWaitUntil:
+    visible: "(?s).*se recuperó del servidor.*"
+    timeout: 60000
+- assertVisible: "(?s).*En turno.*"
+- assertNotVisible: "Pendiente.*"
+- assertVisible: "(?s).*PRUEBA Sitio A.*"
+- takeScreenshot: maestro-out/06-turno-recuperado

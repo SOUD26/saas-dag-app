@@ -1,0 +1,59 @@
+# Ayuda compartida: abre la app desde cero y entra como el guarda de la empresa de PRUEBA.
+# Necesita las variables E2E_PASSWORD y CODIGO_EMPRESA (las pone el flujo de GitHub, nunca van aquí).
+appId: com.saasdag.saas_dag_app
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+      # El flujo de pánico lo niega: en el emulador el SMS de respaldo lo tumba.
+      sms: ${PERMISO_SMS || 'allow'}
+- runFlow:
+    when:
+      visible: "Wait"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible: "Soy guarda de seguridad"
+    timeout: 60000
+- tapOn: "Soy guarda de seguridad"
+- tapOn: "Código de empresa"
+- inputText: ${CODIGO_EMPRESA}
+- tapOn: "Usuario"
+- inputText: e2eguarda
+- tapOn: "Contraseña"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn: "Ingresar"
+# Pantallas de primera vez (la app se abre desde cero cada vez): aviso del latido, términos y "Preparar este teléfono".
+# Cada paso solo corre si esa pantalla aparece; el orden puede variar.
+- repeat:
+    times: 3
+    commands:
+      - runFlow: _negar-sms.yaml
+      - runFlow:
+          when:
+            visible: "Entendido"
+          commands:
+            - tapOn: "Entendido"
+      - runFlow:
+          when:
+            visible: "Aceptar y continuar"
+          commands:
+            - tapOn: "Leí y acepto estos términos."
+            - tapOn: "Aceptar y continuar"
+      - runFlow:
+          when:
+            visible: "Preparar este teléfono"
+          commands:
+            - scrollUntilVisible:
+                element: "Continuar de todos modos"
+            - tapOn: "Continuar de todos modos"
+# El guarda de prueba puede tener varios sitios: si la app los pregunta, siempre se elige "PRUEBA Sitio A"
+# (tiene el puesto "Garita principal"; el Sitio B del simulacro no tiene puestos). Si no pregunta, ya entró directo.
+- runFlow:
+    when:
+      visible: "Elija su sitio"
+    commands:
+      - tapOn: "(?s).*PRUEBA Sitio A.*"
+- runFlow: _negar-sms.yaml

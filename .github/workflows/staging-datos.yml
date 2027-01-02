@@ -1,0 +1,164 @@
+name: staging-datos
+
+# Llena el STAGING con una copia ANONIMIZADA de la base real, para probar migraciones con datos de la forma real.
+#  - Lee la real SOLO EN LECTURA (pg_dump trabaja en una transacción de solo lectura; nunca se escribe en la real).
+#  - Anonimiza en un Postgres temporal del propio runner: los datos reales nunca llegan al staging.
+#  - Si queda una columna sin clasificar (ci/anonimizar-reglas.tsv) o se detecta una fuga, FALLA y no carga nada.
+# Repo público: no sube artefactos ni cachés y nunca imprime filas (solo nombres de columnas y conteos).
+# Se lanza (a) a mano con Run workflow, o (b) al fusionar en app-login un cambio de ci/staging-datos-lanzar.txt:
+# GitHub solo muestra "Run workflow" para archivos que ya están en main, así que este archivo marcador es el botón
+# desde app-login (cada corrida queda como una fusión revisada). Cualquier otro cambio NO lo lanza.
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-login]
+    paths: ['ci/staging-datos-lanzar.txt']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging   # el mismo grupo que staging.yml: nunca a la vez
+  cancel-in-progress: false
+
+env:
+  REAL_REF: tkjgavqmiyinhnvvckvo
+  STG_REF: vculwfdymwjfekrhwiwj
+
+jobs:
+  copiar:
+    if: ${{ github.ref == 'refs/heads/app-login' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: temporal }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      TMP_URL: postgresql://postgres:temporal@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.75.0
+
+      # ---------- 1) Base temporal con la estructura del repo ----------
+      - name: Preparar la base temporal (estructura)
+        run: |
+          set -e
+          psql "$TMP_URL" -qAt -v ON_ERROR_STOP=1 -c "create database copia"
+          DB="${TMP_URL%/*}/copia"
+          psql "$DB" -v ON_ERROR_STOP=1 -q -f supabase/tests/replica/stubs.sql >/dev/null
+          for f in supabase/migrations/*.sql; do
+            sed -E '/create extension if not exists (pg_cron|pg_net)/d' "$f" | psql "$DB" -v ON_ERROR_STOP=1 -q -1 -f - >/dev/null 2>/tmp/mig.err \
+              || { echo "::error::Migración $(basename "$f"): $(grep -m1 ERROR /tmp/mig.err | cut -c1-200)"; exit 1; }
+          done
+
+      # ---------- 2) Leer la real (solo lectura) ----------
+      - name: Leer la base real (solo lectura)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -e
+          supabase link --project-ref "$REAL_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          # pg_dump abre su propia transacción REPEATABLE READ + READ ONLY: no puede escribir en la real.
+          supabase db dump --linked --password "$SUPABASE_DB_PASSWORD" --data-only --use-copy -s public,private -f /tmp/real-datos.sql >/dev/null 2>/tmp/dump.err \
+            || { echo "::error::Falló la lectura de la real: $(grep -m1 -i error /tmp/dump.err | cut -c1-200)"; exit 1; }
+          # Cuentas: solo las columnas necesarias, nunca las claves cifradas. Sesión en solo lectura.
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          psql "$(cat supabase/.temp/pooler-url)" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/auth.err <<'SQL' || { echo "::error::Falló la lectura de cuentas: $(grep -m1 -i error /tmp/auth.err | cut -c1-200)"; exit 1; }
+          set default_transaction_read_only = on;
+          \copy (select id, instance_id, aud, role, email, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data, phone, last_sign_in_at, banned_until, is_anonymous from auth.users) to '/tmp/real-auth.csv' csv
+          SQL
+          echo "Lectura de la real terminada (solo lectura)."
+
+      # ---------- 3) Restaurar en la temporal y anonimizar ----------
+      - name: Anonimizar en la base temporal
+        env:
+          STAGING_TEST_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+        run: |
+          set -e
+          [ -n "$STAGING_TEST_PASSWORD" ] || { echo "::error::Falta el secreto STAGING_TEST_PASSWORD"; exit 1; }
+          DB="${TMP_URL%/*}/copia"
+          # Las migraciones dejan datos de catálogo (países, permisos...) que ya vienen en el volcado de la real: se vacía todo antes.
+          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null -c "do \$\$ begin execute (select 'truncate table '||string_agg(format('%I.%I', schemaname, tablename), ', ')||' restart identity cascade' from pg_tables where schemaname in ('public','private')); end \$\$" 2>/tmp/trunc.err \
+            || { echo "::error::No se pudo vaciar la base temporal: $(grep -m1 ERROR /tmp/trunc.err | cut -c1-160)"; exit 1; }
+          # La real es Postgres 17 y la copia temporal 16: se quitan los ajustes que solo existen en 17.
+          sed -i -E '/^SET (transaction_timeout|idle_session_timeout) = /d' /tmp/real-datos.sql
+          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -f /tmp/real-datos.sql \
+            || { echo "::error::No se pudo restaurar la copia: $(grep -m1 '^psql:.*ERROR' /tmp/rest.err | sed 's/^psql:[^ ]* //' | cut -c1-160)"; exit 1; }
+          psql "$DB" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/rest.err -c "\copy auth.users (id, instance_id, aud, role, email, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data, phone, last_sign_in_at, banned_until, is_anonymous) from '/tmp/real-auth.csv' csv" \
+            || { echo "::error::No se pudieron restaurar las cuentas"; exit 1; }
+          rm -f /tmp/real-datos.sql /tmp/real-auth.csv
+          grep -v '^#' ci/anonimizar-reglas.tsv > /tmp/reglas.tsv
+          psql "$DB" -v ON_ERROR_STOP=1 -q -c "create schema anon; create table anon.reglas(tabla text, columna text, accion text)" -c "\copy anon.reglas from /tmp/reglas.tsv" >/dev/null
+          if psql "$DB" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f ci/anonimizar.sql >/tmp/anon.out 2>&1; then
+            grep -E 'NOTICE' /tmp/anon.out | sed 's/^psql:[^ ]* //' >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            # Solo salen mensajes de las propias reglas (nombres de columnas y conteos); se muestran como error visible.
+            MSG="$(grep -E 'ERROR|COLUMNAS|FUGA|^  public|^  private' /tmp/anon.out | sed 's/^psql:[^ ]* //' | grep -v -E 'DETAIL|CONTEXT' | head -40 | cut -c1-200 | paste -sd'|')"
+            echo "::error::Falló la anonimización: ${MSG}"; exit 1
+          fi
+          # Copia ya anonimizada (solo datos). Sin triggers al cargar, como hace el CLI.
+          { echo "set session_replication_role = replica;"; pg_dump "$DB" --data-only --no-owner -n public -n private; pg_dump "$DB" --data-only --no-owner -t auth.users; } > /tmp/copia-anonima.sql
+
+      # ---------- 4) Cargar en el staging ----------
+      - name: Cargar la copia anonimizada en el staging
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+          STAGING_TEST_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+        run: |
+          set -e
+          supabase link --project-ref "$STG_REF" --password "$SUPABASE_DB_PASSWORD" >/dev/null
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          STG="$(cat supabase/.temp/pooler-url)"
+          # Seguridad: aquí solo se escribe en el staging.
+          case "$STG" in *"$STG_REF"*) ;; *) echo "::error::La dirección no es la del staging"; exit 1 ;; esac
+          psql "$STG" -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL'
+          do $$ begin
+            execute (select 'truncate table '||string_agg(format('%I.%I', schemaname, tablename), ', ')||' restart identity cascade'
+                     from pg_tables where schemaname in ('public','private'));
+          end $$;
+          truncate table auth.users cascade;
+          SQL
+          psql "$STG" -v ON_ERROR_STOP=1 -q >/dev/null 2>/tmp/carga.err -f /tmp/copia-anonima.sql \
+            || { echo "::error::Falló la carga al staging: $(grep -m1 'ERROR' /tmp/carga.err | cut -c1-160)"; exit 1; }
+          psql "$STG" -v ON_ERROR_STOP=1 -q >/dev/null <<'SQL'
+          insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at)
+            select gen_random_uuid(), id, id::text, 'email',
+                   jsonb_build_object('sub', id::text, 'email', email, 'email_verified', true), now(), now(), now() from auth.users;
+          update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()),
+                 confirmation_token = '', recovery_token = '', email_change_token_new = '', email_change = '';
+          SQL
+          # Cuentas fijas de staging (super@ y admin@) como siempre
+          psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed.sql >/dev/null
+          # Hechos de turnos: se recalculan aquí desde los eventos ya anonimizados (no se copian, ver ci/anonimizar.sql)
+          psql "$STG" -v ON_ERROR_STOP=1 -q -At -c "select 'hechos de turnos recalculados: ' || private.shift_snapshots_rebuild()"
+          # Empresa de PRUEBA de las pruebas de punta a punta (simulacro, Maestro, rondas-zona) con sus nombres y correos fijos
+          psql "$STG" -v ON_ERROR_STOP=1 -q -v pw="$STAGING_TEST_PASSWORD" -f supabase/staging/seed-e2e.sql >/dev/null
+          rm -f /tmp/copia-anonima.sql
+          {
+            echo "## Staging cargado con la copia anonimizada"
+            echo "Datos personales: ninguno (nombres, correos, teléfonos, direcciones, textos y coordenadas reemplazados). Clave de todas las cuentas: el secreto STAGING_TEST_PASSWORD."
+            echo '```'
+            psql "$STG" -At -F ' | ' -c "select 'filas en alerts', count(*) from alerts union all select 'filas en shifts', count(*) from shifts union all select 'usuarios', count(*) from auth.users"
+            echo "Cuentas para entrar (2 por rol):"
+            psql "$STG" -At -F ' | ' -c "select role, email from (select role::text, email, row_number() over (partition by role order by email) n from profiles where email like '%@staging.example.com') x where n <= 2 order by 1, 2"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Resultado visible sin iniciar sesión (solo cantidades, nunca datos)
+          CUENTAS="$(psql "$STG" -At -F '=' -c "select 'usuarios', count(*) from auth.users union all select 'empresas', count(*) from companies union all select 'sitios', count(*) from sites union all select 'turnos', count(*) from shifts union all select 'alertas', count(*) from alerts" | paste -sd' ')"
+          echo "::notice::Staging cargado. Filas: ${CUENTAS}"
+
+      # La copia vacía el staging: aquí vuelve la empresa Demo. Si falla, la copia ya quedó buena.
+      - name: Empresa Demo (solo staging)
+        continue-on-error: true
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+          DEMO_PASSWORD: ${{ secrets.STAGING_DEMO_PASSWORD }}
+        run: bash ci/sembrar-demo-staging.sh
