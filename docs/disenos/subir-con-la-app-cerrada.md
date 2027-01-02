@@ -93,9 +93,9 @@ El número de orden es del teléfono, no de la persona: **primero sale la entreg
 - **Cuántos faltan, si algo puede salir y el texto lo dice el cuaderno.** Android guarda esa respuesta y la repite; no cuenta por su lado.
 - **Sin nada que pueda salir no hay tarea, pero el aviso se queda** mientras falte algo, y cambia: dice que no puede salir y qué hacer. Tras reiniciar, `BeatReceiver.kt` lo vuelve a poner.
 - **No salen todos a la vez** cuando vuelve la red de una zona: la tarea espera al azar hasta 45 segundos antes de encender nada.
-- **Trabaja 3 minutos como mucho por vez.** Si se acaban y la base sí contestaba, sigue al minuto, las veces que haga falta. Si la base no contestó, la siguiente va a los 5, 10, 20, 40 y hasta 60 minutos, con una parte al azar. **Son mínimos:** Android puede correr la tarea hasta un 75 % más tarde de lo pedido (15 minutos salieron a los 26 en el teléfono simulado, tras reiniciar). Si pidió esperar unos segundos, se respeta.
+- **Trabaja seguido mientras la base conteste, hasta 9 minutos por vez** (Android corta a los 10). Si se acaban y todavía falta, pide seguir al minuto. No se corta antes porque "al minuto" puede ser mucho más: en el Redmi dormido pasaron hasta 2 horas entre una vez y la siguiente. Si la base no contestó, la siguiente va a los 5, 10, 20, 40 y hasta 60 minutos, con una parte al azar. **Son mínimos:** Android puede correr la tarea hasta un 75 % más tarde de lo pedido (15 minutos salieron a los 26 en el teléfono simulado, tras reiniciar). Si pidió esperar unos segundos, se respeta.
 - **Hay una sola próxima hora.** La guarda `NoteJob.kt` y la respetan la tarea y el servicio de turno: con turno no se insiste cada 3 minutos a una base caída. La siguiente se pide cuando la tarea ya terminó: pedirla desde adentro la corta.
-- **Android decide el momento exacto.** Sin turno y con el teléfono quieto puede tardar horas. No se pierde: espera.
+- **Android decide el momento exacto.** Sin turno y con el teléfono quieto puede tardar: en el Redmi, sin cargador, hasta 2 horas en la madrugada. No se pierde: espera, y al abrir la app sale en el acto. Por eso los mensajes lo dicen.
 - **Si alguien fuerza el cierre desde Ajustes,** Android no la despierta hasta que la abran. Al abrirla sube todo.
 
 ### Quién manda: un solo cartero, uno a la vez
@@ -152,9 +152,9 @@ Si la app muere entre guardar la foto y guardar su anotación, queda una foto su
 | Quién | Cuándo | Texto |
 |---|---|---|
 | Guarda, aviso fijo del turno | Falta subir | "En turno en Garita. 3 guardados, sin enviar" |
-| Cualquiera, sin turno, sin sonido | Falta subir | "3 registros guardados, sin enviar. Salen solos cuando haya señal." |
+| Cualquiera, sin turno, sin sonido | Falta subir | "3 registros guardados, sin enviar. Salen solos cuando haya señal; pueden tardar un par de horas. Si abre la app, salen de una vez." |
 | Cualquiera, sin turno, sin sonido | Falta subir y nada puede salir | "3 registros guardados que todavía no pueden salir. Quien los anotó tiene que abrir la app y entrar con su usuario." |
-| Guarda, supervisor y administrador | Sale con cosas guardadas y todas pueden salir con la llave | "Hay 3 registros sin enviar. Puede salir: se envían solos con su nombre cuando haya señal, aunque entre otra persona. No apague el teléfono." Botones "Salir" y "Cancelar" |
+| Guarda, supervisor y administrador | Sale con cosas guardadas y todas pueden salir con la llave | "Hay 3 registros sin enviar. Puede salir: se envían solos con su nombre cuando haya señal, aunque entre otra persona. Pueden tardar un par de horas. No apague el teléfono." Botones "Salir" y "Cancelar" |
 | Guarda, supervisor y administrador | Sale y unas pueden salir con la llave y otras no | "Hay 3 registros sin enviar. 2 se envían solos cuando haya señal. 1 necesita que usted vuelva a entrar en este teléfono. Lo mejor es esperar la señal con la app abierta." Botones "Esperar la señal" y "Salir igual" |
 | Guarda, supervisor y administrador | Sale con cosas guardadas y ninguna puede salir sin él | "Hay 3 registros sin enviar. Este teléfono todavía no puede enviarlos sin usted. Espere la señal con la app abierta, o vuelva a entrar aquí cuando haya." Botones "Esperar la señal" y "Salir igual" |
 | Quien va a cubrir: guarda enviado, supervisor o administrador | Sale con un "Llegué" sin enviar | "Su llegada todavía no se ha enviado. Si otra persona entra en este teléfono antes de que haya señal, no va a salir hasta que usted vuelva a entrar. Espere la señal, o llame para avisar que llegó." Botones "Esperar la señal" y "Salir igual" |
@@ -226,7 +226,7 @@ Cuáles pueden salir con la llave lo contesta `lib/notebook/note_identity.dart`,
 | C47 | Termina el turno con la app deslizada y se abre en el acto: es la misma app, queda un solo cartero, y en ese rato la tarea no enciende otra | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
 | C48 | Falla la sesión de Juan, o lo dan de baja: lo de Beto sale con su llave. El servidor no contesta: para todo | `test/note_identity_test.dart` |
 | C49 | Lo que queda espera a su dueño: sin tarea, pero el aviso sigue, dice qué hacer y vuelve tras reiniciar | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
-| C50 | Se acaban los 3 minutos con la base contestando: sigue al minuto hasta vaciar un turno entero | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
+| C50 | La base contesta: sigue hasta vaciar un turno entero, sin parar antes de los 9 minutos; si se acaban, pide seguir al minuto | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
 | C51 | Con turno y la base caída: el servicio respeta la misma espera que la tarea | `android/app/src/test/kotlin/com/saasdag/saas_dag_app/NoteJobTest.kt` |
 | C52 | El reloj del teléfono atrasado 3 días: lo de Beto sale por revisar a las 48 horas de verdad, porque lo dice la base | `test/note_identity_test.dart` y `supabase/tests/puerta_llave.sql` |
 | C53 | Lo que espera lleva foto: se ofrece a la hora, a las 2, a las 4 y hasta cada 12 | `test/note_identity_test.dart` |
@@ -258,17 +258,33 @@ Cuáles pueden salir con la llave lo contesta `lib/notebook/note_identity.dart`,
 - el supervisor y el administrador también leen qué queda sin enviar antes de salir;
 - lo que no puede salir deja su aviso puesto en el teléfono;
 - un aviso sin sonido cuando falta subir y no hay turno;
-- 3 minutos como mucho por vez, y hasta 1 hora entre intentos si la base no contesta.
+- hasta 9 minutos por vez mientras la base conteste, y hasta 1 hora entre intentos si la base no contesta.
+
+## Medido antes de programar
+
+Con una app de prueba que solo anota a qué hora despertó, sin enviar nada, la noche del 1 al 2 de enero.
+
+| | Redmi (Android 16), guarda sin turno, batería sin límite |
+|---|---|
+| Quitada de recientes y sin señal | Despertó a los 30 minutos de cerrada, sin abrirla |
+| Reiniciado | Despertó a los 3 minutos y 23 segundos de encender |
+| La limpieza de Xiaomi al bloquear la cerró (00:13) | Despertó sola a las 00:39 |
+| Android la cerró por falta de memoria (01:15, 7 segundos después de terminar) | Despertó sola a las 03:16 |
+| Toda la noche, cerrada | 15 veces de 15 encendió y habló con el servidor; Android no cortó ninguna a la mitad |
+| Cada cuánto, habiendo pedido 15 minutos | Cargando, hasta las 00:01: cada 15 o 16. Sin cargador y quieto: de 17 minutos a 2 horas |
+| Cuánto tarda en encender y hablar con el servidor | De 0.5 a 4.4 segundos |
+| Memoria | De 42 a 69 MB |
+| Guardar un registro | De 5 a 29 milisegundos |
+
+**Qué dice:** Xiaomi la deja, y la tarea sobrevive a que cierren la app, a la limpieza, a la falta de memoria y al reinicio. Lo que no da es puntualidad.
 
 ## Lo que queda sin comprobar
 
-**Si Xiaomi deja encender la app sin pantalla, cuánto tarda y cuánta memoria gasta.** Se mide antes de programar, con una app de prueba que solo anota a qué hora despertó, una noche entera. Si no la deja, este diseño cambia y se aprueba otra vez.
+- Enviar de verdad con la app cerrada, y con foto: la app de prueba no envía, y la memoria se midió sin fotos.
+- Con turno y deslizada.
+- Si funciona con el "inicio automático" de Xiaomi apagado: el teléfono no dejó leer cómo estaba.
+- Huawei: falta su lista.
 
-| Caso | Cómo se prepara | Qué se espera |
-|---|---|---|
-| Sin turno y deslizada | Cerrar sesión, deslizar, modo avión más de 15 minutos, quitarlo | Despierta sola |
-| Con turno y deslizada | Deslizar y dejarla | La app sigue encendida, o despierta con el servicio |
-| Reiniciado | Reiniciar y desbloquear sin abrir la app | Despierta después del desbloqueo |
-| Forzada a cerrar | "Forzar detención" en Ajustes | No despierta hasta abrirla |
+Lo primero, lo segundo y lo tercero se ven en el Redmi antes de publicar.
 
 Entrar sin internet va aparte (parte 7): hasta entonces, quien está en un teléfono sin red ya había entrado.
