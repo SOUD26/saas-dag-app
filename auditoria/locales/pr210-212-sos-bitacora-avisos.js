@@ -87,14 +87,14 @@ module.exports = async (aud) => {
     });
     await paso('212-7a El administrador toca "VOY EN CAMINO": al supervisor le dice que la ayuda va hacia él', [adm, sup], async () => {
       await ui.tap(adm, /VOY EN CAMINO/, { wait: 4000 });
-      await ui.see(adm, /AYUDA EN CAMINO/, { timeout: 20000 });
+      await ui.see(adm, /USTED VA EN CAMINO/, { timeout: 20000 });
       const t = await ui.see(sup, /AYUDA EN CAMINO|va hacia usted|va en camino/, { timeout: 60000 });
       return (t.match(/[^\n]*(va hacia usted|va en camino)[^\n]*/) || ['AYUDA EN CAMINO'])[0].slice(0, 110);
     });
     await paso('212-7b "LLEGUÉ" a 2 km del supervisor: lo rechaza y dice a qué distancia está', [adm], async () => {
       await ui.tap(adm, /^LLEGUÉ/, { wait: 6000 });
       const t = await ui.text(adm);
-      if (/LA AYUDA LLEGÓ/.test(t)) throw mal('aceptó la llegada a 2 km', t);
+      if (/USTED YA LLEGÓ/.test(t)) throw mal('aceptó la llegada a 2 km', t);
       const m = t.match(/[^\n]*\b\d[\d.,]* ?(m|km|metros)\b[^\n]*/);
       if (!m) throw mal('no dice a qué distancia está', t);
       return m[0].slice(0, 160);
@@ -102,7 +102,7 @@ module.exports = async (aud) => {
     await paso('212-7c "LLEGUÉ" junto al supervisor: lo acepta y los dos leen que la ayuda llegó', [adm, sup], async () => {
       await mover(adm, GEO); await dormir(1500);
       await ui.tap(adm, /^LLEGUÉ/, { wait: 6000 });
-      await ui.see(adm, /LA AYUDA LLEGÓ/, { timeout: 30000 });
+      await ui.see(adm, /USTED YA LLEGÓ/, { timeout: 30000 });
       await ui.see(sup, /LA AYUDA LLEGÓ|ya llegó|AYUDA EN EL SITIO/, { timeout: 60000 });
     });
     let c1 = null;
@@ -145,7 +145,7 @@ module.exports = async (aud) => {
         const sinLeer = (await quien.rpc('alert_unread', {})).find((x) => x.alert_id === c1.id);
         if (!sinLeer || sinLeer.last_body !== TEXTO) throw new Error(`a ${p.role} no le sale sin leer: ${JSON.stringify(sinLeer || null)}`);
       }
-      // "LA AYUDA LLEGÓ" (212-7c) le tapa la pantalla al administrador hasta que toca OCULTAR.
+      // "USTED YA LLEGÓ" (212-7c) le tapa la pantalla al administrador hasta que toca OCULTAR.
       await ui.tap(adm, /^OCULTAR/, { wait: 1500 });
       const t = await pantalla(adm, null);
       await esperar('el administrador lee el mensaje nuevo en pantalla', async () => /estoy herido/i.test(await ui.text(adm)), { max: 60, cada: 5 }).catch(() => { throw mal('el administrador no ve el mensaje nuevo', t); });
@@ -186,7 +186,7 @@ module.exports = async (aud) => {
     await paso('212-8b Monitoreo toca "ATENDIENDO" y el supervisor "VOY EN CAMINO": el administrador lee quién va', [mon, sup, adm], async () => {
       await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
       await ui.tap(mon, /ATENDIENDO/, { wait: 4000 }).catch(() => aud.anota('  - con el supervisor ya en camino, a monitoreo ya no le sale "ATENDIENDO"'));
-      await ui.see(sup, /AYUDA EN CAMINO/, { timeout: 20000 });
+      await ui.see(sup, /USTED VA EN CAMINO/, { timeout: 20000 });
       const t = await ui.see(adm, new RegExp(`AYUDA EN CAMINO|${yoSup.nombre} va`), { timeout: 60000 });
       return (t.match(/[^\n]*(va hacia usted|va en camino)[^\n]*/) || ['AYUDA EN CAMINO'])[0].slice(0, 110);
     });

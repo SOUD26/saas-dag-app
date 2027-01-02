@@ -50,6 +50,7 @@ $tones    }
 
     const val HUSH = ${_s(PanicScreens.hush(web: false))}
     const val HUSHES = ${_s(PanicScreens.hushes(web: false))}
+    const val ALSO_HUSHES = ${_s(PanicScreens.alsoHushes(web: false))}
     const val PEER_QUEUE = ${_s(PanicScreens.peerQueue)}
 
     private val RINGING = mapOf(

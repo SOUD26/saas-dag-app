@@ -409,11 +409,11 @@ async function escribir(p, textoNota) {
 
   await paso('10. Supervisor toca "Voy en camino" y luego "Llegué al sitio" (GPS): "La ayuda llegó" y se apaga', [sup, mon, adm], async () => {
     await ui.tap(sup, /VOY EN CAMINO/, { wait: 4000 });
-    await ui.see(sup, /AYUDA EN CAMINO/);
+    await ui.see(sup, /USTED VA EN CAMINO/);
     // Monitoreo lee quién va (franja roja fija de arriba).
     await ui.see(mon, /PÁNICO · PRUEBA Supervisor[^\n]*va en camino/, { timeout: 45000 });
     await ui.tap(sup, /LLEGUÉ AL SITIO/, { wait: 6000 });
-    await ui.see(sup, /LA AYUDA LLEGÓ/, { timeout: 30000 });
+    await ui.see(sup, /USTED YA LLEGÓ/, { timeout: 30000 });
     const r = await api.rest('admin', `panic_events?id=eq.${panico}&select=help_arrived_at`);
     if (!r[0] || !r[0].help_arrived_at) throw new Error('La llegada de la ayuda no quedó anotada en la base');
     await ui.tap(sup, /^OCULTAR/, { wait: 1500 }).catch(() => {});
@@ -436,7 +436,7 @@ async function escribir(p, textoNota) {
     if (/PÁNICO CERRADO A LAS/.test(await ui.text(per))) throw new Error(`ENTENDIDO no quitó el cierre en ${per.role}`);
   }
   // Espera a que `per` deje de tener el pánico a la vista antes de cerrarlo: así no hay a quién decirle del cierre.
-  const yaNoLoTiene = (per) => esperarAPI(`el pánico se quita en ${per.role}`, async () => !/VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+  const yaNoLoTiene = (per) => esperarAPI(`el pánico se quita en ${per.role}`, async () => !/VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ|USTED VA EN CAMINO|USTED YA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
   async function sinCierrePorLeer(...personas) {
     for (const per of personas) if (/PÁNICO CERRADO A LAS/.test(await ui.text(per))) throw new Error(`A ${per.role} se le dijo del cierre y ya no tenía el pánico a la vista`);
   }
@@ -548,7 +548,7 @@ async function escribir(p, textoNota) {
     }, { timeout: 30000, cada: 2000 });
     if (!cerrado) throw new Error('El pánico del supervisor no se cerró al cerrar su caso');
     for (const per of [sup, mon, adm]) {
-      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ|USTED VA EN CAMINO|USTED YA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
     await sinCierrePorLeer(sup, mon, adm);
   });
@@ -585,7 +585,7 @@ async function escribir(p, textoNota) {
       throw new Error('El caso no dice que lo cerró quien lo envió (único administrador)');
     }
     for (const per of [sup, mon, adm]) {
-      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+      await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |SOS DEL|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ|USTED VA EN CAMINO|USTED YA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
     }
     await sinCierrePorLeer(sup, mon, adm);
   });
@@ -631,7 +631,7 @@ async function escribir(p, textoNota) {
       if (!/pidió ayuda, no está de turno/.test(String(pa.detail))) throw new Error('El caso no dice que el guarda no está de turno: ' + pa.detail);
       await api.rpc('admin', 'case_close', { p_alert_id: pa.id, p_outcome: 'justified', p_note: 'Simulacro automatico: SOS de un guarda fuera de turno' });
       for (const per of [sup, mon, adm]) {
-        await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |PIDIÓ AYUDA|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
+        await esperarAPI(`la alarma desaparece en ${per.role}`, async () => !/PÁNICO · |PIDIÓ AYUDA|VOY EN CAMINO|ATENDIENDO|AYUDA EN CAMINO|LA AYUDA LLEGÓ|USTED VA EN CAMINO|USTED YA LLEGÓ/.test(await ui.text(per)), { timeout: 60000, cada: 3000 });
       }
       await leeElCierre(mon); // lo atendía
       await sinCierrePorLeer(sup);
