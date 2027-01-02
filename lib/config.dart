@@ -19,6 +19,9 @@ class AppConfig {
       String.fromEnvironment('MOBILE_REDIRECT', defaultValue: 'com.saasdag.app://login-callback');
 
   /// Dominio interno de los guardas: usuario@codigo.guardas.invalid
+  /// Sin ningún espacio: las cuentas no los llevan, y hay teclados que meten uno después del punto.
   static String guardEmail(String user, String companyCode) =>
-      '${user.trim().toLowerCase()}@${companyCode.trim().toLowerCase()}.guardas.invalid';
+      '${_noSpaces(user)}@${_noSpaces(companyCode)}.guardas.invalid';
+
+  static String _noSpaces(String v) => v.replaceAll(RegExp(r'\s'), '').toLowerCase();
 }
