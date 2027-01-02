@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: la llave del teléfono para el latido (saasdag_beat) y la del carril del pánico (saasdag_panic), lo contestado a un pánico (saasdag_panic_answers) y el recorrido del guarda (saasdag_track), no viajan en la copia de Google ni a otro teléfono. -->
+<!-- Android 12+: la llave del teléfono para el latido (saasdag_beat) y la del carril del pánico (saasdag_panic), lo contestado a un pánico (saasdag_panic_answers), el recorrido del guarda (saasdag_track) y el cuaderno de lo que falta subir (cuaderno/), no viajan en la copia de Google ni a otro teléfono. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="saasdag_beat.xml"/>
@@ -7,6 +7,7 @@
         <exclude domain="sharedpref" path="saasdag_panic_answers.xml"/>
         <exclude domain="sharedpref" path="saasdag_track.xml"/>
         <exclude domain="database" path="saasdag_track.db"/>
+        <exclude domain="file" path="cuaderno/"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="saasdag_beat.xml"/>
@@ -14,5 +15,6 @@
         <exclude domain="sharedpref" path="saasdag_panic_answers.xml"/>
         <exclude domain="sharedpref" path="saasdag_track.xml"/>
         <exclude domain="database" path="saasdag_track.db"/>
+        <exclude domain="file" path="cuaderno/"/>
     </device-transfer>
 </data-extraction-rules>

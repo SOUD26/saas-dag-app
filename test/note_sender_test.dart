@@ -5,16 +5,20 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/errors/error_reporter.dart';
 import 'package:saas_dag_app/notebook/note_door.dart';
 import 'package:saas_dag_app/notebook/note_sender.dart';
 import 'package:saas_dag_app/notebook/notebook.dart';
+import 'package:saas_dag_app/phone_clock.dart';
 import 'package:saas_dag_app/screens/guard/guard_store.dart';
 import 'package:saas_dag_app/supabase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show ClientException, Response;
+import 'package:http/testing.dart';
 
 import 'support/fake_supabase.dart';
 import 'support/notebook.dart';
+import 'support/phone_up.dart';
 
 /// La foto "foto" da error al leerse las primeras [times] veces.
 class _BadPhoto extends MemoryFiles {
@@ -22,6 +26,13 @@ class _BadPhoto extends MemoryFiles {
   int times;
   @override
   Future<Uint8List?> photo(String id) async => id == 'foto' && times-- > 0 ? throw const FileSystemException('no se pudo abrir') : super.photo(id);
+}
+
+/// Los fallos que la app reporta.
+class _Reports implements ErrorSink {
+  final List<String> said = [];
+  @override
+  Future<void> send(ErrorReport r) async => said.add('${r.area}: ${r.message}');
 }
 
 /// Algo falla en el teléfono, sin llegar a hablar con el servidor.
@@ -362,6 +373,101 @@ void main() {
       expect([for (final n in got) (n['p_id'], n['p_owner'])], [('deAna', ana), ('deBeto', beto)]);
       expect(withSession.last, beto);
       expect(book.pendingOf(beto), isEmpty);
+    });
+  });
+
+  // La hora del servidor al enviar (docs/disenos/la-hora-de-un-envio-demorado.md): la app abrió sin que nadie le contestara todavía.
+  group('Antes de mandar lo primero pregunta la hora', () {
+    final server = DateTime.utc(2027, 1, 2, 4, 7, 9);
+    late PhoneUp phone;
+    late List<Map<String, dynamic>> got;
+    late int asked;
+
+    /// La puerta de verdad. [says] = qué contesta el servidor cuando le preguntan la hora.
+    Future<(Notebook, NoteSender)> opens(WidgetTester t, Future<Response> Function() says) async {
+      await FakeSupabase.signIn();
+      phone = PhoneUp();
+      asked = 0;
+      PhoneClock.client = MockClient((_) {
+        asked++;
+        return says();
+      });
+      got = serverDoor();
+      final book = await Notebook.openForTest(MemoryFiles()), s = NoteSender(door: const SupabaseDoor(), now: t.binding.clock.now);
+      addTearDown(s.stop);
+      await s.start(FakeSupabase.uid);
+      return (book, s);
+    }
+
+    Future<void> writes(Notebook book, String id) =>
+        book.add(person: FakeSupabase.uid, kind: 'log', id: id, label: 'x', data: {'p_id': id});
+    Response with_(int status, [String? date]) => Response('', status, headers: {if (date != null) 'date': date});
+    List<Object?> ids() => [for (final n in got) n['p_id']];
+
+    for (final silent in [false, true]) {
+      testWidgets('C98 ${silent ? 'nadie contesta en 20 segundos' : 'no hay señal'}: la nota sigue pendiente, no se mandó nada, y sale sola', (t) async {
+        var back = false;
+        final (book, s) = await opens(t, () async => back
+            ? with_(200, httpDate(server))
+            : silent
+                ? Completer<Response>().future
+                : throw noSignal);
+        await writes(book, 'a');
+        await t.pump(const Duration(seconds: 21));
+        expect(got, isEmpty);
+        expect(book.isPending('a'), isTrue);
+        expect(s.trouble, silent ? SendTrouble.noAnswer : SendTrouble.noSignal);
+        back = true;
+        await t.pump(const Duration(minutes: 1));
+        await t.pump();
+        expect(ids(), ['a']);
+        expect(book.pendingOf(FakeSupabase.uid), isEmpty);
+        s.stop();
+      });
+    }
+
+    testWidgets('C99 el servidor contesta a los 12 segundos: la nota sale, con su hora', (t) async {
+      final (book, s) = await opens(t, () => Future.delayed(const Duration(seconds: 12), () {
+            phone.ms += 12000;
+            return with_(200, httpDate(server));
+          }));
+      await writes(book, 'a');
+      await t.pump(const Duration(seconds: 11));
+      expect(got, isEmpty);
+      await t.pump(const Duration(seconds: 2));
+      await t.pump();
+      expect(ids(), ['a']);
+      expect((got.single['p_clock'] as Map)['server'], server.add(const Duration(seconds: 6)).toIso8601String());
+      expect((got.single['p_clock'] as Map)['age_s'], 12);
+      s.stop();
+    });
+
+    for (final status in [401, 500, 502, 503, 504]) {
+      testWidgets('C99 contesta $status: la nota sale igual, con la hora', (t) async {
+        final (book, s) = await opens(t, () async => with_(status, httpDate(server)));
+        await writes(book, 'a');
+        await t.pump();
+        await t.pump();
+        expect((got.single['p_clock'] as Map)['server'], server.toIso8601String());
+        s.stop();
+      });
+    }
+
+    testWidgets('C100 contesta sin una hora que se entienda: la nota sale sin ella y queda reportado; la siguiente vuelve a preguntar', (t) async {
+      final reports = _Reports(), was = ErrorReporter.sink;
+      ErrorReporter.sink = reports;
+      addTearDown(() => ErrorReporter.sink = was);
+      final (book, s) = await opens(t, () async => asked == 1 ? with_(200) : asked == 2 ? with_(200, 'ayer') : with_(200, httpDate(server)));
+      for (final id in ['a', 'b', 'c', 'd']) {
+        await writes(book, id);
+        await t.pump();
+        await t.pump();
+      }
+      expect(ids(), ['a', 'b', 'c', 'd']);
+      expect([for (final n in got) (n['p_clock'] as Map).containsKey('server')], [false, false, true, true]);
+      expect(asked, 3);
+      expect(reports.said, ['reloj: Bad state: el servidor contestó 200 sin su hora']);
+      s.stop();
     });
   });
 

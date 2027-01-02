@@ -10,6 +10,8 @@
 # docs/disenos/el-latido-se-guarda-primero.md (el latido contra recibir, entregar, "Llegué" y el reloj que termina los pendientes).
 # C34 de docs/disenos/la-puerta-del-cuaderno.md: la acción "cuaderno" es la puerta que recibe lo guardado en el teléfono, contra todas las demás. La acción "aplica"
 # es lo que no entró solo y lo aplica otra persona (docs/disenos/aplicar-lo-que-no-entro.md): toma los mismos candados con otra sesión.
+# C66 de docs/disenos/la-app-sube-por-la-puerta.md: "arrastra" es quien se va con un cambio todavía por revisar (la base entrega por él el puesto que dejó) y
+# "no_entra", el aviso de quien llegó y no puede recibir.
 # Uso: orden_de_candados_por_parejas.sh <url de la base de pruebas>
 #   CRUCES=40     cruces por pareja (por defecto 6; las parejas de la lista SENALADAS llevan siempre 40)
 #   SOLO="a:b c:d"  solo esas parejas (a:b:40 = con 40 cruces; a:b:40:estricto = con inicio de turno estricto;
@@ -32,14 +34,14 @@ q() { psql "$DB" -qAt -v ON_ERROR_STOP=1 "$@" 2>&1; }
 # Las puertas. Una puerta nueva que tome el sitio o un puesto se agrega aquí, en cruces.hace (comun/montaje.sql) y en CUBRE. Si falta, la prueba lo
 # dice sola: saca de la propia base todas las que llegan a private.cover_lock o private.posts_lock y las compara con CUBRE.
 # Las del caso (cerrar, responder, escribir, subir, abrir) no toman ni el sitio ni el puesto: están para vigilar que siga así. Reabrir sí, y antes que la alerta.
-PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega atrasa cierra_aviso recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera ausente desactiva_dos recibe_otro recorrido marcas contorno cuaderno aplica mueve"
+PUERTAS="ficha apagar aprobar orden cliente guardas quitar supervisores guarda_sitios supervisor_sitios manda abre llega no_llega atrasa cierra_aviso recibe entrega rota cierra_turno desactiva alta_turno cambia_turno relojes se_va cambia_sitio inicia latido relevo panico panico_suelto devolver qr encuesta modo cierra_caso responde escribe_caso sube_caso abre_caso reabre_caso visto latido_cubre reloj_fuera ausente desactiva_dos recibe_otro recorrido marcas contorno cuaderno aplica mueve arrastra no_entra"
 # Qué función de la base (o qué tabla que la app escribe directo) prueba cada puerta. Dos nombres en una puerta = entran por la misma.
 CUBRE="ficha=public.save_site apagar=tabla:sites desactiva=tabla:profiles guardas=public.set_site_guards supervisores=public.set_site_supervisors
 guarda_sitios=public.set_guard_sites supervisor_sitios=public.set_supervisor_sites manda=public.shift_cover abre=public.site_cover_open
 llega=public.shift_cover_arrive no_llega=public.cover_cant_arrive atrasa=public.cover_delay cierra_aviso=public.my_cover_off_close recibe=public.record_handover recibe=public.submit_handover rota=public.rotate_post
 cierra_turno=public.duty_close_by_admin reabre_caso=public.case_reopen se_va=public.shift_cover_leave inicia=public.record_verification inicia=public.register_verification
 latido=public.guard_beat latido=public.guard_beat_ticket relevo=public.relief_decide relojes=private.cover_arrival_tick relojes=private.relief_tick
-relojes=private.shift_rules_tick relojes=private.alert_ladder_tick relojes=private.beat_finish visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks contorno=public.save_site_outline cuaderno=public.note_send aplica=public.note_apply mueve=public.post_move"
+relojes=private.shift_rules_tick relojes=private.alert_ladder_tick relojes=private.beat_finish visto=public.relief_ack desactiva=public.deactivate_unit_member desactiva=public.unit_move_out recorrido=public.save_patrol_points marcas=public.save_site_marks contorno=public.save_site_outline cuaderno=public.note_send aplica=public.note_apply mueve=public.post_move arrastra=public.note_send no_entra=public.guard_no_entry"
 # Parejas que alguna revisión vio chocar: 40 cruces siempre.
 SENALADAS="orden:orden cliente:orden ficha:apagar ficha:manda ficha:abre ficha:recibe ficha:alta_turno quitar:manda guardas:abre apagar:manda apagar:llega quitar:llega se_va:recibe se_va:rota cambia_sitio:recibe cambia_sitio:rota visto:visto visto:relevo visto:relojes desactiva_dos:recibe_otro desactiva_dos:recibe reloj_fuera:se_va reloj_fuera:recibe ausente:cierra_turno latido_cubre:cambia_sitio"
 

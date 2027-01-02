@@ -112,9 +112,9 @@ class Lector:
             if self.ve() == "else": self.i += 1; otro = self.bloque("end")
             self.hasta(";"); return ("si", ramas, otro)
         if x == "case":
-            self.i += 1; self.hasta("when"); ramas = []
+            self.i += 1; que = self.hasta("when"); ramas = []  # case dato when a, b then … es lo mismo que if dato in (a, b) then …
             while True:
-                self.hasta("then"); ramas.append((["?"], self.bloque("when", "else", "end")))
+                c = self.hasta("then"); ramas.append((que + ["in", "("] + c + [")"] if que else c, self.bloque("when", "else", "end")))
                 if self.ve() != "when": break
                 self.i += 1
             otro = []

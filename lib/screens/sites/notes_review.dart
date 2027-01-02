@@ -41,6 +41,10 @@ class ReviewNote {
   DateTime get said => _at(row['said_at'])!;
   DateTime get at => (sure ? _at(row['at']) : null) ?? said;
 
+  /// El puesto en que lo deja al entrar, y el que deja libre.
+  String? get takes => kind == 'rotate' || kind == 'handover' && data['kind'] == 'reception' ? data['post'] as String? : null;
+  String? get frees => kind == 'handover' && data['kind'] == 'delivery' ? data['post'] as String? : null;
+
   /// Lo de una misma persona en un mismo sitio va junto.
   String get group => '${row['company_id']} ${row['person_id']} $siteId';
 
@@ -73,6 +77,8 @@ class ReviewNote {
       'cover_cant' => 'Aviso de que no puede llegar a cubrir',
       'cover_delay' => 'Aviso de que se atrasa',
       'cover_photo' => 'Foto de la llegada a cubrir',
+      'cover_off_close' => 'Cerrar el aviso "Ya no vaya"',
+      'no_entry' => 'Aviso de que llegó y no pudo recibir',
       _ => 'Registro',
     };
   }
@@ -107,11 +113,13 @@ class ApplyResult {
   final List<String> said = []; // lo que contestó el servidor de los que no entraron
   final List<String> already = []; // otra persona se adelantó
   ApplyStop? stop;
+  String? stillAt; // se cortó con el cambio adentro y sin su entrega: sale en un puesto que ya dejó
 
   String text(String who) {
     final left = total - entered - already.length;
     final got = entered == 0 ? '' : ' ${entered == 1 ? 'Entró 1' : 'Entraron $entered'}; ${left == 1 ? 'el que falta sigue' : 'los demás siguen'} en la lista.';
     final s = stop;
+    if (s != null && stillAt != null) return '${s.why} Falta aplicar su entrega de $stillAt. Hasta entonces $who sale en ese puesto, aunque ya se fue. ${s.next}';
     if (s != null) {
       return entered == 0
           ? '${s.why} No se perdió nada: ${total == 1 ? 'el registro sigue' : 'los registros siguen'} en la lista. ${s.next}'
@@ -128,6 +136,10 @@ class ApplyResult {
 /// Sin lugar o sin respuesta, repite ese mismo hasta 3 veces; repetir no duplica, lo frena el servidor.
 Future<ApplyResult> applyNotes(List<ReviewNote> notes, {void Function(int done)? onStep}) async {
   final out = ApplyResult()..total = notes.length;
+  String? at; // el puesto en que lo dejó lo que ya entró
+  ApplyResult cut(ApplyStop stop, int i) => out
+    ..stop = stop
+    ..stillAt = at != null && notes.skip(i).any((n) => n.frees == at) ? at : null;
   for (final (i, n) in notes.indexed) {
     onStep?.call(i);
     for (var retry = 0;; retry++) {
@@ -139,6 +151,7 @@ Future<ApplyResult> applyNotes(List<ReviewNote> notes, {void Function(int done)?
           switch (r['answer']) {
             case 'aplicada':
               out.entered++;
+              at = n.takes ?? (n.frees == at ? null : at);
             case 'ya':
               out.already.add('${r['message']}');
             default:
@@ -156,13 +169,9 @@ Future<ApplyResult> applyNotes(List<ReviewNote> notes, {void Function(int done)?
         }
         stop = ApplyStop.silent;
       } catch (_) {
-        out.stop = ApplyStop.offline;
-        return out;
+        stop = ApplyStop.offline;
       }
-      if (retry == 3) {
-        out.stop = stop;
-        return out;
-      }
+      if (retry == 3) return cut(stop, i);
       await Future<void>.delayed(Duration(seconds: wait));
     }
   }
