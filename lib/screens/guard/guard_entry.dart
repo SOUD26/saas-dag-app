@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../notebook/note_ui.dart';
 import '../../supabase.dart';
 
 import '../admin/staff_file.dart' show dpiLooksValid, fmtDpi, onlyDigits;
@@ -609,9 +608,9 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
     };
     final photo = _photo;
     _photo = null;
-    final saved = await saving(
-      context,
-      () => _b.saveEntry(
+    final int pending;
+    try {
+      pending = await _b.saveEntry(
         id: id,
         at: now,
         data: data,
@@ -634,19 +633,20 @@ class _GuardEntryPageState extends State<GuardEntryPage> {
           }(),
           synced: false,
         ),
-      ),
-    );
-    if (saved == null) {
+      );
+    } catch (_) {
       _photo = photo;
       if (mounted) setState(() => _busy = false);
       return;
     }
     _saved = true;
     if (!mounted) return;
-    await showSent(context, saved.book, saved.note, saved.state,
-        gate: !_b.showPanic,
-        title: 'Ingreso guardado',
-        sub: '${hhmm(now)} · ${plate != null ? fmtPlate(plate) : _name.text.trim()}. Queda "dentro" hasta que marque la salida.');
+    await showDone(
+      context,
+      title: 'Ingreso guardado',
+      sub: '${hhmm(now)} · ${plate != null ? fmtPlate(plate) : _name.text.trim()}. Queda "dentro" hasta que marque la salida.'
+          '${pending > 0 ? '\nSin señal: se enviará solo.' : ''}',
+    );
     if (mounted) Navigator.of(context).pop(true);
   }
 
@@ -1160,7 +1160,7 @@ class GuardEntryBackend implements EntryBackend {
       _picker.pickImage(source: ImageSource.camera, maxWidth: maxWidth, imageQuality: quality);
 
   @override
-  Future<SavedEntry> saveEntry({
+  Future<int> saveEntry({
     required String id,
     required DateTime at,
     required Map<String, dynamic> data,
@@ -1171,18 +1171,35 @@ class GuardEntryBackend implements EntryBackend {
     final site = s.site;
     if (site == null) throw StateError('sin sitio');
     final siteId = site['site_id'] as String;
-    final companyId = (s.ctx?['company'] as Map?)?['id'];
-    final n = await s.note(
+    await s.store.addInside(siteId, inside);
+    await s.enqueue(GuardOp(
       id: id,
       kind: 'entry',
       label: 'Ingreso ${inside.plate != null ? fmtPlate(inside.plate) : (inside.personName ?? '')}',
       at: at,
-      data: {'p_id': id, 'p_site_id': siteId, 'p_post_id': s.dutyPost?['id'], 'p_data': data, 'p_device_id': null},
-      attached: photoPath == null
-          ? null
-          : (kind: 'photo', label: 'Foto del documento', data: {'entry_id': id, 'path': '$companyId/$siteId/$id.jpg'}, photo: photoPath),
-    );
-    await s.store.addInside(siteId, inside);
-    return (note: n, state: await s.sent(n), book: s.store.book);
+      params: {
+        'p_id': id,
+        'p_site_id': siteId,
+        'p_post_id': s.dutyPost?['id'],
+        'p_data': data,
+        'p_happened_at': at.toUtc().toIso8601String(),
+        'p_device_id': null,
+      },
+    ));
+    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+    if (photoPath != null && companyId != null) {
+      final kept = await keepPhoto(photoPath, id);
+      if (kept != null) {
+        await s.enqueue(GuardOp(
+          id: newId(),
+          kind: 'photo',
+          label: 'Foto del documento',
+          at: at,
+          params: {'entry_id': id, 'local_path': kept, 'path': '$companyId/$siteId/$id.jpg'},
+        ));
+      }
+    }
+    await s.sync();
+    return s.pending;
   }
 }

@@ -10,8 +10,7 @@ import '../../widgets/load_state.dart';
 import '../../util/clock.dart';
 import '../admin/admin_ui.dart' show toast;
 import 'cover_beat.dart';
-import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverButtonHere, coverChanged;
-import 'cover_notes.dart';
+import 'cover_arrive.dart' show CoverPendingCard, coverArrive, coverChanged, flushCoverArrivals;
 import 'cover_off_card.dart';
 
 /// Franjas fijas del supervisor o administrador que cubre (contrato de turnos R17): "Va a cubrir…" mientras va en camino y
@@ -54,12 +53,11 @@ class _CoverActiveBannerState extends State<CoverActiveBanner> {
     if (!mounted) return;
     if (_onWay.isNotEmpty) await EntryQr.load();
     if (!mounted) return;
-    final way = _onWay.firstOrNull;
-    await CoverNotes.tellAll(context, onArrive: way == null || !coverButtonHere ? null : () => _arrive(way));
+    await flushCoverArrivals(context);
     if (!mounted) return;
-    final going = _items.isEmpty && _onWay.isNotEmpty;
+    final way = _items.isEmpty && _onWay.isNotEmpty;
     final arrived = await _beat.tick(
-        _items.isNotEmpty ? '${_items.first['site_name']}' : (going ? '${_onWay.first['site_name']} (en camino)' : null),
+        _items.isNotEmpty ? '${_items.first['site_name']}' : (way ? '${_onWay.first['site_name']} (en camino)' : null),
         onWay: _onWay.isNotEmpty);
     if (arrived && mounted) {
       await _read();

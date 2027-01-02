@@ -2,12 +2,12 @@ import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import '../../supabase.dart';
 import '../../util/orden.dart';
+import 'files.dart';
 import 'guard_log_detail.dart';
 import 'guard_session.dart';
+import 'guard_store.dart';
 import 'guard_ui.dart';
 import 'readers.dart' show newId;
 
@@ -96,38 +96,58 @@ class _GuardLogPageState extends State<GuardLogPage> {
     final s = widget.session;
     final id = newId();
     final now = DateTime.now();
-    final companyId = (s.ctx?['company'] as Map?)?['id'];
-    final photo = cat == 'incidente' ? _photo?.path : null;
-    final n = await saving(
-      context,
-      () => s.note(
-        id: id,
-        kind: 'log',
-        label: _cats[cat]!.$1,
+    // La foto se guarda en el teléfono primero: si no hay señal, espera junto con el reporte.
+    String? kept;
+    final companyId = (s.ctx?['company'] as Map?)?['id'] as String?;
+    if (cat == 'incidente' && _photo != null && companyId != null) {
+      kept = await keepPhoto(_photo!.path, 'incidente_$id');
+      if (kept == null) {
+        if (mounted) {
+          await showDone(context, title: 'No se pudo guardar la foto', sub: 'Tómela otra vez o envíe sin foto.', color: gRed, icon: Icons.error_rounded);
+          setState(() => _busy = false);
+        }
+        return;
+      }
+    }
+    await s.enqueue(GuardOp(
+      id: id,
+      kind: 'log',
+      label: _cats[cat]!.$1,
+      at: now,
+      params: {
+        'p_id': id,
+        'p_site_id': s.siteId,
+        'p_post_id': s.dutyPost?['id'],
+        'p_category': cat,
+        'p_body': _text.text.trim().isEmpty ? null : _text.text.trim(),
+        'p_happened_at': now.toUtc().toIso8601String(),
+        'p_device_id': null,
+      },
+    ));
+    if (kept != null) {
+      // Va después del reporte (la cola envía en orden): sube la foto y la liga al incidente.
+      await s.enqueue(GuardOp(
+        id: newId(),
+        kind: 'log_photo',
+        label: 'Foto del incidente',
         at: now,
-        data: {
-          'p_id': id,
-          'p_site_id': s.siteId,
-          'p_post_id': s.dutyPost?['id'],
-          'p_category': cat,
-          'p_body': _text.text.trim().isEmpty ? null : _text.text.trim(),
-          'p_device_id': null,
+        params: {
+          'local_path': kept,
+          'path': '$companyId/${s.siteId}/$id.jpg',
+          'p_log_id': id,
         },
-        attached: photo == null
-            ? null
-            : (kind: 'log_photo', label: 'Foto del incidente', data: {'p_log_id': id, 'path': '$companyId/${s.siteId}/$id.jpg'}, photo: photo),
-      ),
+      ));
+    }
+    await s.sync();
+    if (!mounted) return;
+    await showDone(
+      context,
+      title: 'Anotado en la bitácora',
+      sub: '${_cats[cat]!.$1} · ${s.store.outbox.any((o) => o.id == id) ? 'guardada a las ${hhmm(now)}' : 'enviada a las ${hhmm(now)}'}'
+          '${cat == 'incidente' ? ' · Se avisó al supervisor.' : (cat == 'novedad' ? ' · Queda en la bitácora para su supervisor.' : '')}'
+          '${s.store.outbox.any((o) => o.id == id) ? '\nSin señal: se enviará sola.' : ''}',
+      color: cat == 'incidente' ? gRed : gGreen,
     );
-    if (!mounted) return;
-    if (n == null) return setState(() => _busy = false);
-    final state = await s.sent(n);
-    if (!mounted) return;
-    final sent = state == NoteState.applied;
-    await showSent(context, s.store.book, n, state,
-        title: 'Anotado en la bitácora',
-        sub: '${_cats[cat]!.$1} · ${sent ? 'enviada' : 'guardada'} a las ${hhmm(now)}'
-            '${cat == 'incidente' ? (sent ? ' · Se avisó al supervisor.' : ' · Al enviarse se avisa al supervisor.') : (cat == 'novedad' ? ' · Queda en la bitácora para su supervisor.' : '')}',
-        color: cat == 'incidente' ? gRed : gGreen);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -198,7 +218,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
       );
     }
 
-    final pending = widget.session.store.pendingNotes.where((n) => n.kind == 'log').toList();
+    final pending = widget.session.store.outbox.where((o) => o.kind == 'log').toList();
     final report = ['novedad', 'incidente', 'mantenimiento'];
     return GuardPage(
       title: 'Bitácora',
@@ -233,7 +253,7 @@ class _GuardLogPageState extends State<GuardLogPage> {
           ),
         ],
         for (final o in pending)
-          _entry(cat: o.data['p_category'] as String? ?? '', time: hhmm(o.at), at: o.at, body: o.data['p_body'] as String?, unsent: true),
+          _entry(cat: o.params['p_category'] as String? ?? '', time: hhmm(o.at), at: o.at, body: o.params['p_body'] as String?, unsent: true),
         for (final r in _recent)
           _entry(
             cat: r['category'] as String? ?? '',

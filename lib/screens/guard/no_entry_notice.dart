@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../entry_qr/entry_qr.dart';
 import '../../entry_qr/entry_scan.dart';
-import '../../notebook/note_ui.dart';
+import '../../phone_clock.dart';
 import '../../place.dart';
 import '../supervisor/cover_arrive.dart' show coverButtonHere;
 import 'guard_session.dart';
@@ -31,8 +31,8 @@ class _NoEntryNoticeState extends State<NoEntryNotice> with WidgetsBindingObserv
 
   GuardStore get _store => widget.session.store;
   /// A quién se le avisó, dicho por el servidor. Vacío: no se avisó a nadie.
-  String? get _told => (_id == null ? null : _store.book.endOf(_id!)?.result as Map?)?['told'] as String?;
-  bool get _waiting => _id != null && _store.book.isPending(_id!);
+  String? get _told => (_store.results[_id] as Map?)?['told'] as String?;
+  bool get _waiting => _id != null && _store.outbox.any((o) => o.id == _id);
 
   @override
   void initState() {
@@ -85,20 +85,19 @@ class _NoEntryNoticeState extends State<NoEntryNotice> with WidgetsBindingObserv
   }
 
   Future<void> _send(String id, Place here, {Map<String, dynamic>? entry}) async {
-    final s = widget.session;
-    final n = await saving(
-        context,
-        () => s.note(id: id, kind: 'no_entry', label: 'Aviso de que llegó', site: widget.siteId, data: {
-              'p_client_id': id,
-              'p_site_id': widget.siteId,
-              'p_lat': here.lat,
-              'p_lng': here.lng,
-              'p_accuracy_m': here.accuracyM,
-              if (entry != null) 'p_entry': entry,
-            }));
-    if (n == null) return;
+    final at = DateTime.now(), s = widget.session;
+    await s.enqueue(GuardOp(id: id, kind: 'no_entry', label: 'Aviso de que llegó', at: at, params: {
+      'p_client_id': id,
+      'p_site_id': widget.siteId,
+      'p_lat': here.lat,
+      'p_lng': here.lng,
+      'p_accuracy_m': here.accuracyM,
+      'p_happened_at': at.toUtc().toIso8601String(),
+      '_clock': await PhoneClock.stamp(goodAt: _store.serverSeenAt),
+      if (entry != null) 'p_entry': entry,
+    }));
     _id = id;
-    await s.sent(n);
+    await s.sync();
     if (mounted) setState(() {});
   }
 

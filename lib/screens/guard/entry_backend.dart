@@ -1,4 +1,3 @@
-import '../../notebook/notebook.dart';
 import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -26,8 +25,8 @@ abstract class EntryBackend {
   /// Toma la foto. [purpose] es 'plate' o 'doc'. null si se canceló o no hay cámara.
   Future<XFile?> capture(BuildContext context, String purpose, {int quality = 85, double maxWidth = 1600});
 
-  /// Guarda el ingreso con su foto en el cuaderno y dice cómo quedó. Lanza `NotSaved` si el teléfono está lleno.
-  Future<SavedEntry> saveEntry({
+  /// Guarda el ingreso (en la cola si no hay señal). Devuelve cuántos registros esperan señal.
+  Future<int> saveEntry({
     required String id,
     required DateTime at,
     required Map<String, dynamic> data,
@@ -35,5 +34,3 @@ abstract class EntryBackend {
     String? photoPath,
   });
 }
-
-typedef SavedEntry = ({Note note, NoteState state, Notebook book});

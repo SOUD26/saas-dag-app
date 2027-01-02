@@ -1,11 +1,9 @@
-import '../../notebook/note_ui.dart';
-import '../../notebook/notebook.dart';
 import 'package:flutter/material.dart';
 
 import 'guard_session.dart';
 import 'guard_store.dart';
 import 'guard_ui.dart';
-import 'readers.dart' show fmtPlate;
+import 'readers.dart' show fmtPlate, newId;
 
 /// Quién está dentro. Un toque en "Salió" y listo.
 class GuardInsidePage extends StatefulWidget {
@@ -48,13 +46,17 @@ class _GuardInsidePageState extends State<GuardInsidePage> {
     if (!ok || !mounted) return;
     final s = widget.session;
     final now = DateTime.now();
-    final n = await saving(context, () => s.note(kind: 'exit', label: 'Salida ${_title(e)}', at: now, data: {'p_id': e.id, 'p_device_id': null}));
-    if (n == null || !mounted) return;
+    await s.enqueue(GuardOp(
+      id: newId(),
+      kind: 'exit',
+      label: 'Salida ${_title(e)}',
+      at: now,
+      params: {'p_id': e.id, 'p_happened_at': now.toUtc().toIso8601String(), 'p_device_id': null},
+    ));
     await s.store.removeInside(_siteId, e.id);
     setState(() => _list.removeWhere((x) => x.id == e.id));
-    final state = await s.sent(n);
+    await s.sync();
     if (!mounted) return;
-    if (state == NoteState.refused || state == NoteState.review) return showSent(context, s.store.book, n, state, title: '');
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text('Salida guardada ${hhmm(now)} · ${_title(e)}', style: const TextStyle(fontSize: 18)),
       backgroundColor: gGreen,
