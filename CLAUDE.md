@@ -31,7 +31,7 @@ SaaS para empresas de seguridad (Guatemala): monitorear guardias y sitios, y ofr
 - El `super_admin` NO tiene acceso a biometría (decisión de diseño, protege a Isaac legalmente).
 - Las reglas de permisos viven en SQL (RLS y funciones), no solo en la app. Cambios de permisos = migración + prueba de aislamiento.
 - Quitar acceso = `active=false`; nunca borrar. Todo cambio sensible va a `audit_log`.
-- Guarda: usuario + contraseña + cara + GPS, sin prueba de vida (decisión de Isaac). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
+- Guarda: usuario + contraseña + cara + GPS; al comprobar la cara se pide un movimiento al azar (regla base 30). Si falla cámara/luz, entra con contraseña + GPS y queda marcado como alerta naranja.
 - Color de una alerta en el código (`alerts.severity`): `red`, `orange` y `yellow`. Cuáles suenan, a quién, en qué orden y a los cuántos minutos: reglas base 11 a 19. Nunca se bloquea el inicio de turno por una falla del sistema. Excepciones decididas por Isaac: sin GPS no se inicia turno (regla base 5), y el candado de teléfonos registrados también bloquea iniciar turno y recibir puesto en un teléfono no registrado. El candado NUNCA bloquea pánico, login ni cierre de sesión.
 - Supervisor: cara 1:1 contra su propia plantilla (por construir).
 - Panel de accesos: cada módulo nuevo que tenga funciones delegables debe insertar sus permisos en la tabla `permissions` (key, label, module, description, grantable_to) en su migración; aparecen solos en el panel. Nunca agregar un permiso que el SQL (RLS/funciones) no haga cumplir: una casilla que no hace nada da falsa seguridad.
