@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../alerts/alert_live.dart';
 import '../../alerts/alert_return.dart';
+import '../../alerts/live_page.dart';
 import '../../supabase.dart';
 import '../../theme.dart';
+import '../../util/ritmo.dart';
 import '../../widgets/load_state.dart';
 import '../admin/admin_ui.dart' show kOk;
 import 'alert_chat.dart';
@@ -34,7 +37,16 @@ class AlertHistoryPage extends StatefulWidget {
   State<AlertHistoryPage> createState() => _AlertHistoryPageState();
 }
 
-class _AlertHistoryPageState extends State<AlertHistoryPage> {
+class _AlertHistoryPageState extends State<AlertHistoryPage> with LivePage<AlertHistoryPage> {
+  int _minutes = 0;
+
+  @override
+  Duration get liveGap => Every.history;
+
+  /// La vuelta del minuto es el respaldo sin conexión en vivo: aquí basta una de cada [Every.slowPartsRound].
+  @override
+  bool liveMark(LiveWhy why) => why != LiveWhy.minute || ++_minutes % Every.slowPartsRound == 0;
+
   List<Map<String, dynamic>>? _rows;
   final LoadState _loadState = LoadState();
 
@@ -54,26 +66,32 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
     super.initState();
     final now = DateTime.now();
     _range = DateTimeRange(start: DateTime(now.year, now.month, now.day).subtract(const Duration(days: 30)), end: now);
-    _load();
+    liveNow();
   }
 
-  Future<void> _load() async {
+  @override
+  Future<bool> liveLoad() async {
     final range = _range;
-    try {
+    Future<List<Map<String, dynamic>>> ask() async {
       final res = await supabase.rpc('case_files', params: {
-        'p_from': _range.start.toUtc().toIso8601String(),
-        'p_to': DateTime(_range.end.year, _range.end.month, _range.end.day, 23, 59, 59).toUtc().toIso8601String(),
+        'p_from': range.start.toUtc().toIso8601String(),
+        'p_to': DateTime(range.end.year, range.end.month, range.end.day, 23, 59, 59).toUtc().toIso8601String(),
         'p_limit': 1500,
       });
-      final list = [for (final r in (res as List)) Map<String, dynamic>.from(r as Map)];
-      if (!mounted || range != _range) return; // ya se eligieron otras fechas
-      setState(() {
-        _rows = list;
-        _loadState.ok();
-      });
-    } catch (_) {
-      if (mounted && range == _range) setState(_loadState.fail);
+      return [for (final r in (res as List)) Map<String, dynamic>.from(r as Map)];
     }
+
+    final r = await loadPart(ask());
+    if (!mounted || range != _range) return true; // ya se eligieron otras fechas
+    setState(() {
+      if (r.ok) {
+        _rows = r.or(const []);
+        _loadState.ok();
+      } else {
+        _loadState.fail();
+      }
+    });
+    return r.ok;
   }
 
   Future<void> _pickRange() async {
@@ -91,7 +109,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
         _rows = null;
         _loadState.reset();
       });
-      _load();
+      live.renew();
     }
   }
 
@@ -108,7 +126,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       _rows = null;
       _loadState.reset();
     });
-    _load();
+    live.renew();
   }
 
   List<Map<String, dynamic>> get _filtered {
@@ -179,7 +197,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
       appBar: AppBar(title: Text(widget.title)),
       // Las fechas quedan siempre a mano: si un período grande no carga, se puede elegir uno más corto.
       body: RefreshIndicator(
-                  onRefresh: _load,
+                  onRefresh: liveNow,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
@@ -218,7 +236,7 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
                         ),
                       ]),
                       const SizedBox(height: 10),
-                      LoadGate.card(load: _loadState, onRetry: _load, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      LoadGate.card(load: _loadState, onRetry: liveNow, builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('${list.length} caso${list.length == 1 ? '' : 's'}${rows.length != list.length ? ' de ${rows.length}' : ''}',
                           style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 6),
@@ -277,8 +295,8 @@ class _AlertHistoryPageState extends State<AlertHistoryPage> {
         ]),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () async {
-          await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site, onChanged: _load);
-          _load();
+          await openAlertChat(context, a['id'] as String, title: a['title'] as String?, site: site);
+          if (mounted) await liveNow();
         },
       ),
     );

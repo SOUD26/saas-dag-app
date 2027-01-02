@@ -132,7 +132,7 @@ void main() {
   });
 
   test('C8: el botón de cada estado es el de su celda, y nada que suena trae ENTENDIDO ni OCULTAR', () {
-    const blue = {'otro', 'ahora_otro', 'no_se_sabe', 'cerrado', 'cerrado_llego', 'prueba'};
+    const blue = {'otro', 'ahora_otro', 'no_se_sabe', 'cerrado', 'cerrado_llego', 'cerrado_sin_ida', 'prueba'};
     const rings = {'suena', 'avisando', 'fallo', 'sin_respuesta', 'sin_internet', 'rechazo', 'sin_llave'};
     for (final r in PanicScreens.rows) {
       final state = r.state.replaceFirst('_sin_hora', '');
@@ -208,9 +208,11 @@ void main() {
       ('tarde', again, 'Volvió a sonar: nadie marcó la llegada'),
     ]) {
       final st = PanicHelpStatus.fromRow(row);
-      expect(st.how.line(st.who), line);
+      expect(st.how.line(st.who, PanicEye.watches), line);
       final alert = {'source': 'panic', 'attend_state': state, 'attend_name': row['attended_name'], 'site_id': 's'};
-      expect(attendSummary(alert), state == null ? null : line, reason: 'en las listas, sin atender no dice nada');
+      // La alerta sola no dice quién llegó: en las listas no se nombra a quien atiende.
+      final listed = state == 'en_sitio' ? 'La ayuda ya llegó' : line;
+      expect(attendSummary(alert), state == null ? null : listed, reason: 'en las listas, sin atender no dice nada');
     }
   });
 
@@ -220,7 +222,7 @@ void main() {
       ('en_camino', null, 'Ana va en camino.', 'Debe marcar "Llegué".', PanicTone.orange),
       ('a_distancia', 's', 'Ana lo atiende a distancia.',
           'Nadie va en camino todavía. A los 10 minutos vuelve a sonar y ahí el supervisor puede tocar "VOY EN CAMINO".', PanicTone.orange),
-      ('en_sitio', 's', 'Ana ya llegó.', null, PanicTone.orange),
+      ('en_sitio', 's', 'La ayuda ya llegó.', null, PanicTone.orange),
       ('tarde', 's', 'Volvió a sonar: nadie marcó la llegada.', null, PanicTone.red),
     ]) {
       final alert = {
@@ -334,7 +336,7 @@ void main() {
       (arrived, 'llego', 'Ana', ''),
       (again, 'volvio', '', ''),
       (closed, 'cerrado', '', timeOf(shut)),
-      ({...arrived, 'closed_at': iso(shut)}, 'cerrado_llego', '', timeOf(shut)),
+      ({...arrived, 'closed_at': iso(shut)}, 'cerrado_sin_ida', '', timeOf(shut)),
     ]) {
       await beto(t, starts: r);
       betoSees(t, state, name: name, at: at);
@@ -672,7 +674,7 @@ void main() {
     for (final (size, text) in sizes) {
       await host(t, size: size, text: text);
       await tap(t, button('VOY EN CAMINO'));
-      await fits(t, 'AYUDA EN CAMINO', 'OCULTAR', 'quedó en $size, letra $text');
+      await fits(t, 'USTED VA EN CAMINO', 'OCULTAR', 'quedó en $size, letra $text');
       taken('c', 'Carlos');
       await read(t);
       await fits(t, 'LO ATIENDE OTRA PERSONA', 'ENTENDIDO', 'otro en $size, letra $text');

@@ -185,7 +185,7 @@ class _PushGateState extends State<PushGate> with WidgetsBindingObserver {
   Future<void> _ask(Permission p) async {
     final status = await p.request();
     if (!status.isGranted && p != Permission.accessNotificationPolicy) {
-      await openAppSettings();
+      p == Permission.notification ? await NativeAlarm.openNotificationSettings() : await openAppSettings();
     }
     await _check();
   }
@@ -615,6 +615,8 @@ class SetupStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = OutlinedButton.styleFrom(
+      // Con fondo propio: el del tema es blanco y la letra también.
+      backgroundColor: AppColors.ink,
       foregroundColor: Colors.white,
       side: const BorderSide(color: Colors.white),
       minimumSize: const Size(0, 48),

@@ -20,12 +20,13 @@ enum PanicTone {
   final int background, ink, strong, soft;
 }
 
-/// Quién mira: va, atiende a distancia (monitoreo), compañero del sitio, o quien pidió auxilio.
+/// Quién mira: va, atiende a distancia (monitoreo), compañero del sitio, quien pidió auxilio, u otra persona que solo lo ve.
 enum PanicEye {
   goes('va', 'usted va'),
   remote('atiende', 'usted lo atiende'),
   peer('companero', 'usted va'),
-  asked('pidio', '');
+  asked('pidio', ''),
+  watches('mira', '');
 
   const PanicEye(this.key, this.you);
   final String key, you;
@@ -86,7 +87,19 @@ enum PanicCase {
   final String state, _line, _below, pill;
 
   PanicTone get tone => PanicScreens.of(state, PanicEye.asked).tone;
-  String line(String name) => _line.replaceAll('{nombre}', name.trim().isEmpty ? 'Alguien' : name);
+  /// [name]: de quién habla (quien llegó, o quien atiende). [eye]: la de [PanicScreens.eyeOf], que dice si es quien lee.
+  String line(String name, PanicEye eye) {
+    final mine = eye == PanicEye.goes || eye == PanicEye.remote;
+    return switch (this) {
+      PanicCase.going when mine => 'Usted va en camino',
+      PanicCase.remote when mine => 'Usted lo atiende a distancia',
+      PanicCase.someone when mine => 'Usted lo atiende',
+      PanicCase.arrived when mine => 'Usted ya llegó',
+      // Quien lee solo la alerta no sabe quién llegó: no se nombra a quien atiende.
+      PanicCase.arrived when name.trim().isEmpty => 'La ayuda ya llegó',
+      _ => _line.replaceAll('{nombre}', name.trim().isEmpty ? 'Alguien' : name),
+    };
+  }
   String below({required bool site}) => _below.replaceAll('{llegue}', site ? 'Llegué al sitio' : 'Llegué');
 }
 
@@ -98,6 +111,7 @@ abstract final class PanicScreens {
   static const _ask = 'llame a la central o a la administración', _askUp = 'Llame a la central o a la administración';
   static const _panic = 'PÁNICO', _peerPanic = 'PÁNICO DE UN COMPAÑERO';
   static const _coming = 'AYUDA EN CAMINO', _arrived = 'LA AYUDA LLEGÓ', _other = 'LO ATIENDE OTRA PERSONA';
+  static const _youGo = 'USTED VA EN CAMINO', _youArrived = 'USTED YA LLEGÓ';
   static const _closed = 'PÁNICO CERRADO A LAS {hora}', _closedNoHour = 'ESTE PÁNICO YA SE CERRÓ';
   static const _noNews = 'SIN NOTICIAS DESDE LAS {hora}';
   static const _none = PanicLeave.none, _understood = PanicLeave.understood, _hide = PanicLeave.hide, _close = PanicLeave.close;
@@ -128,16 +142,17 @@ abstract final class PanicScreens {
 
     // Quedó: en la app, debajo del título va cómo marcar la llegada (`PanicRouteView`), no este texto.
     for (final (hour, done) in [('', 'QUEDÓ REGISTRADO A LAS {hora}'), ('_sin_hora', 'QUEDÓ REGISTRADO')]) ...[
-      PanicScreen('quedo$hour', {PanicEye.goes}, PanicTone.orange, _coming,
+      PanicScreen('quedo$hour', {PanicEye.goes}, PanicTone.orange, _youGo,
           text: '$done: USTED VA. A {nombre} se le avisa. Al llegar, abra la app y marque «Llegué».',
           nobody: 'quien pidió ayuda', phone: _understood, app: _hide),
       PanicScreen('quedo$hour', {PanicEye.remote}, PanicTone.orange, 'LO ATIENDE USTED',
           text: '$done: USTED LO ATIENDE A DISTANCIA. A {nombre} se le avisa. Abra la app para seguir el caso.',
           nobody: 'quien pidió ayuda', phone: _understood, app: _hide),
-      PanicScreen('quedo$hour', {PanicEye.peer}, PanicTone.orange, _coming,
+      PanicScreen('quedo$hour', {PanicEye.peer}, PanicTone.orange, _youGo,
           text: '$done: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene.', phone: _understood),
     ],
-    const PanicScreen('llego', {PanicEye.goes}, PanicTone.orange, _arrived, app: _hide),
+    // Solo la ve quien marcó la llegada: a los demás `_takeMine` les quita el pánico.
+    const PanicScreen('llego', {PanicEye.goes}, PanicTone.orange, _youArrived, app: _hide),
 
     const PanicScreen('otro', _responds, PanicTone.blue, _other,
         text: 'Ya lo atiende {nombre}. La sirena se calló aquí.', phone: _understood, app: _understood),
@@ -155,9 +170,10 @@ abstract final class PanicScreens {
           text: 'Ya no tiene que atenderlo.', phone: _understood, app: _understood),
       PanicScreen('cerrado$hour', {PanicEye.asked}, PanicTone.blue, title,
           text: 'Ya nadie va hacia usted. Si todavía necesita ayuda, llame o presione el SOS otra vez.', app: _understood),
-      // La ayuda ya había llegado: a quien fue no le falta saber nada, y con quien la pidió hay alguien.
+      // La ayuda ya había llegado: a quien fue no le falta saber nada.
       PanicScreen('cerrado_llego$hour', {PanicEye.goes}, PanicTone.blue, title, app: _understood),
-      PanicScreen('cerrado_llego$hour', {PanicEye.asked}, PanicTone.blue, title,
+      // Quien la pidió: no hay que decirle que ya nadie va, porque la ayuda llegó o porque nadie iba.
+      PanicScreen('cerrado_sin_ida$hour', {PanicEye.asked}, PanicTone.blue, title,
           text: 'Si todavía necesita ayuda, llame o presione el SOS otra vez.', app: _understood),
     ],
     const PanicScreen('prueba', _responds, PanicTone.blue, 'ERA UNA PRUEBA',
@@ -190,6 +206,13 @@ abstract final class PanicScreens {
 
   /// Nadie lo atendía y su teléfono dejó de recibir noticias: se agrega a lo que ya dice.
   static String noNewsYet(String at) => 'Este teléfono no recibe noticias desde las $at: puede que ya lo atiendan. Llame ahora.';
+
+  /// ¿La frase de [c] habla de quien lee? Se compara con quien llegó cuando el caso es "llegó", y con quien atiende en los demás.
+  static PanicEye eyeOf(PanicCase c, {required String? me, String? attendedBy, String? arrivedBy}) {
+    final subject = c == PanicCase.arrived ? arrivedBy : attendedBy;
+    if (me == null || subject != me) return PanicEye.watches;
+    return c == PanicCase.remote ? PanicEye.remote : PanicEye.goes;
+  }
 
   /// La fila de [state] para quien mira, con sus palabras puestas. [name]: quien pidió auxilio si quedó registrado; si no, quien
   /// lo atiende. [at]: la hora en que quedó, en que se cerró o de la última noticia; vacía, no se sabe.

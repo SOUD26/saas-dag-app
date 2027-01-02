@@ -1356,7 +1356,7 @@ class _PanicHostState extends State<PanicHost> with WidgetsBindingObserver {
             ),
           ),
         if (banner)
-          Positioned(top: 0, left: 0, right: 0, child: PanicOpenBanner(rows: _banner, onOpen: _openBannerCase)),
+          Positioned(top: 0, left: 0, right: 0, child: PanicOpenBanner(rows: _banner, me: _me, onOpen: _openBannerCase)),
         // Una sola pastilla arriba, al centro (no tapa los botones de las esquinas). Primero el pánico reducido, que sigue sin
         // atender; después lo que falta por leer; después "ayuda en camino" oculta. Al tocarla vuelve, o se da por leída.
         if (current == null && reduced.isNotEmpty)

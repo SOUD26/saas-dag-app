@@ -888,11 +888,11 @@ void main() {
       FakeSupabase.failures['panic_events'] = {'code': '57014', 'message': 'lenta'};
       await t.tap(roja.first);
       await pasan(t, 5);
-      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
       turno.complete(<Object>[]);
       await pasan(t, 45);
       await suena(t, si: false);
-      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
       // Solo una lista que salió después lo suelta: si el servidor lo reabrió, vuelve a sonar.
       FakeSupabase.failures.clear();
       await pasan(t, 20);
@@ -915,11 +915,11 @@ void main() {
       vieja.complete([panico('p1')]);
       for (var i = 0; i < 20; i++) {
         await pasan(t, 1);
-        expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+        expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
       }
       base(lista: () => [mio]);
       await pasan(t, 30);
-      expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+      expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
       await FakeSupabase.closeScreen(t);
     });
 

@@ -293,7 +293,7 @@ Causa: `trigger_panic` exigía un sitio. El supervisor elegía "¿En qué sitio?
 | E2 | SOS 2 s del administrador | Botón SOS en su barra; lo mismo que E1 | Administrador (web y APK) | `sos_en_ruta_test.dart`; simulacro; SG paso 2 |
 | E3 | Llega el pánico | Pantalla roja "SOS DEL SUPERVISOR / ADMINISTRADOR", nombre, "En ruta", y "Ubicación de <nombre> · 14:02 · precisión 12 m" con el botón del mapa | Supervisores, monitoreo, administradores | `sos_en_ruta.sql` A1-A6, `sos_en_ruta_test.dart`; SG paso 3 |
 | E4 | La persona se mueve | La hora y la posición del botón cambian solas | Los de E3 | `sos_en_ruta.sql` P1-P5; Redmi paso 4 |
-| E5 | "LLEGUÉ" junto a la persona | "LA AYUDA LLEGÓ"; lejos: "Está a N m de <nombre>" | Supervisor, administrador | `sos_en_ruta.sql` L1-L6; Redmi paso 5 |
+| E5 | "LLEGUÉ" junto a la persona | Quien llega lee "USTED YA LLEGÓ" y quien pidió auxilio "LA AYUDA LLEGÓ"; lejos: "Está a N m de <nombre>" | Supervisor, administrador | `sos_en_ruta.sql` L1-L6; Redmi paso 5 |
 | E6 | Cerrar el caso | El de un administrador lo cierra otro; el único administrador sí puede y queda escrito | Administrador | `sos_en_ruta.sql` C1-C4 |
 
 ### Quién abre, quién cierra, a quién le llega

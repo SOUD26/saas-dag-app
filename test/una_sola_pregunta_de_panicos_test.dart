@@ -127,7 +127,7 @@ void main() {
   }
 
   Finder button(String s) => find.widgetWithText(FilledButton, s);
-  final go = button('VOY EN CAMINO'), coming = find.text('AYUDA EN CAMINO'), bar = find.byKey(const Key('panic-banner-state'));
+  final go = button('VOY EN CAMINO'), coming = find.text('USTED VA EN CAMINO'), bar = find.byKey(const Key('panic-banner-state'));
   final noSe = find.text('YA LO ATIENDEN O YA SE CERRÓ');
 
   Future<void> tap(WidgetTester t, Finder f) async {
@@ -291,10 +291,10 @@ void main() {
     await tap(t, find.text('LLEGUÉ AL SITIO'));
     await passSeconds(t, 5);
     expect(lists(), isNotEmpty, reason: 'pregunta ya, sin cancelar la que venía');
-    expect(find.text('LA AYUDA LLEGÓ'), findsOneWidget);
+    expect(find.text('USTED YA LLEGÓ'), findsOneWidget);
     late.complete([{...db['p1']!, 'attended_at': null, 'attended_by': null, 'help_arrived_at': null}]); // salió cuando el servidor lo había reabierto
     await passSeconds(t, 2);
-    expect(find.text('LA AYUDA LLEGÓ'), findsOneWidget);
+    expect(find.text('USTED YA LLEGÓ'), findsOneWidget);
     await quiet(t);
     await finish(t);
   });

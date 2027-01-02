@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saas_dag_app/panic/panic_screens.dart';
 import 'package:saas_dag_app/panic/emergency_calls.dart';
 import 'package:saas_dag_app/panic/panic_open_banner.dart';
 import 'package:saas_dag_app/widgets/top_layer.dart';
@@ -22,7 +23,7 @@ void main() {
 
   String line(Map<String, dynamic> e) {
     final st = PanicHelpStatus.fromRow(e);
-    return st.how.line(st.who);
+    return st.how.line(st.who, PanicEye.watches);
   }
 
   test('el estado sale de la misma lectura que ve el guarda', () {

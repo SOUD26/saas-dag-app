@@ -22,6 +22,7 @@ object PanicScreens {
 
     const val HUSH = "SOLO CALLAR ESTE TELÉFONO"
     const val HUSHES = "Calla solo este teléfono; no atiende el pánico. A los demás les sigue sonando y, si nadie atiende, aquí vuelve a sonar."
+    const val ALSO_HUSHES = "También calla solo este teléfono; no atiende el pánico."
     const val PEER_QUEUE = "También puede tocar ABRIR LA APP: su «Voy» se guarda y se manda solo cuando vuelva la señal."
 
     private val RINGING = mapOf(
@@ -112,22 +113,22 @@ object PanicScreens {
         Row("sin_llave", "companero", Tone.RED, "PÁNICO DE UN COMPAÑERO",
             "No se pudo registrar que usted va desde esta pantalla. Toque ABRIR LA APP y atiéndalo ahí.",
             "otra persona", null),
-        Row("quedo", "va", Tone.ORANGE, "AYUDA EN CAMINO",
+        Row("quedo", "va", Tone.ORANGE, "USTED VA EN CAMINO",
             "QUEDÓ REGISTRADO A LAS {hora}: USTED VA. A {nombre} se le avisa. Al llegar, abra la app y marque «Llegué».",
             "quien pidió ayuda", "ENTENDIDO"),
         Row("quedo", "atiende", Tone.ORANGE, "LO ATIENDE USTED",
             "QUEDÓ REGISTRADO A LAS {hora}: USTED LO ATIENDE A DISTANCIA. A {nombre} se le avisa. Abra la app para seguir el caso.",
             "quien pidió ayuda", "ENTENDIDO"),
-        Row("quedo", "companero", Tone.ORANGE, "AYUDA EN CAMINO",
+        Row("quedo", "companero", Tone.ORANGE, "USTED VA EN CAMINO",
             "QUEDÓ REGISTRADO A LAS {hora}: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene.",
             "otra persona", "ENTENDIDO"),
-        Row("quedo_sin_hora", "va", Tone.ORANGE, "AYUDA EN CAMINO",
+        Row("quedo_sin_hora", "va", Tone.ORANGE, "USTED VA EN CAMINO",
             "QUEDÓ REGISTRADO: USTED VA. A {nombre} se le avisa. Al llegar, abra la app y marque «Llegué».",
             "quien pidió ayuda", "ENTENDIDO"),
         Row("quedo_sin_hora", "atiende", Tone.ORANGE, "LO ATIENDE USTED",
             "QUEDÓ REGISTRADO: USTED LO ATIENDE A DISTANCIA. A {nombre} se le avisa. Abra la app para seguir el caso.",
             "quien pidió ayuda", "ENTENDIDO"),
-        Row("quedo_sin_hora", "companero", Tone.ORANGE, "AYUDA EN CAMINO",
+        Row("quedo_sin_hora", "companero", Tone.ORANGE, "USTED VA EN CAMINO",
             "QUEDÓ REGISTRADO: USTED VA. Su supervisor y la central ya lo saben. El aviso a ellos no se detiene.",
             "otra persona", "ENTENDIDO"),
         Row("otro", "va", Tone.BLUE, "LO ATIENDE OTRA PERSONA",

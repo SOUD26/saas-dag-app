@@ -232,18 +232,21 @@ class PanicHelpStatus {
     );
   }
 
-  /// Cerrado manda sobre todo lo demás: al cerrarse siguen anotados quién atendió y quién llegó. Quien atiende va al sitio si
-  /// es supervisor o administración; monitoreo atiende a distancia. Si no consta el rol, no se afirma que alguien va.
+  /// Quien atiende va al sitio si es supervisor o administración; monitoreo atiende a distancia. Si no consta el rol, no se
+  /// afirma que alguien va.
+  bool get _goes => attendedRole == 'supervisor' || attendedRole == 'company_admin';
+
+  /// Cerrado manda sobre todo lo demás: al cerrarse siguen anotados quién atendió y quién llegó.
   PanicCase get how => closed
       ? PanicCase.closed
       : arrivedName != null
           ? PanicCase.arrived
           : attendedName != null
-              ? switch (attendedRole) {
-                  'supervisor' || 'company_admin' => PanicCase.going,
-                  'monitoreo' => PanicCase.remote,
-                  _ => PanicCase.someone,
-                }
+              ? _goes
+                  ? PanicCase.going
+                  : attendedRole == 'monitoreo'
+                      ? PanicCase.remote
+                      : PanicCase.someone
               : again
                   ? PanicCase.again
                   : PanicCase.open;
@@ -258,7 +261,9 @@ class PanicHelpStatus {
         PanicScreens.of('${c.state}$suffix', PanicEye.asked, name: name ?? who, at: at == null ? '' : timeOf(at));
 
     if (closed || progress?.closed == true) {
-      return of(PanicCase.closed, at: closedAt, suffix: arrivedName != null ? '_llego' : '');
+      // ¿Iba alguien al cerrarse? Solo si quien atiende va al sitio, y la ayuda todavía no había llegado.
+      final going = attendedName != null && _goes;
+      return of(PanicCase.closed, at: closedAt, suffix: arrivedName == null && going ? '' : '_sin_ida');
     }
     final lane = progress?.attendedName ?? '';
     final now = how == PanicCase.open && lane.isNotEmpty ? PanicCase.someone : how;

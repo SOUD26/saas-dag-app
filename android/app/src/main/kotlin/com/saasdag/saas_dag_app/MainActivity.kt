@@ -156,6 +156,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "openAutostart" -> { result.success(openAutostart()) }
                 "canOverlay" -> result.success(PhoneReady.canOverlay(this))
+                "openNotificationSettings" -> {
+                    if (!tryStart(NotificationSettings.intent(packageName))) openAppDetails()
+                    result.success(true)
+                }
                 "openOverlaySettings" -> {
                     if (!tryStart(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))) openAppDetails()
                     result.success(true)
