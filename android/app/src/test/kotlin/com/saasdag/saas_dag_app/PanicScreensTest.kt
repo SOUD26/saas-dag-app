@@ -85,7 +85,7 @@ class PanicScreensTest : PantallaRoja() {
         tap("ATENDER: VOY EN CAMINO")
         until("quedó") { step() == Step.DONE }
         assertEquals(naranja, fondo())
-        assertEquals("AYUDA EN CAMINO", titulo().text.toString())
+        assertEquals("USTED VA EN CAMINO", titulo().text.toString())
         cierran()
         assertEquals(azul, fondo())
         assertEquals(cerrado, titulo().text.toString())
@@ -165,7 +165,7 @@ class PanicScreensTest : PantallaRoja() {
         tap("ATENDER: VOY EN CAMINO")
         apaga()
         go.countDown()
-        until("quedó") { noticeTitle() == "AYUDA EN CAMINO" }
+        until("quedó") { noticeTitle() == "USTED VA EN CAMINO" }
         val at = hora(PanicAnswerRun.of(app, event)!!.at!!)
         assertEquals(PanicScreens.of("quedo", Who.GOES, "Beto", at).text, noticeText())
         cierran()

@@ -391,6 +391,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
   PhotoLink? _photo; // foto del pedido de foto (si la alerta es un pedido y el guarda ya la mandó)
   Map<String, dynamic>? _loc; // última ubicación, batería y teléfono del guarda de la alerta
   bool? _ownPanic; // ¿este pánico lo envió quien mira? null = todavía no se sabe (no se ofrecen respuestas rápidas)
+  Map<String, dynamic>? _panic; // su pánico: quién llegó
   AlertReturn? _return; // la causa terminó sola: duración y respuesta (lo carga el expediente)
   bool _busy = false;
   DateTime? _cut; // lo leído antes de abrir: lo posterior de otros se marca NUEVO
@@ -405,8 +406,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
   late final CasePart _locPart = CasePart(about: () => _alert?['guard_id'], ask: _askGuardLocation);
 
   /// Quien pide auxilio no es su propia ayuda: el servidor le rechaza "Entendido" y demás, así que no se le ofrecen.
+  /// De la misma fila sale quién llegó: se vuelve a preguntar cuando cambia en qué va.
   late final CasePart _senderPart = CasePart(
-      about: () => _alert?['source'] == 'panic' && _alert?['guard_id'] == null ? _alert!['source_id'] : null, ask: _askPanicSender);
+      about: () => _alert?['source'] == 'panic' ? (_alert!['source_id'], _alert!['attend_state']) : null, ask: _askPanicSender);
 
   /// "Leído": la conversación está abierta. Se marca al abrir y con cada mensaje nuevo de otra persona.
   late final CasePart _seenPart = CasePart(
@@ -478,8 +480,9 @@ class _AlertChatPageState extends State<AlertChatPage> {
   }
 
   Future<PartAnswer> _askPanicSender() async {
-    final e = await supabase.from('panic_events').select('sender_id').eq('id', _alert!['source_id'] as Object).maybeSingle();
+    final e = await supabase.from('panic_events').select('sender_id, help_arrived_by, help_arrived_name').eq('id', _alert!['source_id'] as Object).maybeSingle();
     return PartAnswer(() {
+      _panic = e;
       if (e != null) _ownPanic = panicIsOwn(e, supabase.auth.currentUser?.id);
     });
   }
@@ -657,7 +660,7 @@ class _AlertChatPageState extends State<AlertChatPage> {
           ] else if (a?['site_id'] is String)
             SiteLocationButton(siteId: a!['site_id'] as String),
           const SizedBox(height: 8),
-          attendCard(a, busy: _busy, onArrive: _arriveAction(a), onWait: _wait),
+          attendCard(a, panic: _panic, busy: _busy, onArrive: _arriveAction(a), onWait: _wait),
           CasePanel(
               alertId: widget.alertId,
               onReturn: (r, _, __) {

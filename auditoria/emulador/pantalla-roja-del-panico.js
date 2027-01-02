@@ -73,7 +73,7 @@ module.exports = async (aud) => {
   });
   await paso('C1 y C29 Va en camino y se cierra el caso: la pantalla roja lo dice, con la hora que escribió la base', [], async () => {
     entrega(id, 'panic');
-    t.ver('ATENDER', 20); t.tocar('ATENDER'); t.ver('AYUDA EN CAMINO', 40); t.ver('QUEDÓ REGISTRADO', 10); t.foto('c1-usted-va');
+    t.ver('ATENDER', 20); t.tocar('ATENDER'); t.ver('USTED VA EN CAMINO', 40); t.ver('QUEDÓ REGISTRADO', 10); t.foto('c1-usted-va');
     const { queued_at: escrita } = await cierra(id); await dormir(4000); t.foto('c1-cerrado');
     t.ver('PÁNICO CERRADO A LAS', 10);
     const dice = (t.texto().match(/CERRADO A LAS (\d+:\d+)/) || [])[1];
@@ -93,7 +93,7 @@ module.exports = async (aud) => {
   });
   await paso('C22 En la app iba en camino y se cierra: lo dice y espera ENTENDIDO', [], async () => {
     acostado(false); await dormir(3000); t.foto('c22-app-parado');
-    t.tocar('VOY EN CAMINO'); t.ver('AYUDA EN CAMINO', 40);
+    t.tocar('VOY EN CAMINO'); t.ver('USTED VA EN CAMINO', 40);
     await cierra(id); await dormir(25000); t.foto('c22-app-cerrado');
     t.ver('PÁNICO CERRADO A LAS', 20); t.tocar('ENTENDIDO');
   });

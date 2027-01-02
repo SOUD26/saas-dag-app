@@ -137,7 +137,7 @@ void main() {
       return true;
     };
     await tap(t, button('VOY EN CAMINO'));
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
   }
 
   test('C7: qué queda a la vista es lo del acuerdo', () {
@@ -174,7 +174,7 @@ void main() {
       await nextRead(t);
       says(cerrado, words);
       expect(find.text('Beto · Casa'), findsOneWidget);
-      expect(find.text('AYUDA EN CAMINO'), findsNothing);
+      expect(find.text('USTED VA EN CAMINO'), findsNothing);
       expect(hushed, greaterThan(0));
       await t.pump(const Duration(minutes: 5));
       await settle(t);
@@ -315,7 +315,7 @@ void main() {
     close();
     await nextRead(t);
     expect(find.textContaining('CERR'), findsNothing);
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
     unreadable = false;
     await t.pump(const Duration(minutes: 1));
     await settle(t);
@@ -351,7 +351,7 @@ void main() {
     close();
     await nextRead(t);
     expect(find.textContaining('CERR'), findsNothing);
-    expect(find.text('AYUDA EN CAMINO'), findsNothing);
+    expect(find.text('USTED VA EN CAMINO'), findsNothing);
     expect(find.text('Inicio').hitTestable(), findsOneWidget);
     await finish(t);
   });
@@ -378,7 +378,7 @@ void main() {
     await open(t);
     taken(FakeSupabase.uid, 'Ana');
     await nextRead(t);
-    expect(find.text('AYUDA EN CAMINO'), findsOneWidget);
+    expect(find.text('USTED VA EN CAMINO'), findsOneWidget);
     expect(find.textContaining('lo atiende'), findsNothing);
     await finish(t);
   });
@@ -449,7 +449,7 @@ void main() {
         await open(t, role: role, size: lying);
         if (step != null && step != 'cancel') await tap(t, button(role == AppRole.monitoreo ? 'ATENDIENDO' : 'VOY EN CAMINO'));
         final mine = step == PanicStep.done;
-        whole(t, find.text(mine ? (role == AppRole.monitoreo ? 'LO ATIENDE USTED' : 'AYUDA EN CAMINO') : 'PÁNICO'), lying, why);
+        whole(t, find.text(mine ? (role == AppRole.monitoreo ? 'LO ATIENDE USTED' : 'USTED VA EN CAMINO') : 'PÁNICO'), lying, why);
         whole(t, find.text('José Alejandro Hernández'), lying, why);
         whole(t, find.text('Residenciales Prados de San Cristóbal'), lying, why);
         for (var i = 0; i < 2; i++) {

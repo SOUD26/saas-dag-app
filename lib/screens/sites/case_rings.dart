@@ -110,7 +110,7 @@ class CasePanicSms extends StatelessWidget {
     // Es lo que el teléfono sabía a esa hora: si se queda sin señal o le cierran la app, no hay cuenta nueva.
     final at = panic?['sms_told_at'] as String?;
     final advice = missing > 0
-        ? '. A quien falta no le había salido: llame para asegurarse'
+        ? '. A alguno no le salió el mensaje y el teléfono no dice a cuál: confirme por llamada que todos los que atienden ya lo saben'
         : (unknown > 0 || none ? '. Puede que sí les haya llegado: llame para asegurarse' : '');
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),

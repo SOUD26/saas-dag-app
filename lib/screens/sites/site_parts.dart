@@ -1,6 +1,8 @@
 // ¿Qué se vuelve a pedir de la ficha de un sitio después de un guardado? Dueño único de la respuesta
 // (docs/disenos/el-panel-pide-solo-lo-que-cambio.md). Cómo se trae cada parte está en `site_detail.dart`.
 
+import '../../alerts/alert_live.dart' show LiveWhy;
+
 /// Las partes de la ficha.
 enum SitePart {
   /// Los datos del sitio: nombre, puestos, implementos, contactos, guardas y provincia.
@@ -54,3 +56,11 @@ const kSiteSaves = <String, Set<SitePart>>{
 
 /// Qué se marca con un guardado; vacío si ninguno de [names] toca la ficha.
 Set<SitePart> sitePartsOfSaves(Set<String> names) => {for (final n in names) ...?kSiteSaves[n]};
+
+/// Qué se vuelve a pedir cuando avisa `AlertLive`: lo que hizo otra persona. Un cambio de puesto no crea alerta, así que la vuelta
+/// de cada minuto trae también los datos.
+Set<SitePart> sitePartsOfLive(LiveWhy why) => switch (why) {
+      LiveWhy.notice || LiveWhy.own => {SitePart.board, SitePart.log},
+      LiveWhy.minute => _data,
+      LiveWhy.back => kWholeSite,
+    };

@@ -207,10 +207,10 @@ void main() {
     expect(find.textContaining('enviado a 3, confirmado a 1'), findsOneWidget);
     expect(find.textContaining('falta'), findsNothing); // APK anterior: no dice los que faltan
     await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': '2020-03-05T14:05:00'});
-    expect(find.textContaining('enviado a 1, confirmado a 1, faltan 2. A quien falta no le había salido: llame'), findsOneWidget);
+    expect(find.textContaining('enviado a 1, confirmado a 1, faltan 2. A alguno no le salió el mensaje'), findsOneWidget);
     // La frase entera, como se lee: con fecha si es de otro día y "hoy" si es de hoy.
     String line(String when) => 'Mensaje de texto del teléfono (cuenta: $when): enviado a 1, confirmado a 1, faltan 2. '
-        'A quien falta no le había salido: llame para asegurarse';
+        'A alguno no le salió el mensaje y el teléfono no dice a cuál: confirme por llamada que todos los que atienden ya lo saben';
     expect(find.text(line('05/03 ${timeOf(DateTime(2020, 3, 5, 14, 5))}')), findsOneWidget);
     final now = DateTime.now();
     await show({'sms_total': 1, 'sms_confirmed': 1, 'sms_missing': 2, 'sms_told_at': now.toIso8601String()});

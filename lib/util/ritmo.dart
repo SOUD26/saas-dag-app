@@ -30,6 +30,9 @@ abstract final class Every {
 
   /// Lo que casi no cambia del panel (clientes, personal, permisos, documentos) se vuelve a pedir en una de cada tantas vueltas de minuto.
   static const slowPartsRound = 5;
+
+  /// Lo mínimo entre dos recargas de Expedientes por avisos: trae hasta 1500 casos.
+  static const history = Duration(seconds: 60);
 }
 
 /// Lo más que se espacia una lectura que viene fallando.
