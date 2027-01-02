@@ -700,8 +700,7 @@ class _MonitorHomeState extends State<MonitorHome> {
             if (widget.covering && _over == null)
               TextButton(
                 onPressed: _endCover,
-                child: const Text('Terminar relevo',
-                    style: TextStyle(color: Colors.white)),
+                child: const Text('Terminar relevo'),
               )
             else if (!widget.asAdmin && !widget.covering)
               IconButton(
