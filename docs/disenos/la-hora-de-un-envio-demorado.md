@@ -16,9 +16,9 @@ De lo mismo sale el error en los dos caminos de la función: con el contador del
 
 - `private.note_hour`
 
-Se decide en un lugar y sigue en uno.
-
 ## Cómo decide
+
+La regla se decide hoy en un lugar y sigue en uno.
 
 **El dato que falta.** El teléfono agrega a `p_clock` el campo `server`: qué hora es en el servidor en el momento de enviar. `private.note_hour` compara el reloj contra `server` y ya no contra la llegada. Si `server` no viene, compara contra la llegada, como hoy: así siguen las apps ya instaladas.
 
